@@ -322,3 +322,24 @@ def test_the_api_takes_noise():
     assert "diff-noise" in server.FEATURES
     with pytest.raises(Exception, match="noise must be"):
         analysis.Analyses._options("diff", {"noise": "hide"})
+
+
+def test_a_moves_side_a_copy_is_the_live_one(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 26 (the USB case, FAT): a moved file read "unreadable on side A" though its copy
+    in A was live: the deleted entry B keeps at the old path was read instead. A file made after A has no side A."""
+    a = _index(tmp_path / "a", [("/x.pdf", "file", 4, 1000, 7 * SEC, 7 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/x.pdf", "file", 4, 1000, 7 * SEC, 7 * SEC, 1),               # deleted in B
+                                ("/sub", "dir", 0, 3000, None, None, 0),
+                                ("/sub/x.pdf", "file", 4, 4000, 7 * SEC, 7 * SEC, 0),
+                                ("/made.pdf", "file", 5, 1100, 9 * SEC, 9 * SEC, 1),            # made after A
+                                ("/sub/made.pdf", "file", 5, 4100, 9 * SEC, 9 * SEC, 0)])
+    contents = {("a", "/x.pdf"): b"data", ("b", "/sub/x.pdf"): b"data", ("b", "/sub/made.pdf"): b"later"}
+
+    def stream(volume, disk, row):
+        if (volume.label, row["path"]) not in contents or row["deleted"]:
+            raise OSError("unreadable")
+        return iter([contents[(volume.label, row["path"])]])
+    monkeypatch.setattr(files, "stream", stream)
+    _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
+    moved = {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}
+    assert moved == {"/sub/x.pdf": "same", "/sub/made.pdf": "not on side A: made after A"}

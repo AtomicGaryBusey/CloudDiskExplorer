@@ -3466,7 +3466,9 @@ With `--hash`, each changed file also says what was done with its contents (`[ha
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
 sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
-differ (SHA-256)` in its detail when they do: a file moved and then changed). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
+differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
+file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none
+(`not on side A: made after A`). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
 Directories count only when they appear, disappear or move.
 
 **Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly

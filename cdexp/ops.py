@@ -4234,6 +4234,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         old, shift = shifted, moved_key
 
     changes = []
+    in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     for key in sorted(set(old) | set(new)):
         shared = max(len(old.get(key, ())), len(new.get(key, ())))
@@ -4252,6 +4253,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     changes.append(("removed", before, note))
             elif not before["deleted"] and after["deleted"]:
                 changes.append(("deleted", after, "; ".join(filter(None, ["live in A, deleted in B", note]))))
+                in_a[id(after)] = before            # its live copy in A, for --hash on a move
             elif before["deleted"] and not after["deleted"]:
                 changes.append(("added", after, "; ".join(filter(None, ["a deleted entry of this path in A", note]))))
             elif before["kind"] != "dir" or after["kind"] != "dir":
@@ -4317,8 +4319,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if hashing and id(arrived[1]) not in hashed:
             # Matched by record or by created time and size: its contents compared too, as a modified file's are
             # (a file moved and then changed keeps its record and size)
-            first, second = digest(b if gone[0] == "deleted" else a, gone[1]), digest(b, arrived[1])
-            if first is None or second is None:
+            # Side A's copy: the removed row itself, or, for a file deleted in B, the live row A had (B's deleted
+            # entry is often unreadable). A file made after A and moved before B has no copy on side A at all.
+            source = gone[1] if gone[0] == "removed" else in_a.get(id(gone[1]))
+            first = digest(a, source) if source is not None else None
+            second = digest(b, arrived[1])
+            if source is None:
+                hashed[id(arrived[1])] = "not on side A: made after A"
+            elif first is None or second is None:
                 hashed[id(arrived[1])] = "unreadable on " + (
                     "both sides" if first == second else "side A" if first is None else "side B")
             else:

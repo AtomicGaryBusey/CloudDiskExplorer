@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: a moved file's side A is the copy A had
+- **Fixed:** with `--hash --deleted`, a file moved and left deleted in B was hashed from B's deleted entry, often
+  unreadable, and reported `unreadable on side A` though A's copy was live; A's live entry is read now, and a file
+  made after A says `not on side A: made after A` (the cdexp MCP server's round 26, the USB case).
+
 ### packages: a Linux system's packages and when they came
 - **Added:** `cdexp packages` (and the GUI's Linux menu): dpkg's status, dpkg.log and apt's history (with the command
   and who asked; rotated and gzipped copies too) and rpmdb.sqlite's headers, local times converted with the volume's
