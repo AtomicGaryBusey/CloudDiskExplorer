@@ -85,7 +85,7 @@ maintainer's (the project owner's) decision first.
   search_bytes and slow remote reads).** Ranked: 1. (done 2026-10-24: rows) mail: list the indexed-only messages, not
   just their count. 2. (done 2026-10-24: out_of_order) timezone history: flag records out of time order (the DL PC's single Pacific record, stamped
   by the pre-setup clock). 3. (done 2026-10-24, as an inference: the caller name is the program's own choice and Explorer's is undocumented) cdrom 133 decoded: say "Windows' own disc burning" for the caller "Windows", if that holds.
-  4. pcap: MAC addresses and HTTP user agents per conversation; find extensionless captures by default (cost). 5.
+  4. (done 2026-10-24: source_mac, destination_mac, user_agents; files with no extension checked by signature) pcap: MAC addresses and HTTP user agents per conversation; find extensionless captures by default (cost). 5.
   (done 2026-10-24, by the root, not the entries: Windows 11 left a deleted folder's entry unmarked) fat-orphans: "reformatted (quick format)" when orphans are intact, if that inference holds.
 - **The MCP server's real-world round 27 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; 1,833 s in all,
   the fastest yet; the Windows.edb fill answered DL PC Q59 unprompted; the diff move fix confirmed on the USB case;

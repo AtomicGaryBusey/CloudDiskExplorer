@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### pcap: Ethernet addresses, user agents, captures with no extension
+- **Added:** `source_mac`, `destination_mac` and `user_agents` columns; with no path, files with no extension are
+  checked for a capture's signature too (the Hacking Case's `interception` is found by default). Feature
+  `pcap-macs-agents` (the cdexp MCP server's round 28).
+
 ### fat-orphans: a quick format said where it fits
 - **Changed:** orphaned directories with a live file system all but empty and no deleted entries in it get a note
   that this is what a quick format leaves (consistent, not proof). The Data Leakage USB stick gets it.

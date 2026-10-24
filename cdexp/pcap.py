@@ -20,6 +20,9 @@ HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b
 PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6"}
 
 
+SIGNATURES = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d", b"\x0a\x0d\x0d\x0a"}
+
+
 class PcapError(Exception):
     pass
 
@@ -53,6 +56,9 @@ class Flow:
     last: int
     packets: int = 0
     bytes: int = 0
+    a_mac: str | None = None        # Ethernet addresses each side sent from (the cdexp MCP server's round 28)
+    b_mac: str | None = None
+    user_agents: list = field(default_factory=list)    # the HTTP requests' User-Agent values, each once
 
 
 @dataclass
@@ -62,7 +68,7 @@ class Capture:
     packets: int = 0
     undecoded: int = 0              # packets whose link or network layer is not decoded
     flows: dict = field(default_factory=dict)
-    names: list = field(default_factory=list)   # (time ns, kind, source, destination, name, detail)
+    names: list = field(default_factory=list)   # (time ns, kind, source, destination, name, detail, User-Agent)
     flows_left_out: int = 0
     problems: list = field(default_factory=list)
 
@@ -231,6 +237,7 @@ def _ip(kind: int | None, data: bytes):
 
 MAX_NAME = 255                  # a DNS name's longest (RFC 1035); longer is damage, not read
 MAX_HOPS = 127                  # compression pointers followed in one name
+MAX_AGENTS = 8                  # distinct User-Agent values kept per conversation
 MAX_TEXT = 2048                 # a name or detail kept, at most (an HTTP path can be long)
 
 
@@ -299,15 +306,17 @@ def dns(payload: bytes) -> list[tuple[str, str]]:
     return out
 
 
-def http(payload: bytes) -> tuple[str, str] | None:
-    """(Host, "METHOD path") of an HTTP request's first segment."""
+def http(payload: bytes) -> tuple[str, str, str | None] | None:
+    """(Host, "METHOD path", User-Agent or None) of an HTTP request's first segment."""
     if not payload.startswith(HTTP_METHODS):
         return None
     head = payload[:4096].split(b"\r\n\r\n", 1)[0].split(b"\r\n")
     request = head[0].decode("latin-1", "replace")
-    host = next((line[5:].strip().decode("latin-1", "replace") for line in head[1:]
-                 if line[:5].lower() == b"host:"), "")
-    return host, " ".join(request.split(" ")[:2])
+
+    def header(name: bytes) -> str | None:
+        return next((line[len(name) + 1:].strip().decode("latin-1", "replace") for line in head[1:]
+                     if line[:len(name) + 1].lower() == name + b":"), None)
+    return header(b"host") or "", " ".join(request.split(" ")[:2]), header(b"user-agent")
 
 
 def sni(payload: bytes) -> str | None:
@@ -344,6 +353,8 @@ def read(chunks) -> tuple[Capture, list]:
     for when, link, data in _packets(reader, capture):
         capture.packets += 1
         decoded = _ip(*_link(link, data))
+        macs = (":".join(f"{b:02x}" for b in data[6:12]), ":".join(f"{b:02x}" for b in data[0:6])) \
+            if link == 1 and len(data) >= 14 else (None, None)          # (source, destination) Ethernet addresses
         if decoded is None:
             capture.undecoded += 1
             continue
@@ -364,6 +375,13 @@ def read(chunks) -> tuple[Capture, list]:
                 # The first packet's sender is side a: usually the one that opened the conversation.
                 flow = capture.flows[key] = Flow(protocol, source, sport, destination, dport, when, when)
         if flow is not None:
+            if macs[0] is not None:     # each side's address, from the packets it sent
+                if (source, sport) == (flow.a, flow.a_port):
+                    flow.a_mac = flow.a_mac or macs[0]
+                    flow.b_mac = flow.b_mac or macs[1]
+                else:
+                    flow.b_mac = flow.b_mac or macs[0]
+                    flow.a_mac = flow.a_mac or macs[1]
             flow.packets += 1
             flow.bytes += len(data)
             if when is not None:
@@ -374,13 +392,18 @@ def read(chunks) -> tuple[Capture, list]:
         ends_text = (f"{source}:{sport}", f"{destination}:{dport}")
         if number == 17 and 53 in (sport, dport) or number == 17 and 5353 in (sport, dport):
             for kind, text in dns(payload):
-                capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0][:MAX_TEXT], text[:MAX_TEXT]))
+                capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0][:MAX_TEXT], text[:MAX_TEXT], None))
         elif number == 6:
             request = http(payload)
             if request is not None:
-                capture.names.append((when, "http request", *ends_text, request[0][:MAX_TEXT], request[1][:MAX_TEXT]))
+                agent = request[2][:MAX_TEXT] if request[2] else None
+                capture.names.append((when, "http request", *ends_text, request[0][:MAX_TEXT], request[1][:MAX_TEXT],
+                                      agent))
+                if agent and flow is not None and agent not in flow.user_agents and \
+                        len(flow.user_agents) < MAX_AGENTS:
+                    flow.user_agents.append(agent)
                 continue
             name = sni(payload)
             if name is not None:
-                capture.names.append((when, "tls server name", *ends_text, name[:MAX_TEXT], "TLS ClientHello"))
+                capture.names.append((when, "tls server name", *ends_text, name[:MAX_TEXT], "TLS ClientHello", None))
     return capture, capture.names

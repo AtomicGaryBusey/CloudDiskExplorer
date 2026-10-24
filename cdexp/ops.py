@@ -895,7 +895,9 @@ def run_evtx(session, opts, log) -> Result:
 # -- pcap --------------------------------------------------------------------------------------------------
 
 PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
-                "destination_port", "packets", "bytes", "name", "detail"]
+                "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac",
+                "user_agents"]
+MAX_SNIFFED = 2000              # files with no extension whose first bytes are checked for a capture's signature
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
 MAX_PCAP_FILES = 1000
 
@@ -922,11 +924,28 @@ def run_pcap(session, opts, log) -> Result:
                 add(row)
         elif entries[0]["kind"] == "file":
             found.setdefault(entries[0]["path"], entries[0])
+    sniffed = []
     if not opts.path:
         clause = " OR ".join("lower(name) LIKE ?" for _ in PCAP_SUFFIXES)
         for row in index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND ({clause}) "
                                     f"ORDER BY path LIMIT ?", (*[f"%{s}" for s in PCAP_SUFFIXES], MAX_PCAP_FILES + 1)):
             add(row)
+        # A capture is often saved with no extension (the CFReDS Hacking Case's "interception"): files with none are
+        # few (124 of 11,409 there, 988 of 80,101 on a Windows 7 PC), so their first four bytes are checked against
+        # the pcap and pcapng signatures (the cdexp MCP server's round 28)
+        candidates = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND size >= 24 AND "
+                                      "instr(name, '.') = 0 ORDER BY path LIMIT ?", (MAX_SNIFFED + 1,)).fetchall()
+        log(f"checking the first bytes of {min(len(candidates), MAX_SNIFFED)} file(s) with no extension")
+        for row in candidates[:MAX_SNIFFED]:
+            try:
+                head = next(files.stream(session.volume, session.disk, row, start=0, length=4), b"")[:4]
+            except Exception:
+                continue
+            if head in pcap.SIGNATURES:
+                found.setdefault(row["path"], row)
+                sniffed.append(row["path"])
+        if len(candidates) > MAX_SNIFFED:
+            sniffed.append(None)
     named = set(found) if opts.path else set()
     log(f"reading {len(found)} capture file(s)")
     problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0}
@@ -954,13 +973,15 @@ def run_pcap(session, opts, log) -> Result:
                 yield {"file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
-                       "detail": None}
-            for when, kind, source, destination, name, detail in names:
+                       "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
+                       "user_agents": "; ".join(flow.user_agents) or None}
+            for when, kind, source, destination, name, detail, agent in names:
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
                 yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
-                       "packets": None, "bytes": None, "name": name, "detail": detail}
+                       "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
+                       "destination_mac": None, "user_agents": agent}
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
             if capture.undecoded:
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
@@ -978,6 +999,12 @@ def run_pcap(session, opts, log) -> Result:
                             f"conversation(s), {counts['names']} name(s); times are UTC as the capture recorded "
                             f"them; source is the side that sent a conversation's first packet; names come from "
                             f"single packets, nothing is reassembled")
+        if sniffed and sniffed[-1] is None:
+            result.notes.append(f"more than {MAX_SNIFFED} files with no extension: the first {MAX_SNIFFED} by path "
+                                f"were checked for a capture's signature")
+        if any(sniffed):
+            result.notes.append("found by their contents, with no extension: " + ", ".join(
+                cli._printable(p) for p in sniffed if p))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

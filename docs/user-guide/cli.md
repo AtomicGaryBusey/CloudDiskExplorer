@@ -2091,13 +2091,16 @@ cdexp pcap [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every `.pcap`, `.pcapng`, `.cap` and `.dmp` file on the volume is read (the first 1,000 by path); a
-`.cap` or `.dmp` whose header is not a capture's is skipped without a note, and one named is reported. A capture
-with another name is not looked for (that would read every file's first bytes): name it, or find it first with
-`find --type-mismatch`, which lists files whose contents are a pcap capture whatever they are called. The CFReDS
-Hacking Case's is `/Documents and Settings/Mr. Evil/interception`, with no extension. Each capture
+`.cap` or `.dmp` whose header is not a capture's is skipped without a note, and one named is reported. Files with no
+extension at all are few (124 of 11,409 on the CFReDS Hacking Case, 988 of 80,101 on a Windows 7 PC), so their first
+four bytes are checked against the pcap and pcapng signatures too (the first 2,000 by path), and a note names those
+found: the Hacking Case's `/Documents and Settings/Mr. Evil/interception` is, in 7 s over HTTP. A capture with some
+other extension is not looked for: name it, or find it with `find --type-mismatch`. Each capture
 gives one `flow` row per conversation (protocol and the two ends, either direction; `source` is the side that sent
-its first packet, usually the one that opened it; `first`, `last`, `packets`, `bytes`), then one row per name found,
-in packet order:
+its first packet, usually the one that opened it; `first`, `last`, `packets`, `bytes`; `source_mac` and
+`destination_mac`, the Ethernet addresses each side sent from, on Ethernet captures; `user_agents`, the HTTP requests'
+`User-Agent` values, each once), then one row per name found, in packet order (an `http request` row has its own
+`User-Agent` in `user_agents`):
 
 | `kind` | `name` | `detail` |
 |---|---|---|
@@ -2112,7 +2115,9 @@ request or ClientHello split over two segments gives only what its first holds. 
 link types, packets not decoded, and any damage (reading stops at a damaged or cut-short packet and says where).
 On the test capture (tcpdump's, of real dnsmasq, curl and OpenSSL traffic) the packets, conversations and names are
 the ones tshark reads, and on the Hacking Case's `interception` too: 459 packets, 37 conversations (35 TCP, 2 UDP),
-40 HTTP requests (to mobile.msn.com and others from 192.168.254.2, 2004-08-27), and 3 frames that are not IP. A DNS
+40 HTTP requests (to mobile.msn.com and others from 192.168.254.2, 2004-08-27), and 3 frames that are not IP.
+That side sent from 00:0f:20:80:47:17, and every one of its web conversations carries `Mozilla/4.0 (compatible; MSIE
+4.01; Windows CE; PPC; 240x320)`: Internet Explorer on a Windows CE Pocket PC. A DNS
 name is read to 255 bytes, following compression pointers only backwards; names and details are kept to 2,048
 characters.
 

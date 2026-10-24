@@ -37,6 +37,11 @@ def test_what_tshark_reads(name):
     assert answers["web.example.test"] == "web.example.test -> 10.1.2.3"
     flows = sorted(capture.flows.values(), key=lambda f: f.first)
     assert all(f.a_port > 1024 and f.b_port in (53, 8080, 4433) for f in flows)   # the opener is the source
+    # Round 28: each side's Ethernet address (lo's are zeros) and the HTTP requests' User-Agent per conversation
+    assert all(f.a_mac == f.b_mac == "00:00:00:00:00:00" for f in flows)
+    (web,) = [f for f in flows if f.b_port == 8080]
+    assert len(web.user_agents) == 1 and web.user_agents[0].startswith("curl/")
+    assert [n for n in names if n[1] == "http request"][0][6] == web.user_agents[0]
     assert sum(f.packets for f in flows) == capture.packets
 
 
@@ -87,6 +92,8 @@ def disk(tmp_path_factory):
         shutil.copyfile(FIX / "pcap-loopback.pcap", mount / "captures" / "lo.pcap")
         shutil.copyfile(FIX / "pcap-loopback.pcapng", mount / "captures" / "lo.pcapng")
         (mount / "screen.cap").write_bytes(b"not a capture" * 10)
+        shutil.copyfile(FIX / "pcap-loopback.pcap", mount / "interception")       # no extension: found by content
+        (mount / "README").write_bytes(b"not a capture either" * 3)
         (mount / "memory.dmp").write_bytes(b"PAGEDU64" + bytes(100))
     finally:
         subprocess.run(["hdiutil", "detach", "-quiet", str(mount)], check=True)
@@ -98,14 +105,17 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     cli.main(["pcap", str(disk), "--format", "json"])
     captured = capsys.readouterr()
     rows = [json.loads(line) for line in captured.out.splitlines()]
-    assert {r["file"] for r in rows} == {"/captures/lo.pcap", "/captures/lo.pcapng"}
+    assert {r["file"] for r in rows} == {"/captures/lo.pcap", "/captures/lo.pcapng", "/interception"}
     one = [r for r in rows if r["file"] == "/captures/lo.pcap"]
     assert [r["kind"] for r in one].count("flow") == 4
     assert {(r["kind"], r["name"]) for r in one if r["kind"] != "flow"} == {
         ("dns query", "web.example.test"), ("dns answer", "web.example.test"), ("dns query", "missing.example.test"),
         ("dns answer", "missing.example.test"), ("http request", "web.example.test"),
         ("tls server name", "tls.example.test")}
-    assert "2 capture(s), 68 packets, 8 conversation(s), 12 name(s)" in captured.err
+    assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s)" in captured.err
+    assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
+        captured.err.split("found by their contents")[1].split("\n")[0]
+    assert {r["source_mac"] for r in one if r["kind"] == "flow"} == {"00:00:00:00:00:00"}
     assert "screen.cap" not in captured.err and "memory.dmp" not in captured.err   # not captures: skipped quietly
     cli.main(["pcap", str(disk), "/screen.cap", "--format", "json"])
     assert "screen.cap: not a pcap or pcapng capture" in capsys.readouterr().err   # named: said why
