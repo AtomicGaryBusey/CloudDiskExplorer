@@ -247,3 +247,32 @@ def test_an_encrypted_member_is_an_error_not_a_crash(made, tmp_path):
         member = next(m for m in fs.entries() if m.path == "/docs/report.txt")
         with pytest.raises(ArchiveError, match="not read"):
             fs.open(member).read()
+
+
+def test_a_slice_of_a_slice_is_refused_without_recursing(made):
+    """The commit security review (second): the greedy base of <stream[0x..:0x..]> was a slice itself and was opened
+    to see, recursing once per suffix; a base holds no brackets and must be typed aff4:ImageStream first."""
+    with open(made / "hashed.aff4", "rb") as fh:
+        image = aff4.Aff4LogicalImage(fh, "nested")
+        with pytest.raises(aff4.Aff4Error):
+            image._stream("aff4://x" + "[0x0:0x1]" * 5000)
+        stream = next(u for u, n in image.graph.items() if aff4.AFF4 + "ImageStream" in aff4._types(n))
+        with pytest.raises(aff4.Aff4Error, match="other than an ImageStream"):
+            image._stream("aff4://nothing-typed[0x0:0x1]")
+        assert image._stream(stream + "[0x0:0x10]").size == 0x10
+
+
+def test_only_slices_are_checked_as_hash_named_blocks(made):
+    """The commit security review (second): a map target named like a block (aff4:sha512:...) but a whole stream
+    was read into memory by check-archive; only a slice (at most a chunk) is checked."""
+    with open(made / "hashed.aff4", "rb") as fh:
+        image = aff4.Aff4LogicalImage(fh, "store")
+        item = next(i for i in image.items if i["name"] == "/copies/one.bin")     # no hashes recorded
+        found = image.open(item["urn"])
+        store = found.targets[0].base                       # the shared block store: an ImageStream
+        reads = []
+        real = store.read
+        store.read = lambda offset, length: reads.append(length) or real(offset, length)
+        found.targets[0] = store                            # a "block" that is the whole store
+        assert image.verify(item["urn"], item) == (True, "2 block(s) match the SHA-512 they are named by")  # of 3
+        assert not reads or max(reads) <= aff4.MAX_CHUNK

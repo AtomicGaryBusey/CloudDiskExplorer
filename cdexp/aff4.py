@@ -77,6 +77,7 @@ MAX_SIZE = 1 << 63
 CACHE_BYTES = 256 << 20
 TILE = 1 << 20
 MAX_SIBLINGS = 64
+SLICE = re.compile(r"([^\[\]]+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]")   # <stream[0xOFFSET:0xLENGTH]>
 MAX_SEGMENT_HELD = 64 << 20           # a deflated zip segment up to this is decompressed once and kept
 MAX_LOGICAL_ITEMS = 10_000_000
 MAP_ENTRY = struct.Struct("<QQQI")
@@ -702,7 +703,7 @@ class _Streams:
         node = self.graph.get(urn, {})
         types = _types(node)
         held = self.where.get(unquote(urn))
-        sliced = re.fullmatch(r"(.+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]", urn)
+        sliced = SLICE.fullmatch(urn)
         if AFF4 + "Map" in types:
             if held is None and _int(node, "size", urn) != 0:
                 raise Aff4Error(f"map {urn}: in no container of the set (a striped set's other files beside it?)")
@@ -714,11 +715,15 @@ class _Streams:
                                 f"it?)")
             found = _ImageStream(self, urn, node, held)
         elif sliced:                                        # a block of a hash-based image: <stream[0xA:0xB]>
+            if AFF4 + "ImageStream" not in _types(self.graph.get(sliced.group(1), {})):
+                # checked before opening it (the commit security review: a base that was itself a slice recursed
+                # once for each [0x..:0x..] a URN carried)
+                raise Aff4Error(f"block {urn}: a slice of something other than an ImageStream")
             self._streams[urn] = None
             found = _Slice(self._stream(sliced.group(1)), int(sliced.group(2), 16), int(sliced.group(3), 16), urn)
         elif not types and node.get(AFF4 + "dataStream"):   # a block named by its hash: where its bytes are
             where = str(node[AFF4 + "dataStream"][0])
-            if not re.fullmatch(r"(.+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]", where):
+            if not SLICE.fullmatch(where):
                 # only a slice, so hash nodes cannot chain (the commit security review: a chain thousands long
                 # passed Python's recursion limit)
                 raise Aff4Error(f"block {urn}: its aff4:dataStream {where} is not a slice of a stream")
@@ -1014,7 +1019,9 @@ class Aff4LogicalImage(_Streams):
             blocks = bad = 0
             for target_urn, target in dict(zip(found.target_urns, found.targets)).items():   # each block once
                 m = re.fullmatch(r"aff4:sha512:([A-Za-z0-9_-]+=*)", target_urn)
-                if not m:
+                if not m or not isinstance(target, _Slice):
+                    # only a block (a slice, at most a chunk; the commit security review: a stream given a hash's
+                    # name was read whole into memory)
                     continue
                 blocks += 1
                 try:
