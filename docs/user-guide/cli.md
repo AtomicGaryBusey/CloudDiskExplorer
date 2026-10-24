@@ -275,9 +275,11 @@ nodes), checked on two images Linux 6.1 wrote (mkfs.f2fs's defaults, and Android
 creation times, flexible inline xattrs, checksums), every file identical. Not read yet: older node copies left in
 its log (deleted files), compressed files, and fscrypt-encrypted names and contents (Android's file-based
 encryption: listed as stored, with a note). EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
-compact and extended inodes; flat, inline-tail and chunk-based data; LZ4 with compact or full indexes), checked on
-four images mkfs.erofs built and Linux 6.1 read back, every file identical; not read: LZMA, big physical clusters,
-inline compressed tails, fragments and extra devices (a file using them says so). Reiser4, SquashFS and Btrfs are
+compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA) and DEFLATE with compact or
+full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed
+inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
+six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
+back, every file identical; not read: Zstandard and extra devices (a file using them says so). Reiser4, SquashFS and Btrfs are
 named,
 "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example

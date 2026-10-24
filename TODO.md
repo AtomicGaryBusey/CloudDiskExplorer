@@ -284,7 +284,7 @@ maintainer's (the project owner's) decision first.
   (done 2026-10-23: `f2fs-deleted`) deleted and earlier files from older node blocks; --extract for
   them; compressed
   clusters; name fscrypt-encrypted folders plainly. Also EROFS (Android 10+ system partitions): read since 2026-10-23
-  (`erofs.py`, LZ4; LZMA, big pclusters, ztailpacking and fragments not yet).
+  (`erofs.py`, LZ4; LZMA, DEFLATE, big pclusters, ztailpacking, fragments and interlaced clusters done 2026-10-24, checked against Linux 6.12; Zstandard not yet: Python 3.14's compression.zstd).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux
   kernel. First step (done 2026-10-23): name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs`

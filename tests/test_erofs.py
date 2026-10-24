@@ -126,3 +126,45 @@ def test_damaged_images_do_not_raise(seed):
                 fs.open(entry).read(1 << 16)
             except ErofsError:
                 pass
+
+
+NEWER = ["lzma", "deflate", "bigpcluster", "ztailpacking", "fragments", "all"]
+
+
+def _newer_listing() -> dict:
+    want = {}
+    for line in (FIXTURES / "erofs-newer-files.txt").read_text().splitlines():
+        if line.startswith("link "):
+            path, target = line[5:].split(" -> ")
+            want[path[1:]] = ("symlink", target)
+        else:
+            digest, path = line.split(" ", 1)
+            want[path[1:]] = ("file", digest)
+    return want
+
+
+@pytest.mark.parametrize("name", NEWER)
+def test_newer_images_linux_6_12_read_back(name):
+    """make-erofs-newer.sh: erofs-utils 1.8 (big physical clusters by default) with LZMA, DEFLATE, -C 65536,
+    ztailpacking, fragments, and all at once; every file as Linux 6.12 read it. Before, the fragment images read 403
+    files wrong without a word: a whole-file fragment's header was taken for an index."""
+    fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / f"erofs-newer-{name}.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    want = _newer_listing()
+    assert len(want) == 410 and not fs.problems
+    for path, (kind, value) in want.items():
+        entry = got[path]
+        assert entry.kind == kind
+        assert (entry.link if kind == "symlink" else hashlib.sha256(fs.open(entry).read()).hexdigest()) == value, path
+
+
+def test_zstandard_is_refused_by_name_and_extents_are_bounded(monkeypatch):
+    fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / "erofs-newer-lzma.img.gz").read()))
+    with pytest.raises(ErofsError, match="Zstandard compression is not read"):
+        fs._decompress(3, b"\x28\xb5\x2f\xfd", 10, 1)
+    from cdexp import erofs
+
+    monkeypatch.setattr(erofs, "MAX_EXTENT", 1024)
+    large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
+    with pytest.raises(ErofsError, match="a compressed extent of .* more than this reads"):
+        fs.open(large).read()

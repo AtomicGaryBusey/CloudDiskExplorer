@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### EROFS: mkfs.erofs 1.8's images
+- **Added:** LZMA and DEFLATE compression, big physical clusters (mkfs.erofs 1.8's default), ztailpacking, fragments
+  and interlaced clusters, checked against Linux 6.12 on six images. **Fixed:** images with fragments had files read
+  wrong without a word; now they read as Linux reads them.
+
 ### FAT: deleted directories past their first cluster
 - **Added:** a deleted or orphaned directory whose first cluster is full is read on into the free clusters that look
   like its middle, past short gaps of other data, as Windows lays a growing directory out; each entry read so says it

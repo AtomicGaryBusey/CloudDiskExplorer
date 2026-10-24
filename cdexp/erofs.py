@@ -12,9 +12,13 @@ is cut into logical clusters (4 KiB and up); a head cluster starts an extent who
 block (aligned to its end when the volume says "zero padding"); non-head clusters continue it. A folder's data is
 blocks of 12-byte entries (nid, name offset, type), the names after them.
 
-Not read: LZMA and DEFLATE compression, big physical clusters, compressed tails inline in the inode (ztailpacking),
-fragments and deduplicated extents (newer mkfs.erofs options), extra devices, and extended attributes: a file using
-one is listed with a note and its contents are not given.
+Also read, as mkfs.erofs 1.8 writes them (it uses big physical clusters by default): LZMA (MicroLZMA: the LZMA
+properties byte inverted, then a raw LZMA1 stream) and DEFLATE (raw) extents; big physical clusters (a head's block
+count in the first non-head lcluster after it, flagged CBLKCNT); a compressed tail inline in the inode
+(ztailpacking: after the index pack of the lcluster holding the file's last byte); fragments (a file's tail, or all of
+it, in the packed inode the superblock names); and interlaced uncompressed clusters (their first bytes at their
+block's end). Not read: Zstandard, deduplicated extents' sharing (each is read as its own), extra devices, and
+extended attributes: a file using one is listed with a note and its contents are not given.
 """
 
 from __future__ import annotations
@@ -36,6 +40,9 @@ INCOMPAT_ZTAILPACKING, INCOMPAT_FRAGMENTS = 0x10, 0x20
 ADVISE_COMPACTED_2B, ADVISE_BIG_PCLUSTER_1, ADVISE_BIG_PCLUSTER_2 = 0x1, 0x2, 0x4
 ADVISE_INLINE_PCLUSTER, ADVISE_INTERLACED, ADVISE_FRAGMENT = 0x8, 0x10, 0x20
 PLAIN, HEAD1, NONHEAD, HEAD2 = range(4)
+CBLKCNT = 0x800                     # a non-head lcluster's delta[0] flag: the rest is its extent's block count
+MAX_PCLUSTER = 1 << 20              # bytes of one physical cluster: EROFS's own limit (Z_EROFS_PCLUSTER_MAX_SIZE)
+MAX_EXTENT = 64 << 20               # bytes one compressed extent gives, at most (and an LZMA dictionary's size)
 MAX_ENTRIES = 10_000_000
 MAX_FILE = 1 << 40
 MAX_DIR = 1 << 30
@@ -76,10 +83,11 @@ def superblock(fh) -> dict | None:
     compat, bits, _ext, root = struct.unpack_from("<IBBH", raw, 8)
     inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QQIIII", raw, 16)
     incompat, u1 = struct.unpack_from("<IH", raw, 80)
+    packed_nid, = struct.unpack_from("<Q", raw, 96)
     return {"block_bits": bits, "root": root, "inodes": inos, "build_ns": build * 1_000_000_000 + build_ns,
             "blocks": blocks, "meta": meta, "xattr": xattr, "uuid": raw[48:64].hex(),
             "label": raw[64:80].split(b"\0", 1)[0].decode("utf-8", "replace"), "incompat": incompat,
-            "compat": compat, "algorithms": u1}
+            "compat": compat, "algorithms": u1, "packed_nid": packed_nid}
 
 
 def is_erofs(fh) -> bool:
@@ -147,10 +155,9 @@ class ErofsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.root_entry = Entry("/", "", "dir", 0, sb["root"])
-        unsupported = sb["incompat"] & (INCOMPAT_DEVICES | INCOMPAT_ZTAILPACKING | INCOMPAT_FRAGMENTS)
-        if unsupported:
-            self.problems.append(f"the volume uses features this does not read (incompat {unsupported:#x}: extra "
-                                 f"devices, compressed tails inline, or fragments): files using them are not given")
+        if sb["incompat"] & INCOMPAT_DEVICES:
+            self.problems.append("the volume has extra devices, which this does not read: files with chunks there "
+                                 "are not given")
 
     def describe(self) -> str:
         label = f", label {self.sb['label']!r}" if self.sb["label"] else ""
@@ -225,49 +232,104 @@ class ErofsFS:
             return out
         raise ErofsError(f"inode {ino['nid']} is compressed")
 
-    def _extents(self, ino: dict) -> list[tuple[int, int, int, bool]]:
-        """(file offset, length, physical block, compressed?) of each extent of a compressed file."""
+    def _extents(self, ino: dict) -> list[tuple]:
+        """(file offset, length, how, where, input bytes, algorithm) of each extent of a compressed file. how:
+        "z" (compressed, `where` a volume offset), "plain" or "interlaced" (stored as is, or rotated within its block),
+        or "fragment" (in the packed inode, `where` the offset there of the extent's first byte)."""
         bs, size, nid = self.block_size, ino["size"], ino["nid"]
         if size > MAX_FILE:
             raise ErofsError(f"inode {nid}: {size} bytes is more than this reads")
         header_at = -(-ino["tail_at"] // 8) * 8
         header = self._read(header_at, 8)
-        _, advise, algorithms, cluster_bits = struct.unpack_from("<IHBB", header, 0)
-        if advise & (ADVISE_BIG_PCLUSTER_1 | ADVISE_BIG_PCLUSTER_2 | ADVISE_INLINE_PCLUSTER | ADVISE_FRAGMENT
-                     | ADVISE_INTERLACED) or algorithms & 0x0F:
-            raise ErofsError(f"inode {nid}: compression this does not read (advise {advise:#x}, algorithm "
-                             f"{algorithms:#x}: LZ4 with 1-block physical clusters only)")
+        whole, = struct.unpack_from("<Q", header, 0)
+        if whole >> 63:                      # the whole file is a fragment of the packed inode
+            return [(0, size, "fragment", whole ^ (1 << 63), size, None)] if size else []
+        fragment_off, = struct.unpack_from("<I", header, 0)
+        _, idata_size, advise, algorithms, cluster_bits = struct.unpack_from("<HHHBB", header, 0)
+        if advise & ADVISE_FRAGMENT and not self.sb["incompat"] & INCOMPAT_FRAGMENTS or \
+                advise & ADVISE_INLINE_PCLUSTER and not self.sb["incompat"] & INCOMPAT_ZTAILPACKING:
+            raise ErofsError(f"inode {nid}: its map header asks for features the volume does not have "
+                             f"(advise {advise:#x})")
         lbits = 12 + (cluster_bits & 7)
         lsize = 1 << lbits
         total = -(-size // lsize)
-        if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512):
-            raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than LZ4 can give")
-        clusters = self._full(header_at, total) if ino["layout"] == COMPRESSED_FULL else \
-            self._compact(header_at + 8, total, lbits, advise)
-        heads = [(i * lsize + ofs, block, kind) for i, (kind, ofs, block) in enumerate(clusters)
-                 if kind in (PLAIN, HEAD1, HEAD2)]
-        out = []
-        for j, (start, block, kind) in enumerate(heads):
-            end = heads[j + 1][0] if j + 1 < len(heads) else size
+        # LZ4 cannot give more than about 255 times its input; LZMA and DEFLATE can, so their bound is looser. A file
+        # whose tail is a fragment keeps part of itself outside its blocks.
+        lz4_only = not algorithms
+        if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512) * (1 if lz4_only else 64) and \
+                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER):
+            raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
+                             f"{'LZ4' if lz4_only else 'its compression'} can give")
+        big = (bool(advise & ADVISE_BIG_PCLUSTER_1), bool(advise & ADVISE_BIG_PCLUSTER_2))
+        if ino["layout"] == COMPRESSED_FULL:
+            clusters = self._full(header_at, total)
+        else:
+            clusters = self._compact(header_at + 8, total, lbits, advise, any(big))
+        heads = [i for i, c in enumerate(clusters) if c[0] != NONHEAD]
+        if not heads or heads[0] != 0 or clusters[0][1] != 0:
+            raise ErofsError(f"inode {nid}: its first extent does not start at 0")
+        spans = []
+        for j, lcn in enumerate(heads):
+            start = lcn * lsize + clusters[lcn][1]
+            end = min(heads[j + 1] * lsize + clusters[heads[j + 1]][1] if j + 1 < len(heads) else size, size)
             if end > start:
-                out.append((start, min(end, size) - start, block, kind != PLAIN))
-        if heads and heads[0][0] != 0:
-            raise ErofsError(f"inode {nid}: its first extent starts at {heads[0][0]}, not 0")
+                spans.append((lcn, start, end))
+        out = []
+        for j, (lcn, start, end) in enumerate(spans):
+            kind, ofs, pblk, _, pack_end = clusters[lcn]
+            # The tail extent is the one holding the file's last byte, as Linux finds it: a head may sit at the very
+            # end with nothing after it (mkfs.erofs 1.8 writes one), which is not the tail
+            tail = j == len(spans) - 1
+            if kind == PLAIN:
+                how, alg = ("interlaced" if advise & ADVISE_INTERLACED else "plain"), None
+            else:
+                how, alg = "z", (algorithms & 0x0F) if kind == HEAD1 else algorithms >> 4
+            if how == "z" and end - start > MAX_EXTENT:
+                raise ErofsError(f"inode {nid}: a compressed extent of {end - start} bytes, more than this reads")
+            if tail and advise & ADVISE_INLINE_PCLUSTER:
+                if idata_size > bs:
+                    raise ErofsError(f"inode {nid}: an inline tail of {idata_size} bytes, more than a block")
+                # ztailpacking: the tail's compressed bytes follow the index pack (or entry) of the lcluster holding
+                # the file's last byte, which Linux loads first, before looking back to the tail's head
+                last = clusters[min((size - 1) >> lbits, len(clusters) - 1)]
+                out.append((start, end - start, how, last[4], idata_size, alg))
+            elif tail and advise & ADVISE_FRAGMENT:               # the tail is a fragment of the packed inode
+                out.append((start, end - start, "fragment", fragment_off, end - start, None))
+            else:
+                # Its physical blocks: 1, or with big physical clusters the count the next lcluster carries
+                blocks = 1
+                uses_big = big[0] if kind == HEAD1 else big[1]
+                if uses_big and (lcn + 1) * lsize < size and lcn + 1 < len(clusters):
+                    nkind, _, _, cblk, _ = clusters[lcn + 1]
+                    if nkind == NONHEAD:
+                        if cblk is None:
+                            raise ErofsError(f"inode {nid}: lcluster {lcn + 1} gives no block count for its extent")
+                        blocks = cblk
+                if not 1 <= blocks or blocks * bs > MAX_PCLUSTER:
+                    raise ErofsError(f"inode {nid}: a physical cluster of {blocks} blocks (EROFS allows "
+                                     f"{MAX_PCLUSTER} bytes)")
+                out.append((start, end - start, how, pblk * bs, blocks * bs, alg))
         return out
 
-    def _full(self, header_at: int, total: int) -> list[tuple[int, int, int | None]]:
-        raw = self._read(header_at + 16, 8 * total)
+    def _full(self, header_at: int, total: int) -> list[tuple]:
+        """Full (legacy) indexes: (type, offset in the lcluster, head's block, block count a non-head carries,
+        the end of its index entry) of each lcluster."""
+        start = header_at + 16
+        raw = self._read(start, 8 * total)
         out = []
         for i in range(total):
             advise, ofs, value = struct.unpack_from("<HHI", raw, 8 * i)
             kind = advise & 3
-            out.append((kind, ofs, value if kind != NONHEAD else None))
+            delta0 = value & 0xFFFF
+            out.append((kind, ofs, value if kind != NONHEAD else None,
+                        delta0 & ~CBLKCNT if kind == NONHEAD and delta0 & CBLKCNT else None, start + 8 * (i + 1)))
         return out
 
-    def _compact(self, start: int, total: int, lbits: int, advise: int) -> list[tuple[int, int, int | None]]:
-        """Compact indexes: packs of 2 clusters in 8 bytes (4B) or 16 in 32 bytes (2B), each cluster's type and
-        offset in bits, a base block address in the pack's last 4 bytes; head clusters take one block each, the
-        first at the base plus one."""
+    def _compact(self, start: int, total: int, lbits: int, advise: int, big: bool) -> list[tuple]:
+        """Compact indexes: packs of 2 lclusters in 8 bytes (4B) or 16 in 32 bytes (2B), each one's type and offset in
+        bits, a base block in the pack's last 4 bytes. A head's block is the base plus the blocks of the physical
+        clusters before it in the pack: one each, or with big physical clusters the count the first non-head after
+        each head carries (flagged CBLKCNT), walking back as Linux does."""
         initial = ((32 - start % 32) // 4) & 7
         if initial > total:
             initial = total
@@ -284,17 +346,94 @@ class ErofsFS:
                 base, = struct.unpack_from("<I", pack, pack_size - 4)
                 bits = ((pack_size - 4) * 8) // vcnt
                 value = int.from_bytes(pack, "little")
-                heads = 0
+                words = []
                 for i in range(vcnt):
                     word = (value >> (bits * i)) & ((1 << bits) - 1)
-                    lo, kind = word & ((1 << lbits) - 1), (word >> lbits) & 3
-                    if done + i < count:      # a head's block: the pack's base, plus one, plus the heads before it
-                        out.append((kind, lo, base + 1 + heads if kind != NONHEAD else None))
-                    if kind != NONHEAD:
-                        heads += 1
+                    words.append(((word >> lbits) & 3, word & ((1 << lbits) - 1)))
+                pack_end = start + at + pack_size
+                for i, (kind, lo) in enumerate(words):
+                    if done + i >= count:
+                        break
+                    if kind == NONHEAD:
+                        out.append((kind, lo, None, lo & ~CBLKCNT if big and lo & CBLKCNT else None, pack_end))
+                        continue
+                    nblk, k = (0, i) if big else (1, i)
+                    while k > 0:
+                        k -= 1
+                        t, v = words[k]
+                        if not big:
+                            if t == NONHEAD:
+                                k -= v
+                            if k >= 0:
+                                nblk += 1
+                            continue
+                        if t == NONHEAD:
+                            if v & CBLKCNT:
+                                k -= 1
+                                nblk += v & ~CBLKCNT
+                                continue
+                            if v <= 1:
+                                raise ErofsError("a big physical cluster's non-head lcluster has delta 1 without a "
+                                                 "block count")
+                            k -= v - 2
+                            continue
+                        nblk += 1
+                    out.append((kind, lo, base + nblk, None, pack_end))
                 at += pack_size
                 done += vcnt
         return out[:total]
+
+    def _decompress(self, alg: int | None, raw: bytes, n: int, nid: int) -> bytes:
+        """One extent's input decompressed to `n` bytes; the zero padding before compressed data stripped first."""
+        if alg != 0 or self.sb["incompat"] & INCOMPAT_ZERO_PADDING:
+            raw = raw.lstrip(b"\0")
+        if alg == 0:
+            return lz4_block(raw, n)
+        if alg == 1:                         # MicroLZMA: the first byte is the LZMA properties byte inverted
+            import lzma
+
+            if not raw:
+                raise ErofsError(f"inode {nid}: an empty LZMA extent")
+            props = ~raw[0] & 0xFF
+            if props >= 9 * 5 * 5:
+                raise ErofsError(f"inode {nid}: LZMA properties {props:#x} are not valid")
+            lc, rem = props % 9, props // 9
+            dictionary = max(1 << 12, 1 << (max(n, 1) - 1).bit_length())
+            try:
+                decoder = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[
+                    {"id": lzma.FILTER_LZMA1, "dict_size": dictionary, "lc": lc, "lp": rem % 5, "pb": rem // 5}])
+                return decoder.decompress(b"\0" + raw[1:], max_length=n)
+            except lzma.LZMAError as exc:
+                raise ErofsError(f"inode {nid}: an LZMA extent does not decode ({exc})") from None
+        if alg == 2:                         # raw DEFLATE
+            import zlib
+
+            try:
+                return zlib.decompressobj(-15).decompress(raw, n)
+            except zlib.error as exc:
+                raise ErofsError(f"inode {nid}: a DEFLATE extent does not decode ({exc})") from None
+        name = {3: "Zstandard"}.get(alg, f"algorithm {alg}")
+        raise ErofsError(f"inode {nid}: {name} compression is not read")
+
+    def _packed(self) -> dict:
+        """The packed inode, which holds fragments (superblock packed_nid)."""
+        if getattr(self, "_packed_ino", None) is None:
+            nid = self.sb.get("packed_nid")
+            if not nid:
+                raise ErofsError("a fragment, but the volume names no packed inode")
+            self._packed_ino = self.inode(nid)
+            self._packed_extents = self._extents(self._packed_ino) if self._packed_ino["layout"] in (
+                COMPRESSED_FULL, COMPRESSED_COMPACT) else None
+            self._packed_cache: dict = {}
+        return self._packed_ino
+
+    def _fragment(self, offset: int, length: int, nid: int) -> bytes:
+        ino = self._packed()
+        if offset + length > ino["size"]:
+            raise ErofsError(f"inode {nid}: its fragment ({length} bytes at {offset}) runs past the packed inode")
+        if self._packed_extents is not None:
+            return self.read_compressed(ino, self._packed_extents, offset, length, self._packed_cache)
+        return self.read_all(ino, offset + length)[offset:]
 
     def read_compressed(self, ino: dict, extents, offset: int, length: int, cache: dict | None = None) -> bytes:
         import bisect
@@ -302,18 +441,23 @@ class ErofsFS:
         bs, out = self.block_size, bytearray()
         end = min(offset + length, ino["size"])
         i = max(0, bisect.bisect_right([e[0] for e in extents], offset) - 1) if extents else 0
-        for start, n, block, compressed in extents[i:]:
+        for start, n, how, where, plen, alg in extents[i:]:
             if start >= end:
                 break
             if start + n <= offset:
                 continue
+            lo, hi = max(offset, start), min(end, start + n)
+            if how == "fragment":        # read only what is wanted of it
+                out += self._fragment(where + lo - start, hi - lo, ino["nid"])
+                continue
             data = cache.get(start) if cache is not None else None
             if data is None:
-                raw = self._read(block * bs, bs)
-                if compressed:
-                    if self.sb["incompat"] & INCOMPAT_ZERO_PADDING:
-                        raw = raw.lstrip(b"\0")
-                    data = lz4_block(raw, n)
+                raw = self._read(where, plen)
+                if how == "z":
+                    data = self._decompress(alg, raw, n, ino["nid"])
+                elif how == "interlaced":    # rotated: the extent's first bytes are at the end of its block(s)
+                    first = min(bs - start % bs, n, len(raw))
+                    data = raw[len(raw) - first:] + raw[:n - first]
                 else:
                     data = raw[:n]
                 if cache is not None:
@@ -321,7 +465,6 @@ class ErofsFS:
                     cache[start] = data
             if len(data) < n:
                 raise ErofsError(f"inode {ino['nid']}: an extent at {start} gives {len(data)} bytes, not {n}")
-            lo, hi = max(offset, start), min(end, start + n)
             out += data[lo - start:hi - start]
         return bytes(out)
 
