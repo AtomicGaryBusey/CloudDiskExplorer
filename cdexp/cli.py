@@ -2785,6 +2785,41 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_hashset(args):
+    """A volume's files looked up in hash sets (see ops.run_hashset)."""
+    from . import ops
+
+    args.set_files = [("known-good", p) for p in args.known_good or []] + \
+        [("known-bad", p) for p in args.known_bad or []]
+    session = Session(args)
+    _emit(ops.run_hashset(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_hashsets(args):
+    """Register, list and remove named hash sets (hashset.py)."""
+    from . import hashset
+
+    try:
+        if args.hashsets_command == "add":
+            kind = "known-bad" if args.known_bad else "known-good"
+            found = hashset.register(CONFIG, args.name, kind, args.path)
+            print(f"registered {found.describe()}")
+            for note in found.notes:
+                log(note)
+        elif args.hashsets_command == "remove":
+            hashset.unregister(CONFIG, args.name)
+            print(f"removed hash set {args.name} (its file is untouched)")
+        else:
+            sets = hashset.registry(CONFIG)
+            if not sets:
+                print("no hash sets registered; add one with `cdexp hashsets add NAME PATH --known-good|--known-bad`")
+            for name, info in sorted(sets.items()):
+                print(f"{name}\t{info['kind']}\t{_printable(info['path'])}")
+    except hashset.HashSetError as exc:
+        raise SystemExit(str(exc))
+
+
 def cmd_burns(args):
     """Disc burns that left staging files, with the cdrom driver's events (see ops.run_burns)."""
     from . import ops
@@ -5220,6 +5255,39 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                          "jump, the reason or process; large jumps flagged")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("hashset", cmd_hashset, "the volume's files hashed (MD5, SHA-1, SHA-256) and looked up in hash "
+                                             "sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged")
+    p.add_argument("path", nargs="*", help="files or folders to hash (default: every file of the volume)")
+    p.add_argument("--set", dest="sets", action="append", metavar="NAME",
+                   help="a registered hash set (`cdexp hashsets list`); repeatable")
+    p.add_argument("--known-good", action="append", metavar="PATH",
+                   help="a hash set file whose files are known-good, used without registering it; repeatable")
+    p.add_argument("--known-bad", action="append", metavar="PATH",
+                   help="a hash set file whose files are known-bad, used without registering it; repeatable")
+    p.add_argument("--show", choices=["matches", "known-bad", "not-known-good", "all"], default="matches",
+                   help="which files to list: in any set (default), known-bad, all but the known-good, or all")
+    p.add_argument("--deleted", action="store_true",
+                   help="hash deleted files too (best effort: their clusters may have been reused)")
+    p.add_argument("--max-size", type=int, metavar="BYTES", help="do not hash files larger than this")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = sub.add_parser("hashsets", help="register, list and remove named hash sets (NSRL RDS v3 SQLite, NSRL RDS 2.x "
+                                        "or hashdeep CSV, md5sum-style lists) for `hashset` and the API")
+    hs_sub = p.add_subparsers(dest="hashsets_command", required=True)
+    q = hs_sub.add_parser("add", help="register a hash set file under a name")
+    q.add_argument("name", help="letters, digits, '.', '_' and '-'")
+    q.add_argument("path", help="the hash set file")
+    kind = q.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--known-good", action="store_true", help="its files are known-good (set aside)")
+    kind.add_argument("--known-bad", action="store_true", help="its files are known-bad (flagged)")
+    q.set_defaults(func=cmd_hashsets)
+    q = hs_sub.add_parser("list", help="the registered hash sets")
+    q.set_defaults(func=cmd_hashsets)
+    q = hs_sub.add_parser("remove", help="forget a hash set (its file is untouched)")
+    q.add_argument("name")
+    q.set_defaults(func=cmd_hashsets)
 
     p = disk_command("burns", cmd_burns, "disc burns that left staging files (DAT, FIL and POST#####.tmp, written "
                                          "and deleted), from the change journal, grouped into burns, with the cdrom "

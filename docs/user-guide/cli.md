@@ -79,6 +79,7 @@ tools.
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
 | [`zone`](#zone) | Show, set or clear a volume's zone of record (local times beside UTC; UTC beside FAT's local times) | no |
+| [`hashset`](#hashset) | Files hashed (MD5, SHA-1, SHA-256) and looked up in hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged | no |
 | [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, identifiers, the software that formatted or last wrote it, and when | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
 | [`ls`](#ls) | List a directory | yes |
@@ -1852,6 +1853,49 @@ it; Windows 10 in `SystemIndex_PropertyStore`, little-endian, its text plain. A 
 writing (a running system's) is read as its pages are, without its transaction logs, and a note says so. On the Data
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
+
+### hashset
+
+A volume's files hashed (MD5, SHA-1 and SHA-256, read once) and looked up in hash sets. A set is a file on this
+computer, known-good (software's own files, as NIST's NSRL RDS lists them: set aside) or known-bad (flagged). Nothing
+to install or import:
+
+- NSRL RDS version 3, a SQLite database: looked up in place, never loaded (the full sets hold hundreds of millions of
+  rows). The table is found by its columns (`FILE`, with `sha256`, `sha1`, `md5` and `file_name`, in NIST's layout).
+- A CSV file with a header: NSRL RDS 2.x's `NSRLFile.txt`, and hashdeep's output (`%%%% size,md5,sha256,filename`).
+- A list of hashes, one per line, anything after the hash taken as the file's name (`md5sum`, `sha256sum`,
+  `md5deep`); `#` starts a comment. Text sets are loaded into memory, up to 20 million hashes (a note says when more
+  are left out).
+
+Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
+
+```
+cdexp hashsets add NAME PATH --known-good|--known-bad
+cdexp hashsets list
+cdexp hashsets remove NAME
+cdexp hashset [-v LABEL] [--set NAME] [--known-good PATH] [--known-bad PATH] [--show WHICH] [--deleted]
+              [--max-size BYTES] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+`hashsets add` registers a set under a name (kept in the configuration folder's `hashsets.json`; the file itself is
+left where it is), so `--set NAME` names it; `--known-good` and `--known-bad` use a set file without registering it.
+With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
+
+| Option | Meaning |
+|---|---|
+| `--show matches` | Files in any set (the default) |
+| `--show known-bad` | Files a known-bad set holds |
+| `--show not-known-good` | Every file no known-good set holds: what is left to look at once known software is set aside |
+| `--show all` | Every file hashed |
+| `--deleted` | Deleted files too, best effort: their clusters may have been reused, so the hash may not be the file's (each row says so) |
+| `--max-size BYTES` | Files larger than this are listed with no hashes and a note, not read |
+
+One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `verdict` (`known-bad`, `known-good`, or empty),
+`sets` (each set that holds it, its kind, the algorithm that matched and the file's name in the set, as
+`nsrl (known-good, by sha1: kernel32.dll)`) and `note`. A match is equal hashes, by the strongest algorithm both have
+(SHA-256, then SHA-1, then MD5). A file a known-bad set holds is known-bad even if a known-good set holds it too.
+Every file is read whole, so on a cloud disk this reads the volume's data: name folders, or use `--max-size`, to read
+less.
 
 ### burns
 

@@ -1,0 +1,253 @@
+"""Hash sets: lists of known files' hashes (MD5, SHA-1, SHA-256), each known-good (to set aside, as NIST's NSRL RDS
+lists software's files) or known-bad (to flag), and a volume's files looked up in them (ops.run_hashset).
+
+A set is a file on this computer, in one of these forms:
+
+- NSRL RDS version 3 (a SQLite database): looked up in place with one join per algorithm, never loaded, as the full
+  sets hold hundreds of millions of rows. The table with hash columns is found by its column names (FILE, with
+  sha256, sha1, md5 and file_name, in NIST's layout), so a derived database works too.
+- A CSV file with a header naming its columns: NSRL RDS 2.x's NSRLFile.txt ("SHA-1","MD5",...,"FileName"), and
+  hashdeep's output (its "%%%% size,md5,sha256,filename" header).
+- A plain list: a hash per line, with anything after it taken as the file's name there (md5sum, sha256sum and
+  md5deep output). Lines starting with # are comments.
+
+The algorithm of each hash is told by its length: 32 hex digits MD5, 40 SHA-1, 64 SHA-256. A text set is loaded into
+memory, up to MAX_TEXT_HASHES hashes; past that the rest is not loaded, and a note says so.
+
+Sets are registered by name (`cdexp hashsets add`), kept in CONFIG/hashsets.json, so the API and its clients name a
+set and never a path on this computer."""
+
+import csv
+import io
+import json
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
+HEX = re.compile(r"[0-9A-Fa-f]+")
+COLUMN_NAMES = {"md5": "md5", "sha1": "sha1", "sha-1": "sha1", "sha256": "sha256", "sha-256": "sha256"}
+NAME_COLUMNS = ("file_name", "filename", "name")
+KINDS = ("known-good", "known-bad")
+SET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MAX_TEXT_HASHES = 20_000_000    # hashes a text set loads (about 2 GB of memory); a larger one wants RDS v3's SQLite
+MAX_LINE = 64 * 1024            # a longer line is skipped, not parsed
+REGISTRY = "hashsets.json"
+SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+class HashSetError(Exception):
+    pass
+
+
+@dataclass
+class HashSet:
+    name: str
+    kind: str                   # known-good or known-bad
+    path: str
+    hashes: dict = field(default_factory=dict)     # text sets: algorithm -> {lower-case hex: name in the set or None}
+    table: str | None = None    # SQLite sets: the table, its hash columns by algorithm, its name column
+    columns: dict = field(default_factory=dict)
+    name_column: str | None = None
+    notes: list = field(default_factory=list)
+
+    @property
+    def algorithms(self) -> list[str]:
+        return sorted(self.columns if self.table else (a for a, h in self.hashes.items() if h))
+
+    def describe(self) -> str:
+        if self.table:
+            return f"{self.name} ({self.kind}): SQLite table {self.table}, {', '.join(self.algorithms)}"
+        counts = ", ".join(f"{len(self.hashes[a])} {a}" for a in self.algorithms)
+        return f"{self.name} ({self.kind}): {counts or 'no hashes'}"
+
+    def lookup(self, wanted: dict) -> dict:
+        """{(algorithm, lower-case hex): the file's name in the set, or ""} for each of `wanted` ({algorithm: set of
+        lower-case hex}) the set holds."""
+        found = {}
+        if self.table is None:
+            for algorithm, digests in wanted.items():
+                held = self.hashes.get(algorithm) or {}
+                for digest in digests:
+                    if digest in held:
+                        found[(algorithm, digest)] = held[digest] or ""
+            return found
+        connection = _open_sqlite(self.path)
+        try:
+            connection.execute("CREATE TEMP TABLE wanted (h TEXT PRIMARY KEY, lower TEXT)")
+            for algorithm, column in self.columns.items():
+                digests = wanted.get(algorithm) or ()
+                if not digests:
+                    continue
+                connection.execute("DELETE FROM temp.wanted")
+                connection.executemany("INSERT OR IGNORE INTO temp.wanted VALUES (?, ?)",
+                                       [(v, d) for d in digests for v in (d, d.upper())])
+                name = f"f.{_quote(self.name_column)}" if self.name_column else "''"
+                for lower, held_name in connection.execute(
+                        f"SELECT w.lower, {name} FROM temp.wanted w JOIN {_quote(self.table)} f "
+                        f"ON f.{_quote(column)} = w.h"):
+                    found.setdefault((algorithm, lower), str(held_name) if held_name is not None else "")
+        except sqlite3.Error as exc:
+            raise HashSetError(f"hash set {self.name}: {exc}") from None
+        finally:
+            connection.close()
+        return found
+
+
+def _quote(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _open_sqlite(path: str):
+    try:
+        return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error as exc:
+        raise HashSetError(f"{path}: {exc}") from None
+
+
+def load(name: str, kind: str, path: str) -> HashSet:
+    """The hash set in the file at `path` (see the module's docstring for the forms read)."""
+    if kind not in KINDS:
+        raise HashSetError(f"a hash set is known-good or known-bad, not {kind!r}")
+    hash_set = HashSet(name, kind, str(path))
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError as exc:
+        raise HashSetError(f"{path}: {exc.strerror or exc}") from None
+    if head == SQLITE_MAGIC:
+        _load_sqlite(hash_set)
+    else:
+        _load_text(hash_set)
+    if not hash_set.algorithms:
+        raise HashSetError(f"{path}: no MD5, SHA-1 or SHA-256 hashes found")
+    return hash_set
+
+
+def _load_sqlite(hash_set: HashSet) -> None:
+    connection = _open_sqlite(hash_set.path)
+    try:
+        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        best = None
+        for table in sorted(tables, key=lambda t: (t.upper() != "FILE", t)):
+            names = [row[1] for row in connection.execute(f"PRAGMA table_info({_quote(table)})")]
+            columns = {}
+            for column in names:
+                algorithm = COLUMN_NAMES.get(column.lower())
+                if algorithm and algorithm not in columns:
+                    columns[algorithm] = column
+            if columns:
+                named = next((c for c in names if c.lower() in NAME_COLUMNS), None)
+                best = (table, columns, named)
+                break
+    except sqlite3.Error as exc:
+        raise HashSetError(f"{hash_set.path}: {exc}") from None
+    finally:
+        connection.close()
+    if best is None:
+        raise HashSetError(f"{hash_set.path}: a SQLite database with no table of md5, sha1 or sha256 columns")
+    hash_set.table, hash_set.columns, hash_set.name_column = best
+
+
+def _load_text(hash_set: HashSet) -> None:
+    counted = 0
+    header = None
+    with open(hash_set.path, "rb") as raw:
+        text = io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="")
+        for number, line in enumerate(text, 1):
+            if len(line) > MAX_LINE:
+                continue
+            line = line.strip().lstrip("﻿")
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("%%%%"):         # hashdeep: its column header, or its other remarks
+                fields = [f.strip().lower() for f in line[4:].strip().split(",")]
+                if any(f in COLUMN_NAMES for f in fields):
+                    header = fields
+                continue
+            if header is None and number <= 1 + counted:
+                fields = [f.strip().lower() for f in next(csv.reader([line]))]
+                if any(f in COLUMN_NAMES for f in fields) and not any(_algorithm(f) for f in fields):
+                    header = fields
+                    continue
+            entries = _csv_entries(line, header) if header else _line_entries(line)
+            for algorithm, digest, held_name in entries:
+                if counted >= MAX_TEXT_HASHES:
+                    hash_set.notes.append(f"{hash_set.name}: only the first {MAX_TEXT_HASHES} hashes loaded "
+                                          f"(the file holds more; NSRL RDS v3's SQLite is looked up in place)")
+                    return
+                hash_set.hashes.setdefault(algorithm, {}).setdefault(digest, held_name)
+                counted += 1
+
+
+def _algorithm(value: str) -> str | None:
+    return ALGORITHMS.get(len(value)) if HEX.fullmatch(value) else None
+
+
+def _csv_entries(line: str, header: list) -> list:
+    try:
+        values = next(csv.reader([line]))
+    except csv.Error:
+        return []
+    row = dict(zip(header, (v.strip() for v in values)))
+    held_name = next((row[c] for c in NAME_COLUMNS if row.get(c)), None)
+    found = []
+    for column, value in row.items():
+        algorithm = COLUMN_NAMES.get(column)
+        if algorithm and _algorithm(value) == algorithm:
+            found.append((algorithm, value.lower(), held_name))
+    return found
+
+
+def _line_entries(line: str) -> list:
+    first, _, rest = line.partition(" ") if " " in line else line.partition("\t")
+    first = first.strip().strip('"')
+    algorithm = _algorithm(first)
+    if algorithm is None:
+        return []
+    held_name = rest.strip().lstrip("*").strip() or None      # md5sum marks a binary-mode file with *
+    return [(algorithm, first.lower(), held_name)]
+
+
+# -- the registry ------------------------------------------------------------------------------------------------
+
+def registry(config: Path) -> dict:
+    """{name: {"kind", "path"}} of the registered sets."""
+    path = Path(config) / REGISTRY
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise HashSetError(f"{path}: {exc}") from None
+    return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("kind") in KINDS and v.get("path")} \
+        if isinstance(data, dict) else {}
+
+
+def register(config: Path, name: str, kind: str, path: str) -> HashSet:
+    if not SET_NAME.fullmatch(name):
+        raise HashSetError(f"a set's name is letters, digits, '.', '_' and '-', at most 64, not {name!r}")
+    full = str(Path(path).expanduser().resolve())
+    hash_set = load(name, kind, full)
+    sets = registry(config)
+    sets[name] = {"kind": kind, "path": full}
+    Path(config).mkdir(parents=True, exist_ok=True)
+    (Path(config) / REGISTRY).write_text(json.dumps(sets, indent=1, sort_keys=True), encoding="utf-8")
+    return hash_set
+
+
+def unregister(config: Path, name: str) -> None:
+    sets = registry(config)
+    if name not in sets:
+        raise HashSetError(f"no hash set {name!r}")
+    del sets[name]
+    (Path(config) / REGISTRY).write_text(json.dumps(sets, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def named(config: Path, name: str) -> HashSet:
+    sets = registry(config)
+    if name not in sets:
+        raise HashSetError(f"no hash set {name!r}" + (f"; registered: {', '.join(sorted(sets))}" if sets else
+                                                       "; register one with `cdexp hashsets add`"))
+    return load(name, sets[name]["kind"], sets[name]["path"])

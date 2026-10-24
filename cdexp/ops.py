@@ -6467,3 +6467,113 @@ def run_check_disk(disk, opts, log) -> Result:
         result.notes.append(f"the copies of this mirror differ in {len(mirror)} range(s) (marked !): one copy has "
                             "writes the other lacks; read each copy with spaces:...#NAME,copy=N")
     return result
+
+
+# -- hashset ---------------------------------------------------------------------------------------------
+
+HASHSET_COLUMNS = ["path", "deleted", "size", "md5", "sha1", "sha256", "verdict", "sets", "note"]
+HASHSET_SHOW = ("matches", "known-bad", "not-known-good", "all")
+HASHSET_LOG_EVERY = 1000        # files hashed between progress lines
+
+
+def run_hashset(session, opts, log) -> Result:
+    """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256) and looked up in hash sets
+    (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
+    (kind, path)). Rows by opts.show: matches (in any set, the default), known-bad, not-known-good (every file no
+    known-good set holds: what is left to look at once known software is set aside) or all. Deleted files only with
+    opts.deleted: their clusters may have been reused, so their hashes may not be the file's."""
+    import hashlib
+    import re as _re
+
+    from . import cli as _cli, files, hashset
+
+    show = getattr(opts, "show", None) or "matches"
+    if show not in HASHSET_SHOW:
+        raise SystemExit(f"--show is one of {', '.join(HASHSET_SHOW)}")
+    sets = []
+    try:
+        for name in getattr(opts, "sets", None) or []:
+            sets.append(hashset.named(_cli.CONFIG, name))
+        for kind, path in getattr(opts, "set_files", None) or []:
+            sets.append(hashset.load(Path(path).stem, kind, path))
+    except hashset.HashSetError as exc:
+        raise SystemExit(str(exc))
+    if not sets:
+        raise SystemExit("name a hash set: --set NAME (see `cdexp hashsets list`), or --known-good PATH or "
+                         "--known-bad PATH")
+    max_size = getattr(opts, "max_size", None)
+    found, missing = _artifact_files(session, opts, _re.compile(r".*"), lambda name: True)
+    if missing:
+        raise SystemExit("not found: " + ", ".join(_cli._printable(p) for p in missing))
+    deleted = bool(getattr(opts, "deleted", False))
+    entries = [row for (_, gone), row in found.items() if deleted or not gone]
+    total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
+    log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
+    hashed: list[dict] = []
+    done = 0
+    for n, row in enumerate(entries, 1):
+        item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
+                "sha1": None, "sha256": None, "note": None}
+        if max_size is not None and (row["size"] or 0) > max_size:
+            item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
+        else:
+            digests = (hashlib.md5(), hashlib.sha1(), hashlib.sha256())
+            try:
+                for chunk in files.stream(session.volume, session.disk, row):
+                    for digest in digests:
+                        digest.update(chunk)
+                    done += len(chunk)
+                item["md5"], item["sha1"], item["sha256"] = (d.hexdigest() for d in digests)
+                if row["deleted"]:
+                    item["note"] = "deleted: its clusters may have been reused, so this may not be the file's hash"
+            except Exception as exc:
+                item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
+        hashed.append(item)
+        if n % HASHSET_LOG_EVERY == 0:
+            log(f"hashed {n} of {len(entries)} file(s), {done} of {total} bytes")
+    wanted = {a: {h[a] for h in hashed if h[a]} for a in ("md5", "sha1", "sha256")}
+    matched: dict = {}                   # (algorithm, digest) -> [(set, name in it)]
+    notes = []
+    for hash_set in sets:
+        try:
+            for key, name in hash_set.lookup(wanted).items():
+                matched.setdefault(key, []).append((hash_set, name))
+        except hashset.HashSetError as exc:
+            raise SystemExit(str(exc))
+        notes += hash_set.notes
+    counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
+              "unmatched": 0}
+    result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
+
+    def rows():
+        for item in hashed:
+            hits = {}
+            for algorithm in ("sha256", "sha1", "md5"):
+                for hash_set, name in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
+                    hits.setdefault(hash_set.name, (hash_set, algorithm, name))
+            bad = any(s.kind == "known-bad" for s, _, _ in hits.values())
+            good = any(s.kind == "known-good" for s, _, _ in hits.values())
+            verdict = "known-bad" if bad else "known-good" if good else None
+            counts["known_bad" if bad else "known_good" if good else "unmatched"] += 1
+            if show == "matches" and not hits or show == "known-bad" and not bad or \
+                    show == "not-known-good" and good and not bad:
+                continue
+            said = "; ".join(f"{s.name} ({s.kind}, by {a}" + (f": {_cli._printable(n)}" if n else "") + ")"
+                             for s, a, n in hits.values())
+            yield dict(item, verdict=verdict, sets=said or None)
+        result.notes.append(f"{counts['files']} file(s), {counts['hashed']} hashed: {counts['known_bad']} known-bad, "
+                            f"{counts['known_good']} known-good, {counts['unmatched']} in no set; shown: {show}. "
+                            f"Sets: " + "; ".join(s.describe() for s in sets) + ". A match means equal hashes, "
+                            f"by the strongest algorithm both have (SHA-256, then SHA-1, then MD5); a file a "
+                            f"known-bad set holds is known-bad even if a known-good set holds it too")
+        result.notes.extend(notes)
+
+    result.rows = rows()
+
+    def as_csv(rows, _summary):
+        yield _csv_line(HASHSET_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in HASHSET_COLUMNS])
+
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
