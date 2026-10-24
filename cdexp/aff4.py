@@ -51,8 +51,10 @@ COMPRESSION = {
 }
 FIRST_MEMBERS = {"container.description", "version.txt", "information.turtle"}
 MAX_TURTLE = 64 << 20
-MAX_CHUNK = 64 << 20
-MAX_CHUNKS_PER_SEGMENT = 1 << 24
+MAX_CHUNK = 4 << 20                   # Evimetry writes 32 KiB chunks, pyaff4 32 KiB by default
+MAX_CHUNKS_PER_SEGMENT = 1 << 16      # Evimetry 2,048, pyaff4 1,024
+MAX_IDX = 64 << 20                    # a map's idx member: its targets' URNs
+INDEX_CACHE = 64 << 20                # bytes of bevy indexes kept
 MAX_MAP_ENTRIES = 50_000_000
 MAX_TARGETS = 1 << 20
 MAX_SIZE = 1 << 63
@@ -326,38 +328,34 @@ class _ImageStream:
             raise Aff4Error(f"stream {urn}: compression {method} is not one this reads")
         self.hashes = {str(h.datatype or "").rpartition("#")[2].lower(): str(h)
                        for h in node.get(AFF4 + "hash", []) if isinstance(h, Literal)}
-        self._indexes: OrderedDict = OrderedDict()
 
-    def _index(self, bevy: int) -> list[tuple[int, int]]:
-        found = self._indexes.get(bevy)
+    def _index(self, bevy: int) -> tuple[int, int, bytes]:
+        """A bevy's data (file offset, length) and its index, kept as the stored bytes, within INDEX_CACHE in all."""
+        found = self.disk._index_get((self.urn, bevy))
         if found is None:
             name = f"{self.urn}/{bevy:08d}"
             if name + ".index" not in self.container.members or name not in self.container.members:
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy} is not in {self.container.name}")
-            raw = self.container.read(name + ".index")
-            count = len(raw) // INDEX_ENTRY.size
-            if count > self.per_bevy:
-                raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index has {count} chunks, more than "
-                                    f"{self.per_bevy}")
+            declared = self.container.members[name + ".index"].file_size
+            if declared > self.per_bevy * INDEX_ENTRY.size:       # before reading it (the commit security review)
+                raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index is {declared} bytes, more than "
+                                    f"{self.per_bevy} chunks need")
             data_at, data_len = self.container.where(name)
-            found = []
-            for k in range(count):
-                offset, length = INDEX_ENTRY.unpack_from(raw, k * INDEX_ENTRY.size)
-                if offset + length > data_len or length > self.chunk + 1024:
-                    raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s chunk {k} lies past the bevy")
-                found.append((data_at + offset, length))
-            self._indexes[bevy] = found
-            while len(self._indexes) > 64:
-                self._indexes.popitem(last=False)
+            found = (data_at, data_len, self.container.read(name + ".index"))
+            self.disk._index_put((self.urn, bevy), found)
         return found
 
     def stored(self, number: int) -> tuple[int, int]:
         """(file offset, length) of chunk `number` in its container."""
         bevy, k = divmod(number, self.per_bevy)
-        index = self._index(bevy)
-        if k >= len(index):
+        data_at, data_len, raw = self._index(bevy)
+        if (k + 1) * INDEX_ENTRY.size > len(raw):
             raise Aff4ReadError(f"stream {self.urn}: chunk {number} is not in bevy {bevy}'s index")
-        return index[k]
+        offset, length = INDEX_ENTRY.unpack_from(raw, k * INDEX_ENTRY.size)
+        if offset + length > data_len or length > self.chunk:
+            raise Aff4ReadError(f"stream {self.urn}: chunk {number} lies past bevy {bevy}, or is longer than a "
+                                f"chunk")
+        return data_at + offset, length
 
     def chunk_data(self, number: int) -> bytes:
         key = (self.urn, number)
@@ -379,12 +377,16 @@ class _ImageStream:
                 if self.compression == "snappy":
                     from dissect.util.compression import snappy
 
-                    said, shift, k = 0, 0, 0         # the length it decompresses to, a varint first: held to a chunk
-                    while k < min(len(raw), 5):
-                        said |= (raw[k] & 0x7F) << shift
-                        shift += 7
+                    # The length it decompresses to, a varint first, read as dissect reads it (dissect decodes up
+                    # to it): held to a chunk (the commit security review: a cap that read fewer bytes of it than
+                    # dissect does could be passed)
+                    said, k = 0, 0
+                    while True:
+                        if k >= len(raw) or k >= 10:
+                            raise ValueError("its length is cut short or more than 10 bytes")
+                        said |= (raw[k] & 0x7F) << (7 * k)
                         k += 1
-                        if not raw[k - 1] & 0x80:
+                        if raw[k - 1] < 0x80:
                             break
                     if said > self.chunk:
                         raise ValueError(f"it says {said} bytes")
@@ -400,7 +402,7 @@ class _ImageStream:
                     data = zlib.decompressobj().decompress(raw, self.chunk)
                 else:
                     data = zlib.decompressobj(-15).decompress(raw, self.chunk)
-            except (ValueError, IndexError, EOFError, zlib.error, struct.error) as exc:
+            except (ValueError, IndexError, EOFError, ZeroDivisionError, zlib.error, struct.error) as exc:
                 raise Aff4ReadError(f"{where} does not decompress ({self.compression}): {exc}") from None
             if len(data) > self.chunk:
                 raise Aff4ReadError(f"{where} decompresses to {len(data)} bytes, more than the chunk size")
@@ -431,6 +433,10 @@ class _Map:
         for member in ("map", "idx"):
             if f"{urn}/{member}" not in container.members:
                 raise Aff4Error(f"map {urn}: no {member} member in {container.name}")
+        for member, most in (("idx", MAX_IDX), ("map", MAX_MAP_ENTRIES * MAP_ENTRY.size)):
+            size = container.members[f"{urn}/{member}"].file_size
+            if size > most:                                 # before reading it (the commit security review)
+                raise Aff4Error(f"map {urn}: its {member} is {size} bytes, more than this reads")
         targets = container.read(f"{urn}/idx").decode("utf-8", "replace").splitlines()
         if len(targets) > MAX_TARGETS:
             raise Aff4Error(f"map {urn}: {len(targets)} targets")
@@ -499,6 +505,8 @@ class Aff4Disk(io.RawIOBase):
         self._lock, self._io_lock = threading.Lock(), threading.RLock()
         self._cache: OrderedDict = OrderedDict()
         self._cached = 0
+        self._indexes: OrderedDict = OrderedDict()      # (stream, bevy) -> its index, within INDEX_CACHE bytes
+        self._indexed = 0
         self.graph: dict[str, dict[str, list]] = {}
         self.where: dict[str, _Container] = {}          # stream URN -> its container
         for c in self.containers:
@@ -562,6 +570,22 @@ class Aff4Disk(io.RawIOBase):
             found = _Symbolic(urn)
         self._streams[urn] = found
         return found
+
+    def _index_get(self, key):
+        with self._lock:
+            found = self._indexes.get(key)
+            if found is not None:
+                self._indexes.move_to_end(key)
+            return found
+
+    def _index_put(self, key, found):
+        with self._lock:
+            if key not in self._indexes:
+                self._indexes[key] = found
+                self._indexed += len(found[2])
+                while self._indexed > INDEX_CACHE and len(self._indexes) > 1:
+                    _, old = self._indexes.popitem(last=False)
+                    self._indexed -= len(old[2])
 
     def _cache_get(self, key):
         with self._lock:

@@ -192,3 +192,34 @@ def test_prefetch_names_the_stored_chunks_a_range_needs(sets):
     assert Remote.asked == [stream.stored(0), stream.stored(1), stream.stored(2)]
     Remote.asked.clear()
     assert disk.prefetch_ranges([(600000, 5000), (900000, 1000)]) == 0   # symbolic and the gap: nothing stored
+
+
+# The commit security review (2026-10-24), each with a test that fails on the code before it
+
+def test_a_snappy_length_longer_than_five_bytes_is_read_whole(sets):
+    """The cap read at most 5 bytes of the length dissect decodes up to: a 6-byte one passed it."""
+    def long(b):
+        return b"\x80\x80\x80\x80\x80\x01" + b[6:]       # 2**35, in 6 bytes
+    disk = aff4.Aff4Disk(_rewritten(sets / "snappy.aff4", STREAM + "/00000000", long), "long")
+    disk.seek(200000)
+    with pytest.raises(aff4.Aff4ReadError, match="says 34359738368 bytes"):
+        disk.read(4096)
+
+
+def test_map_and_index_members_are_sized_before_they_are_read(sets, monkeypatch):
+    monkeypatch.setattr(aff4, "MAX_MAP_ENTRIES", 2)
+    with pytest.raises(aff4.Aff4Error, match="its map is 196 bytes, more than this reads"):
+        aff4.Aff4Disk(io.BytesIO((sets / "snappy.aff4").read_bytes()), "big map")
+    monkeypatch.undo()
+    disk = aff4.Aff4Disk(io.BytesIO((sets / "snappy.aff4").read_bytes()), "big index")
+    stream = disk.data.targets[0]
+    stream.per_bevy = 1                                   # the index holds 8 entries: more than one chunk needs
+    with pytest.raises(aff4.Aff4ReadError, match="index is 96 bytes, more than 1 chunks need"):
+        stream.stored(0)
+
+
+def test_bevy_indexes_are_kept_within_a_byte_budget(sets, monkeypatch):
+    monkeypatch.setattr(aff4, "INDEX_CACHE", 100)          # less than two of the fixture's 96-byte indexes
+    disk = aff4.Aff4Disk(io.BytesIO((sets / "snappy.aff4").read_bytes()), "budget")
+    disk.read()
+    assert len(disk._indexes) == 1 and disk._indexed == 96
