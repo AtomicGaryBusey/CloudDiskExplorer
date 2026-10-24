@@ -176,6 +176,9 @@ class OpticalFS:
         self.tree = tree if tree in self.trees else self.trees[0]
         self._entries: list[Entry] | None = None
         self.rr_names = 0  # Rock Ridge names found (some images carry only the marker)
+        self.problems: list[str] = []
+        self._relocated: list = []      # (record, path, name, mtime) of RE directories, listed only if no CL leads there
+        self._followed: set = set()     # extents of the relocated directories CL entries led to
         self.label = self._label()
 
     def _has(self, tree: str) -> bool:
@@ -206,7 +209,17 @@ class OpticalFS:
                 self._walk_udf(self.iso.udf_root, "/", out, set())
             else:
                 root = (self.iso.joliet_vd if self.tree == "joliet" else self.iso.pvd).root_directory_record()
-                self._walk_iso(root, "/", out, set())
+                seen: set = set()
+                self._walk_iso(root, "/", out, seen)
+                # A directory marked relocated (RE) that no CL entry led to is listed where it is, not hidden (the
+                # commit security review: a crafted image could hide a directory by marking it RE)
+                for record, path, name, when in self._relocated:
+                    if record.extent_location() in self._followed:
+                        continue
+                    self.problems.append(f"{path}: a directory marked relocated (Rock Ridge RE) that no CL entry "
+                                         f"leads to: listed where it is")
+                    out.append(Entry(path, name, "dir", 0, mtime=when, attributes=record.file_flags))
+                    self._walk_iso(record, path, out, seen)
             for i, entry in enumerate(out):
                 entry.ref = i + 1
             self._entries = out
@@ -231,15 +244,15 @@ class OpticalFS:
             name = None
             link = None
             moved = None            # a deep directory Rock Ridge relocated: where it is (its CL entry's target)
+            relocated = False
             if self.tree == "rockridge" and record.rock_ridge is not None:
                 try:
-                    if record.rock_ridge.relocated_record():
-                        continue    # RE: a relocated directory, listed at its real place (its CL entry) instead
+                    relocated = record.is_dir() and record.rock_ridge.relocated_record()
                     name = _bytes_name(record.rock_ridge.name())
                     self.rr_names += bool(name)
                     if record.rock_ridge.is_symlink():
                         link = _bytes_name(record.rock_ridge.symlink_path())
-                    if record.rock_ridge.child_link_record_exists():
+                    if record.rock_ridge.child_link_record_exists() and not record.is_dir():
                         moved = record.rock_ridge.cl_to_moved_dr
                 except Exception:
                     name = None
@@ -248,10 +261,23 @@ class OpticalFS:
             name = escape_component(name)  # a '/' in a name must not place it in another directory
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             when = _dr_time(record.date)
-            if moved is not None:   # ISO 9660 nests at most 8 deep: mkisofs moves deeper directories to rr_moved
-                out.append(Entry(child_path, name, "dir", 0, mtime=_dr_time(moved.date), attributes=moved.file_flags))
-                self._walk_iso(moved, child_path, out, seen)
+            if relocated:           # RE: listed at its real place, where a CL entry leads (or, if none does, here)
+                self._relocated.append((record, child_path, name, when))
                 continue
+            if moved is not None:   # ISO 9660 nests at most 8 deep: mkisofs moves deeper directories to rr_moved
+                # Followed only to a directory marked relocated (RE), once (the commit security review)
+                try:
+                    target_ok = moved.is_dir() and moved.rock_ridge is not None and moved.rock_ridge.relocated_record()
+                except Exception:
+                    target_ok = False
+                if target_ok and moved.extent_location() not in self._followed:
+                    self._followed.add(moved.extent_location())
+                    out.append(Entry(child_path, name, "dir", 0, mtime=_dr_time(moved.date),
+                                     attributes=moved.file_flags))
+                    self._walk_iso(moved, child_path, out, seen)
+                    continue
+                self.problems.append(f"{child_path}: a Rock Ridge CL entry whose target is not a relocated directory, "
+                                     f"or one another CL entry leads to already: listed as it is")
             if record.is_dir():
                 out.append(Entry(child_path, name, "dir", 0, mtime=when, attributes=record.file_flags))
                 self._walk_iso(record, child_path, out, seen)

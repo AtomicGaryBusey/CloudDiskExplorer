@@ -450,3 +450,31 @@ def test_rock_ridge_relocated_deep_directories(tmp_path):
     assert entries["/a/b/c/d/e/f/g/h"].kind == "dir"
     deep = entries["/a/b/c/d/e/f/g/h/i/j/k/deep.txt"]
     assert vol.fs.open(deep).read() == b"deep\n"
+
+
+def _deep_image(tmp_path, monkeypatch, method: str):
+    """The relocation fixture read with one Rock Ridge entry kind made absent (pycdlib refuses an image whose entries
+    it does not know, so the crafted case is made in pycdlib's view of the image instead)."""
+    from pycdlib.rockridge import RockRidge
+
+    monkeypatch.setattr(RockRidge, method, lambda self: False)
+    path = tmp_path / "deep.iso"
+    path.write_bytes(gzip.decompress((FIXTURES / "iso-deep-relocated.iso.gz").read_bytes()))
+    fs = volumes(LocalDisk(str(path)))[0].fs
+    return {e.path: e for e in fs.entries()}, fs.problems
+
+
+def test_a_relocated_directory_no_cl_leads_to_is_not_hidden(tmp_path, monkeypatch):
+    """The commit security review: a directory marked RE was always left out, so a crafted image could hide one by
+    marking it so. One no CL entry leads to is listed where it is, with a problem said."""
+    entries, problems = _deep_image(tmp_path, monkeypatch, "child_link_record_exists")
+    assert "/rr_moved/h/i/j/k/deep.txt" in entries
+    assert any("no CL entry leads to" in p for p in problems)
+
+
+def test_a_cl_entry_is_followed_only_to_a_relocated_directory(tmp_path, monkeypatch):
+    """The commit security review: a CL entry was followed wherever it pointed. Its target must be a directory marked
+    relocated (RE); otherwise the entry is listed as it is and the directory where it is."""
+    entries, problems = _deep_image(tmp_path, monkeypatch, "relocated_record")
+    assert entries["/a/b/c/d/e/f/g/h"].kind == "file" and "/rr_moved/h/i/j/k/deep.txt" in entries
+    assert any("CL entry whose target is not a relocated directory" in p for p in problems)
