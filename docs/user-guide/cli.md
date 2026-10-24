@@ -382,7 +382,7 @@ disagree (a file left out of one, or named differently in each):
 | Tree | Read with | Names |
 |---|---|---|
 | UDF (DVD, Blu-ray, Windows install media) | Cloud Disk Explorer's own reader, UDF 1.02-2.60 | Unicode |
-| Rock Ridge (Unix) | pycdlib | POSIX names, bytes not valid UTF-8 shown as `\xNN` |
+| Rock Ridge (Unix) | pycdlib | POSIX names, bytes not valid UTF-8 shown as `\xNN`; directories mkisofs relocated past ISO 9660's eight levels (into `rr_moved`) listed at their real place, as xorriso and Linux read them |
 | Joliet (Windows) | pycdlib | UCS-2/UTF-16 |
 | ISO 9660 | pycdlib | upper-case 8.3-style; `;1` versions dropped (`README.;1` shows as `README`), other versions kept (`A;2`) |
 

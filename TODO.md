@@ -462,7 +462,7 @@ partition on 2026-10-17, checked on UDF 2.01 and 2.50 volumes Windows 11 formatt
 so that is checked on Windows' own output too); the root directory's own streams, and Macintosh resource forks as
 hdiutil writes them (a "*UDF Mac ResourceFork" extended attribute, listed as stream `rsrc`), on 2026-10-18. Not
 read: the system stream directory (none on Windows' volumes) and Finder information. Still open there: a sparable image from
-a real drive, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
+a real drive, a VAT image with files (burned by Windows), (done 2026-10-24: followed through CL, RE hidden, as xorriso) Rock Ridge relocated deep directories,
 and real UDF 2.50 metadata-partition media (Blu-ray).
 Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
 multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in step 4 for MDS and CCD.)

@@ -435,3 +435,18 @@ def test_iso_planner_batches_remote_reads(images, range_server, tmp_path):
     disk = RemoteDisk(url, cache_dir=tmp_path / "cache")
     get_volume(disk, "0").fs.entries()
     assert len(range_server.handler.requests_seen) <= 8
+
+
+def test_rock_ridge_relocated_deep_directories(tmp_path):
+    """tests/fixtures/make-iso-deep.sh: genisoimage moves directories past ISO 9660's eight levels into /rr_moved and
+    links them back with Rock Ridge (CL where they belong, RE on the moved one). The tree is listed as xorriso reads it:
+    the deep directories at their real place, not as empty files there and again under /rr_moved."""
+    path = tmp_path / "deep.iso"
+    path.write_bytes(gzip.decompress((FIXTURES / "iso-deep-relocated.iso.gz").read_bytes()))
+    vol = volumes(LocalDisk(str(path)))[0]                                # the Rock Ridge tree
+    entries = {e.path: e for e in vol.fs.entries()}
+    want = set((FIXTURES / "iso-deep-relocated-files.txt").read_text().split("\n")) - {"", "/"}
+    assert set(entries) == want
+    assert entries["/a/b/c/d/e/f/g/h"].kind == "dir"
+    deep = entries["/a/b/c/d/e/f/g/h/i/j/k/deep.txt"]
+    assert vol.fs.open(deep).read() == b"deep\n"

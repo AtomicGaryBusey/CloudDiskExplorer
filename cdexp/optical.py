@@ -230,12 +230,17 @@ class OpticalFS:
             i += 1
             name = None
             link = None
+            moved = None            # a deep directory Rock Ridge relocated: where it is (its CL entry's target)
             if self.tree == "rockridge" and record.rock_ridge is not None:
                 try:
+                    if record.rock_ridge.relocated_record():
+                        continue    # RE: a relocated directory, listed at its real place (its CL entry) instead
                     name = _bytes_name(record.rock_ridge.name())
                     self.rr_names += bool(name)
                     if record.rock_ridge.is_symlink():
                         link = _bytes_name(record.rock_ridge.symlink_path())
+                    if record.rock_ridge.child_link_record_exists():
+                        moved = record.rock_ridge.cl_to_moved_dr
                 except Exception:
                     name = None
             if not name:
@@ -243,6 +248,10 @@ class OpticalFS:
             name = escape_component(name)  # a '/' in a name must not place it in another directory
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             when = _dr_time(record.date)
+            if moved is not None:   # ISO 9660 nests at most 8 deep: mkisofs moves deeper directories to rr_moved
+                out.append(Entry(child_path, name, "dir", 0, mtime=_dr_time(moved.date), attributes=moved.file_flags))
+                self._walk_iso(moved, child_path, out, seen)
+                continue
             if record.is_dir():
                 out.append(Entry(child_path, name, "dir", 0, mtime=when, attributes=record.file_flags))
                 self._walk_iso(record, child_path, out, seen)
