@@ -114,3 +114,38 @@ def test_damaged_metadata_does_not_raise(seed):
                 fs.open(entry).read(1 << 16)
             except F2fsError:
                 pass
+
+
+def _large_bin_tree_named_by_itself() -> bytes:
+    """The commit security review: large.bin's double-indirect node is its own indirect node, every entry of which
+    names that node again. Read without a check, one 4 KiB block stands for 1018 ** 3 addresses."""
+    data = bytearray(_image("default"))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
+    inode_at = fs.node_address(large.ref) * 4096
+    indirect = struct.unpack_from("<I", data, inode_at + 4052 + 8)[0]          # i_nid[2]
+    assert indirect
+    struct.pack_into("<Q", data, inode_at + 16, (923 + 2 * 1018 + 2 * 1018 ** 2 + 1018 ** 3) * 4096)
+    struct.pack_into("<I", data, inode_at + 4052 + 16, indirect)               # i_nid[4], the double-indirect
+    node_at = fs.node_address(indirect) * 4096
+    struct.pack_into("<1018I", data, node_at, *[indirect] * 1018)
+    return bytes(data)
+
+
+def test_a_node_named_again_in_a_files_tree_is_read_once():
+    import time
+
+    start = time.perf_counter()
+    fs = F2fsFS(io.BytesIO(_large_bin_tree_named_by_itself()))
+    large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
+    assert any("named twice in its tree" in p for p in fs.problems)
+    assert fs.open(large).read(4096)
+    assert time.perf_counter() - start < 10
+
+
+def test_a_segment_size_other_than_512_blocks_is_refused():
+    """The commit security review: log_blocks_per_seg is a shift count; 0xFFFFFFFF would build a 4-gigabit number."""
+    data = bytearray(_image("default"))
+    struct.pack_into("<I", data, 0x400 + 20, 0xFFFFFFFF)
+    with pytest.raises(F2fsError, match="segments are 512 blocks"):
+        F2fsFS(io.BytesIO(bytes(data)))

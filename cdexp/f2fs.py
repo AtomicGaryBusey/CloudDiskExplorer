@@ -119,6 +119,8 @@ class F2fsFS:
             raise F2fsError("no F2FS superblock")
         if not 0 < sb["block_count"] or not 0 < sb["cp_blkaddr"] < sb["block_count"]:
             raise F2fsError("the superblock's checkpoint address is outside the volume")
+        if sb["log_blocks_per_seg"] != 9:
+            raise F2fsError(f"log_blocks_per_seg {sb['log_blocks_per_seg']}: F2FS segments are 512 blocks (9)")
         self.sb = sb
         self.block_size = BLOCK
         self.blocks_per_seg = 1 << sb["log_blocks_per_seg"]
@@ -265,17 +267,23 @@ class F2fsFS:
         yield from ((a, 1) for a in struct.unpack_from(f"<{here}I", raw, ino["first"]))
         left = count - here
         nids = struct.unpack_from("<5I", raw, I_NID)
+        seen: set[int] = set()      # each node once in a file's tree: so the work is the nodes there are, at most
         for i, depth in enumerate((0, 0, 1, 1, 2)):
             if left <= 0:
                 return
             take = min(left, ADDRS_PER_BLOCK ** (depth + 1))
-            yield from self._node_addresses(nids[i], depth, take, ino["nid"])
+            yield from self._node_addresses(nids[i], depth, take, ino["nid"], seen)
             left -= take
 
-    def _node_addresses(self, nid: int, depth: int, count: int, owner: int):
+    def _node_addresses(self, nid: int, depth: int, count: int, owner: int, seen: set):
         if nid == 0:
             yield 0, count
             return
+        if nid in seen:
+            self.problems.append(f"inode {owner}: node {nid} named twice in its tree (damaged): read as a hole")
+            yield 0, count
+            return
+        seen.add(nid)
         try:
             raw = self.node(nid)
         except F2fsError as exc:
@@ -291,7 +299,7 @@ class F2fsFS:
             if count <= 0:
                 return
             take = min(count, span)
-            yield from self._node_addresses(child, depth - 1, take, owner)
+            yield from self._node_addresses(child, depth - 1, take, owner, seen)
             count -= take
 
     def _pieces(self, nid: int, size: int):
