@@ -85,7 +85,7 @@ maintainer's (the project owner's) decision first.
   burns' caller kept an inference; the quick format quoted with its hedge; pcap's Windows CE user agent used).** Ranked:
   1. (done 2026-10-24: the row's note and the result note say what it dates) shellbags: a ZIP_CONTENT item's
   folder_written was read as the zip's open time. 2. (done 2026-10-24: rows marked and a note listing the typed commands, with days after the installer) packages: flag late or manual installs (apt history's Requested-By
-  and Commandline long after the base install; eggdrop missed twice). 3. pcap: HTTP bodies of short exchanges
+  and Commandline long after the base install; eggdrop missed twice). 3. (done 2026-10-24: http exchange rows, bodies reassembled; checked against tshark) pcap: HTTP bodies of short exchanges
   (reassembly). 4. (done 2026-10-24: --lifecycles, took_name_of and name_taken_by) journal: one row per file lifecycle (create to close), with same-name replacements marked (Chrome's
   download placeholder and rename). 5. match_hashes: say when the two sides' times have different bases (FAT local,
   UDF UTC).

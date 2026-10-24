@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### pcap: HTTP exchanges with their bodies
+- **Added:** `http exchange` rows: each HTTP/1.x request and response reassembled from TCP, with each body's size,
+  SHA-256, type and a text preview (feature `pcap-http`). The Hacking Case's Hotmail compose POST gives the message.
+
 ### journal --lifecycles
 - **Added:** one row per file (names in order, created, deleted, records, reasons), with a file that took a name
   another gave up in the same folder within 60 s marked on both rows (a browser's download replacing its

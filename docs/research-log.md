@@ -1630,7 +1630,18 @@ System 181, WindowsSystemAssessmentTool/Operational 126, Bits-Client 65, Setup 3
 24, Windows Firewall 17, Security 13. Several chunks fail their records' checksum and decode one record fewer than
 their record headers: written over in part. Which deleted or moved logs they came from is not worked out here.
 
-## 83. Open questions
+## 83. HTTP bodies from a capture, against tshark (2026-10-24)
+
+`pcap`'s HTTP exchanges on the CFReDS Hacking Case's `interception`: 40 requests, all paired with a response (a
+100 Continue skipped), one marked incomplete (the compose page's, cut short in the capture). tshark (Debian bookworm)
+`--export-objects http` gives 37 non-empty objects; 30 are bodies this gives, by SHA-256. The other 7 are pieces:
+`PPIE.css` (1,452 and 1,007 bytes) and `folder.aspx` (914, 1,294 and 1,452 x 3), segment-sized, where these give the
+whole bodies their Content-Length says (3,638 and 8,294). `PPIE.css`'s response arrived with its first segment after
+its second, which the first version here dropped (offsets were taken from the first segment kept); they are now taken
+from the earliest sequence number. The compose POST's body: `ToTextBox=rudy@hotmail.com`, `SubjectTextBox=Hey, This
+is Mr Evil`, `BodyTextBox=Hi. Call me`.
+
+## 84. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

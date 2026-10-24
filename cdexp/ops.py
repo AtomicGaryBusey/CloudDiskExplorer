@@ -973,7 +973,7 @@ def run_evtx(session, opts, log) -> Result:
 
 PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
                 "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac",
-                "user_agents"]
+                "user_agents", "http"]
 MAX_SNIFFED = 2000              # files with no extension whose first bytes are checked for a capture's signature
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
 MAX_PCAP_FILES = 1000
@@ -1025,7 +1025,7 @@ def run_pcap(session, opts, log) -> Result:
             sniffed.append(None)
     named = set(found) if opts.path else set()
     log(f"reading {len(found)} capture file(s)")
-    problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0}
+    problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0}
 
     def ns_text(ns):
         return cli._time_full(ns) if ns is not None else None
@@ -1051,14 +1051,23 @@ def run_pcap(session, opts, log) -> Result:
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
-                       "user_agents": "; ".join(flow.user_agents) or None}
+                       "user_agents": "; ".join(flow.user_agents) or None, "http": None}
             for when, kind, source, destination, name, detail, agent in names:
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
                 yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
-                       "destination_mac": None, "user_agents": agent}
+                       "destination_mac": None, "user_agents": agent, "http": None}
+            exchanges = pcap.http_exchanges(capture)
+            counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
+            for when, client, server, host, line, agent, bodies in exchanges:
+                (src, _, sport), (dst, _, dport) = client.rpartition(":"), server.rpartition(":")
+                yield {"file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
+                       "protocol": "TCP", "source": src, "source_port": int(sport), "destination": dst,
+                       "destination_port": int(dport), "packets": None, "bytes": None, "name": host, "detail": line,
+                       "source_mac": None, "destination_mac": None, "user_agents": agent,
+                       "http": json.dumps(bodies, separators=(",", ":"), ensure_ascii=False)}
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
             if capture.undecoded:
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
@@ -1073,9 +1082,13 @@ def run_pcap(session, opts, log) -> Result:
         if len(found) > MAX_PCAP_FILES:
             problems.append(f"more than {MAX_PCAP_FILES} capture files: the first {MAX_PCAP_FILES} by path read")
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
-                            f"conversation(s), {counts['names']} name(s); times are UTC as the capture recorded "
-                            f"them; source is the side that sent a conversation's first packet; names come from "
-                            f"single packets, nothing is reassembled")
+                            f"conversation(s), {counts['names']} name(s), {counts['http_exchanges']} HTTP "
+                            f"exchange(s); times are UTC as the capture recorded them; source is the side that sent a "
+                            f"conversation's first packet; names come from single packets. HTTP exchanges are "
+                            f"reassembled from their TCP segments (in sequence order, each byte once, stopping at a "
+                            f"gap): `http` gives each body's size, SHA-256 (gzip and deflate undone), type and, for "
+                            f"text, its first {pcap.PREVIEW} characters; complete false where the capture lacks part "
+                            f"of it")
         if sniffed and sniffed[-1] is None:
             result.notes.append(f"more than {MAX_SNIFFED} files with no extension: the first {MAX_SNIFFED} by path "
                                 f"were checked for a capture's signature")

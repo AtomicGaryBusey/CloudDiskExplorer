@@ -2119,6 +2119,16 @@ its first packet, usually the one that opened it; `first`, `last`, `packets`, `b
 | `http request` | the request's `Host` header | method and path |
 | `tls server name` | the server name (SNI) in a TLS ClientHello | |
 
+**HTTP exchanges.** Each HTTP/1.x request and its response is also a row (`kind` `http exchange`: `name` the Host,
+`detail` `METHOD path -> status line`, `user_agents` the request's), reassembled from the conversation's TCP segments:
+in sequence order (a segment can arrive before the one it follows), each byte once, stopping at a gap. `http` is JSON:
+for the request and the response, the body's `size`, `sha256` (the entity: chunked encoding and gzip or deflate
+undone), `type`, and for text its first 300 characters (`preview`); `complete` false where the capture lacks part of
+it. Interim responses (100 Continue) are skipped. On the CFReDS Hacking Case all 40 requests are paired, the Hotmail
+compose POST's body names the recipient, subject and text, and every body tshark exports whole is one of these, by
+SHA-256; for three responses tshark exported pieces of a segment each, where these are the whole body its
+Content-Length gives. At most 4 MiB of each direction and 64 MiB of a capture are kept for this.
+
 Links read: Ethernet (with VLAN tags), Linux cooked capture (v1 and v2), raw IP and BSD loopback; IPv4 and IPv6
 (with extension headers; a later fragment counts but carries no names); TCP, UDP and ICMP. Nothing is reassembled: a
 request or ClientHello split over two segments gives only what its first holds. A note per file gives its format,

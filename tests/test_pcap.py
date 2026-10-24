@@ -5,6 +5,7 @@ naming a server, captured by tcpdump; the .pcapng is editcap's copy of it, and p
 (make-pcap.sh). The capture tool, the converter and the reference reader are three programs other than ours.
 """
 
+import hashlib
 import json
 import shutil
 import struct
@@ -111,8 +112,8 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     assert {(r["kind"], r["name"]) for r in one if r["kind"] != "flow"} == {
         ("dns query", "web.example.test"), ("dns answer", "web.example.test"), ("dns query", "missing.example.test"),
         ("dns answer", "missing.example.test"), ("http request", "web.example.test"),
-        ("tls server name", "tls.example.test")}
-    assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s)" in captured.err
+        ("tls server name", "tls.example.test"), ("http exchange", "web.example.test")}
+    assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s), 3 HTTP exchange(s)" in captured.err
     assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
         captured.err.split("found by their contents")[1].split("\n")[0]
     assert {r["source_mac"] for r in one if r["kind"] == "flow"} == {"00:00:00:00:00:00"}
@@ -149,3 +150,39 @@ def test_a_chain_of_pointers_is_cut_short():
     assert pcap._dns_name(message, at) == (None, at - 2 * 127)
     assert pcap._dns_name(message, 13 + 2 * 100) == ("", 13 + 2 * 100 + 2)       # 101 hops: within the cap
     assert pcap._dns_name(b"\x00" * 12 + b"\x00" + b"\xc0\x0c", 13) == ("", 15)      # one hop to a root name: fine
+
+
+
+def test_http_exchanges_are_reassembled():
+    """The cdexp MCP server's round 29: HTTP bodies. The loopback capture's GET /evidence.txt (curl, against Python's
+    http.server) answers "evidence\\n", the file make-pcap.sh served."""
+    capture, _ = _read("pcap-loopback.pcap")
+    (exchange,) = pcap.http_exchanges(capture)
+    _when, client, server, host, line, agent, bodies = exchange
+    assert host == "web.example.test" and line == "GET /evidence.txt -> HTTP/1.0 200 OK" and agent.startswith("curl/")
+    assert server.endswith(":8080") and bodies["request"]["size"] == 0
+    response = bodies["response"]
+    assert response["size"] == 9 and response["sha256"] == hashlib.sha256(b"evidence\n").hexdigest()
+    assert response["preview"] == "evidence\n" and response["type"] == "text/plain"
+
+
+def test_out_of_order_continue_chunked_and_gaps():
+    """Segments out of order (a response's first after its second, as on the CFReDS Hacking Case), an interim
+    100 Continue before the final response, a chunked body, and a gap that stops the reassembly."""
+    request = b"POST /send HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\nto=x&body=y"
+    head = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    body = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+    told = head + body
+    segments = [(1000 + len(head), 2, body), (1000, 1, head)]          # the second segment first
+    data, _times, gap = pcap._stream(segments)
+    assert data == told and not gap
+    asked = pcap._messages(request, True)
+    answers = [m for m in pcap._messages(told, False, ["POST"]) if not m["line"].split(" ")[1].startswith("1")]
+    assert asked[0]["body"] == b"to=x&body=y" and answers[0]["body"] == b"hello world"
+    assert pcap._entity(asked[0])["size"] == 11
+    # A gap: the bytes after it are not joined on
+    data, _, gap = pcap._stream([(0, 1, b"abc"), (10, 2, b"xyz")])
+    assert data == b"abc" and gap
+    # 32-bit wrap: sequence numbers past 2**32 continue the stream
+    data, _, gap = pcap._stream([((1 << 32) - 2, 1, b"ab"), (0, 2, b"cd")])
+    assert data == b"abcd" and not gap

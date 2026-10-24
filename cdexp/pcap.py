@@ -71,6 +71,11 @@ class Capture:
     names: list = field(default_factory=list)   # (time ns, kind, source, destination, name, detail, User-Agent)
     flows_left_out: int = 0
     problems: list = field(default_factory=list)
+    # TCP payloads of the conversations an HTTP request was seen in, from that request on: (flow key, side) ->
+    # [(sequence number, time, bytes)], for http_exchanges
+    segments: dict = field(default_factory=dict)
+    stored: int = 0
+    http_sides: dict = field(default_factory=dict)      # flow key -> the side (0: a, 1: b) that sent the request
 
 
 def _packets(reader: Chunks, capture: Capture):
@@ -237,6 +242,13 @@ def _ip(kind: int | None, data: bytes):
 
 MAX_NAME = 255                  # a DNS name's longest (RFC 1035); longer is damage, not read
 MAX_HOPS = 127                  # compression pointers followed in one name
+MAX_STREAM = 4 << 20            # bytes of one direction of an HTTP conversation kept for its bodies
+MAX_STORED = 64 << 20           # and of all of a capture's
+MAX_MESSAGES = 1000             # HTTP messages parsed from one direction
+MAX_HEADER = 64 << 10
+PREVIEW = 300                   # characters of a text body shown
+TEXT_TYPES = ("text/", "application/json", "application/xml", "application/javascript",
+              "application/x-www-form-urlencoded", "application/xhtml", "application/x-javascript")
 MAX_AGENTS = 8                  # distinct User-Agent values kept per conversation
 MAX_TEXT = 2048                 # a name or detail kept, at most (an HTTP path can be long)
 
@@ -395,6 +407,19 @@ def read(chunks) -> tuple[Capture, list]:
                 capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0][:MAX_TEXT], text[:MAX_TEXT], None))
         elif number == 6:
             request = http(payload)
+            if request is not None and flow is not None and key not in capture.http_sides:
+                capture.http_sides[key] = 0 if (source, sport) == (flow.a, flow.a_port) else 1
+            if key in capture.http_sides and flow is not None:
+                side = 0 if (source, sport) == (flow.a, flow.a_port) else 1
+                held = capture.segments.setdefault((key, side), [])
+                size = sum(len(p) for _, _, p in held) if len(held) % 64 == 0 else None
+                if capture.stored + len(payload) <= MAX_STORED and (size is None or size < MAX_STREAM):
+                    held.append((struct.unpack_from(">I", body, 4)[0], when, payload))
+                    capture.stored += len(payload)
+                elif capture.stored + len(payload) > MAX_STORED and "stored" not in capture.http_sides:
+                    capture.http_sides["stored"] = True
+                    capture.problems.append(f"more than {MAX_STORED >> 20} MiB of HTTP conversations: later bytes "
+                                            f"are not kept for their bodies")
             if request is not None:
                 agent = request[2][:MAX_TEXT] if request[2] else None
                 capture.names.append((when, "http request", *ends_text, request[0][:MAX_TEXT], request[1][:MAX_TEXT],
@@ -407,3 +432,157 @@ def read(chunks) -> tuple[Capture, list]:
             if name is not None:
                 capture.names.append((when, "tls server name", *ends_text, name[:MAX_TEXT], "TLS ClientHello", None))
     return capture, capture.names
+
+
+
+def _stream(segments: list) -> tuple[bytes, list, bool]:
+    """One direction's bytes in sequence order from its earliest kept segment: (bytes, [(offset, time)], whether a gap
+    stopped it). Retransmitted and overlapping bytes are taken once."""
+    if not segments:
+        return b"", [], False
+    # Offsets from the earliest sequence number, comparing them as signed 32-bit distances from the first kept one:
+    # a segment can arrive after the one that follows it (the CFReDS Hacking Case's PPIE.css response did)
+    first = segments[0][0]
+    signed = [(((seq - first + (1 << 31)) % (1 << 32)) - (1 << 31), when, data) for seq, when, data in segments]
+    low = min(rel for rel, _, _ in signed)
+    ordered = sorted((rel - low, when, data) for rel, when, data in signed)
+    out, times, gap = bytearray(), [], False
+    for rel, when, data in ordered:
+        if rel > len(out):
+            gap = True
+            break
+        if rel + len(data) <= len(out):
+            continue
+        times.append((len(out), when))
+        out += data[len(out) - rel:]
+        if len(out) >= MAX_STREAM:
+            break
+    return bytes(out), times, gap
+
+
+def _time_at(times: list, offset: int):
+    import bisect
+
+    i = bisect.bisect_right([o for o, _ in times], offset) - 1
+    return times[i][1] if i >= 0 else None
+
+
+def _messages(data: bytes, requests: bool, methods: list | None = None) -> list[dict]:
+    """HTTP/1.x messages from one direction's bytes: {start, end, line, headers, body, complete, encoded_size}.
+    A body is Content-Length bytes, chunked, none (a request without either; a response to HEAD, 1xx, 204, 304),
+    or for a response, the rest of the stream."""
+    out, at, final = [], 0, 0
+    while at < len(data) and len(out) < MAX_MESSAGES:
+        end = data.find(b"\r\n\r\n", at, at + MAX_HEADER)
+        if end < 0:
+            break
+        head = data[at:end].split(b"\r\n")
+        line = head[0].decode("latin-1", "replace")
+        if requests and not data[at:].startswith(HTTP_METHODS) or not requests and not line.startswith("HTTP/"):
+            break
+        headers = {}
+        for raw in head[1:]:
+            name, _, value = raw.partition(b":")
+            headers[name.strip().lower().decode("latin-1", "replace")] = value.strip().decode("latin-1", "replace")
+        start, body_at = at, end + 4
+        status = int(line.split(" ")[1]) if not requests and len(line.split(" ")) > 1 and \
+            line.split(" ")[1].isdigit() else 0
+        # the request a response answers: interim ones (1xx: 100 Continue) come before the final one, for the same
+        method = (methods[final] if methods and final < len(methods) else "") if not requests else ""
+        final += requests or not 100 <= status < 200
+        body, complete = b"", True
+        if "chunked" in headers.get("transfer-encoding", "").lower():
+            pos, pieces = body_at, []
+            while True:
+                eol = data.find(b"\r\n", pos, pos + 64)
+                if eol < 0:
+                    complete = False
+                    break
+                try:
+                    size = int(data[pos:eol].split(b";")[0], 16)
+                except ValueError:
+                    complete = False
+                    break
+                if size == 0:
+                    trailer = data.find(b"\r\n\r\n", eol, eol + MAX_HEADER)
+                    pos = trailer + 4 if trailer >= 0 else eol + 4
+                    break
+                pieces.append(data[eol + 2:eol + 2 + size])
+                if eol + 2 + size > len(data):
+                    complete = False
+                    break
+                pos = eol + 2 + size + 2
+            body, next_at = b"".join(pieces), min(pos, len(data))
+        elif "content-length" in headers and headers["content-length"].isdigit():
+            n = int(headers["content-length"])
+            body, next_at = data[body_at:body_at + n], body_at + n
+            complete = body_at + n <= len(data)
+        elif requests or method == "HEAD" or status in (204, 304) or 100 <= status < 200:
+            next_at = body_at
+        else:                                # to the close of the connection
+            body, next_at = data[body_at:], len(data)
+        out.append({"start": start, "end": min(next_at, len(data)), "line": line, "headers": headers, "body": body,
+                    "complete": complete, "encoded_size": len(body)})
+        if next_at <= at:
+            break
+        at = next_at
+    return out
+
+
+def _entity(message: dict) -> dict:
+    """What a message's body is: size, SHA-256 of the entity (Content-Encoding gzip or deflate undone, as Wireshark's
+    export gives it), its type, and a short preview when it is text."""
+    import hashlib
+    import zlib
+
+    body, headers = message["body"], message["headers"]
+    coding = headers.get("content-encoding", "").lower()
+    if body and coding in ("gzip", "x-gzip", "deflate"):
+        try:
+            unpack = zlib.decompressobj(16 + zlib.MAX_WBITS if "gzip" in coding else zlib.MAX_WBITS)
+            body = unpack.decompress(body, MAX_STREAM * 4)
+        except zlib.error:
+            try:
+                body = zlib.decompressobj(-zlib.MAX_WBITS).decompress(message["body"], MAX_STREAM * 4)
+            except zlib.error:
+                pass
+    kind = headers.get("content-type", "").split(";")[0].strip().lower() or None
+    said = {"size": len(body), "sha256": hashlib.sha256(body).hexdigest() if body else None, "type": kind}
+    if coding:
+        said["encoding"] = coding
+    if not message["complete"]:
+        said["complete"] = False
+    if body and (kind is None and body[:PREVIEW].isascii() or kind and kind.startswith(TEXT_TYPES)):
+        said["preview"] = body[:PREVIEW].decode("utf-8", "replace")
+    return said
+
+
+def http_exchanges(capture: Capture) -> list[tuple]:
+    """(time, client "address:port", server "address:port", Host, "METHOD path -> status line", User-Agent, the two
+    bodies as {request, response}) of each HTTP/1.x request and its response, from the reassembled conversations."""
+    out = []
+    for key, client in capture.http_sides.items():
+        if key == "stored":
+            continue
+        flow = capture.flows.get(key)
+        if flow is None:
+            continue
+        ends = [(flow.a, flow.a_port), (flow.b, flow.b_port)]
+        asked, ask_times, ask_gap = _stream(capture.segments.get((key, client), []))
+        told, tell_times, tell_gap = _stream(capture.segments.get((key, 1 - client), []))
+        requests = _messages(asked, True)
+        responses = [r for r in _messages(told, False, [q["line"].split(" ")[0] for q in requests])
+                     if not (r["line"].split(" ") + [""])[1].startswith("1") or r["line"].split(" ")[1] == "101"]
+        for i, request in enumerate(requests):
+            response = responses[i] if i < len(responses) else None
+            line = " ".join(request["line"].split(" ")[:2])
+            said = {"request": _entity(request)}
+            if response is not None:
+                said["response"] = dict(_entity(response), status=response["line"][:MAX_TEXT])
+            elif tell_gap or ask_gap:
+                said["response"] = {"missing": "the conversation has a gap: bytes not captured"}
+            out.append((_time_at(ask_times, request["start"]), f"{ends[client][0]}:{ends[client][1]}",
+                        f"{ends[1 - client][0]}:{ends[1 - client][1]}", request["headers"].get("host", "")[:MAX_TEXT],
+                        f"{line} -> {response['line'] if response else '(no response captured)'}"[:MAX_TEXT],
+                        request["headers"].get("user-agent"), said))
+    return out
