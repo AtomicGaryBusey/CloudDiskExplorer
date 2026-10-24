@@ -74,6 +74,13 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 27 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; 1,833 s in all,
+  the fastest yet; the Windows.edb fill answered DL PC Q59 unprompted; the diff move fix confirmed on the USB case;
+  clock-changes measured the guest's -10,798 s corrections).** Ranked: 1. mail: say how many Outlook items only
+  Windows Search's index holds for a store, so agents run search-index (Q42-46 unreached). 2. clock-changes: flag
+  logons and shutdowns within a large jump's window. 3. ext-deleted likely_name still wrong in some cases (specifics
+  asked of the MCP server). 4. timezone `earlier`: bound when the change happened (the key's write time, events 6013
+  or Kernel-General 1). 5. decode cdrom event 133's data. Also: journal `--name` to take several names.
 - **The MCP server's real-world round 26 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; DL PC in 216 s;
   agents took 1 of 6 ready-made next calls, the cdrom evtx one; google-drive run unprompted; timezone's `earlier`
   gave W10 Pacific).** Ranked: 1. (done 2026-10-23, e14c879: a move's side A is A's live copy; "not on side A: made
