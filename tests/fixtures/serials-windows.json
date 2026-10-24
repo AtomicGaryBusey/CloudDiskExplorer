@@ -1,0 +1,16 @@
+{
+ "_source": "Windows 11 build 26200: vol, fsutil fsinfo ntfsinfo, fsutil fsinfo volumeinfo (2026-10-24)",
+ "0": {
+  "label": "SERNTFS",
+  "serial": "D6D2-E929",
+  "serial_64": "0xCAD6D2FDD6D2E929"
+ },
+ "1": {
+  "label": "SERFAT",
+  "serial": "7CD3-1DAB"
+ },
+ "2": {
+  "label": "SEREXFAT",
+  "serial": "A4D3-5AAB"
+ }
+}

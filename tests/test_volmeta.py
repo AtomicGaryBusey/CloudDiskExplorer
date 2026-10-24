@@ -305,3 +305,15 @@ def test_a_udf_time_is_given_on_both_clocks_and_says_which():
     volmeta._put_time(fields, "recorded", stamp(1, -2047))       # no offset recorded: the recorder's clock alone
     assert fields == {"recorded": "2015-03-24T16:53:17", "recorded_utc_offset": None,
                       "recorded_local": "2015-03-24T16:53:17"}
+
+
+def test_serials_as_windows_reads_them(tmp_path):
+    """NTFS, FAT32 and exFAT volumes Windows made (tests/fixtures/make-serials-windows.ps1): each serial as `vol`
+    shows it, and NTFS's 64-bit serial as `fsutil fsinfo ntfsinfo` does (TODO: "NTFS's serial checked only against
+    the boot sector's bytes, not yet against Windows' own vol")."""
+    expected = json.loads((FIXTURES / "serials-windows.json").read_text(encoding="utf-8"))
+    path = tmp_path / "serials.vhd"
+    path.write_bytes(gzip.decompress((FIXTURES / "serials-windows.vhd.gz").read_bytes()))
+    for label in ("0", "1", "2"):
+        meta = _meta(path, label)["fields"]
+        assert {k: meta[k] for k in expected[label]} == expected[label], label
