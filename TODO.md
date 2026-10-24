@@ -330,7 +330,9 @@ maintainer's (the project owner's) decision first.
   30,000 keys) holds no AFF image, only PDF font metrics named .afm; the NPS iPod and Seed 1 AFFs are Digital
   Corpora's (eight files, all checked). NEXT: encrypted AFF (seed1.aff: AES-256, afflib's affkey segment) and AFM:
   afflib-tools 3.7.20 (Debian 12) could not make a readable encrypted test file (affcat refused it with the
-  passphrase) nor an AFM, so there is no reference to check against yet; AFF4.
+  passphrase) nor an AFM, so there is no reference to check against yet; (done 2026-10-24: AFF4 Standard v1.0,
+  identical to pyaff4 on the canonical reference images) AFF4. Still: AFF4 LZ4 on a real container; pre-standard AFF4
+  (Evimetry 2.x); AFF4-L logical images; encrypted AFF4; the block-map hash.
 
 - **Live response: flush registry hives before imaging (requested 2026-10-21; done 2026-10-23:
   `tools/live/cdexp-flush-hives.ps1`, docs/user-guide/live-response.md; all 10 hives flushed on Windows 11).** On a running Windows 8.1 or later

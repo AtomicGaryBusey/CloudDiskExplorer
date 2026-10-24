@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### AFF4 images
+- **Added:** AFF4 containers (Standard v1.0, as Evimetry and pyaff4 write them) are read as the disk inside: maps,
+  image streams (snappy, LZ4, zlib, DEFLATE, stored), symbolic streams, gaps, and striped sets from any of their files.
+  `info` and the GUI show the device, the acquisition and the streams' stored hashes; `check-image` verifies them and
+  names the ranges the acquisition could not read. Identical to pyaff4 on the AFF4 Canonical Reference Images, every
+  stored hash matching; the tests use containers pyaff4 wrote.
+
 ### qcow2: zstd-compressed clusters
 - **Added:** qcow2 images with zstd-compressed clusters (compression type 1) are read, identical to `qemu-img convert`
   on the test image qemu-img 7.2 made; they were refused by name. Zstandard is now read the same way everywhere

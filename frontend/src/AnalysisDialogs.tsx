@@ -1217,9 +1217,10 @@ export function AnalysisDialog({
 
               {kind === "check-image" && (
                 <span>
-                  Reads every chunk of the EnCase image (checking each one's checksum), or every page of the AFF
-                  image, and compares the media's hashes (MD5 and SHA-1; SHA-256 too for AFF) with the ones stored
-                  when the image was made. This reads the whole image.
+                  Reads every chunk of the EnCase image (checking each one's checksum), every page of the AFF
+                  image, or every chunk of the AFF4 image's streams, and compares the hashes (MD5 and SHA-1; SHA-256
+                  too for AFF; for AFF4 each stream's, whichever it stores) with the ones stored when the image was
+                  made. This reads the whole image.
                 </span>
               )}
 

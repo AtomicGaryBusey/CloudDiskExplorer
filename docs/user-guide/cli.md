@@ -89,7 +89,7 @@ tools.
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01) and AFF images: check every chunk or page, and the stored hashes | no |
+| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -561,12 +561,41 @@ serial number, date, command) and the stored MD5, SHA-1 and SHA-256; `check-imag
 them. A page the file does not hold reads as zeros and is named. Encrypted AFF files (afflib's AES-256: segments
 named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name. An AFD folder (`disk.afd/`, holding
 `file_000.aff`, `file_001.aff`, ... with the image's pages spread over them) opens as one image, locally or at a URL
-(its files are tried in turn, to the first missing). AFM and AFF4 are not read. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
+(its files are tried in turn, to the first missing). AFM is not read; AFF4 is (below). Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
 identical byte for byte to the E01 copies beside them, and match their own stored hashes.
 
 ```sh
 cdexp info ipod_nano_virgin.aff          # the device, the acquisition, the stored hashes
 cdexp check-image ipod_nano_virgin.aff   # every page, and MD5, SHA-1, SHA-256 against the stored ones
+```
+
+### AFF4 images
+
+An AFF4 container (AFF4 Standard v1.0, as Evimetry and pyaff4 write it: a ZIP holding RDF metadata in
+`information.turtle` and the image's streams) is opened as the disk inside it. The disk is the aff4:Image's data
+stream: a map laying ranges over image streams (chunks stored or compressed with snappy, LZ4, zlib or DEFLATE, in
+bevies of chunks with an index each) and over symbolic streams (zeros, a byte repeated, and `UNKNOWN` or
+`UNREADABLEDATA` for what the acquisition did not or could not read); the disk between ranges is the map's gap
+default. Only the chunks a read touches are fetched. A striped set (`image_1.aff4`, `image_2.aff4`, ...: the map in
+one container, streams in others) opens from any of its files, the others found beside it (for a URL, tried in turn
+to the first missing); a stream no container holds is an error, never zeros. `info` and the GUI show the device
+(make, model, serial, firmware, interface), the acquisition's times, the case details and each stream's stored
+hashes; `check-image` reads every chunk of every stream, compares each stream's stored hashes (MD5, SHA-1, SHA-256,
+SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. Not
+read: AFF4 written before the standard (Evimetry 2.x), logical images (AFF4-L), encrypted containers.
+
+Checked on the AFF4 Canonical Reference Images (Evimetry; github.com/aff4/ReferenceImages): `Base-Linear`,
+`Base-Allocated`, `Base-Linear-AllHashes`, `Base-Linear-ReadError` and the striped `Base-Linear_1`/`_2` are
+identical to pyaff4's reading of them (the striped pair to `Base-Linear`), every stored stream hash matches (all five
+algorithms on AllHashes), and `Base-ExabyteSparse` (9 EB) reads as pyaff4 reads it at its start, its data and its end.
+The tests' own containers are pyaff4's (snappy, zlib, stored; `tests/fixtures/make-aff4.py`). LZ4 is checked on no
+real container: the reference images are snappy, and pyaff4 0.34 writes LZ4 chunks with a size prefix it cannot
+read back itself.
+
+```sh
+cdexp info Base-Linear.aff4              # the device, the acquisition, each stream's stored hashes
+cdexp check-image Base-Linear.aff4       # every chunk, and each stream's hashes against the stored ones
+cdexp volumes Base-Linear_2.aff4         # a striped set, from any of its files
 ```
 
 ### EnCase images (E01)

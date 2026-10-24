@@ -298,13 +298,15 @@ def open_any(source: str, keys: dict | None = None):
             disk.close()
             raise SystemExit(f"inner: {exc}")
         if inner is None:
-            from . import aff, ewf, udif
+            from . import aff, aff4, ewf, udif
 
             disk = _decrypted(disk, password)
             if ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
             elif aff.is_aff(disk):
                 inner = _open_aff(source, disk)
+            elif aff4.is_aff4(disk):
+                inner = _open_aff4(source, disk, siblings=False)
             elif udif.is_udif(disk):
                 try:
                     inner = udif.UdifDisk(disk)
@@ -368,6 +370,10 @@ def open_any(source: str, keys: dict | None = None):
 
         if not found and aff.is_aff(disk):   # an AFF image: the disk is in its pages
             return _open_aff(source, disk)
+        from . import aff4
+
+        if not found and aff4.is_aff4(disk):   # an AFF4 container (with the rest of a striped set beside it)
+            return _open_aff4(source, disk)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -556,6 +562,44 @@ def _open_aff(source: str, fh):
         raise SystemExit(f"AFF: {exc}")
 
 
+def _open_aff4(source: str, fh, siblings: bool = True):
+    """The disk inside an AFF4 container open as `fh`, with the other files of a striped set (NAME_1.aff4,
+    NAME_2.aff4, ...) beside it when its map names streams it does not hold: looked for in its folder, or for a URL
+    tried in turn up to the first missing."""
+    from . import aff4
+    from .parts import sibling
+
+    shown = redact(source) if source.startswith(("http://", "https://")) else source
+    opened = []
+    try:
+        try:
+            return aff4.Aff4Disk(fh, shown)
+        except aff4.Aff4Error as exc:
+            if not siblings or "in no container of the set" not in str(exc):
+                raise
+            remote = source.startswith(("http://", "https://"))
+            base = source.rsplit("/", 1)[0] + "/" if remote else os.path.dirname(source)
+            name = source.rsplit("/", 1)[-1] if remote else os.path.basename(source)
+            for other in aff4.sibling_names(name):
+                path = sibling(base, other) if remote else os.path.join(base, other)
+                if not remote and not os.path.isfile(path):
+                    continue
+                try:
+                    opened.append((open_source(path, cache_dir=CACHE), redact(path) if remote else path))
+                except (OSError, RemoteError):
+                    if remote:
+                        break                       # past the last file of the set
+                    raise
+            if not opened:
+                raise
+            return aff4.Aff4Disk(fh, shown, more=opened)
+    except (aff4.Aff4Error, OSError) as exc:
+        fh.close()
+        for other, _ in opened:
+            other.close()
+        raise SystemExit(f"AFF4: {exc}")
+
+
 def _open_floppy(disk):
     """The sectors inside an ImageDisk (.imd) or Teledisk (.td0) floppy image, or `disk` itself."""
     from . import floppy
@@ -652,6 +696,22 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
             lines.append(("bad sectors", f"{aff['bad_sectors']} could not be read when the image was made"))
         for key, label in (("md5", "stored MD5"), ("sha1", "stored SHA-1"), ("sha256", "stored SHA-256")):
             lines.append((label, aff.get(key) or "none"))
+        return [(k, _printable(v)) for k, v in lines]
+    a4 = getattr(disk, "aff4_evidence", None)
+    if a4 is not None:      # an AFF4 container: the device and acquisition it records, and its streams' hashes
+        lines = [(label, str(a4[key])) for key, label in (
+            ("diskMake", "make"), ("diskModel", "model"), ("diskSerial", "serial number"),
+            ("diskFirmware", "firmware"), ("diskInterfaceType", "interface"), ("diskDeviceName", "device"),
+            ("startTime", "acquired"), ("endTime", "acquisition ended"),
+            ("acquisitionCompletionState", "completion"), ("caseName", "case"), ("caseNumber", "case number"),
+            ("evidenceNumber", "evidence number"), ("examiner", "examiner"), ("tool", "made by")) if a4.get(key)]
+        lines.append(("image", a4["image"]))
+        if a4["files"] > 1:
+            lines.append(("files", f"{a4['files']} containers of a striped set"))
+        for s in a4["streams"]:
+            stored = ", ".join(f"{k.upper()} {v}" for k, v in sorted(s["hashes"].items())) or "no hash stored"
+            lines.append(("stream", f"{s['urn']}: {s['size']} bytes, {s['chunk_size']}-byte chunks, "
+                                    f"{s['compression']}; {stored} (of the stream)"))
         return [(k, _printable(v)) for k, v in lines]
     evidence = getattr(disk, "evidence", None)
     if evidence is None:

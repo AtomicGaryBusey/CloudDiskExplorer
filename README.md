@@ -246,7 +246,13 @@ in all): the MD5 and SHA-1 of each matched the stored ones. Not yet: logical evi
 AFF images (`.aff`, afflib and `aimage`): the disk is read page by page, each page stored, zlib- or LZMA-compressed
 or all zeros; `info` shows the acquisition and the stored MD5, SHA-1 and SHA-256, and `check-image` compares them.
 Checked on Digital Corpora's NPS AFF images against the E01 copies beside them (identical). Encrypted AFF files are
-refused by name; AFD, AFM and AFF4 are not read.
+refused by name; an AFD folder of AFF files is read as one image; AFM is not read.
+
+AFF4 containers (AFF4 Standard v1.0, as Evimetry and pyaff4 write them): the disk is read through its map and image
+streams (snappy, LZ4, zlib, DEFLATE or stored chunks; symbolic streams; a striped set from any of its files); `info`
+shows the device, the acquisition and each stream's stored hashes, and `check-image` compares them. Checked on the
+AFF4 Canonical Reference Images against pyaff4's reading of them (identical) and their stored hashes. Pre-standard,
+logical and encrypted AFF4 are refused by name.
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
@@ -553,6 +559,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - AFF images (`cdexp/aff.py`, written from these): **Simson Garfinkel**'s description of the format ("AFF: A New
   Format for Storing Hard Drive Images", Communications of the ACM 49(2), 2006) and afflib's documentation of its
   segments. `tests/fixtures/ntfs1-gen0.aff` is Digital Corpora's (NPS's nps-2009-ntfs1 set, made by `aimage`).
+- AFF4 images (`cdexp/aff4.py`, written from it): the **AFF4 Standard v1.0** (github.com/aff4/Standard; the AFF4
+  project, after **Michael Cohen**, **Simson Garfinkel** and **Bradley Schatz**'s papers), with **pyaff4**
+  (Apache-2.0) as a reference only, run in a container to read the reference images and to write the tests'
+  containers (`tests/fixtures/make-aff4.py`); no code is taken from it.
 - EnCase images (`cdexp/ewf.py`, written from it): **Joachim Metz**'s "Expert Witness Compression Format (EWF)"
   documentation in [libewf](https://github.com/libyal/libewf) (GFDL 1.3). The test images in `tests/fixtures/ewf/`
   were made with libewf's `ewfacquire` and checked with its `ewfverify` (LGPL-3.0), run only to make and check
@@ -771,6 +781,7 @@ Other public datasets used:
 | Dataset | Author | What it taught Cloud Disk Explorer |
 |---|---|---|
 | [Case #1: Webserver](https://archive.org/details/case1-webserver), OSDFCon 2019 Linux Forensics workshop | Ali Hadi | ext4 on LVM with a journal not yet replayed: `ext-deleted` and `ext-journal` bring back the names the attacker deleted (the overlayfs exploit, `.passwd.swp`) |
+| [AFF4 Canonical Reference Images](https://github.com/aff4/ReferenceImages) | the AFF4 project; made with **Evimetry** (Bradley Schatz) | A linear, an allocated-only, an all-hashes, a read-error, a striped and a 9-exabyte sparse image: the AFF4 reader matches pyaff4 on all of them, and the README's place for the sparse image's filesystem is not where its map puts it. Not copied here: the repository names no licence; the tests read them from a folder named in `CDEXP_AFF4_REFERENCE` |
 | [Africa DFIR CTF 2021, week 1](https://archive.org/details/africa-dfirctf-2021-WK01) (CC BY-NC-ND 4.0) | DFIR.Science | A Windows 10 desktop in a 15-segment E01 on the Internet Archive; the cdexp MCP server's agents test against it, and its timeouts showed a failed read taken for "not this format" |
 
 No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their

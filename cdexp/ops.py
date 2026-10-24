@@ -5701,6 +5701,86 @@ def _check_aff(image, log, volumes=None) -> Result:
                   rows, {"txt": as_text, "json": as_json}, summary)
 
 
+def _check_aff4(image, log, volumes) -> Result:
+    """An AFF4 image checked whole: every chunk of every image stream read (a damaged one is a finding), and each
+    stream's hashes (aff4:hash: MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, whichever it stores) computed from them; and
+    the map's ranges of aff4:UnreadableData, which the acquisition could not read, named. The image's block-map hash
+    (aff4:blockMapHash) is not checked: it is a hash of the map and the streams' block hashes, not of the data."""
+    import hashlib
+    import time
+
+    from .aff4 import AFF4, Aff4ReadError, _ImageStream, _Map
+
+    rows, verdicts, computed, damaged, chunks = [], {}, {}, 0, 0
+    names = {"md5": "md5", "sha1": "sha1", "sha256": "sha256", "sha512": "sha512", "blake2b": "blake2b"}
+    began = last_said = time.monotonic()
+    for stream in [s for s in image._all_streams() if isinstance(s, _ImageStream)]:
+        hashes = {k: hashlib.new(names[k]) for k in stream.hashes if k in names}
+        total = -(-stream.size // stream.chunk)
+        for n in range(total):
+            now = time.monotonic()
+            if n == 0 or now - last_said >= PROGRESS_SECONDS:
+                log(f"checking {stream.urn}: chunk {n} of {total}")
+                last_said = now
+            try:
+                data = stream.chunk_data(n)
+            except Aff4ReadError as exc:
+                damaged += 1
+                data = bytes(min(stream.chunk, stream.size - n * stream.chunk))
+                rows.append({"offset": None, "length": len(data), "what": f"damaged chunk: {exc}", "finding": True,
+                             "whole": True})
+            for h in hashes.values():
+                h.update(data)
+            chunks += 1
+        for name, h in hashes.items():
+            value, stored = h.hexdigest(), stream.hashes[name].lower()
+            computed[f"{stream.urn} {name}"] = value
+            verdicts[f"{stream.urn} {name}"] = "matches" if value == stored else f"DIFFERS (stored {stored})"
+            if value != stored:
+                rows.append({"offset": None, "length": stream.size, "finding": True, "whole": True,
+                             "what": f"the {name.upper()} of stream {stream.urn} differs from the one stored"})
+        for name in sorted(set(stream.hashes) - set(names)):
+            verdicts[f"{stream.urn} {name}"] = "not checked (a hash this does not compute)"
+    unreadable = 0
+    if isinstance(image.data, _Map):
+        for start, n, _, target in image.data.entries:
+            if getattr(image.data.targets[target], "urn", "") == AFF4 + "UnreadableData":
+                unreadable += n
+                last = rows[-1] if rows and rows[-1]["offset"] is not None else None
+                if last and last["what"].startswith("not read at") and last["offset"] + last["length"] == start:
+                    last["length"] += n                 # one row for adjacent ranges
+                else:
+                    rows.append({"offset": start, "length": n, "finding": True,
+                                 "what": "not read at acquisition (aff4:UnreadableData)"})
+    rows.sort(key=lambda r: (r["offset"] is None, r["offset"] or 0))
+    if volumes is not None and any(r["offset"] is not None for r in rows):
+        log("naming the files in the unreadable ranges")
+        place_findings([r for r in rows if r["offset"] is not None], volumes, log)
+    summary = {"image": image.describe(), "chunks checked": chunks, "damaged chunks": damaged,
+               "bytes not read at acquisition": unreadable, **computed,
+               **{f"{k} check": v for k, v in verdicts.items()},
+               "stored hashes": len(verdicts) or "none (nothing to verify against)",
+               "seconds": round(time.monotonic() - began, 1),
+               "verified": damaged == 0 and bool(verdicts) and all(v == "matches" for v in verdicts.values())}
+
+    def as_text(rows, summary):
+        for key, value in summary.items():
+            if value not in (None, ""):
+                yield f"{key}: {cli._printable(str(value))}\n"
+        for r in rows:
+            where = f"{r['offset']:>16}" if r["offset"] is not None else f"{'(stream)':>16}"
+            yield f"! {where} +{r['length']:<12} {cli._printable(r['what'])}\n"
+            if r.get("files"):
+                yield f"  {'':>16}  {'':<12} files: {cli._printable(r['files'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "findings": [{k: v for k, v in r.items() if k != "whole"} for r in rows]},
+                         indent=2) + "\n"
+
+    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what"), ("files", "files")],
+                  rows, {"txt": as_text, "json": as_json}, summary)
+
+
 PROGRESS_SECONDS = 5           # check-image's progress (and a GUI job's cancel) at least this often
 CHECK_BATCH = 1024             # chunks fetched ahead at once by check-image
 
@@ -5716,9 +5796,11 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
     if getattr(image, "aff_evidence", None) is not None:
         return _check_aff(image, log, volumes)
+    if getattr(image, "aff4_evidence", None) is not None:
+        return _check_aff4(image, log, volumes)
     evidence = getattr(image, "evidence", None)
     if evidence is None or not hasattr(image, "chunk_data"):
-        raise SystemExit("check-image checks EnCase (E01) and AFF images; this source is not one")
+        raise SystemExit("check-image checks EnCase (E01), AFF and AFF4 images; this source is not one")
     import time
 
     md5, sha1 = hashlib.md5(), hashlib.sha1()
