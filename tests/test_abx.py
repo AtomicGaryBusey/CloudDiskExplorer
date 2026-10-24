@@ -93,3 +93,12 @@ def test_damage_is_an_error_not_a_guess():
         list(abx.events(b"<?xml"))
     with pytest.raises(abx.AbxError, match="outside a start tag"):
         list(abx.events(abx.MAGIC + bytes([abx.T_TRUE << 4 | abx.ATTRIBUTE]) + b"\xff\xff\x00\x01a"))
+
+
+def test_bad_utf8_and_a_lone_surrogate_are_replaced_not_raised():
+    """Automated security review: invalid UTF-8 in a string raised UnicodeDecodeError out of events(), past
+    timezone's AbxError handling."""
+    for raw, shown in ((b"\xff\xfeok", "\ufffd\ufffdok"), (b"\xed\xa0\x80", "\ufffd\ufffd\ufffd")):
+        data = abx.MAGIC + bytes([abx.T_INTERNED << 4 | abx.START_TAG]) + b"\xff\xff\x00\x01x" + \
+            bytes([abx.T_STRING << 4 | abx.ATTRIBUTE]) + b"\xff\xff\x00\x01v" + struct.pack(">H", len(raw)) + raw
+        assert list(abx.events(data)) == [("start", "x", {"v": shown})]

@@ -46,10 +46,9 @@ class _Reader:
         # modified UTF-8: NUL as C0 80 and characters past U+FFFF as surrogate pairs; Python's UTF-8 with
         # surrogatepass reads both apart from C0 80, mended first
         raw = self.take(self.unpack(">H")).replace(b"\xc0\x80", b"\x00")
-        text = raw.decode("utf-8", "surrogatepass")
         try:
-            return text.encode("utf-16", "surrogatepass").decode("utf-16")
-        except UnicodeDecodeError:
+            return raw.decode("utf-8", "surrogatepass").encode("utf-16", "surrogatepass").decode("utf-16")
+        except UnicodeError:            # not modified UTF-8, or a lone surrogate: shown with replacement characters
             return raw.decode("utf-8", "replace")
 
     def interned(self) -> str:
