@@ -2944,7 +2944,10 @@ node ID is free`, or `deleted: its node ID is another file's now` (a different g
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
 | `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
 
-On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy).
+On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On
+the CFReDS Moto E chip-off's userdata it lists 11,737 deleted files, most of them Android's atomic rewrites (each
+earlier version of a settings file is an inode deleted when the new one was renamed over it); over the network it
+took 14.5 minutes.
 
 ### udf-history
 

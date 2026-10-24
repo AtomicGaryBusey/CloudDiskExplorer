@@ -1526,7 +1526,13 @@ from 168, elapsed_time). Damaging the checkpoint, NAT and node blocks a clean re
 lost no entries silently: the two seeds that lost data named it. On a real phone, the CFReDS Moto E chip-off's 5 GiB
 userdata (read from NIST's bucket by range requests, GET only): its /data folders list, and `timezone` reads
 America/New_York, written 2015-08-19 06:56:25 UTC, with settings.db's auto_time_zone and auto_time both 1 (the
-network). Indexing it over the network took 7 minutes.
+network). Indexing it over the network took 7 minutes. `f2fs-deleted` (14.5 minutes over the network) found 11,737
+deleted files in older inode copies: 4,764 whose node ID is free and 6,973 whose node ID is another file's now. Most
+are Android's atomic rewrites (packages.xml, package-restrictions.xml, sync and job state: each written to a new
+inode and renamed over the old, so every earlier version is a deleted inode), many held whole inline in the copy (an
+app's shared preferences XML among them); 31 name blocks a live file holds now, and 47 lost part of their data to
+nodes since freed or reused. The newest are dated 2018-02-21, so the phone was in use until then, though its zone
+setting was written in 2015.
 
 ## 74. Open questions
 
