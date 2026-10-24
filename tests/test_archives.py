@@ -929,7 +929,6 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
     assert listed[name]["transient"] and "case" in listed
     for body, status in (({"path": "/images"}, 400), ({"path": "/nope.img"}, 404), ({}, 400)):
         server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", body, expect=status)
-    server.json("POST", f"/api/disks/{name}/volumes/0/open-inner", {"path": "/README.TXT"}, expect=404)  # saved only
     server.json("DELETE", f"/api/disks/{name}", expect=200)
     assert name not in {d["name"] for d in server.json("GET", "/api/disks")}
     server.json("GET", f"/api/disks/{name}", expect=404)
@@ -1004,3 +1003,45 @@ def test_learning_a_compressed_files_size_reports_progress_and_can_be_cancelled(
     assert job["cancellable"]
     assert server.wait_job(job["id"])["status"] == "cancelled"
     assert not server.json("GET", "/api/disks/bomb")["volumes"][0].get("indexed")
+
+
+
+def test_gui_opens_an_image_inside_an_image_it_opened(env, server, tmp_path):  # noqa: F811
+    """The cdexp MCP server's 2026-10-21 ask: open-inner on an inner disk (a zip inside an opened VMDK). Here a zip in
+    a zip on a saved disk, holding a floppy image: three levels, each through open-inner, nothing saved; and nesting
+    is bounded."""
+    import io
+
+    floppy = gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes())
+    middle = io.BytesIO()
+    with zipfile.ZipFile(middle, "w") as z:
+        z.writestr("disks/floppy.img", floppy)
+    evidence = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(evidence, "w") as z:
+        z.writestr("images/middle.zip", middle.getvalue())
+    server.json("POST", "/api/disks", {"name": "case", "url": str(evidence)}, expect=201)
+    saved = (env / "config" / "sources.json").read_text()
+
+    def open_in(disk, path):
+        label = server.json("GET", f"/api/disks/{disk}")["volumes"][0]["label"]
+        job = server.json("POST", f"/api/disks/{disk}/volumes/{label}/index", {}, expect=202)["job"]
+        assert job is None or server.wait_job(job["id"])["status"] == "done"
+        return server.json("POST", f"/api/disks/{disk}/volumes/{label}/open-inner", {"path": path}, expect=201)
+    middle_disk = open_in("case", "/images/middle.zip")
+    assert middle_disk["volumes"][0]["fs_type"] == "archive"
+    floppy_disk = open_in(middle_disk["name"], "/disks/floppy.img")
+    assert floppy_disk["volumes"][0]["fs_type"] == "fat" and floppy_disk["transient"]
+    label = floppy_disk["volumes"][0]["label"]
+    job = server.json("POST", f"/api/disks/{floppy_disk['name']}/volumes/{label}/index", {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    assert "README.TXT" in {r["name"] for r in server.json("GET", vol_url(floppy_disk["name"], label, "ls", path="/"))}
+    assert (env / "config" / "sources.json").read_text() == saved          # nothing saved at any level
+    from cdexp.gui import server as server_module
+
+    original = server_module.MAX_NESTING
+    server_module.MAX_NESTING = 2
+    try:
+        server.json("POST", f"/api/disks/{floppy_disk['name']}/volumes/0/open-inner", {"path": "/README.TXT"},
+                    expect=400)                                             # a third inner: level: refused
+    finally:
+        server_module.MAX_NESTING = original

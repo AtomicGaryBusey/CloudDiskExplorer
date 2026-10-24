@@ -57,13 +57,14 @@ FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
-            "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows",
+            "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "open-inner-nested", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows",
             "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "jumplist-appids", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
+MAX_NESTING = 4            # open-inner on an image open-inner opened, at most this deep
 LS_LIMIT = 10000  # entries per page of a directory listing
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
@@ -263,12 +264,18 @@ class App:
                         for name, source in sorted(self.library.transient.items())]
 
     def open_inner(self, name, label, body) -> dict:
-        """Open a disk image stored as a file on a saved disk's volume (`inner:NAME#LABEL:PATH`) for browsing, without
-        saving it: it lasts until the server stops or it is removed. Returns its name for the other routes."""
+        """Open a disk image stored as a file on a saved disk's volume (`inner:NAME#LABEL:PATH`), or on an image opened
+        this way (a zip inside an opened VMDK: its own inner: source is the outer one), for browsing, without saving
+        it: it lasts until the server stops or it is removed. Returns its name for the other routes."""
         from ..inner import split
 
-        if name not in cli._load_sources():
-            raise ApiError(404, f"unknown disk {name!r}: open-inner reads images on saved disks only", "no_disk")
+        with self.lock:
+            outer = self.library.transient.get(name)
+        if outer is None and name not in cli._load_sources():
+            raise ApiError(404, f"unknown disk {name!r}: open-inner reads images on saved disks and on images it "
+                                f"opened", "no_disk")
+        if outer is not None and outer.startswith("inner:") and outer.count("inner:") >= MAX_NESTING:
+            raise ApiError(400, f"images nested more than {MAX_NESTING} deep are not opened", "bad_request")
         state = self.volume(name, label)
         path = str(body.get("path", "")).strip()
         if not path:
@@ -279,7 +286,7 @@ class App:
             raise ApiError(404, f"not found: {path}", "not_found")
         if row["kind"] != "file":
             raise ApiError(400, f"{row['path']} is a {row['kind']}, not an image file", "bad_request")
-        source = f"inner:{name}#{label}:{row['path']}"
+        source = f"inner:{outer if outer is not None else name}#{label}:{row['path']}"
         try:
             split(source)
         except ValueError as exc:

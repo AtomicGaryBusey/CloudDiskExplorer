@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### open-inner on an image it opened
+- **Added:** the GUI's API opens an image inside an image it opened (a zip inside an opened VMDK), up to four levels
+  of `inner:`, nothing saved; feature `open-inner-nested`. The CLI's nested `inner:` sources already worked.
+
 ### check-volume on UDF
 - **Added:** `check-volume` on UDF: the three anchors, every descriptor's CRC, the main volume descriptor sequence
   against its reserve copy, and the logical volume integrity descriptor (open or closed; free blocks, counts and next
