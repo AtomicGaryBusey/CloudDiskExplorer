@@ -2020,7 +2020,11 @@ order, with a note).
 One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
-as hex), `chunk` (the 64 KiB chunk it was read from) and `recovered`.
+as hex), `decoded` (a driver's binary data, when it is the I/O error log packet the driver logged: the request, the
+control code by name where known, the final status and its dump data; CD-ROM event 133 with
+`IOCTL_CDROM_EXCLUSIVE_ACCESS` names the caller that asked for the drive alone, as burning programs do while they
+write: "Windows" on the Data Leakage PC, four times on 2015-03-24), `chunk` (the 64 KiB chunk it was read from) and
+`recovered`.
 
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
 read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:

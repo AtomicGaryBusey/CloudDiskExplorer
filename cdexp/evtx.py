@@ -195,3 +195,43 @@ def _record(raw, chunk: int) -> Record:
                   level=_int(get("Level")), provider=_value(get("Provider_Name")) or None,
                   channel=_value(get("Channel")) or None, computer=_value(get("Computer")) or None,
                   user_sid=sid or None, data=data, chunk=chunk)
+
+
+# -- drivers' I/O error log packets ----------------------------------------------------------------------------------
+
+MAJOR_FUNCTIONS = {0x00: "IRP_MJ_CREATE", 0x02: "IRP_MJ_CLOSE", 0x03: "IRP_MJ_READ", 0x04: "IRP_MJ_WRITE",
+                   0x0E: "IRP_MJ_DEVICE_CONTROL", 0x0F: "IRP_MJ_INTERNAL_DEVICE_CONTROL", 0x16: "IRP_MJ_POWER",
+                   0x1B: "IRP_MJ_PNP"}
+IOCTLS = {0x2C05C: "IOCTL_CDROM_EXCLUSIVE_ACCESS"}
+
+
+def io_packet(record: Record) -> str | None:
+    """A driver event's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged (its error code's low word
+    is the event ID): the request, the control code, the final status and the dump data, in words. CD-ROM 133 with
+    IOCTL_CDROM_EXCLUSIVE_ACCESS names the caller that asked for the drive alone (burning programs do, while they
+    write), which the event's own text does not."""
+    raw = record.data.get("Binary") if isinstance(record.data, dict) else None
+    try:
+        data = bytes.fromhex(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+    if not data or len(data) < 0x28:
+        return None
+    major, _retry, dump_size, _strings, _offset, _category = struct.unpack_from("<BBHHHH", data, 0)
+    error, _unique, status, _sequence, ioctl = struct.unpack_from("<IIIII", data, 0x0C)
+    if record.event_id is None or error & 0xFFFF != record.event_id:
+        return None
+    dump = data[0x28:0x28 + min(dump_size, len(data) - 0x28)]
+    text = dump.split(b"\0", 1)[0].decode("ascii", "replace") if dump else ""
+    caller = text if text and text.isprintable() else None
+    parts = [MAJOR_FUNCTIONS.get(major, f"major function {major:#x}")]
+    if ioctl:
+        parts.append(f"{IOCTLS.get(ioctl, 'control code')} ({ioctl:#x})")
+    parts.append(f"final status {status:#x}")
+    said = "I/O error log packet: " + ", ".join(parts)
+    if ioctl == 0x2C05C and caller is not None:
+        said = (f"exclusive access to the drive asked for by the caller named {caller!r} "
+                f"(IOCTL_CDROM_EXCLUSIVE_ACCESS; burning programs take it while they write); " + said)
+    elif caller is not None:
+        said += f"; dump data {caller!r}"
+    return said

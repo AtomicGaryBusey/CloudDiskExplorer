@@ -717,7 +717,7 @@ def run_recycle_bin(session, opts, log) -> Result:
 # -- evtx ------------------------------------------------------------------------------------------------
 
 EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider", "channel", "computer", "user_sid",
-                "data", "chunk", "recovered"]
+                "data", "decoded", "chunk", "recovered"]
 EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
 
 
@@ -798,7 +798,7 @@ def run_evtx(session, opts, log) -> Result:
                            "event_id": rec.event_id, "level": rec.level, "provider": rec.provider,
                            "channel": rec.channel, "computer": rec.computer, "user_sid": rec.user_sid,
                            "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
-                           "chunk": rec.chunk, "recovered": rec.recovered}
+                           "decoded": evtx.io_packet(rec), "chunk": rec.chunk, "recovered": rec.recovered}
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
         result.summary.update(counts, problems=len(problems), dirty=len(dirty))

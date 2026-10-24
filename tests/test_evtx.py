@@ -235,3 +235,21 @@ def test_dirty_headers_are_one_note_not_one_per_file(tmp_path, monkeypatch):
     dirty = [n for n in result.notes if "marked dirty" in n]
     assert len(dirty) == 1 and dirty[0].startswith("7 file header(s) marked dirty") and dirty[0].endswith("and 2 more")
     assert result.summary["dirty"] == 7 and result.summary["problems"] == 0
+
+
+def test_a_drivers_packet_is_decoded():
+    """The cdexp MCP server's round 27, item 5: CD-ROM event 133's binary data, as the Data Leakage PC logged it on
+    2015-03-24 at 19:47: an IO_ERROR_LOG_PACKET (error code 0x40040085, 133) for IOCTL_CDROM_EXCLUSIVE_ACCESS, with the
+    caller's name, "Windows", as its dump data."""
+    binary = ("0e0040000100000000000000850004400100000000000000000000005cc00200000000000000000057696e646f7773"
+              + "00" * 57)
+
+    def record(event_id, data):
+        return evtx.Record(record=1412, time_created=None, event_id=event_id, level=4, provider="cdrom",
+                           channel="System", computer=None, user_sid=None, data=data, chunk=0)
+    said = evtx.io_packet(record(133, {"Data": ["\\\\Device\\\\CdRom0"], "Binary": binary}))
+    assert said.startswith("exclusive access to the drive asked for by the caller named 'Windows'")
+    assert "IRP_MJ_DEVICE_CONTROL, IOCTL_CDROM_EXCLUSIVE_ACCESS (0x2c05c), final status 0x0" in said
+    assert evtx.io_packet(record(134, {"Binary": binary})) is None              # the error code is another event's
+    assert evtx.io_packet(record(133, {"Binary": binary[:40]})) is None         # too short for a packet
+    assert evtx.io_packet(record(133, {"Binary": "zz"})) is None and evtx.io_packet(record(133, {})) is None

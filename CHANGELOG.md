@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### evtx: drivers' packets decoded
+- **Added:** a `decoded` column: a driver's binary data, when it is its I/O error log packet, in words (the request,
+  the control code, the status, the dump data). CD-ROM 133 names the caller that took exclusive access to the drive
+  (the cdexp MCP server's round 27).
+
 ### timezone: the zone's history from the System log
 - **Added:** `timezone` lists the zones the System log's daily uptime events (6013) name, in record order, and dates
   an `earlier` zone's change between the last event naming it and the first naming another (the cdexp MCP server's
