@@ -81,6 +81,8 @@ class Photo:
     datetime: str | None = None              # IFD0 DateTime: when the file was last changed, by the camera or software
     latitude: float | None = None            # decimal degrees, south negative
     longitude: float | None = None           # decimal degrees, west negative
+    latitude_dms: str | None = None          # as stored: degrees, minutes, seconds and the reference, then the rationals
+    longitude_dms: str | None = None
     altitude: float | None = None            # metres, below sea level negative
     gps_time: str | None = None              # UTC
     map_datum: str | None = None
@@ -219,6 +221,24 @@ def _time(raw: str | None, offset: str | None, subsec: str | None, name: str, no
     return shown
 
 
+def _dms(tag, ref: str | None) -> str | None:
+    """A GPS latitude or longitude as stored, beside its decimal form (the cdexp MCP server's round 31): degrees,
+    minutes and seconds with the reference, then the three rationals themselves (an edit can show in them)."""
+    if tag is None:
+        return None
+    values = tag.values if isinstance(tag.values, list) else []
+    if len(values) != 3:
+        return None
+
+    def rational(v):
+        num, den = getattr(v, "numerator", None), getattr(v, "denominator", None)
+        return f"{num}/{den}" if num is not None and den is not None else str(v)
+    parts = [_number(v) for v in values]
+    shown = (f"{parts[0]:g}° {parts[1]:g}' {parts[2]:g}\"" if all(p is not None for p in parts) else "?") + \
+        (f" {ref}" if ref else "")
+    return f"{shown} ({' '.join(rational(v) for v in values)})"[:200]
+
+
 def _degrees(tag, ref: str | None, name: str, limit: int, positive: str, negative: str, notes: list):
     if tag is None:
         return None
@@ -247,6 +267,8 @@ def _gps(tags: dict, photo: Photo) -> None:
     if (photo.latitude is None) != (photo.longitude is None):
         notes.append("only one of GPS latitude and longitude is readable: no position given")
         photo.latitude = photo.longitude = None
+    photo.latitude_dms = _dms(tags.get("GPS GPSLatitude"), _text(tags.get("GPS GPSLatitudeRef")))
+    photo.longitude_dms = _dms(tags.get("GPS GPSLongitude"), _text(tags.get("GPS GPSLongitudeRef")))
     if photo.latitude == 0 and photo.longitude == 0:
         notes.append("GPS position 0, 0: a receiver without a fix often writes it")
     altitude = tags.get("GPS GPSAltitude")

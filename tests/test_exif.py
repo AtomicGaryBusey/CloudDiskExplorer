@@ -94,6 +94,9 @@ def test_a_photo_with_gps():
     assert p.datetime_digitized == "2024-05-01T09:59:58" and p.datetime == "2024-05-01T10:00:00"   # no offsets
     assert p.latitude == pytest.approx(-(15 + 25 / 60 + 30.27 / 3600)) and p.latitude < 0     # south
     assert p.longitude == pytest.approx(28 + 17 / 60 + 6 / 3600)
+    # As stored, beside the decimal form (the cdexp MCP server's round 31)
+    assert p.latitude_dms.startswith("15° 25' 30.27\" S (15/1 25/1 ")
+    assert p.longitude_dms.startswith("28° 17' 6\" E (28/1 17/1 ")
     assert (p.altitude, p.gps_time, p.map_datum) == (1250.5, "2024-05-01T07:59:57.500Z", "WGS-84")
     assert (p.orientation, p.width, p.height) == ("6 (Rotated 90 CW)", 6000, 4000)
     assert any("DateTimeDigitized, DateTime: the camera's local clock, no offset recorded" in n for n in p.notes)
