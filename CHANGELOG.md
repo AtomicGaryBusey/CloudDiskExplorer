@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-volume on FAT
+- **Added:** `check-volume` on FAT12, FAT16 and FAT32 (CLI and GUI): the FAT copies, FAT32's backup boot sector,
+  FSInfo, the dirty flags, every live file's cluster chain (loops, bad links, short and long chains), cross-links,
+  and lost chains with their first bytes. Nothing is repaired.
+
 ### GUI: set the zone of record from Properties
 - **Added:** Properties' **Set zone…** sets the examiner's zone for a volume or the whole disk, remembered or for the
   session only, and clears it, as `cdexp zone` does; the times are read again on the new clock.

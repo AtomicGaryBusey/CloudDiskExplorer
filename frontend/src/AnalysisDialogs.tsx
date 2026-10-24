@@ -97,7 +97,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
-  "check-volume": ["ntfs", "refs"],
+  "check-volume": ["ntfs", "refs", "fat"],
   "check-archive": ["archive"],
   "check-times": ["ntfs", "apfs"],
   journal: ["ntfs", "refs"],
@@ -115,7 +115,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
-  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
+  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains" },
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: NTFS $SI times against $I30, $UsnJrnl and $LogFile; APFS times against when each file was added to its folder" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
@@ -644,7 +644,16 @@ export function AnalysisDialog({
                 </>
               )}
 
-              {kind === "check-volume" && request.fsType !== "refs" && (
+              {kind === "check-volume" && request.fsType === "fat" && (
+                <span>
+                  Compares the FAT copies and FAT32&apos;s backup boot sector, checks FSInfo&apos;s free count and the
+                  volume&apos;s dirty flags, follows every live file&apos;s and folder&apos;s cluster chain (loops, cross-links,
+                  chains shorter or longer than the size needs), and lists clusters in use that nothing reaches (what
+                  chkdsk would gather into FOUND.000). Nothing is repaired.
+                </span>
+              )}
+
+              {kind === "check-volume" && request.fsType !== "refs" && request.fsType !== "fat" && (
                 <>
                   <span>
                     Compares <span className="mono">$MFTMirr</span> with <span className="mono">$MFT</span>, the boot sector

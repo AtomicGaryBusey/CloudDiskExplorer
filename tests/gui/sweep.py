@@ -530,6 +530,23 @@ class Sweep:
                     page.get_by_text(re.compile("UTC unknown")).count() == unknown_before
                     and page.get_by_text(re.compile(r"America/New_York \(")).count() == 0)
 
+    def step_fat_check(self, page):
+        """Check volume on a FAT volume Windows made: the dialog says what it checks, and the volume is clean."""
+        self.open_volume(page, "fat-win")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check volume…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "fat-check-volume-dialog")
+        self.record("fat-check", "Check volume on FAT says what it checks, without NTFS's options",
+                    page.get_by_text(re.compile("Compares the FAT copies")).count() > 0
+                    and page.get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "fat-check-volume-results")
+        self.record("fat-check", "Windows' own FAT32 volume checks clean",
+                    page.get_by_text(re.compile(r"\b0 row\(s\)")).count() > 0)
+
     def step_fat_deleted(self, page):
         self.open_volume(page, "fat-win")
         page.get_by_text("A long deleted name.txt", exact=True).first.click()
@@ -948,7 +965,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

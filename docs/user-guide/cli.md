@@ -2823,6 +2823,27 @@ objid: 15 index entries, 15 files with object IDs
 0 finding(s)
 ```
 
+#### On FAT
+
+On FAT12, FAT16 and FAT32, `check-volume` looks at what chkdsk looks at, and reports it without repairing anything
+(`cdexp/fatcheck.py`, which reads the boot sector, the FATs and the directories itself, not through the parser the
+volume is browsed with). None of the NTFS and ReFS options apply.
+
+| Check | Reported when |
+|---|---|
+| `fat-copies` | A FAT differs from the first (`inconsistent`; a `note` when FAT32's mirroring is turned off) |
+| `boot` | FAT32's backup boot sector (sector 6) differs from the boot sector, by region |
+| `fsinfo` | FSInfo's free count is not the FAT's (`note`: Windows does not always keep it current), or it has no signatures |
+| `dirty` | FAT[1]'s clean-shutdown bit is clear (in use, or removed without ejecting), or its hard-error bit (`note`) |
+| `bad` | Clusters marked bad (`note`) |
+| `chain` | A live file's or folder's cluster chain loops, runs into a free or bad cluster or out of the data area, or is shorter than its size needs (its end is lost) or longer |
+| `cross-link` | Two chains share clusters: once per pair, with the count and the first shared cluster |
+| `lost` | Clusters in use that no file or folder reaches, as chains: each one's first cluster, volume byte offset, length and first bytes (what chkdsk gathers into FOUND.000) |
+
+Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's count is the FAT's), and so does
+the CFReDS Data Leakage USB stick: a quick-formatted, empty FAT32 file system whose old folders (`fat-orphans`) are in
+free clusters, which this check does not look at. It read the stick's two FATs and boot sectors over HTTP in 1.6 s.
+
 #### On ReFS
 
 On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote

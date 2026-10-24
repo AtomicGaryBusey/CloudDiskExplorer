@@ -30,7 +30,7 @@ EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 # kind -> (file systems it works on, None for any; option defaults as the CLI's argparse would give them)
 NTFS = ("ntfs",)
 KINDS = {
-    "check-volume": (("ntfs", "refs"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
+    "check-volume": (("ntfs", "refs", "fat"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     "check-image": (None, {"json": False}),

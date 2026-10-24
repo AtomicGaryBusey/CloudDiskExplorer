@@ -4363,11 +4363,45 @@ def _check_refs_volume(session, opts, log) -> Result:
     return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
 
 
+def _check_fat_volume(session, opts, log) -> Result:
+    """check-volume on FAT12, FAT16 and FAT32 (fatcheck.py): the FAT copies, the boot sector's backup, FSInfo, the dirty
+    flags, each live file's cluster chain, and lost chains."""
+    from . import fatcheck
+
+    if any(getattr(opts, k, None) for k in ("extract_bad", "extract_slack", "extract_unowned", "ram_slack",
+                                             "integrity")):
+        raise SystemExit("check-volume on FAT takes none of the NTFS and ReFS options")
+    try:
+        findings, coverage = fatcheck.check(session.volume.fh, log)
+    except fatcheck.FatCheckError as exc:
+        raise SystemExit(f"check-volume: {exc}")
+    for f in findings:
+        f.setdefault("ref", None)
+    summary = {"volume": session.volume.label, "coverage": coverage, "extracted": []}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        for name, value in summary["coverage"].items():
+            yield f"{name}: {value}\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in rows:
+            where = f" {cli._shown(f['path'], path=True)}" if f.get("path") else ""
+            yield f"[{f['check']}] {f['severity']}:{where}\n    {cli._printable(f['detail'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "coverage": summary["coverage"], "findings": list(rows),
+                          "extracted": []}, indent=2) + "\n"
+
+    return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
+
+
 def run_check_volume(session, opts, log) -> Result:
     from . import extendcheck, mftmirror, volcheck
 
     if session.volume.fs_type == "refs":
         return _check_refs_volume(session, opts, log)
+    if session.volume.fs_type == "fat":
+        return _check_fat_volume(session, opts, log)
     _require_ntfs(session, "check-volume")
     volume = session.volume
     paths = dict(session.index.db.execute(
