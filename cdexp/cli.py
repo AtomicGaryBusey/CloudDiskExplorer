@@ -1929,8 +1929,9 @@ def cmd_stat(args):
             for ea in info["eas"]:
                 need = " NEED_EA" if ea["flags"] & ntfsmeta.FILE_NEED_EA else ""
                 known = f" ({ea['known']})" if ea["known"] else ""
-                fields.append((f"  EA {_printable(ea['name'])}", f"{ea['size']} bytes{need}{known}: {ea['preview']}  "
-                                                                 f"(SHA-256 {ea['sha256']})"))
+                digest = f"  (SHA-256 {ea['sha256']})" if ea.get("sha256") else ""
+                fields.append((f"  EA {_printable(ea['name'])}", f"{ea['size']} bytes{need}{known}: {ea['preview']}"
+                                                                 f"{digest}"))
         if info.get("txf"):
             fields.append(("TxF", "$TXF_DATA present: changed in an NTFS transaction (TxF)"))
         if "dir_data" in info:
