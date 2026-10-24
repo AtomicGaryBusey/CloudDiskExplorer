@@ -213,3 +213,23 @@ def test_an_extent_named_many_times_is_opened_once():
     disk = vmdk.VmdkComposite(text, "/x/d.vmdk", open_file)
     assert calls == ["s.vmdk"] and disk.size == 100 * sectors * 512
     assert disk.extents[0][3]._table_limit < vmdk.VmdkDisk(io.BytesIO(sparse))._table_limit
+
+
+
+def test_a_descriptor_inside_an_archive_never_looks_on_this_computer(tmp_path, monkeypatch):
+    """The cdexp MCP server asked: can an image from evidence (inner:) reach files on the host? A descriptor's
+    extents were looked up beside "inner:ARCHIVE#/disk.vmdk" as a host path; they are refused now. (Parents and
+    backing files are refused there already: inner: opens images without a parent opener.)"""
+    import zipfile
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    _sets(tmp_path)
+    archive = tmp_path / "ev.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for name in ("flat.vmdk", "flat-flat.vmdk", "child.vmdk", "base.vmdk"):
+            z.write(tmp_path / name, name)
+    with pytest.raises(SystemExit, match="no folder of files beside it"):
+        cli.open_any(f"inner:{archive}#/flat.vmdk")
+    with pytest.raises(SystemExit, match="its parent is needed"):
+        cli.open_any(f"inner:{archive}#/child.vmdk")

@@ -784,8 +784,11 @@ def _extent_opener(descriptor: str):
         plain = file_name(name)
         if not plain:
             raise ContainerError(f"an extent named {name[:200]!r}: not a file name")
-        if "://" in descriptor and not descriptor.startswith(("http://", "https://")):
-            raise ContainerError(f"the extent {plain!r}: this source has no folder of files beside it")
+        # Beside a plain local file or an http(s) URL only: an image inside an archive or another source (inner:,
+        # parts:, ...) has no folder of its own, and its extents are never looked for on this computer
+        if not (descriptor.startswith(("http://", "https://")) or os.path.isfile(descriptor)):
+            raise ContainerError(f"the extent {plain!r}: this source has no folder of files beside it (give the "
+                                 f"descriptor and its extents as files)")
         path = sibling(descriptor, plain)
         if "://" not in path:
             try:

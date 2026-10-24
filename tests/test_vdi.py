@@ -43,7 +43,8 @@ def test_images_read_as_qemu_reads_them(sets, name):
 @pytest.mark.parametrize("field,value,message", [
     (0x4C, 4, "differencing image: its parent is named only by UUID"),
     (0x178, 3000, "blocks of 3000 bytes"),
-    (0x180, 1 << 29, "do not hold|runs past"),
+    (0x180, 1 << 29, "not the number it needs"),
+    (0x180, 25, "not the number it needs"),                            # one more block than 24 MiB needs
     (0x44, 0x00020000, "version 2"),
 ])
 def test_what_is_refused(sets, field, value, message):

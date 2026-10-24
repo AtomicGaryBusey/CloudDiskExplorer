@@ -161,3 +161,18 @@ def test_no_backing_file_is_followed_when_parents_are_not(sets):
     with pytest.raises(qcow.QcowError, match="is needed"):
         qcow.QcowDisk(io.BytesIO((folder / "onraw.qcow2").read_bytes()), str(folder / "onraw.qcow2"),
                       open_raw=cli._raw_backing_opener)
+
+
+
+def test_an_image_inside_an_archive_follows_no_backing_file(sets):
+    """inner: opens images without a parent opener: a backing file, raw or qcow2, is never looked for on the host."""
+    import zipfile
+
+    folder, _ = sets
+    archive = folder / "ev.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for name in ("child.qcow2", "base.qcow2", "onraw.qcow2", "raw.img"):
+            z.write(folder / name, name)
+    for name in ("child.qcow2", "onraw.qcow2"):
+        with pytest.raises(SystemExit, match="is needed"):
+            cli.open_any(f"inner:{archive}#/{name}")

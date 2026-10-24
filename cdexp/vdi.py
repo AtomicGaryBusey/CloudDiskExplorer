@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import errno
 import io
+from array import array
 import struct
 import threading
 import uuid
@@ -61,14 +62,18 @@ class VdiDisk(io.RawIOBase):
         size, block, extra, blocks, allocated = struct.unpack_from("<QIIII", head, 0x170)
         if not 512 <= block <= MAX_BLOCK or block & (block - 1):
             raise VdiError(f"blocks of {block} bytes: not a power of two VirtualBox uses")
-        if blocks > MAX_BLOCKS or blocks * block < size:
-            raise VdiError(f"{blocks} blocks of {block} bytes do not hold a disk of {size} bytes")
+        if blocks > MAX_BLOCKS or blocks * block < size or blocks > -(-size // block):
+            raise VdiError(f"{blocks} blocks of {block} bytes for a disk of {size} bytes: not the number it needs")
         if map_at + 4 * blocks > self.file_size:
             raise VdiError("the block map runs past the image")
         self.kind, self.size, self.block, self.extra, self.data_at = TYPES[kind], size, block, extra, data_at
         self.allocated_blocks = allocated
         self.uuid = str(uuid.UUID(bytes_le=head[0x188:0x198]))
-        self.map = struct.unpack(f"<{blocks}I", self._read(map_at, 4 * blocks)) if blocks else ()
+        self.map = array("I", self._read(map_at, 4 * blocks)) if blocks else array("I")   # 4 bytes an entry
+        if self.map.itemsize != 4:
+            raise VdiError("no 32-bit array type")
+        if struct.pack("=I", 1) != struct.pack("<I", 1):
+            self.map.byteswap()
         self.description = head[0x54:0x154].split(b"\0", 1)[0].decode("utf-8", "replace")
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
