@@ -1036,6 +1036,10 @@ def test_gui_opens_an_image_inside_an_image_it_opened(env, server, tmp_path):  #
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     assert "README.TXT" in {r["name"] for r in server.json("GET", vol_url(floppy_disk["name"], label, "ls", path="/"))}
     assert (env / "config" / "sources.json").read_text() == saved          # nothing saved at any level
+    # Closing the middle image leaves the floppy open: its source names the saved disk, not the middle's handles
+    server.json("DELETE", f"/api/disks/{middle_disk['name']}", expect=200)
+    assert "hello from a floppy" in server.request("GET", vol_url(floppy_disk["name"], label, "download",
+                                                                  path="/README.TXT"))[1].decode()
     from cdexp.gui import server as server_module
 
     original = server_module.MAX_NESTING
@@ -1045,3 +1049,34 @@ def test_gui_opens_an_image_inside_an_image_it_opened(env, server, tmp_path):  #
                     expect=400)                                             # a third inner: level: refused
     finally:
         server_module.MAX_NESTING = original
+    # Removing the saved disk closes every image opened from it, at any depth (their next reopen would fail)
+    removed = server.json("DELETE", "/api/disks/case", expect=200)
+    assert removed["closed"] == [floppy_disk["name"]]
+    assert {floppy_disk["name"], "case"}.isdisjoint(d["name"] for d in server.json("GET", "/api/disks"))
+
+
+def test_a_nested_image_keeps_its_outer_url_redacted(env, server, tmp_path, range_server):  # noqa: F811
+    """The commit security review (2026-10-23): an image opened from a transient disk added by URL names that URL in
+    its own source; closing the outer disk released the URL's redaction while the inner one still used it. The inner
+    image now holds it too, and releases it when it is closed."""
+    import io
+
+    from cdexp.gui.state import held_secrets
+
+    floppy = gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes())
+    evidence = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(evidence, "w") as z:
+        z.writestr("images/floppy.img", floppy)
+    url = range_server(evidence)
+    outer = server.json("POST", "/api/disks", {"name": "web", "url": url, "transient": True}, expect=201)["name"]
+    label = server.json("GET", f"/api/disks/{outer}")["volumes"][0]["label"]
+    job = server.json("POST", f"/api/disks/{outer}/volumes/{label}/index", {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    inner = server.json("POST", f"/api/disks/{outer}/volumes/{label}/open-inner", {"path": "/images/floppy.img"},
+                        expect=201)["name"]
+    secret = "sv=test&sig=SECRET"
+    assert any(secret in held for held in held_secrets())
+    server.json("DELETE", f"/api/disks/{outer}", expect=200)
+    assert any(secret in held for held in held_secrets())          # the inner image still names the URL
+    server.json("DELETE", f"/api/disks/{inner}", expect=200)
+    assert not any(secret in held for held in held_secrets())

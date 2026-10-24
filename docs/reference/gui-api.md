@@ -476,7 +476,10 @@ Open a disk image stored as a file on a saved disk's volume (a VM's `.vmdk`, a `
 `sources.json`, and the disk lasts until the server stops or it is removed with `DELETE /api/disks/{name}`. The
 volume must be indexed, `DISK` is a saved disk or an image opened this way (a zip inside an opened VMDK: feature
 `open-inner-nested`; at most 4 levels of `inner:`), and at most 32 images are open this way at once. Opening the same
-file again returns the same name.
+file again returns the same name. Each image is independent of the image it was opened from (its source names the
+saved disk or URL underneath): closing that image leaves it open. Removing the saved disk underneath closes every
+image opened from it, at any depth, and the response lists them in `closed`. An image opened from a disk added by
+URL keeps that URL redacted in messages for as long as it is open.
 
 Request body: `{"path": "/Users/tracy/VM/VM.vmdk"}`
 
