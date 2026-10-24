@@ -981,9 +981,10 @@ class Library:
             raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
         return source
 
-    def unlock_image(self, name: str, password: str, save: bool = True) -> dict:
+    def unlock_image(self, name: str, password: str | None, save: bool = True, keyfile: bytes | None = None) -> dict:
         """Check an encrypted Apple disk image's, a LUKS qcow2 image's or an encrypted AFF4 container's password as
-        `cdexp unlock DISK -v image` does, then save it (0600).
+        `cdexp unlock DISK -v image` does, then save it (0600); or an encrypted AFF4 container's certificate private key
+        (`keyfile`), checked by opening the container with it.
         Failures count against the disk as volume unlocks do; messages never hold the password."""
         from ..aff4 import Aff4Locked
         from ..applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked, WrongPassword
@@ -1003,16 +1004,25 @@ class Library:
                 disk = cli.open_any(source)   # without keys: an encrypted image is refused, with its header
             except ImageLocked as exc:
                 header = exc.header
-            except (QcowLocked, Aff4Locked):  # a LUKS qcow2 or an AFF4: the password is checked by opening it
+            except (QcowLocked, Aff4Locked) as locked:  # a LUKS qcow2 or an AFF4: checked by opening it
+                if keyfile is not None and not isinstance(locked, Aff4Locked):
+                    raise ApiError(409, f"disk {name} is not an encrypted AFF4 container: keyfile_base64 is for "
+                                        f"one's certificate private key", "not_encrypted") from None
+                key = {"keyfile": keyfile} if keyfile is not None else {"password": password}
                 try:
-                    cli.open_any(source, {IMAGE_LABEL: {"password": password}}).close()
+                    cli.open_any(source, {IMAGE_LABEL: key}).close()
                 except (QcowLocked, Aff4Locked):
                     self._image_failures[name].append(time.monotonic())
-                    raise ApiError(422, "the password does not unlock this image", "bad_key") from None
-                except (SystemExit, Exception):
+                    raise ApiError(422, "the private key does not unlock this container" if keyfile is not None
+                                   else "the password does not unlock this image", "bad_key") from None
+                except SystemExit as exc:
+                    if keyfile is not None:      # the key file's own reason (encrypted itself, not RSA): no key bytes
+                        raise ApiError(422, f"this key file cannot be used: {scrub(exc)}", "unsupported") from None
+                    raise ApiError(502, f"cannot open disk {name!r}", "open_failed") from None
+                except Exception:
                     raise ApiError(502, f"cannot open disk {name!r}", "open_failed") from None
                 self._image_failures.pop(name, None)
-                saved = self.store_key(name, IMAGE_LABEL, {"password": password}, save)
+                saved = self.store_key(name, IMAGE_LABEL, key, save)
                 self.forget(name)
                 return {"unlocked": True, "encryption": "image", "saved": saved}
             except SystemExit as exc:
@@ -1023,6 +1033,9 @@ class Library:
             else:
                 disk.close()
                 raise ApiError(409, f"disk {name} is not an encrypted Apple disk image", "not_encrypted")
+            if keyfile is not None:
+                raise ApiError(409, f"disk {name} is an encrypted Apple disk image: it takes a password, not "
+                                    f"keyfile_base64", "not_encrypted")
             try:
                 AppleCipher(header, password)
             except WrongPassword:

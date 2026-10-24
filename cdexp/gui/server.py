@@ -596,15 +596,30 @@ class App:
             raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     def unlock_image(self, name, body) -> dict:
-        """Check and save an encrypted Apple disk image's password, like `cdexp unlock DISK -v image`."""
+        """Check and save an encrypted image's password (an Apple disk image, a LUKS qcow2, an AFF4 container), or an
+        encrypted AFF4 container's certificate private key (keyfile_base64), like `cdexp unlock DISK -v image`."""
         body, save = _save_flag(body)
-        password = body.get("password") if isinstance(body, dict) else None
-        if set(body or {}) != {"password"} or not isinstance(password, str) or not password \
-                or len(password) > MAX_KEY_TEXT:
-            raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, given alone",
-                           "bad_request")
+        keyfile = None
+        if isinstance(body, dict) and set(body) == {"keyfile_base64"}:
+            value = body["keyfile_base64"]
+            if not isinstance(value, str) or not value or len(value) > (MAX_KEY_FILE // 3 + 1) * 4 + 4:
+                raise ApiError(400, f"keyfile_base64 must be base64 of a file of at most {MAX_KEY_FILE // 1024} KiB",
+                               "bad_request")
+            try:
+                keyfile = base64.b64decode(value, validate=True)
+            except (binascii.Error, ValueError):
+                raise ApiError(400, "keyfile_base64 is not valid base64", "bad_request") from None
+            if not keyfile or len(keyfile) > MAX_KEY_FILE:
+                raise ApiError(400, f"the file must be 1 byte to {MAX_KEY_FILE // 1024} KiB", "bad_request")
+            password = None
+        else:
+            password = body.get("password") if isinstance(body, dict) else None
+            if set(body or {}) != {"password"} or not isinstance(password, str) or not password \
+                    or len(password) > MAX_KEY_TEXT:
+                raise ApiError(400, f"give password (a non-empty string of at most {MAX_KEY_TEXT} characters) or "
+                                    f"keyfile_base64, alone", "bad_request")
         try:
-            return self.library.unlock_image(name, password, save)
+            return self.library.unlock_image(name, password, save, keyfile=keyfile)
         except ApiError:
             raise
         except Exception as exc:

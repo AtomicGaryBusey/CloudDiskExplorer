@@ -3,6 +3,7 @@ an aff4:EncryptedStream of AES-XTS chunks, its key under a password key bag and 
 logical image. one-bevy.aff4's files against pyaff4's reading of them; two-bevies.aff4's (pyaff4 does not read back
 its own stream past the first bevy) against what was written."""
 
+import base64
 import hashlib
 import io
 import json
@@ -50,7 +51,7 @@ def test_unlock_saves_the_password_and_the_files_open(env, made, capsys, monkeyp
     path = str(made / "two-bevies.aff4")
     with pytest.raises(SystemExit) as refused:
         cli.main(["info", path])
-    assert "its password is needed" in str(refused.value.code)      # said, and a failing exit
+    assert "its password or its certificate's private key (--keyfile KEY.pem) is needed" in str(refused.value.code)
     monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
     cli.main(["unlock", path, "-v", "image", "--password-stdin"])
     capsys.readouterr()
@@ -125,3 +126,82 @@ def test_a_container_encrypted_inside_an_encrypted_one_is_refused_by_name(made, 
     with pytest.raises(SystemExit, match="an encrypted container inside an encrypted container"):
         cli._open_aff4(str(made / "one-bevy.aff4"), open(made / "one-bevy.aff4", "rb"), password=PASSWORD)
     assert len(calls) == 2 and real is aff4.Aff4LogicalImage
+
+
+# -- the certificate key bag: the test private key the fixture's script made for these containers ------------------
+
+def _keys():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    der = base64.b64decode(EXPECTED["test_private_key_der_base64"])
+    key = serialization.load_der_private_key(der, password=None)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    sealed = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                               serialization.BestAvailableEncryption(b"key passphrase"))
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    curve = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return der, pem, sealed, other, curve
+
+
+@pytest.mark.parametrize("name", ["one-bevy.aff4", "two-bevies.aff4"])
+def test_the_certificates_private_key_opens_it(made, name):
+    der, pem, sealed, other, curve = _keys()
+    with open(made / name, "rb") as fh:
+        for key in (der, pem):
+            inner = aff4.Aff4Decrypted(fh, name, private_key=key)
+            assert inner.describe().endswith("unlocked with a certificate's private key)")
+            fs = open_archive(inner)
+            assert {m.stored: hashlib.sha256(fs.open(m).read()).hexdigest() for m in fs.members()} == \
+                {k: v["sha256"] for k, v in EXPECTED[name].items()}
+        with pytest.raises(aff4.Aff4Locked, match="opens none of"):
+            aff4.Aff4Decrypted(fh, name, private_key=other)
+        with pytest.raises(aff4.Aff4Error, match="itself encrypted"):
+            aff4.Aff4Decrypted(fh, name, private_key=sealed)
+        with pytest.raises(aff4.Aff4Error, match="not an RSA key"):
+            aff4.Aff4Decrypted(fh, name, private_key=curve)
+
+
+def test_a_container_with_only_a_certificate_key_bag_asks_for_the_private_key(made, tmp_path):
+    path = _rewritten(made, tmp_path, lambda t: t.replace("a aff4:PasswordWrappedKeyBag", "a aff4:SomeOtherKeyBag"))
+    der = _keys()[0]
+    with open(path, "rb") as fh:
+        with pytest.raises(aff4.Aff4Locked, match=r"its certificate's private key \(--keyfile KEY.pem\) is needed"):
+            aff4.Aff4Decrypted(fh, "certificate only")
+        with pytest.raises(aff4.Aff4Locked, match="no password key bag"):
+            aff4.Aff4Decrypted(fh, "certificate only", PASSWORD)
+        assert aff4.Aff4Decrypted(fh, "certificate only", private_key=der).size > 0
+
+
+def test_unlock_with_a_key_file(env, made, tmp_path, capsys):  # noqa: F811
+    der = _keys()[0]
+    key_path = tmp_path / "key.der"
+    key_path.write_bytes(der)
+    path = str(made / "one-bevy.aff4")
+    cli.main(["unlock", path, "-v", "image", "--keyfile", str(key_path)])
+    assert "private key saved to" in capsys.readouterr().err
+    assert cli.load_keys(path)["image"] == {"keyfile": der}
+    disk = cli.open_any(path, cli.load_keys(path))
+    assert "unlocked with a certificate's private key" in disk.describe()
+    disk.close()
+    plain = tmp_path / "plain.img"
+    plain.write_bytes(bytes(1 << 20))
+    with pytest.raises(SystemExit, match="--keyfile with -v image is for an encrypted AFF4"):
+        cli.main(["unlock", str(plain), "-v", "image", "--keyfile", str(key_path)])
+
+
+def test_gui_unlocks_with_a_key_file(made, env, server):  # noqa: F811
+    der, _, sealed, other, _ = _keys()
+    server.json("POST", "/api/disks", {"name": "gui-aff4-key", "url": str(made / "two-bevies.aff4")}, expect=201)
+    server.json("GET", "/api/disks/gui-aff4-key", expect=423)
+    route = "/api/disks/gui-aff4-key/unlock-image"
+    assert server.json("POST", route, {"keyfile_base64": base64.b64encode(other).decode()},
+                       expect=422)["code"] == "bad_key"
+    assert server.json("POST", route, {"keyfile_base64": base64.b64encode(sealed).decode()},
+                       expect=422)["code"] == "unsupported"
+    assert server.json("POST", route, {"keyfile_base64": "a", "password": "x"}, expect=400)["code"] == "bad_request"
+    server.json("POST", route, {"keyfile_base64": base64.b64encode(der).decode(), "save": False}, expect=200)
+    assert "unlocked with a certificate's private key" in json.dumps(server.json("GET", "/api/disks/gui-aff4-key"))
+    assert "image" not in cli.load_keys("gui-aff4-key")          # save: false keeps it in memory only

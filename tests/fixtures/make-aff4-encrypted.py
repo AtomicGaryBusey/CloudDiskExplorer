@@ -5,7 +5,9 @@ aff4-encrypted.json: their test password (made here; not a secret) and what the 
 Each holds an aff4:EncryptedStream (512-byte chunks, AES-XTS with each chunk's number as the tweak, stored in bevies
 like an ImageStream's) and two key bags for its key: an aff4:PasswordWrappedKeyBag (PBKDF2-HMAC-SHA256 of the
 password, salt and iterations; the key wrapped with RFC 3394 AES key wrap) and an aff4:PublicKeyEncryptedKeyBag (RSA
-OAEP to a certificate made here and thrown away). The decrypted stream is another AFF4 container, a logical image.
+OAEP, SHA-256 with MGF1-SHA-1, to a certificate made here). The decrypted stream is another AFF4 container, a logical
+image. The certificate's private key is a test key made by this script for these containers and nothing else: it is
+kept in the json, as base64 DER (not PEM), so the tests can open them with it.
 
   - one-bevy.aff4: three files, the encrypted stream within its first bevy (2,048 chunks of 512 bytes, 1 MiB); what
     the files hold is pyaff4's reading of them back with the password, the same as what was written;
@@ -16,6 +18,7 @@ OAEP to a certificate made here and thrown away). The decrypted stream is anothe
     docker run --rm -v "$PWD/tests/fixtures:/out" cdexp-pyaff4 python /out/make-aff4-encrypted.py
 """
 
+import base64
 import datetime
 import hashlib
 import io
@@ -39,6 +42,7 @@ TWO_BEVIES = [("/evidence/large.bin", random.Random(20261025).getrandbits(8 * 12
 
 
 def certificate(folder):
+    """A self-signed certificate's path, and its private key (DER)."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "cdexp test certificate")])
     now = datetime.datetime(2026, 10, 24)
@@ -48,7 +52,9 @@ def certificate(folder):
     path = os.path.join(folder, "cert.pem")
     with open(path, "wb") as fh:
         fh.write(cert.public_bytes(serialization.Encoding.PEM))
-    return path
+    der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    return path, der
 
 
 def make(path, files, cert):
@@ -77,7 +83,7 @@ def read_back(urn):
 
 def main():
     work = tempfile.mkdtemp()
-    cert = certificate(work)
+    cert, private_key = certificate(work)
     one = make(os.path.join(work, "one-bevy.aff4"), FILES, cert)
     back = read_back(one)
     for name, data in FILES:
@@ -88,8 +94,8 @@ def main():
         for name in ("one-bevy.aff4", "two-bevies.aff4"):
             tar.add(os.path.join(work, name), arcname=name)
     with open("/out/aff4-encrypted.json", "w") as fh:
-        json.dump({"password": PASSWORD, "one-bevy.aff4": back, "two-bevies.aff4": written}, fh, indent=1,
-                  sort_keys=True)
+        json.dump({"password": PASSWORD, "one-bevy.aff4": back, "two-bevies.aff4": written,
+                   "test_private_key_der_base64": base64.b64encode(private_key).decode()}, fh, indent=1, sort_keys=True)
         fh.write("\n")
     print(json.dumps(back, indent=1))
 

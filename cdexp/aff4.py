@@ -33,8 +33,9 @@ it) a Map over blocks named by their hash (aff4:sha512:...), each block's aff4:d
 An encrypted container (AFF4 Standard v1.2, as pyaff4 writes it) holds an aff4:EncryptedStream: 512-byte chunks in
 bevies as an ImageStream's, each AES-XTS encrypted with its chunk number as the tweak, under a 256-bit key (two AES-128
 keys) its key bags hold. An aff4:PasswordWrappedKeyBag wraps it (RFC 3394 AES key wrap) under PBKDF2-HMAC-SHA256 of
-the password, its salt and iterations; an aff4:PublicKeyEncryptedKeyBag under a certificate's RSA key, which needs
-the private key and is not read. Aff4Decrypted is the decrypted stream: another AFF4 container, opened as any is.
+the password, its salt and iterations; an aff4:PublicKeyEncryptedKeyBag encrypts it to a certificate's RSA key (OAEP,
+SHA-256 with MGF1-SHA-1, as pyaff4 writes it), opened with the certificate's private key. Aff4Decrypted is the
+decrypted stream: another AFF4 container, opened as any is.
 """
 
 from __future__ import annotations
@@ -87,6 +88,9 @@ MAX_SEGMENT_HELD = 64 << 20
 ENCRYPTED_CHUNK = 512
 MAX_KDF_ITERATIONS = 10_000_000       # pyaff4 writes 147,256
 MAX_PASSWORD_BAGS = 8                 # password key bags tried, each up to MAX_KDF_ITERATIONS of PBKDF2
+MAX_CERTIFICATE_BAGS = 64             # certificate key bags tried, each an RSA decryption
+MAX_KEY_FILE = 1 << 20
+MAX_RSA_BITS = 16384
 KEY_BAG_PASSWORD = AFF4 + "PasswordWrappedKeyBag"
 KEY_BAG_CERTIFICATE = AFF4 + "PublicKeyEncryptedKeyBag"           # a deflated zip segment up to this is decompressed once and kept
 MAX_LOGICAL_ITEMS = 10_000_000
@@ -1142,10 +1146,11 @@ def _hex(node: dict, predicate: str, what: str) -> bytes:
 
 
 class Aff4Decrypted(_Streams, io.RawIOBase):
-    """The container inside an encrypted AFF4 container, decrypted with `password`, as a seekable file. Aff4Locked
-    without a password, or when it unwraps none of the password key bags."""
+    """The container inside an encrypted AFF4 container, decrypted with `password` (its password key bags) or
+    `private_key` (a PEM or DER private key: its certificate key bags), as a seekable file. Aff4Locked without
+    either, or when neither opens a key bag."""
 
-    def __init__(self, fh, name: str = "", password: str | None = None):
+    def __init__(self, fh, name: str = "", password: str | None = None, private_key: bytes | None = None):
         self._load(fh, name)
         streams = sorted(s for s, node in self.graph.items() if AFF4 + "EncryptedStream" in _types(node))
         if len(streams) != 1:
@@ -1154,24 +1159,47 @@ class Aff4Decrypted(_Streams, io.RawIOBase):
         bags = [str(b) for b in node.get(AFF4 + "keyBag", []) if not isinstance(b, Literal)]
         kinds = {b: _types(self.graph.get(b, {})) for b in bags}
         by_password = [b for b in bags if KEY_BAG_PASSWORD in kinds[b]]
+        by_certificate = [b for b in bags if KEY_BAG_CERTIFICATE in kinds[b]]
         self.key_bags = ["password" if KEY_BAG_PASSWORD in kinds[b] else "certificate" if KEY_BAG_CERTIFICATE in kinds[b]
                          else "unknown" for b in bags]
-        if not by_password:
-            raise Aff4Error("an encrypted AFF4 container with no password key bag (" +
-                            (", ".join(self.key_bags) or "none") + "): a certificate's needs its private key, not read")
+        if not by_password and not by_certificate:
+            raise Aff4Error("an encrypted AFF4 container with no password or certificate key bag (" +
+                            (", ".join(self.key_bags) or "none") + ")")
         if len(by_password) > MAX_PASSWORD_BAGS:
             raise Aff4Error(f"{len(by_password)} password key bags: this tries at most {MAX_PASSWORD_BAGS} (each "
                             f"costs a key derivation)")
-        if password is None:
-            raise Aff4Locked("an encrypted AFF4 container: its password is needed (`cdexp unlock DISK -v image` asks "
-                             "for it, or the GUI's Image password)")
+        if len(by_certificate) > MAX_CERTIFICATE_BAGS:
+            raise Aff4Error(f"{len(by_certificate)} certificate key bags: this tries at most {MAX_CERTIFICATE_BAGS}")
+        self.unlocked_by = None
         self._xts_key = None
-        for bag in by_password:
-            self._xts_key = self._unwrap(self.graph[bag], bag, password)
-            if self._xts_key is not None:
-                break
-        if self._xts_key is None:
-            raise Aff4Locked("the password unwraps none of the encrypted AFF4 container's password key bags")
+        if private_key is not None:
+            if not by_certificate:
+                raise Aff4Locked("a private key was given, but the container has no certificate key bag: its "
+                                 "password is needed")
+            key = _private_key(private_key)
+            for bag in by_certificate:
+                self._xts_key = self._decrypt_bag(self.graph[bag], bag, key)
+                if self._xts_key is not None:
+                    self.unlocked_by = "a certificate's private key"
+                    break
+            if self._xts_key is None:
+                raise Aff4Locked("the private key opens none of the encrypted AFF4 container's certificate key bags")
+        elif password is not None:
+            if not by_password:
+                raise Aff4Locked("the container has no password key bag: its certificate's private key is needed "
+                                 "(`cdexp unlock DISK -v image --keyfile KEY.pem`)")
+            for bag in by_password:
+                self._xts_key = self._unwrap(self.graph[bag], bag, password)
+                if self._xts_key is not None:
+                    self.unlocked_by = "its password"
+                    break
+            if self._xts_key is None:
+                raise Aff4Locked("the password unwraps none of the encrypted AFF4 container's password key bags")
+        else:
+            needed = " or ".join((["its password"] if by_password else [])
+                                 + (["its certificate's private key (--keyfile KEY.pem)"] if by_certificate else []))
+            raise Aff4Locked(f"an encrypted AFF4 container: {needed} is needed (`cdexp unlock DISK -v image` asks "
+                             f"for it, or the GUI's Image password)")
         self.data = self._stream(streams[0])
         self.size = self.data.size
         self.pos = 0
@@ -1200,9 +1228,27 @@ class Aff4Decrypted(_Streams, io.RawIOBase):
         except InvalidUnwrap:
             return None
 
+    @staticmethod
+    def _decrypt_bag(node: dict, bag: str, key) -> bytes | None:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        wrapped = _hex(node, "wrappedKey", bag)
+        size = _int(node, "keySizeInBytes", bag, 1, 64)
+        if size != 32:
+            raise Aff4Error(f"key bag {bag}: a {size}-byte key: this reads 32 (AES-128-XTS)")
+        if len(wrapped) != key.key_size // 8:
+            return None                     # encrypted to another key's size: not this key's
+        try:
+            found = key.decrypt(wrapped, padding.OAEP(mgf=padding.MGF1(hashes.SHA1()), algorithm=hashes.SHA256(),
+                                                      label=None))
+        except ValueError:
+            return None
+        return found if len(found) == size else None
+
     def describe(self) -> str:
-        return (f"encrypted AFF4 container (AES-128-XTS; key bags: {', '.join(self.key_bags)}; unlocked with its "
-                f"password)")
+        return (f"encrypted AFF4 container (AES-128-XTS; key bags: {', '.join(self.key_bags)}; unlocked with "
+                f"{self.unlocked_by})")
 
     def readable(self):
         return True
@@ -1231,6 +1277,28 @@ class Aff4Decrypted(_Streams, io.RawIOBase):
             except Exception:
                 pass
         super().close()
+
+
+def _private_key(data: bytes):
+    """An RSA private key from PEM or DER bytes (not itself encrypted)."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import load_der_private_key, load_pem_private_key
+
+    if len(data) > MAX_KEY_FILE:
+        raise Aff4Error(f"the private key file is {len(data)} bytes, more than a key's")
+    try:
+        key = (load_pem_private_key if b"-----BEGIN" in data else load_der_private_key)(data, password=None)
+    except TypeError:
+        raise Aff4Error("the private key file is itself encrypted: give it decrypted (`openssl pkey -in KEY -out "
+                        "PLAIN.pem`)") from None
+    except (ValueError, UnsupportedAlgorithm) as exc:
+        raise Aff4Error(f"not a private key file this reads ({exc})") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise Aff4Error("the private key is not an RSA key: AFF4's certificate key bags are RSA")
+    if key.key_size > MAX_RSA_BITS:
+        raise Aff4Error(f"a {key.key_size}-bit RSA key: this reads up to {MAX_RSA_BITS}")
+    return key
 
 
 def is_encrypted(fh) -> bool:

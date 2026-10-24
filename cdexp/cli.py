@@ -244,6 +244,14 @@ def _image_password(keys: dict | None) -> str | None:
     return ((keys or {}).get(IMAGE_LABEL) or {}).get("password")
 
 
+def _image_private_key(keys: dict | None) -> bytes | None:
+    """An encrypted AFF4 container's certificate private key, saved by `cdexp unlock DISK -v image --keyfile`."""
+    from .applecrypt import IMAGE_LABEL
+
+    found = ((keys or {}).get(IMAGE_LABEL) or {}).get("keyfile")
+    return found if isinstance(found, bytes) else None
+
+
 def _decrypted(disk, password: str | None):
     """An encrypted Apple disk image (DMG or sparse image) as its decrypted data; any other disk unchanged."""
     from . import applecrypt
@@ -279,6 +287,7 @@ def open_any(source: str, keys: dict | None = None):
     such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside. `keys` are the disk's
     saved keys (load_keys): an encrypted Apple disk image needs its password there, under "image"."""
     password = _image_password(keys)
+    private_key = _image_private_key(keys)
     search: list[str] = []
     if source.startswith("parents:"):   # parents:DIR[+DIR...]#CHILD: folders to look for its parents in too
         folders, sep, child = source[len("parents:"):].partition("#")
@@ -306,7 +315,7 @@ def open_any(source: str, keys: dict | None = None):
             elif aff.is_aff(disk):
                 inner = _open_aff(source, disk)
             elif aff4.is_aff4(disk):
-                inner = _open_aff4(source, disk, siblings=False, password=password)
+                inner = _open_aff4(source, disk, siblings=False, password=password, private_key=private_key)
             elif udif.is_udif(disk):
                 try:
                     inner = udif.UdifDisk(disk)
@@ -373,7 +382,7 @@ def open_any(source: str, keys: dict | None = None):
         from . import aff4
 
         if not found and aff4.is_aff4(disk):   # an AFF4 container (with the rest of a striped set beside it)
-            return _open_aff4(source, disk, password=password)
+            return _open_aff4(source, disk, password=password, private_key=private_key)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -563,11 +572,13 @@ def _open_aff(source: str, fh):
         raise SystemExit(f"AFF: {exc}")
 
 
-def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = None):
+def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = None,
+               private_key: bytes | None = None):
     """The disk inside an AFF4 container open as `fh`, with the other files of a striped set (NAME_1.aff4,
     NAME_2.aff4, ...) beside it when its map names streams it does not hold: looked for in its folder, or for a URL
     tried in turn up to the first missing. A logical image (files) is `fh` itself, its volume the file list; an
-    encrypted container is the one inside it, decrypted with `password` (aff4.Aff4Locked without the right one)."""
+    encrypted container is the one inside it, decrypted with `password` or a certificate's `private_key`
+    (aff4.Aff4Locked without the right one)."""
     from . import aff4
     from .parts import sibling
 
@@ -581,7 +592,7 @@ def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = No
         except aff4.Aff4Encrypted:
             if isinstance(fh, aff4.Aff4Decrypted):
                 raise aff4.Aff4Error("an encrypted container inside an encrypted container: not read") from None
-            inner = aff4.Aff4Decrypted(fh, shown, password)
+            inner = aff4.Aff4Decrypted(fh, shown, password, private_key)
             if not aff4.is_aff4(inner):
                 inner.close()
                 raise aff4.Aff4Error("the decrypted stream is not an AFF4 container") from None
@@ -3201,11 +3212,17 @@ def _unlock_image(args, source: str) -> None:
                 locked_aff4 = not locked_qcow and aff4.is_encrypted(raw)
             finally:
                 raw.close()
+    if getattr(args, "keyfile", None) and not locked_aff4:
+        raise SystemExit("--keyfile with -v image is for an encrypted AFF4 container's certificate private key; this "
+                         "is not one")
     if locked_qcow or locked_aff4:
         what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container"
         problem = None
-        for password in _read_password(args, "image"):
-            key = {"password": password}
+        if getattr(args, "keyfile", None):
+            tries = [{"keyfile": Path(args.keyfile).expanduser().read_bytes()}]
+        else:
+            tries = [{"password": password} for password in _read_password(args, "image")]
+        for key in tries:
             try:
                 disk = open_any(source, {IMAGE_LABEL: key})
             except (qcow.QcowLocked, aff4.Aff4Locked) as exc:  # a wrong password among them
@@ -3216,7 +3233,8 @@ def _unlock_image(args, source: str) -> None:
                 log(f"unlocked: {disk.describe()}; volumes {', '.join(map(_printable, labels)) or 'none found'}")
             finally:
                 disk.close()
-            log(f"password saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+            saved = "private key" if "keyfile" in key else "password"
+            log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
             return
         raise SystemExit(f"{what}: {problem}")
 
@@ -4994,7 +5012,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--password-stdin", action="store_true",
                    help="archives, encrypted Apple disk images and encrypted APFS volumes: read the password (or several, one per line) "
                         "from standard input")
-    p.add_argument("--keyfile", help="LUKS key file")
+    p.add_argument("--keyfile", help="LUKS key file; with -v image, an encrypted AFF4 container's certificate private "
+                                     "key (PEM or DER, not itself encrypted)")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
     p.add_argument("--vault", help="try every Azure Disk Encryption key in this Key Vault")

@@ -596,9 +596,11 @@ An encrypted AFF4 container (AFF4 Standard v1.2, as pyaff4 writes it) holds anot
 `aff4:EncryptedStream` is 512-byte chunks, each AES-XTS encrypted with its number as the tweak. Its password opens it
 as an encrypted Apple disk image's does: `cdexp unlock DISK -v image` (or the GUI's Image password) checks it against
 the container's password key bag (PBKDF2-HMAC-SHA256, then RFC 3394 AES key unwrap) and saves it; without it the
-container is refused, saying so. The container inside opens as any does (a disk, or a logical image's files). A
-certificate's key bag (RSA, needing its private key) is not read, nor more than 10,000,000 PBKDF2 iterations or 8
-password key bags. Checked on containers pyaff4 0.34 wrote (`tests/fixtures/make-aff4-encrypted.py`): one within
+container is refused, saying so. A certificate key bag (the key encrypted to a certificate's RSA key, OAEP with
+SHA-256 and MGF1-SHA-1) opens with the certificate's private key instead: `cdexp unlock DISK -v image --keyfile
+KEY.pem` (PEM or DER, not itself encrypted: `openssl pkey -in KEY -out PLAIN.pem` decrypts one), or the GUI's
+`keyfile_base64`. The container inside opens as any does (a disk, or a logical image's files). Not read: more than
+10,000,000 PBKDF2 iterations, 8 password key bags or 64 certificate key bags. Checked on containers pyaff4 0.34 wrote (`tests/fixtures/make-aff4-encrypted.py`): one within
 the encrypted stream's first bevy, identical to pyaff4's reading of it, and one past it, identical to what was
 written; pyaff4 0.34 does not read its own stream past the first bevy back.
 
