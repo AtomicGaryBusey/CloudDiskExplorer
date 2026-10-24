@@ -161,7 +161,10 @@ PYAFF4 = {"Base-Linear.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01
           "Base-Linear-AllHashes.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01db3a388feda6c13",
           "Base-Allocated.aff4": "c1c99315c2ff74e3f37247639e4f8bb2fb7c49ad09f9d6965ac567ce5e6e3c75",
           "Base-Linear-ReadError.aff4": "648d87d2e045334e750bda297f9c9a5f122b1c07ac673c16dcec46f5f18cd555",
-          "Striped/Base-Linear_2.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01db3a388feda6c13"}
+          "Striped/Base-Linear_2.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01db3a388feda6c13",
+          # Evimetry 2.x, before the standard (pyaff4's legacy reading; it does not read the read-error one)
+          "PreStd/Base-Linear.af4": "11cbe8247a032af9884a319c9eece74b8b2b7f5b468c7b1fb553d060cc7eafd9",
+          "PreStd/Base-Allocated.af4": "c1adb3dd01eb0bb5932e0ba9f9f11f60c679e5503e830fe414294c7689e1c448"}
 
 
 @pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
@@ -234,3 +237,38 @@ def test_a_member_read_is_bounded_by_its_limit_itself(sets):
     assert container.read("information.turtle", len(whole)) == whole
     with pytest.raises(aff4.Aff4ReadError, match=f"is more than {len(whole) - 1} bytes"):
         container.read("information.turtle", len(whole) - 1)
+
+
+
+@pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
+def test_the_pre_standard_read_error_image_is_the_linear_one_but_where_it_was_unreadable():
+    """pyaff4 does not read Evimetry 2.x's UnreadableData: the read-error image is checked against the linear one
+    of the same device instead, identical outside its 2 MiB the map marks unreadable, and its stream's stored hashes."""
+    linear = aff4.Aff4Disk(open(Path(REFERENCE) / "PreStd/Base-Linear.af4", "rb"), "linear").read()
+    disk = aff4.Aff4Disk(open(Path(REFERENCE) / "PreStd/Base-Linear-ReadError.af4", "rb"), "error")
+    data = disk.read()
+    gaps = [(e[0], e[1]) for e in disk.data.entries if disk.data.targets[e[3]].urn.endswith("UnreadableData")]
+    assert sum(n for _, n in gaps) == 2 << 20
+    kept = bytearray(data)
+    for at, n in gaps:
+        assert data[at:at + 14] == b"UNREADABLEDATA"
+        kept[at:at + n] = linear[at:at + n]
+    assert bytes(kept) == linear
+    assert ops.run_check_image(disk, None, lambda m: None).summary["verified"] is True
+
+
+def test_pre_standard_names_index_and_symbolic_streams():
+    """Evimetry 2.x (the afflib.org/2009 namespace): its names read as the standard's, its bevy index of 32-bit
+    offsets from the second chunk on, and its symbolic streams' two spellings."""
+    pre = aff4.PRESTD
+    graph = aff4._from_prestd({"aff4://m": {aff4.RDF_TYPE: [pre + "map", pre + "Image"], pre + "size": ["9"]},
+                               "aff4://s": {aff4.RDF_TYPE: [pre + "stream"], pre + "chunk_size": ["32768"],
+                                            pre + "CompressionMethod": ["http://code.google.com/p/snappy/"]}})
+    assert graph["aff4://m"][aff4.RDF_TYPE] == [aff4.AFF4 + "Map", aff4.AFF4 + "Image"]
+    assert graph["aff4://s"][aff4.AFF4 + "chunkSize"] == ["32768"] and aff4.AFF4 + "compressionMethod" in \
+        graph["aff4://s"]
+    index = aff4._prestd_index(struct.pack("<2I", 100, 250), 400)
+    assert [aff4.INDEX_ENTRY.unpack_from(index, i * 12) for i in range(3)] == [(0, 100), (100, 150), (250, 150)]
+    assert aff4._Symbolic(pre + "FF").read(0, 3) == b"\xff" * 3
+    assert aff4._Symbolic("http://afflib.org/2012/SymbolicStream#61").read(0, 2) == b"aa"
+    assert aff4._Symbolic(pre + "UnreadableData").read(0, 14) == b"UNREADABLEDATA"

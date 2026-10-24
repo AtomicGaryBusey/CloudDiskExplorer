@@ -584,13 +584,18 @@ one container, streams in others) opens from any of its files, the others found 
 to the first missing); a stream no container holds is an error, never zeros. `info` and the GUI show the device
 (make, model, serial, firmware, interface), the acquisition's times, the case details and each stream's stored
 hashes; `check-image` reads every chunk of every stream, compares each stream's stored hashes (MD5, SHA-1, SHA-256,
-SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. Not
-read: AFF4 written before the standard (Evimetry 2.x), logical images (AFF4-L), encrypted containers.
+SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. AFF4
+written before the standard (Evimetry 2.x, the `afflib.org/2009` namespace, usually `.af4`) is read too: its names
+taken as the standard's, the image being its own map, its bevy index of 32-bit offsets, and its symbolic streams'
+spellings. Not read: logical images (AFF4-L), encrypted containers.
 
 Checked on the AFF4 Canonical Reference Images (Evimetry; github.com/aff4/ReferenceImages): `Base-Linear`,
-`Base-Allocated`, `Base-Linear-AllHashes`, `Base-Linear-ReadError` and the striped `Base-Linear_1`/`_2` are
+`Base-Allocated`, `Base-Linear-AllHashes`, `Base-Linear-ReadError`, the striped `Base-Linear_1`/`_2` and the
+pre-standard `Base-Linear.af4` and `Base-Allocated.af4` are
 identical to pyaff4's reading of them (the striped pair to `Base-Linear`), every stored stream hash matches (all five
 algorithms on AllHashes), and `Base-ExabyteSparse` (9 EB) reads as pyaff4 reads it at its start, its data and its end.
+pyaff4 does not read the pre-standard `Base-Linear-ReadError.af4`: it reads as the linear one of the same device but
+for the 2 MiB its map marks unreadable, and its stream's stored hashes match.
 The tests' own containers are pyaff4's (snappy, zlib, stored; `tests/fixtures/make-aff4.py`). LZ4 is checked on no
 real container: the reference images are snappy, and pyaff4 0.34 writes LZ4 chunks with a size prefix it cannot
 read back itself.

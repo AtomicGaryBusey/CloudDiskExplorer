@@ -21,8 +21,10 @@ model and serial, the acquisition's times and hashes) whose aff4:dataStream is a
   (aff4:Zero when none is named).
 
 Member names are the URNs %-escaped (`aff4%3A%2F%2F<uuid>/00000000`). A stream a map names that no container holds is
-an error, never zeros. Not read: AFF4 before the standard (Evimetry 2.x, the afflib.org/2009 namespace), logical
-images (files, AFF4-L), and encrypted containers; each is refused by name.
+an error, never zeros. AFF4 before the standard (Evimetry 2.x, the afflib.org/2009 namespace) is read as the standard
+is, its names translated (PRESTD_NAMES), the image its own map, its bevy index (`NNNNNNNN/index`) 32-bit offsets
+from the second chunk on, its symbolic streams spelt afflib.org/2009/aff4#FF or afflib.org/2012/SymbolicStream#61.
+Not read: logical images (files, AFF4-L), and encrypted containers; each is refused by name.
 """
 
 from __future__ import annotations
@@ -42,6 +44,13 @@ from . import seeking
 AFF4 = "http://aff4.org/Schema#"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 PRESTD = "http://afflib.org/2009/aff4#"
+SYMBOLIC_2012 = "http://afflib.org/2012/SymbolicStream#"
+# Evimetry 2.x (before the standard): its names for what the standard renamed; the rest keep their local name
+PRESTD_NAMES = {"map": "Map", "stream": "ImageStream", "chunk_size": "chunkSize", "chunks_in_segment": "chunksInSegment",
+                "CompressionMethod": "compressionMethod", "make": "diskMake", "model": "diskModel",
+                "serial": "diskSerial", "firmwareString": "diskFirmware", "deviceName": "diskDeviceName",
+                "diskInterfaceType": "diskInterfaceType", "StartTime": "startTime", "EndTime": "endTime",
+                "caseNotes": "CaseNotes"}
 COMPRESSION = {
     "http://code.google.com/p/snappy/": "snappy", "https://github.com/google/snappy": "snappy",
     "https://code.google.com/p/lz4/": "lz4", "https://github.com/lz4/lz4": "lz4",
@@ -204,6 +213,37 @@ def parse_turtle(text: str) -> dict[str, dict[str, list]]:
 
 # -- containers ---------------------------------------------------------------------------------------------------
 
+def _prestd_index(raw: bytes, bevy_size: int) -> bytes:
+    """Evimetry 2.x's bevy index, 32-bit chunk offsets from the second chunk on (the first starts at 0; the last runs
+    to the bevy's end), as the standard's (64-bit offset, 32-bit length) entries."""
+    offsets = struct.unpack(f"<{len(raw) // 4}I", raw[:len(raw) // 4 * 4])
+    starts = ([0] if not offsets or offsets[0] != 0 else []) + list(offsets)
+    out = bytearray()
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else bevy_size
+        if start >= bevy_size or end < start:
+            break
+        out += INDEX_ENTRY.pack(start, end - start)
+    return bytes(out)
+
+
+def _from_prestd(graph: dict) -> dict:
+    """Evimetry 2.x's graph in the standard's names: its afflib.org/2009 predicates and types renamed (PRESTD_NAMES,
+    else the same local name in the standard's namespace)."""
+    def name(iri):
+        if isinstance(iri, str) and not isinstance(iri, Literal) and iri.startswith(PRESTD):
+            local = iri[len(PRESTD):]
+            return AFF4 + PRESTD_NAMES.get(local, local)
+        return iri
+    out = {}
+    for subject, node in graph.items():
+        renamed = out.setdefault(subject, {})
+        for predicate, objects in node.items():
+            values = [name(o) for o in objects] if predicate == RDF_TYPE else objects
+            renamed.setdefault(name(predicate), []).extend(values)
+    return out
+
+
 def is_aff4(fh) -> bool:
     """A ZIP whose first member is one an AFF4 container starts with, or whose comment is an AFF4 volume URN."""
     try:
@@ -298,7 +338,10 @@ def _types(node: dict) -> set:
 class _Symbolic:
     def __init__(self, urn: str):
         self.urn = urn
-        name = urn[len(AFF4):] if urn.startswith(AFF4) else ""
+        name = urn[len(AFF4):] if urn.startswith(AFF4) else urn[len(PRESTD):] if urn.startswith(PRESTD) else \
+            "SymbolicStream" + urn[len(SYMBOLIC_2012):] if urn.startswith(SYMBOLIC_2012) else ""
+        if urn.startswith(PRESTD) and re.fullmatch(r"[0-9A-Fa-f]{2}", name):
+            name = "SymbolicStream" + name             # Evimetry 2.x's afflib.org/2009/aff4#FF
         if name == "Zero":
             self.pattern = b"\0"
         elif name == "UnknownData":
@@ -340,14 +383,22 @@ class _ImageStream:
         found = self.disk._index_get((self.urn, bevy))
         if found is None:
             name = f"{self.urn}/{bevy:08d}"
-            if name + ".index" not in self.container.members or name not in self.container.members:
+            if name not in self.container.members:
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy} is not in {self.container.name}")
-            declared = self.container.members[name + ".index"].file_size
-            if declared > self.per_bevy * INDEX_ENTRY.size:       # before reading it (the commit security review)
+            prestd = self.disk.prestd
+            index_name = name + ("/index" if prestd else ".index")
+            entry = 4 if prestd else INDEX_ENTRY.size
+            if index_name not in self.container.members:
+                raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index is not in {self.container.name}")
+            declared = self.container.members[index_name].file_size
+            if declared > self.per_bevy * entry:       # before reading it (the commit security review)
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index is {declared} bytes, more than "
                                     f"{self.per_bevy} chunks need")
             data_at, data_len = self.container.where(name)
-            found = (data_at, data_len, self.container.read(name + ".index", self.per_bevy * INDEX_ENTRY.size))
+            raw = self.container.read(index_name, self.per_bevy * entry)
+            if prestd:
+                raw = _prestd_index(raw, data_len)
+            found = (data_at, data_len, raw)
             self.disk._index_put((self.urn, bevy), found)
         return found
 
@@ -524,11 +575,12 @@ class Aff4Disk(io.RawIOBase):
             for member in c.members:
                 if member.endswith(("/00000000", "/map")):
                     self.where.setdefault(member.rsplit("/", 1)[0], c)
-        if any(PRESTD in p for node in self.graph.values() for p in node) or any(
-                str(t).startswith(PRESTD) for node in self.graph.values() for t in _types(node)):
-            raise Aff4Error("AFF4 written before the standard (Evimetry 2.x, the afflib.org/2009 namespace): not read")
+        # Evimetry 2.x, before the standard: its namespace and names, read as the standard's
+        self.prestd = any(PRESTD in p for node in self.graph.values() for p in node)
+        if self.prestd:
+            self.graph = _from_prestd(self.graph)
         images = sorted(s for s, node in self.graph.items() if AFF4 + "Image" in _types(node)
-                        and node.get(AFF4 + "dataStream"))
+                        and (node.get(AFF4 + "dataStream") or AFF4 + "Map" in _types(node)))
         if not images:
             if any(AFF4 + t in _types(node) for node in self.graph.values() for t in ("FileImage", "EncryptedStream")):
                 raise Aff4Error("an AFF4 logical image (files) or an encrypted container: not read")
@@ -537,7 +589,8 @@ class Aff4Disk(io.RawIOBase):
         self.image = self.graph[self.image_urn]
         self.other_images = images[1:]
         self._streams: dict[str, object] = {}
-        stream_urn = str(self.image[AFF4 + "dataStream"][0])
+        stream_urn = str(self.image[AFF4 + "dataStream"][0]) if self.image.get(AFF4 + "dataStream") else \
+            self.image_urn             # Evimetry 2.x: the image is its own map
         self.data = self._stream(stream_urn)
         if isinstance(self.data, _Symbolic):
             raise Aff4Error(f"the image's data stream {stream_urn} is symbolic")

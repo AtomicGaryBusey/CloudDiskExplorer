@@ -251,8 +251,8 @@ refused by name; an AFD folder of AFF files is read as one image; AFM is not rea
 AFF4 containers (AFF4 Standard v1.0, as Evimetry and pyaff4 write them): the disk is read through its map and image
 streams (snappy, LZ4, zlib, DEFLATE or stored chunks; symbolic streams; a striped set from any of its files); `info`
 shows the device, the acquisition and each stream's stored hashes, and `check-image` compares them. Checked on the
-AFF4 Canonical Reference Images against pyaff4's reading of them (identical) and their stored hashes. Pre-standard,
-logical and encrypted AFF4 are refused by name.
+AFF4 Canonical Reference Images against pyaff4's reading of them (identical) and their stored hashes, pre-standard
+(Evimetry 2.x) ones included. Logical and encrypted AFF4 are refused by name.
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
