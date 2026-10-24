@@ -80,6 +80,13 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 32 (2026-10-24; 6 of 6 succeeded, no hallucinations in twelve rounds, no leaks;
+  14 ready-made calls offered, 9 taken, 0 false positives).** Ranked: 1. (done 2026-10-24: the request row left out
+  where its exchange row covers it) pcap: each POST listed twice. 2. zip member times: DOS local shown as UTC; read
+  the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. browser-history: Chrome keyword rows
+  with a stale URL. 4. a volume label two volumes share. 5. system: LogonUI's last logon against the SAM's. 6.
+  recycle-bin `purged` null though the contents are gone. 7. logins: btmp's failed logins per user and host. 8. owner
+  on UDF: name UDF's structures; doc-meta: created after the last save.
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
   calls offered, 8 taken, 0 false positives; the HC agent found the Hotmail message through the POST note).** Ranked:
   1. (done 2026-10-24: `request` and `status` columns) pcap: METHOD path in a column of its own. 2. (done 2026-10-24: other Outlook kinds counted, not compared; none on the DL PC; and search-index's on_volume, DL PC 29 gone) mail: the search

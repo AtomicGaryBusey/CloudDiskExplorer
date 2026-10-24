@@ -111,8 +111,10 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     assert [r["kind"] for r in one].count("flow") == 4
     assert {(r["kind"], r["name"]) for r in one if r["kind"] != "flow"} == {
         ("dns query", "web.example.test"), ("dns answer", "web.example.test"), ("dns query", "missing.example.test"),
-        ("dns answer", "missing.example.test"), ("http request", "web.example.test"),
+        ("dns answer", "missing.example.test"),
         ("tls server name", "tls.example.test"), ("http exchange", "web.example.test")}
+    # its request's own row is left out: the exchange row carries it (the cdexp MCP server's round 32)
+    assert "HTTP request row(s) left out" in captured.err
     assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s), 3 HTTP exchange(s)" in captured.err
     assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
         captured.err.split("found by their contents")[1].split("\n")[0]
@@ -121,8 +123,6 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     exchange = next(r for r in one if r["kind"] == "http exchange")
     assert exchange["request"] + " -> " + exchange["status"] == exchange["detail"]
     assert exchange["request"].split(" ")[0] == "GET" and exchange["status"].startswith("HTTP/1.")
-    asked = next(r for r in one if r["kind"] == "http request")
-    assert asked["request"] == asked["detail"] and asked["status"] is None
     assert all(r["request"] is None for r in one if r["kind"] in ("flow", "dns query", "tls server name"))
     assert "screen.cap" not in captured.err and "memory.dmp" not in captured.err   # not captures: skipped quietly
     cli.main(["pcap", str(disk), "/screen.cap", "--format", "json"])
@@ -221,3 +221,12 @@ def test_requests_with_bodies_are_named_in_a_note(env, disk, capsys, monkeypatch
     err = capsys.readouterr().err
     assert "1 request(s) carry a body" in err and "web.example.test POST /send (11 bytes, " \
         "application/x-www-form-urlencoded)" in err
+
+
+def test_a_request_with_no_exchange_keeps_its_row(env, disk, capsys, monkeypatch):
+    """Only a request an exchange row covers is left out: one whose exchange was not reassembled stays."""
+    monkeypatch.setattr(pcap, "http_exchanges", lambda capture: [])
+    cli.main(["pcap", str(disk), "/captures/lo.pcap", "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    asked = next(r for r in rows if r["kind"] == "http request")
+    assert asked["request"] == asked["detail"] and asked["status"] is None

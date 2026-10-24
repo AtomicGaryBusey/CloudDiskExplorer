@@ -2189,7 +2189,8 @@ its first packet, usually the one that opened it; `first`, `last`, `packets`, `b
 
 **HTTP exchanges.** Each HTTP/1.x request and its response is also a row (`kind` `http exchange`: `name` the Host,
 `detail` `METHOD path -> status line`, and the two apart in `request` and `status`, `user_agents` the request's; an
-`http request` row has its METHOD path in `request` too), reassembled from the conversation's TCP segments:
+`http request` row has its METHOD path in `request` too, and is left out where an exchange row covers it, so a
+request is listed once; a note counts them), reassembled from the conversation's TCP segments:
 in sequence order (a segment can arrive before the one it follows), each byte once, stopping at a gap. `http` is JSON:
 for the request and the response, the body's `size`, `sha256` (the entity: chunked encoding and gzip or deflate
 undone), `type`, and for text its first 300 characters (`preview`); `complete` false where the capture lacks part of

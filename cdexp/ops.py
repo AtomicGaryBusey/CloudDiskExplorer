@@ -1134,7 +1134,19 @@ def run_pcap(session, opts, log) -> Result:
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
                        "user_agents": "; ".join(flow.user_agents) or None, "http": None, "request": None,
                        "status": None}
+            try:
+                exchanges = pcap.http_exchanges(capture)
+            except Exception as exc:          # never at the cost of the capture's other rows
+                exchanges = []
+                problems.append(f"{cli._printable(path)}: HTTP exchanges not read: {type(exc).__name__}")
+            # An exchange row carries its request (line, host, agent) and the bodies: the request's own row is left
+            # out where one does, so a POST is not listed twice (the cdexp MCP server's round 32)
+            covered = Counter((client, server, line.split(" -> ", 1)[0]) for _, client, server, _, line, _, _ in exchanges)
             for when, kind, source, destination, name, detail, agent in names:
+                if kind == "http request" and covered[(source, destination, detail)] > 0:
+                    covered[(source, destination, detail)] -= 1
+                    counts["requests_in_exchanges"] = counts.get("requests_in_exchanges", 0) + 1
+                    continue
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
                 yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
@@ -1143,11 +1155,6 @@ def run_pcap(session, opts, log) -> Result:
                        "destination_mac": None, "user_agents": agent, "http": None,
                        # an HTTP request's own METHOD path, in a column of its own (the cdexp MCP server's round 31)
                        "request": detail if kind == "http request" else None, "status": None}
-            try:
-                exchanges = pcap.http_exchanges(capture)
-            except Exception as exc:          # never at the cost of the capture's other rows
-                exchanges = []
-                problems.append(f"{cli._printable(path)}: HTTP exchanges not read: {type(exc).__name__}")
             counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
             for when, client, server, host, line, agent, bodies in exchanges:
                 if bodies["request"].get("size") and len(posted) < 50:
@@ -1186,6 +1193,10 @@ def run_pcap(session, opts, log) -> Result:
                             f"gap): `http` gives each body's size, SHA-256 (gzip and deflate undone), type and, for "
                             f"text, its first {pcap.PREVIEW} characters; complete false where the capture lacks part "
                             f"of it")
+        if counts.get("requests_in_exchanges"):
+            result.notes.append(f"{counts['requests_in_exchanges']} HTTP request row(s) left out: their exchange rows "
+                                f"carry them (request, host, agent) with the bodies; an http request row is kept only "
+                                f"where no exchange was reassembled for it")
         if posted:
             # The cdexp MCP server's round 30: an agent that left out the http column never saw the Hotmail compose
             # POST; a note names the requests that carry a body, so it is seen whatever columns are shown
