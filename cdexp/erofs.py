@@ -17,7 +17,7 @@ properties byte inverted, then a raw LZMA1 stream) and DEFLATE (raw) extents; bi
 count in the first non-head lcluster after it, flagged CBLKCNT); a compressed tail inline in the inode
 (ztailpacking: after the index pack of the lcluster holding the file's last byte); fragments (a file's tail, or all of
 it, in the packed inode the superblock names); and interlaced uncompressed clusters (their first bytes at their
-block's end). Zstandard frames are read with the zstandard module. Not read: deduplicated extents' sharing (each is
+block's end). Zstandard frames are read (zstdframe.py). Not read: deduplicated extents' sharing (each is
 read as its own), extra devices, and extended attributes: a file using one is listed with a note and its contents are
 not given.
 """
@@ -414,16 +414,13 @@ class ErofsFS:
             except zlib.error as exc:
                 raise ErofsError(f"inode {nid}: a DEFLATE extent does not decode ({exc})") from None
         if alg == 3:                         # a Zstandard frame
+            from . import zstdframe
+
             try:
-                import zstandard
-            except ImportError:
-                raise ErofsError(f"inode {nid}: Zstandard, and the zstandard module is not installed (pip install "
-                                 f"zstandard)") from None
-            try:
-                # Read at most the extent: a frame that says (or makes) more is not expanded past it
-                with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)) as reader:
-                    return reader.read(n)
-            except zstandard.ZstdError as exc:
+                return zstdframe.decompress(raw, n)          # never past the extent
+            except zstdframe.ZstdUnavailable as exc:
+                raise ErofsError(f"inode {nid}: {exc}") from None
+            except ValueError as exc:
                 raise ErofsError(f"inode {nid}: a Zstandard extent does not decode ({exc})") from None
         raise ErofsError(f"inode {nid}: compression algorithm {alg} is not read")
 

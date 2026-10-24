@@ -323,7 +323,7 @@ maintainer's (the project owner's) decision first.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   (done 2026-10-23: descriptor files with separate extents, and snapshot chains checked by CID; checked against
   qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
-  allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd and encryption not); VDI read since 2026-10-23
+  allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd clusters done 2026-10-24, qemu-img's image identical; encryption not); VDI read since 2026-10-23
   (dynamic, fixed; differencing refused); qcow version 1 is refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical
   to their E01s), AFD folders too. Correction 2026-10-23: CFReDS's bucket (cftt.cfreds.nist.gov, listed in full, about

@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### qcow2: zstd-compressed clusters
+- **Added:** qcow2 images with zstd-compressed clusters (compression type 1) are read, identical to `qemu-img convert`
+  on the test image qemu-img 7.2 made; they were refused by name. Zstandard is now read the same way everywhere
+  (`cdexp/zstdframe.py`: Python 3.14's `compression.zstd`, else the `zstandard` package): never past the cluster's
+  size, and a frame cut short is an error, where the `zstandard` reader alone gave its first bytes without a word.
+
 ### EROFS: Zstandard
 - **Added:** EROFS files compressed with Zstandard are read (with the `zstandard` module), each extent read no further
   than its size. Checked on two images erofs-utils 1.8 built and Linux 6.12 read back

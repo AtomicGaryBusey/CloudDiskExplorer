@@ -262,10 +262,11 @@ read over its parent chain, each parent found as a differencing VHD's is and che
 different parent is refused, never read as zeros. Checked against qemu-img on disks it and qemu-io made (a 4.2 GiB
 disk in three extents, a two-level snapshot chain).
 
-QEMU images (qcow2, versions 2 and 3): clusters stored, zero and zlib-compressed, read through backing chains (a
+QEMU images (qcow2, versions 2 and 3): clusters stored, zero, and zlib- or zstd-compressed (zstd with Python 3.14
+or the `zstandard` package), read through backing chains (a
 qcow2 or raw backing file, found as a differencing VHD's parent is; a missing one is refused, never read as zeros);
 internal snapshots are listed and the current state read. Checked against qemu-img on images it and qemu-io made.
-Encrypted images, zstd-compressed clusters, external data files and subclusters are refused by name, as is qcow
+Encrypted images, external data files and subclusters are refused by name, as is qcow
 version 1. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img; a VDI differencing
 image is refused by name (its parent is named only by UUID, in VirtualBox's media registry).
 

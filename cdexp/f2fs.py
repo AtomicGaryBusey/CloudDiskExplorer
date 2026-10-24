@@ -18,7 +18,7 @@ its extra attributes, with the algorithm and a checksum flag). A cluster that co
 the file's addresses, then the blocks holding it, then NEW_ADDR for the blocks it saved; those blocks start with a
 24-byte header (the compressed length and a CRC, then the data), and decompress to the whole cluster. A cluster that
 did not compress is stored as it is. LZO (and its run-length variant, LZO-RLE: Linux's lib/lzo bitstream version 1,
-written here from Documentation/staging/lzo.rst), LZ4 and Zstandard (the zstandard module) are read.
+written here from Documentation/staging/lzo.rst), LZ4 and Zstandard (zstdframe.py) are read.
 
 An fscrypt-encrypted folder's names (Android's file-based encryption) are shown as Linux shows them without the key:
 the no-key name, base64url (no padding) of the dentry's hash, a zero minor hash and the encrypted name, or of the
@@ -732,17 +732,12 @@ class _Cluster:
                 except ErofsError as exc:
                     raise ValueError(str(exc)) from None
             elif algorithm == 2:
+                from . import zstdframe
+
                 try:
-                    import zstandard
-                except ImportError:
-                    raise F2fsError(f"{where}: Zstandard, and the zstandard module is not installed "
-                                    f"(pip install zstandard)") from None
-                try:
-                    # Read at most the cluster: a frame that says (or makes) more is not expanded past it
-                    with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as reader:
-                        out = reader.read(self.size)
-                except zstandard.ZstdError as exc:
-                    raise ValueError(str(exc)) from None
+                    out = zstdframe.decompress(data, self.size)     # never past the cluster
+                except zstdframe.ZstdUnavailable as exc:
+                    raise F2fsError(f"{where}: {exc}") from None
             else:
                 raise F2fsError(f"{where}: compression algorithm {algorithm} is not one F2FS has")
         except (ValueError, IndexError) as exc:

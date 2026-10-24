@@ -53,7 +53,7 @@ Optional extras:
 |---|---|---|
 | `aws` | boto3 with its CRT (`aws login` credentials) | the `aws` subcommands and `ebs://` sources |
 | `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | LZFSE-compressed DMGs, HFS+ and APFS volumes |
-| `zstd` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, Zstandard members of zip and 7z) on Python before 3.14 |
+| `zstd` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, Zstandard members of zip and 7z), qcow2's zstd clusters, and F2FS's and EROFS's Zstandard clusters, on Python before 3.14 |
 | `gzip` | `indexed_gzip` | Large `.tar.gz` and `.gz` files (32 MiB and up): their seek points are kept in the cache, so reopening one does not decompress it again |
 
 ```sh

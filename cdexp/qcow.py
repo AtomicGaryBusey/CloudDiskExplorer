@@ -10,9 +10,9 @@ file when its format extension says raw), or as zeros when there is none. Intern
 current state is what is read.
 
 The backing file is found as a differencing VHD's parent is (beside the image, or in a folder given with parents:),
-a raw one by its file name only, never a path the image names, and must be there: an image whose backing file is missing is refused, never read as zeros. Not read: encrypted
-images (AES or LUKS), zstd-compressed clusters, external data files and extended L2 entries (subclusters); each is
-refused by name.
+a raw one by its file name only, never a path the image names, and must be there: an image whose backing file is missing is refused, never read as zeros. Zstandard-compressed
+clusters are read as one frame each (zstdframe.py). Not read: encrypted images (AES or LUKS), external data files and
+extended L2 entries (subclusters); each is refused by name.
 """
 
 from __future__ import annotations
@@ -220,19 +220,29 @@ class QcowDisk(io.RawIOBase):
         if data is not None:
             self._clusters.move_to_end(number)
             return data
-        if self.compression != 0:
-            raise QcowReadError("zstd-compressed clusters: not read")
+        if self.compression not in (0, 1):
+            raise QcowReadError(f"compression type {self.compression}: not read (qcow2 has 0, deflate, and 1, zstd)")
         bits = 62 - (self.cluster_bits - 8)
         offset = entry & ((1 << bits) - 1)
         sectors = ((entry >> bits) & ((1 << (self.cluster_bits - 8)) - 1)) + 1
         length = min(sectors * 512 - (offset & 511), self.file_size - offset)
         if length <= 0:
             raise QcowReadError(f"compressed cluster {number} lies past the image")
-        engine = zlib.decompressobj(-15)
-        try:
-            data = engine.decompress(self._read(offset, length), self.cluster)
-        except zlib.error as exc:
-            raise QcowReadError(f"compressed cluster {number} does not decompress: {exc}") from None
+        if self.compression == 1:          # one Zstandard frame, then padding to the sector
+            from . import zstdframe
+
+            try:
+                data = zstdframe.decompress(self._read(offset, length), self.cluster)
+            except zstdframe.ZstdUnavailable as exc:
+                raise QcowReadError(f"compressed cluster {number}: {exc}") from None
+            except ValueError as exc:
+                raise QcowReadError(f"compressed cluster {number} does not decompress: {exc}") from None
+        else:
+            engine = zlib.decompressobj(-15)
+            try:
+                data = engine.decompress(self._read(offset, length), self.cluster)
+            except zlib.error as exc:
+                raise QcowReadError(f"compressed cluster {number} does not decompress: {exc}") from None
         if len(data) < self.cluster:
             raise QcowReadError(f"compressed cluster {number} gives {len(data)} bytes, not {self.cluster}")
         self._clusters[number] = data
@@ -346,7 +356,7 @@ class QcowDisk(io.RawIOBase):
         if self.dirty:
             notes.append("marked dirty (not closed cleanly)")
         if self.compression:
-            notes.append("zstd compression: its compressed clusters are not read (an error, never zeros)")
+            notes.append("zstd compression: its compressed clusters are Zstandard frames")
         if self.parent is not None:
             notes.append(f"backing file {self.backing[:200]!r}"
                          + (f" ({self.parent.describe()})" if hasattr(self.parent, "describe") else ""))

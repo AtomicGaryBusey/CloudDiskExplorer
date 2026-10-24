@@ -58,11 +58,26 @@ def test_what_describe_says(sets):
     chain.close()
 
 
-def test_zstd_clusters_are_an_error_not_zeros(sets):
-    folder, _ = sets
+def test_zstd_clusters_read_as_qemu_img_reads_them(sets):
+    """Each zstd-compressed cluster is one Zstandard frame (qemu's compression type 1): the disk reads as qemu-img
+    convert reads it. Before (2026-10-23 to 24), these clusters were refused by name."""
+    pytest.importorskip("zstandard")
+    folder, want = sets
     disk = cli.open_any(str(folder / "zstd.qcow2"))
     assert "zstd compression" in disk.describe()
-    with pytest.raises(qcow.QcowReadError, match="zstd"):
+    assert (_sha(disk), disk.size) == want["zstd.qcow2"]
+    disk.close()
+
+
+def test_a_damaged_zstd_cluster_is_an_error_not_zeros(sets, tmp_path):
+    folder, _ = sets
+    data = bytearray((folder / "zstd.qcow2").read_bytes())
+    at = data.find(b"\x28\xb5\x2f\xfd", 0x30000)          # a cluster's frame (past the header and tables)
+    assert at > 0
+    data[at:at + 4] = b"XXXX"
+    (tmp_path / "bad.qcow2").write_bytes(bytes(data))
+    disk = cli.open_any(str(tmp_path / "bad.qcow2"))
+    with pytest.raises(qcow.QcowReadError, match="does not decompress"):
         _sha(disk)
     disk.close()
 
