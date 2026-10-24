@@ -1895,7 +1895,8 @@ One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `verdict` 
 `nsrl (known-good, by sha1: kernel32.dll)`) and `note`. A match is equal hashes, by the strongest algorithm both have
 (SHA-256, then SHA-1, then MD5). A file a known-bad set holds is known-bad even if a known-good set holds it too.
 Every file is read whole, so on a cloud disk this reads the volume's data: name folders, or use `--max-size`, to read
-less.
+less. The API's `hashset` analysis takes `sets` (the names of registered sets, required; never a path), `path`,
+`show`, `deleted` and `max_size` (feature `hashset`).
 
 ### burns
 

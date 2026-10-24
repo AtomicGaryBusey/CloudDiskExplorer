@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, hashset
-from test_gui import env  # noqa: F401 (fixture)
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -108,3 +108,31 @@ def test_a_text_set_stops_at_its_cap(tmp_path, monkeypatch):
     path.write_text("".join(hashlib.md5(bytes([n])).hexdigest() + "\n" for n in range(5)))
     found = hashset.load("many", "known-bad", str(path))
     assert len(found.hashes["md5"]) == 2 and "only the first 2 hashes loaded" in found.notes[0]
+
+
+def test_the_api_names_registered_sets_only(volume, tmp_path, server, capsysbinary):  # noqa: F811
+    """The API takes the names of registered sets, never a path on this computer: a set_files field is ignored."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    capsysbinary.readouterr()
+    opts = analysis.Analyses._options("hashset", {"sets": "bad", "set_files": [["known-bad", "/etc/passwd"]]})
+    assert opts.sets == ["bad"] and opts.set_files is None
+    for bad in ({}, {"sets": ["nope"]}, {"sets": ["bad"], "show": "x"}, {"sets": ["bad"], "deleted": "yes"},
+                {"sets": ["bad"], "max_size": -1}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("hashset", bad)
+    server.json("POST", "/api/disks", {"name": "hs", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("hs", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"     # cat above may have indexed it
+    job = server.json("POST", vol_url("hs", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    rows = server.json("GET", f"/api/jobs/{job['id']}/result")["rows"]
+    assert [(r["path"], r["verdict"], r["sets"]) for r in rows] == [
+        ("/owned.txt", "known-bad", "bad (known-bad, by sha256: owned.txt)")]
+    assert {"hashset", "check-archive-path", "registry-out-of-sequence"} <= set(
+        server.json("GET", "/api/info")["features"])

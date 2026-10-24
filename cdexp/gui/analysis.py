@@ -69,6 +69,8 @@ KINDS = {
     "packages": (None, {"format": "csv", "output": None}),
     "clock-changes": (None, {"format": "csv", "output": None}),
     "burns": (("ntfs",), {"format": "csv", "output": None}),
+    "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
+                       "max_size": None, "format": "csv", "output": None}),
     "sqlite": (None, {"path": None, "table": None, "state": None, "format": "csv", "output": None}),
     "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
@@ -281,6 +283,34 @@ class Analyses:
                                     f"or strings with 0x for hex)", "bad_request")
             opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")),
                         cluster=bool(body.get("cluster")))
+        elif kind == "hashset":
+            # registered sets by name only: an API caller never names a file on this computer (`cdexp hashsets add`)
+            from .. import hashset
+
+            for key in ("path", "sets"):
+                value = body.get(key)
+                if isinstance(value, str):
+                    body = dict(body, **{key: [value] if value else None})
+            names = strings("sets")
+            if not names:
+                raise ApiError(400, "sets: the names of registered hash sets (`cdexp hashsets add` registers one)",
+                               "bad_request")
+            known = hashset.registry(cli.CONFIG)
+            unknown = [n for n in names if n not in known]
+            if unknown:
+                raise ApiError(400, f"no hash set {unknown[0]!r}" + (f"; registered: {', '.join(sorted(known))}"
+                                                                     if known else "; none registered"),
+                               "bad_request")
+            show = body.get("show", "matches")
+            if show not in ops.HASHSET_SHOW:
+                raise ApiError(400, f"show is one of {', '.join(ops.HASHSET_SHOW)}", "bad_request")
+            if not isinstance(body.get("deleted", False), bool):
+                raise ApiError(400, "deleted must be true or false", "bad_request")
+            limit = body.get("max_size")
+            if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 0):
+                raise ApiError(400, "max_size must be a whole number of bytes", "bad_request")
+            opts.update(path=strings("path"), sets=names, show=show, deleted=body.get("deleted") is True,
+                        max_size=limit)
         elif kind in ("logins", "pcap"):
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
@@ -513,7 +543,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -609,6 +639,8 @@ class Analyses:
                 return ops.run_clock_changes(session, opts, log)
             if kind == "burns":
                 return ops.run_burns(session, opts, log)
+            if kind == "hashset":
+                return ops.run_hashset(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":
