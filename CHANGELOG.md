@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: messages only Windows Search's index holds
+- **Added:** where the volume holds Outlook stores and Windows Search's index, a note counts the indexed Outlook
+  messages that match none listed (`summary.indexed_only`), pointing to `search-index` (the cdexp MCP server's
+  round 27; one on the Data Leakage PC).
+
 ### Local times: Windows' per-year daylight-saving rules (Dynamic DST)
 - **Fixed:** a Windows zone was applied with its current rules in every year; Windows applies each year's own from
   `Time Zones\<zone>\Dynamic DST`. US Eastern times in late March and late October 2006 (before the 2007 change) were

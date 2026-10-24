@@ -1990,6 +1990,29 @@ def _indexed_messages(session, log) -> dict:
     return {"path": row["path"], "messages": messages}
 
 
+def _indexed_only(session, outlook: dict, indexed: dict, log) -> int | None:
+    """How many Outlook messages Windows Search's index holds that match none of `outlook` ({subject: [(submitted,
+    delivered)]}, every Outlook message listed), or None when there is no index to ask."""
+    if not indexed:
+        try:
+            indexed.update(_indexed_messages(session, log))
+        except Exception as exc:           # never at the cost of the messages
+            log(f"Windows Search's index not compared: {cli._printable(str(exc))[:200]}")
+            return None
+    if not indexed.get("path"):
+        return None
+    window = MATCH_SECONDS * 1_000_000_000
+
+    def near(a, b):
+        return a is not None and b is not None and abs(a - b) <= window
+    only = 0
+    for item in indexed["messages"]:
+        times = outlook.get((item["subject"] or "").casefold(), [])
+        if not any(near(sent, item["sent"]) or near(got, item["received"]) for sent, got in times):
+            only += 1
+    return only
+
+
 def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> None:
     """For each message recovered from a store's unused space, the message Windows Search indexed with the same
     subject and sent (or received) time, named in its note with what the index says of it: where it was, its
@@ -2089,8 +2112,10 @@ def run_mail(session, opts, log) -> Result:
 
     def rows(result):
         messages = 0
+        outlook: dict = {}          # subject (casefolded) -> [(submitted, delivered)] of every Outlook message listed
         for (path, deleted), row in sorted(found.items()):
             bodies = bool(getattr(opts, "bodies", False))
+            is_outlook = False
             try:
                 data = _read_capped(session, row, mailstore.MAX_STORE)
                 if not data:
@@ -2100,6 +2125,7 @@ def run_mail(session, opts, log) -> Result:
                 elif data.startswith(dbx.MAGIC):
                     items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
                 else:
+                    is_outlook = True
                     store, items, notes = mailstore.read(data, bodies=bodies)
                     carved = pstcarve.as_messages(pstcarve.unaccounted(pstcarve.read(data, notes), items), bodies,
                                                   store.get("folders"))
@@ -2115,6 +2141,9 @@ def run_mail(session, opts, log) -> Result:
             problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
             for m in items:
                 messages += 1
+                if is_outlook:
+                    outlook.setdefault((m.get("subject") or "").casefold(), []).append(
+                        (m.get("submitted"), m.get("delivered")))
                 recipients = "; ".join(
                     f"{r.get('name') or ''} <{r.get('address') or ''}>" + (f" ({r['type']})" if r.get("type") else "")
                     for r in m.get("recipients") or [])
@@ -2145,6 +2174,16 @@ def run_mail(session, opts, log) -> Result:
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems))
+        if outlook:
+            only = _indexed_only(session, outlook, indexed, log)
+            if only is not None:
+                result.summary["indexed_only"] = only
+                if only:
+                    result.notes.append(
+                        f"Windows Search's index ({cli._printable(indexed['path'])}) holds {only} Outlook message(s) "
+                        f"that match none listed here (by subject and sent or received time, within {MATCH_SECONDS} "
+                        f"s): indexed from a store since gone, or from parts of these stores not read. `cdexp "
+                        f"search-index` lists them, with their senders, recipients and text")
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "

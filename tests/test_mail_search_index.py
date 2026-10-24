@@ -100,3 +100,14 @@ def test_a_failing_cross_reference_costs_no_messages(monkeypatch):
     told = []
     ops._cross_reference_search_index(session, carved, {}, told.append)
     assert "Windows Search" not in m["note"] and any("not cross-referenced" in t for t in told)
+
+
+def test_messages_only_the_index_holds_are_counted(monkeypatch):
+    """The cdexp MCP server's round 27: agents did not know Windows Search held messages the stores no longer do, and
+    never ran search-index (on the Data Leakage PC, a "RE: Last request" sent at 13:33:45 that the OST lacks). Item
+    393 is listed (the same subject and sent time), 395 is not (79 s later): one message only the index holds."""
+    listed = {"re: good job, buddy.": [(SENT, None)]}
+    assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == 1
+    listed["re: good job, buddy."].append((SENT + 79 * SEC, None))
+    assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == 0
+    assert ops._indexed_only(_session(monkeypatch, present=False), listed, {}, lambda m: None) is None   # no index

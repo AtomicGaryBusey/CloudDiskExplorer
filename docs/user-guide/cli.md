@@ -2161,7 +2161,12 @@ and its indexed text where the recovered body is gone. What the recovered messag
 (when the store kept none, or only a bare name), `cc`, `attachments` (when its attachment table was lost) and
 `body_preview` (its `body_format` then `text (Windows Search's index)`), and the note says which were filled from
 the index, not the store. A recovered message whose attachment table was lost and that no indexed item matches has
-an empty `attachment_count` (unknown), not 0. On the Data
+an empty `attachment_count` (unknown), not 0.
+
+When the volume holds Outlook stores and Windows Search's index, a note counts the Outlook messages the index holds
+that match none listed (by subject and sent or received time): messages indexed from a store since gone, or from
+parts of these stores not read (`summary.indexed_only`). On the Data Leakage PC that is one, a "RE: Last request"
+sent at 13:33:45 that the OST no longer holds; `search-index` lists it. On the Data
 Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.086 UTC: to spy.conspirator@nist.gov,
 with space_and_earth.mp4 (1,814,110 bytes) attached.
 `body_format` says which form the message keeps
