@@ -4318,7 +4318,9 @@ def run_check_volume(session, opts, log) -> Result:
                               f"{len(alloc.over)} stream(s) allocated whole clusters beyond their size; $Boot "
                               f"{alloc.boot_allocated} bytes; cluster size {volume.fs.cluster_size} "
                               f"({'default' if volume.fs.cluster_size == expected else 'not the default'})",
-                "ram slack": (f"{len(alloc.tails)} files checked, {len(slack_files)} with data"
+                "ram slack": (f"{len(alloc.tails)} files checked, {len(slack_files)} with data (only files whose "
+                              f"main stream is non-resident, not sparse, compressed or encrypted, and ends inside "
+                              f"a sector; resident files have no slack)"
                               if getattr(opts, "ram_slack", False) else "not checked (--ram-slack)"),
                 "slack": "; ".join(f"{r['kind']} {r['length']} B, {r['nonzero']} non-zero" for r in slack) or "none",
                 **extend_coverage}

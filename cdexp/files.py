@@ -400,6 +400,27 @@ def slack(volume: Volume, entry, stream: str = "") -> bytes:
     return fh.read(min(allocated - size, MAX_SLACK))
 
 
+def slack_layout(volume: Volume, entry, data: bytes, stream: str = "") -> dict:
+    """Where a stream's slack (`data`, from files.slack) lies: the file's end, its last sector's end (the boot
+    sector's sector size) and its last cluster's, with the non-zero bytes in each part. RAM slack, from the file's
+    end to its sector's, is what Windows wrote with the file's last sector (zeros since Windows 2000's NTFS, or what
+    the writer's buffer held); the rest of the cluster is what the clusters held before."""
+    record = volume.fs.mft.get(entry["ref"])
+    size, allocated = record.size(stream), record.size(stream, allocated=True)
+    try:
+        volume.fh.seek(0x0B)
+        sector = int.from_bytes(volume.fh.read(2), "little")
+    except OSError:
+        sector = 0
+    sector = sector if sector in (512, 1024, 2048, 4096) else 512
+    sector_end = min(-(-size // sector) * sector, allocated)
+    ram, rest = data[:sector_end - size], data[sector_end - size:]
+    return {"file_end": size, "sector_size": sector, "sector_end": sector_end, "cluster_end": allocated,
+            "slack_bytes": len(data), "nonzero_count": len(data) - data.count(0),
+            "ram_slack_bytes": len(ram), "ram_slack_nonzero": len(ram) - ram.count(0),
+            "read_whole": len(data) == allocated - size}
+
+
 def exportable_extras(entry) -> list[str]:
     """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET), a
     directory's unnamed $DATA attribute (DIR_DATA_TARGET), which only hidden data would be in, and a partly

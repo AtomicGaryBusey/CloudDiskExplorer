@@ -2805,7 +2805,7 @@ def cmd_cat(args):
             raise SystemExit(f"{_printable(args.path)}: {exc}")
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
-        log(f"{len(data)} bytes of file slack ({sum(1 for b in data if b)} not zero)")
+        log(slack_said(files.slack_layout(session.volume, entry, data, ads)))
         session.close()
         return
     if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
@@ -2826,6 +2826,16 @@ def cmd_cat(args):
     out.flush()
     log(str(session.disk.stats))
     session.close()
+
+
+def slack_said(at: dict) -> str:
+    """cat --slack's account of what it wrote: from where to where, and what is not zero."""
+    said = (f"{at['slack_bytes']} bytes of file slack ({at['nonzero_count']} not zero), from the file's end at byte "
+            f"{at['file_end']} to its last cluster's end at {at['cluster_end']}: {at['ram_slack_bytes']} to its last "
+            f"sector's end at {at['sector_end']} ({at['sector_size']}-byte sectors; RAM slack, "
+            f"{at['ram_slack_nonzero']} not zero), then {at['slack_bytes'] - at['ram_slack_bytes']} of the cluster "
+            f"({at['nonzero_count'] - at['ram_slack_nonzero']} not zero)")
+    return said + ("" if at["read_whole"] else f"; only the first {at['slack_bytes']} bytes are read")
 
 
 def _cat_range(args, size: int) -> tuple[int, int | None]:

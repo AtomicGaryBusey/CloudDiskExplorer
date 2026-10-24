@@ -78,7 +78,9 @@ def test_a_clean_volume(image):
         "$Boot 8192 bytes", "cluster size 4096 (default)"]
     # make-ntfs-meta.sh wrote 8 KiB and truncated the file to 5,000 bytes: ntfs-3g keeps the old bytes
     # after the end in the last sector, so this "clean" volume has RAM slack data by design.
-    assert report["coverage"]["ram slack"] == "1 files checked, 1 with data"
+    assert report["coverage"]["ram slack"].startswith("1 files checked, 1 with data (only files whose main stream is "
+                                                      "non-resident")
+    assert "resident files have no slack" in report["coverage"]["ram slack"]
     assert [(f["check"], f["ref"]) for f in report["findings"]] == [("ramslack", FILE)]
 
 

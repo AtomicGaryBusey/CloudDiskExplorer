@@ -20,6 +20,7 @@ import pytest
 
 from cdexp import cli, mftfast, ntfsmeta
 import fixturecopy
+from test_gui import server  # noqa: F401 (fixture)
 
 FIX = Path(__file__).parent / "fixtures"
 TRUTH = json.loads((FIX / "ntfs-meta.json").read_text(encoding="utf-8"))
@@ -108,8 +109,30 @@ def test_file_slack(env, image, capfdbinary):
     cli.main(["cat", str(image), "/slack.bin", "--slack"])
     out = capfdbinary.readouterr()
     assert out.out == b"S" * (8192 - TRUTH["slack"]["/slack.bin"]["size"])
+    # The cdexp MCP server's 2026-10-21 list: 3,192 bytes came back while check-volume's RAM slack said 120, and
+    # nothing said where the file ended or the sector did. The 5,000-byte file's slack, all of it the old "S"s:
+    assert ("3192 bytes of file slack (3192 not zero), from the file's end at byte 5000 to its last cluster's end at "
+            "8192: 120 to its last sector's end at 5120 (512-byte sectors; RAM slack, 120 not zero), then 3072 of "
+            "the cluster (3072 not zero)") in out.err.decode()
     with pytest.raises(SystemExit, match="resident"):
         cli.main(["cat", str(image), "/ea.txt", "--slack"])
+
+
+def test_the_slack_download_says_where_it_lies(server, image):
+    """The GUI's API gives the same account beside the bytes, in an X-Cdexp-Slack header."""
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "m", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/m")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("m", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    response, raw = server.request("GET", vol_url("m", label, "download", path="/slack.bin", variant="slack"))
+    assert response.status == 200 and raw == b"S" * 3192
+    assert json.loads(response.getheader("X-Cdexp-Slack")) == {
+        "file_end": 5000, "sector_size": 512, "sector_end": 5120, "cluster_end": 8192, "slack_bytes": 3192,
+        "nonzero_count": 3192, "ram_slack_bytes": 120, "ram_slack_nonzero": 120, "read_whole": True}
+    response, _ = server.request("GET", vol_url("m", label, "download", path="/slack.bin"))
+    assert response.getheader("X-Cdexp-Slack") is None
 
 
 def _ea(name: bytes, value: bytes, flags: int = 0, next_offset: int | None = None) -> bytes:

@@ -1698,18 +1698,24 @@ class Handler(BaseHTTPRequestHandler):
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         size = entry_json(entry)["streams"][stream] if stream else None
+        told = {}
         with state.fs_lock:
             volume = state.open_volume()
             chunks = self._variant_chunks(volume, state, entry, size, stream, variant) if (start, length) == (0, None) \
                 else files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream, start=start,
                                   length=length)
+            if variant == "slack":     # where the slack lies, as cat --slack says it: in a header beside the bytes
+                data = b"".join(chunks)
+                told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
+                                                   separators=(",", ":"))
+                chunks = iter([data])
             try:
                 first = next(chunks, b"")
             except Exception as exc:
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}", "read_failed") from None
             # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
             self._stream("application/octet-stream", {"Content-Disposition": disposition,
-                                                      "Cache-Control": "no-store"}, first, chunks)
+                                                      "Cache-Control": "no-store", **told}, first, chunks)
 
     @staticmethod
     def _range(query, entry, stream, variant) -> tuple[int, int | None]:

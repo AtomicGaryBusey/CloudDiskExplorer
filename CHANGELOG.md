@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### cat --slack: where the slack lies
+- **Changed:** `cat --slack` says where the file ends, where its last sector and cluster end, and how many bytes in
+  each part are not zero; the GUI's API gives the same in an `X-Cdexp-Slack` header. `check-volume`'s RAM slack
+  coverage says which files it looks at (resident ones have no slack) (the cdexp MCP server's 2026-10-21 list).
+
 ### check-times: the records alone, and a note when no log is left
 - **Added:** a `records` check, which needs no log: files whose eight `$SI` and `$FILE_NAME` times are all at whole
   seconds (SetMace-style writes; none on a real Windows 7 volume). With no journal records and no logged creation to

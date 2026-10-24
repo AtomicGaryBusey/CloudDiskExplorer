@@ -1621,9 +1621,13 @@ an ordinary file has no earlier version, and a deduplicated file not written to 
 
 `--slack` writes only the file slack: the bytes from the end of the file to the end of its last
 cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
-writing less than a cluster leaves older data there, which Windows never shows. The byte count, and
-how many are not zero, go to stderr. Resident, compressed, sparse and encrypted streams have no
-plain slack and are refused.
+writing less than a cluster leaves older data there, which Windows never shows. Stderr says where it
+lies: the file's end, its last sector's end (RAM slack, up to there, is what was written with the
+file's last sector; `check-volume --ram-slack` looks at that part only) and its last cluster's end,
+with the non-zero bytes in each part. The GUI's API gives the same as JSON in the slack download's
+`X-Cdexp-Slack` header (`file_end`, `sector_size`, `sector_end`, `cluster_end`, `slack_bytes`,
+`nonzero_count`, `ram_slack_bytes`, `ram_slack_nonzero`, `read_whole`). Resident, compressed, sparse
+and encrypted streams have no plain slack and are refused.
 
 Like Windows, `cat` returns zeros past an NTFS stream's valid data length (`stat` shows it when it
 is below the size). `--raw` returns the clusters there as stored on disk instead. They often hold
