@@ -312,6 +312,19 @@ def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsy
     for r in (rec(100, 0x200, "report.pdf", 0), rec(101, 0x100, "report.pdf", 120)):
         ops._replacement(r, late, pairs, show)
     assert pairs == {}                                 # a minute and more later: not a replacement
+    # The cdexp MCP server's round 33, as Chrome wrote them on a Windows 10 image (the DFIR CTF 2021 001Win10.E01):
+    # a plain download is one file renamed .tmp -> .crdownload -> its name, taking no other file's name; a download
+    # again after the first copy was deleted takes the deleted copy's name.
+    plain, pairs = {}, {}
+    for r in (rec(200, 0x2000, "Unconfirmed 1.crdownload", 0), rec(200, 0x1000, "Unconfirmed 1.crdownload", 30),
+              rec(200, 0x2000, "nmap-setup.exe", 30)):
+        ops._replacement(r, plain, pairs, show)
+    assert pairs == {}
+    again, pairs = {}, {}
+    for r in (rec(300, 0x200, "rockyou.txt.crdownload", 0), rec(301, 0x2000, "rockyou.txt.crdownload", 18)):
+        ops._replacement(r, again, pairs, show)
+    assert pairs[((301, 1), ((5, 5), "rockyou.txt.crdownload"), "took")] == \
+        "300-1: renamed to its name 18 s after it was deleted"
     # On the history fixture: the columns are there on every row, and lifecycles say whether each file is there now
     cli.main(["journal", str(image), "--format", "json"])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]

@@ -92,8 +92,9 @@ maintainer's (the project owner's) decision first.
   on UDF: name UDF's structures; doc-meta: created after the last save.
 - **The MCP server's real-world round 33 (2026-10-24; 6 of 6 succeeded, no invented facts, no leaks; every round-32
   answer it used read correctly).** 1. (done 2026-10-24: EWF, AFF and AFF4 unread ranges; RM#3's) owner: an offset in a
-  range not read says "in a range not read (read error)". 2. journal: took_name_of null on a Windows 10 Chrome
-  .crdownload rename pair; check the 60 s / same-folder rule against it. 3. text-logs: continuation rows take the
+  range not read says "in a range not read (read error)". 2. (checked 2026-10-24: the rule holds on all 24 downloads of
+  the DFIR CTF 2021 Windows 10 image; a plain rename takes no other file's name, so null is right; tests and docs say
+  so) journal: took_name_of null on a Windows 10 Chrome .crdownload rename pair; check the 60 s / same-folder rule. 3. text-logs: continuation rows take the
   previous line's time; mark it (time_from: "previous line"). Also asked: ext volume metadata's free block count and
   block size; and whether an IMAPI2 Live File System write leaves DAT/FIL/POST#####.tmp in Temp (needs a recorder).
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
