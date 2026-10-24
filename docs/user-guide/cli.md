@@ -3337,7 +3337,10 @@ tail of each table where the volume records it) and lists each inode with a mode
 (`i_dtime`) or no links. Each row has the inode number, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, the
 times (`deleted`, `modified`, `changed`, `accessed`, `created`; UTC, with nanoseconds where the inode has the extra
 fields), `inode_in_use` (the inode bitmap), and `extents_zeroed`. A small file with inline data keeps it in the inode:
-`inline_data` gives it (as text, or `hex:` when it is not ASCII), with its `file_type` and `sha256`. A file deleted while
+`inline_data` gives it (as text, or `hex:` when it is not ASCII), with its `file_type` and `sha256`. A deleted
+symlink's target is `link_target`: a fast symlink's from the inode (or the journal's copy of it), a longer one's from
+its block where the journal gives that back and no block is in use again; one with neither says "no target left". On
+the OSDFCon 2019 webserver, 2,165 of its 2,739 deleted symlinks name their targets. A file deleted while
 still open goes on the orphan list, which links its inodes through `i_dtime`: its `deleted` says so and names the
 next orphan's inode instead of a time.
 

@@ -3752,7 +3752,8 @@ MAX_PARENT_DIRS = 200_000        # live directories whose blocks are mapped for 
 MAX_PARENT_RUNS = 4096           # and runs of each
 MAX_PARENT_RANGES = 1_000_000    # and runs in all
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
-                       "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
+                       "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "link_target",
+                       "names",
                        "names_json",
                        "likely_name", "likely_from", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
@@ -4063,6 +4064,10 @@ def run_ext_deleted(session, opts, log) -> Result:
             elif then is not None:
                 recovery, runs, found_extents = recover(then, [])
                 earlier_extents = extdeleted.extents_text(found_extents)
+            elif now["kind"] == "symlink":
+                recovery = ("no target left: the inode holds none (zeroed) and the journal holds no copy of it"
+                            if not copies.get(number) else
+                            "no target left: the inode holds none (zeroed), and no intact journal copy gives it")
             elif not statmod.S_ISREG(now["mode"]) and not statmod.S_ISDIR(now["mode"]):
                 recovery = "no data (not a file or directory)"
             elif copies.get(number):
@@ -4070,12 +4075,16 @@ def run_ext_deleted(session, opts, log) -> Result:
             else:
                 recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
             size = then["size"] if then is not None and not current else now["size"]
+            target = extdeleted.name_text(data) if data and now["kind"] == "symlink" else None
             if runs and not data and size > budget["bytes"]:
                 recovery += f"; not hashed or typed: the scan's {MAX_TOTAL_HASHED >> 30} GiB for that is used up"
             elif runs and not data:
                 budget["bytes"] -= size
                 read, pieces = filetype.runs_reader(layout.fh, runs, size)
                 kind = filetype.describe(name, read, size)
+                if now["kind"] == "symlink" and 0 < size <= 4096 and recovery.startswith("recoverable"):
+                    # a slow symlink: its target is its one block's bytes, where no block is in use again
+                    target = extdeleted.name_text(read(0, size))
                 if hashing:
                     sha = hashlib.sha256()
                     for chunk in pieces():
@@ -4093,6 +4102,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "extents_zeroed": not current and inline is None,
                    "inline_data": (extdeleted.name_text(data) if data.isascii() else "hex:" + data.hex())
                    if data else None,
+                   # a fast symlink's target (in the inode, or the journal's copy of it), named as one (the cdexp MCP
+                   # server's round 31)
+                   "link_target": target,
                    "names": " | ".join(heard) or None, "names_json": names_json,
                    "likely_name": extdeleted.name_text(likely) if likely is not None else None,
                    "likely_from": likely_from,

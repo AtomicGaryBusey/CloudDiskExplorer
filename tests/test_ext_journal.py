@@ -79,7 +79,7 @@ def _put_journal(data, fs, blocks: dict, sequence=None, start=None, incompat=Non
         struct.pack_into(">I", data, sb + 0x28, incompat)
 
 
-def _deleted_image(v3=False, journal=True):
+def _deleted_image(v3=False, journal=True, mode=None):
     """The fixture with /home/alice/notes.txt deleted, and (journal) a transaction holding its inode-table block and
     its directory block as they were before. Returns (bytes, facts)."""
     data = bytearray(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
@@ -93,6 +93,8 @@ def _deleted_image(v3=False, journal=True):
     slot = table * bs + (number - 1) * isz
     table_block = slot // bs
     folder = fs.get("/home/alice").dataruns()[0][0]
+    if mode is not None:                                            # (the journal's copy has it too)
+        struct.pack_into("<H", data, slot, mode)
     old_table, old_dir = bytes(data[table_block * bs:(table_block + 1) * bs]), bytes(data[folder * bs:(folder + 1) * bs])
     # the deletion, as ext4 does it
     struct.pack_into("<I", data, slot + 0x04, 0)                    # i_size_lo
@@ -203,7 +205,34 @@ def test_inline_data_survives_in_the_inode():
     data[slot + 0x28:slot + 0x28 + 60] = b"hello world".ljust(60, b"\0")
     row = _run(data, "ext-deleted")[0][0]
     assert row["inline_data"] == "hello world" and row["recovery"].startswith("inline data")
+    assert row["link_target"] is None                                      # a file, not a symlink
     assert row["sha256"] == hashlib.sha256(b"hello world").hexdigest() and row["file_type"] == "text"
+
+
+def test_a_deleted_fast_symlink_names_its_target():
+    """The cdexp MCP server's round 31: a fast symlink's target (in i_block, no blocks of its own) given as one."""
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"] + (facts["inode"] - 1) * fs.sb.s_inode_size
+    flags = struct.unpack_from("<I", data, slot + 0x20)[0]
+    struct.pack_into("<I", data, slot + 0x20, flags & ~(extdeleted.EXTENTS_FL | extdeleted.INLINE_DATA_FL))
+    struct.pack_into("<H", data, slot, 0o120777)                          # a symlink
+    struct.pack_into("<I", data, slot + 0x04, 13)
+    data[slot + 0x28:slot + 0x28 + 60] = b"../target.txt".ljust(60, b"\0")
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["kind"] == "symlink" and row["link_target"] == "../target.txt"
+
+
+def test_a_deleted_slow_symlink_names_its_target_from_its_block():
+    """A symlink whose target took a block of its own: the block the journal gives back, where none is in use, is
+    the target. One with nothing left says so, not "not a file or directory"."""
+    data, facts = _deleted_image(mode=0o120777)
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["kind"] == "symlink" and row["recovery"].startswith("recoverable")
+    assert row["link_target"] == extdeleted.name_text(facts["content"])           # control characters escaped
+    alone, _ = _deleted_image(journal=False, mode=0o120777)
+    row = _run(alone, "ext-deleted")[0][0]
+    assert row["link_target"] is None and row["recovery"].startswith("no target left")
 
 
 def test_inline_data_continues_in_the_system_data_attribute():

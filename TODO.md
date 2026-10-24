@@ -86,7 +86,7 @@ maintainer's (the project owner's) decision first.
   index's items not in the store, of every kind. 3. (done 2026-10-24: it did; now said) evtx with a provider filter: say whether the clearing check saw
   every record. 4. (done 2026-10-24: kind continuation) text-logs: continuation lines take the previous line's time. 5. (done 2026-10-24: in state, the note and summary.local_offsets; HC: UTC-05:00 for 43) browser-history MSHist: the offset
   applied to local-only times. 6. (done 2026-10-24: on the records, found in the first pass; file_now on lifecycles) journal: name_taken_by outside lifecycles; file_now by default. 7. (done 2026-10-24: latitude_dms, longitude_dms) exif: degrees,
-  minutes and seconds beside decimal GPS. 8. ext-deleted: inline (fast) symlink targets. 9. XP last_logon: SAM user and
+  minutes and seconds beside decimal GPS. 8. (done 2026-10-24: link_target, fast and slow; webserver 2,165 of 2,739) ext-deleted: inline (fast) symlink targets. 9. XP last_logon: SAM user and
   SID. 10. UDF: a "Z" beside an offset in one time string.
 - **The MCP server's real-world round 30 (2026-10-24; 6 of 6 succeeded, no hallucinations in rounds 21-30, no
   leaks; check-image ran for the first time; misses now from agents not running offered analyses or hiding
