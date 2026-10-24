@@ -1613,7 +1613,16 @@ file built in the tests with a record split across the end of the buffer, ours r
 dissect.eventlog's reader did not return (stopped after minutes), so dissect is not used to read them; whether
 Windows itself splits records that way was not checked on a real wrapped log, which the CFReDS images do not have.
 
-## 81. Open questions
+## 81. pcap against tshark on a real capture (2026-10-23)
+
+The CFReDS Hacking Case holds a capture with no extension, `/Documents and Settings/Mr. Evil/interception` (pcap
+2.4, Ethernet, 173,372 bytes; the cdexp MCP server pointed at it). `pcap` reads 459 packets, 37 conversations and
+40 HTTP requests, with 3 packets not decoded. tshark (Debian bookworm) on the same bytes: 459 frames, 35 TCP and 2
+UDP conversations, 40 HTTP requests, and 456 IP frames of 459. `pcap`'s default search goes by extension, so it did
+not find this one; `find --type-mismatch` did, in 5 min 21 s over HTTP, by reading every file's first bytes, which
+is why the default does not.
+
+## 82. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

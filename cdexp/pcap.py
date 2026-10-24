@@ -229,18 +229,32 @@ def _ip(kind: int | None, data: bytes):
     return None
 
 
-def _dns_name(data: bytes, at: int, depth: int = 0) -> tuple[str | None, int]:
-    labels, end = [], None
-    while at < len(data) and depth < 20:
+MAX_NAME = 255                  # a DNS name's longest (RFC 1035); longer is damage, not read
+MAX_TEXT = 2048                 # a name or detail kept, at most (an HTTP path can be long)
+
+
+def _dns_name(data: bytes, at: int) -> tuple[str | None, int]:
+    """The DNS name at `at` and the offset after it. A compression pointer must point before the label it is in (as
+    every real one does), so a name cannot loop or be read longer than its message; past 255 bytes it is damage."""
+    labels, end, length, floor = [], None, 0, at
+    while at < len(data):
         n = data[at]
         if n == 0:
             return ".".join(labels), (end if end is not None else at + 1)
         if n & 0xC0 == 0xC0:
             if at + 1 >= len(data):
                 return None, at
+            target = ((n & 0x3F) << 8) | data[at + 1]
+            if target >= floor:
+                return None, at
             end = end if end is not None else at + 2
-            at, depth = ((n & 0x3F) << 8) | data[at + 1], depth + 1
+            at = floor = target
             continue
+        if n & 0xC0:
+            return None, at
+        length += n + 1
+        if length > MAX_NAME:
+            return None, at
         labels.append(data[at + 1:at + 1 + n].decode("ascii", "replace"))
         at += 1 + n
     return None, at
@@ -357,13 +371,13 @@ def read(chunks) -> tuple[Capture, list]:
         ends_text = (f"{source}:{sport}", f"{destination}:{dport}")
         if number == 17 and 53 in (sport, dport) or number == 17 and 5353 in (sport, dport):
             for kind, text in dns(payload):
-                capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0], text))
+                capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0][:MAX_TEXT], text[:MAX_TEXT]))
         elif number == 6:
             request = http(payload)
             if request is not None:
-                capture.names.append((when, "http request", *ends_text, request[0], request[1]))
+                capture.names.append((when, "http request", *ends_text, request[0][:MAX_TEXT], request[1][:MAX_TEXT]))
                 continue
             name = sni(payload)
             if name is not None:
-                capture.names.append((when, "tls server name", *ends_text, name, "TLS ClientHello"))
+                capture.names.append((when, "tls server name", *ends_text, name[:MAX_TEXT], "TLS ClientHello"))
     return capture, capture.names

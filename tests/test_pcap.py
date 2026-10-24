@@ -109,3 +109,21 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     assert "screen.cap" not in captured.err and "memory.dmp" not in captured.err   # not captures: skipped quietly
     cli.main(["pcap", str(disk), "/screen.cap", "--format", "json"])
     assert "screen.cap: not a pcap or pcapng capture" in capsys.readouterr().err   # named: said why
+
+
+def test_a_dns_name_cannot_outgrow_its_message():
+    """The commit security review (2026-10-23): compression pointers (up to 20 followed) let one packet's name grow far
+    past the packet, and every name was kept whole. Now a pointer must point backwards, a name past 255 bytes is
+    damage, and names and details kept are capped."""
+    label = b"\x3f" + b"a" * 63
+    # A question whose name is four 63-byte labels, then a pointer back to its own start: a loop of 256-byte names
+    question = label * 4 + b"\xc0\x0c"
+    message = struct.pack(">HHHHHH", 1, 0x0100, 1, 0, 0, 0) + question + struct.pack(">HH", 1, 1)
+    assert pcap.dns(message) == []
+    # A pointer forward, or to itself
+    assert pcap._dns_name(b"\x00" * 12 + b"\xc0\x0e\x01a\x00", 12) == (None, 12)
+    assert pcap._dns_name(b"\x00" * 12 + b"\xc0\x0c", 12) == (None, 12)
+    # A real backward pointer still reads
+    ok = struct.pack(">HHHHHH", 1, 0x0100, 2, 0, 0, 0) + b"\x03web\x07example\x00" + struct.pack(">HH", 1, 1) \
+        + b"\x03www\xc0\x10" + struct.pack(">HH", 1, 1)
+    assert [t for _, t in pcap.dns(ok)] == ["web.example (type 1)", "www.example (type 1)"]
