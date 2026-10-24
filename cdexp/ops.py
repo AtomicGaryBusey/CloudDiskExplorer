@@ -5965,7 +5965,8 @@ def _check_aff4(image, log, volumes) -> Result:
     import hashlib
     import time
 
-    from .aff4 import AFF4, BLOCK_HASH_ORDER, Aff4ReadError, Literal, _ImageStream, _Map, _types
+    from .aff4 import (AFF4, BLOCK_HASH_ORDER, MAP_ENTRY, MAX_IDX, MAX_MAP_ENTRIES, MAX_MAP_PATH, Aff4ReadError, Literal,
+                       _ImageStream, _Map, _types)
 
     rows, verdicts, computed, damaged, chunks = [], {}, {}, 0, 0
     names = {"md5": "md5", "sha1": "sha1", "sha256": "sha256", "sha512": "sha512", "blake2b": "blake2b"}
@@ -6049,18 +6050,24 @@ def _check_aff4(image, log, volumes) -> Result:
         wanted = stored_values(node, "blockMapHash") or (stored_values(node, "blockHashesHash") if image.prestd
                                                          else [])
         container = image.where[urn]
-        parts = {}
-        for part in ("map", "idx", "mapPath"):
-            member = container.member_for(urn, "/" + part)
-            parts[part] = container.read(member, 1 << 30) if member else None
+        # each part hashed in pieces, within the sizes the reader takes (the commit security review: they were read
+        # whole, up to 1 GiB each)
+        limits = {"map": MAX_MAP_ENTRIES * MAP_ENTRY.size, "idx": MAX_IDX, "mapPath": MAX_MAP_PATH}
+        members = {part: container.member_for(urn, "/" + part) for part in limits}
         for predicate, which in (("mapPointHash", ("map",)), ("mapIdxHash", ("idx",)), ("mapPathHash", ("mapPath",)),
                                  ("mapHash", ("map", "idx", "mapPath"))):
             for value in stored_values(node, predicate):
-                if any(parts[w] is None for w in which if w != "mapPath"):
+                if any(members[w] is None for w in which if w != "mapPath") or \
+                        (predicate == "mapPathHash" and members["mapPath"] is None):
                     continue
                 h = hashlib.new(names[kind(value)])
-                for w in which:
-                    h.update(parts[w] or b"")
+                try:
+                    for w in which:
+                        if members[w] is not None:
+                            container.hash_member(members[w], limits[w], [h])
+                except Aff4ReadError as exc:
+                    verdicts[f"{urn} {predicate}"] = f"not checked ({exc})"
+                    continue
                 verdicts[f"{urn} {predicate}"] = "matches" if h.hexdigest() == str(value).lower() else \
                     f"DIFFERS (stored {str(value).lower()})"
         if not wanted:

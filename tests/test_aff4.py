@@ -365,3 +365,29 @@ def test_block_hashes_on_a_committed_container(sets, tmp_path):
     summary = ops.run_check_image(aff4.Aff4Disk(open(bad, "rb"), "bad"), None, lambda m: None).summary
     assert summary[f"{stream.urn} block hashes check"].startswith(f"1 of {total} chunk(s) differ")
     assert summary[f"{map_urn} block-map hash check"] == "matches"        # built from the data's digests, not stored
+
+
+def test_a_map_member_is_hashed_in_pieces_within_its_cap(sets, tmp_path, monkeypatch):
+    """The commit security review: check-image read a map's map, idx and mapPath members whole, up to 1 GiB each.
+    They are hashed in pieces now, within the reader's caps: a mapPath past its cap is not checked, said so."""
+    src = zipfile.ZipFile(sets / "zlib.aff4")
+    disk = aff4.Aff4Disk(open(sets / "zlib.aff4", "rb"), "zlib")
+    map_urn = next(u for u, n in disk.graph.items() if aff4.AFF4 + "Map" in aff4._types(n))
+    disk.close()
+    quoted = map_urn.replace(":", "%3A").replace("/", "%2F")
+    path_bytes = b"x" * 5000
+    extra = f'\n<{map_urn}> aff4:mapPathHash "{hashlib.sha512(path_bytes).hexdigest()}"^^aff4:SHA512 .\n'
+    out_path = tmp_path / "path.aff4"
+    with zipfile.ZipFile(out_path, "w") as out:
+        for info in src.infolist():
+            raw = src.read(info)
+            out.writestr(info.filename, raw + extra.encode() if info.filename == "information.turtle" else raw,
+                         compress_type=info.compress_type)
+        out.writestr(f"{quoted}/mapPath", path_bytes)
+        out.comment = src.comment
+    summary = ops.run_check_image(aff4.Aff4Disk(open(out_path, "rb"), "p"), None, lambda m: None).summary
+    assert summary[f"{map_urn} mapPathHash check"] == "matches"
+    monkeypatch.setattr(aff4, "MAX_MAP_PATH", 4096)
+    summary = ops.run_check_image(aff4.Aff4Disk(open(out_path, "rb"), "p"), None, lambda m: None).summary
+    assert summary[f"{map_urn} mapPathHash check"].startswith("not checked (") and "more than 4096" in \
+        summary[f"{map_urn} mapPathHash check"]

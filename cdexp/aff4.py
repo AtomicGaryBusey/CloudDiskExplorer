@@ -87,6 +87,7 @@ SLICE = re.compile(r"([^\[\]]+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]")
 BLOCK_HASH_ORDER = ("md5", "sha1", "sha256", "sha512", "blake2b")      # in the block-map hash, pyaff4's order
 BLOCK_HASH_SIZES = {"md5": 16, "sha1": 20, "sha256": 32, "sha512": 64, "blake2b": 64}
 MAX_SEGMENT_HELD = 64 << 20
+MAX_MAP_PATH = 1 << 20                # a map's mapPath member (a few bytes in every image seen)
 ENCRYPTED_CHUNK = 512
 MAX_KDF_ITERATIONS = 10_000_000       # pyaff4 writes 147,256
 MAX_PASSWORD_BAGS = 8                 # password key bags tried, each up to MAX_KDF_ITERATIONS of PBKDF2
@@ -322,6 +323,23 @@ class _Container:
         if len(data) > limit:
             raise Aff4ReadError(f"{self.name}: member {member} is more than {limit} bytes")
         return data
+
+    def hash_member(self, member: str, limit: int, hashers: list) -> None:
+        """Feed a member's bytes to `hashers` in pieces, never more than `limit` (an error past it)."""
+        info = self.members[member]
+        if info.file_size > limit:
+            raise Aff4ReadError(f"{self.name}: member {member} is {info.file_size} bytes, more than {limit}")
+        done = 0
+        try:
+            with self.zip.open(info) as f:
+                while piece := f.read(1 << 20):
+                    done += len(piece)
+                    if done > limit:
+                        raise Aff4ReadError(f"{self.name}: member {member} is more than {limit} bytes")
+                    for h in hashers:
+                        h.update(piece)
+        except (zipfile.BadZipFile, OSError, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+            raise Aff4ReadError(f"{self.name}: member {member} not read ({exc})") from None
 
     def member_for(self, urn: str, suffix: str = "") -> str | None:
         """The member holding `urn` + suffix: named by the whole URN, or (a logical image's, as pyaff4 writes them)
