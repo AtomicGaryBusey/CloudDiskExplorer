@@ -276,8 +276,11 @@ creation times, flexible inline xattrs, checksums), every file identical. Compre
 LZO, LZO-RLE, LZ4 and Zstandard (Zstandard needs the `zstandard` module), with each cluster's checksum checked where
 the file keeps one (a mismatch is a note, and the cluster is read all the same, as Linux does); checked on four
 images Linux 6.1 wrote, one per algorithm (`make-f2fs-compressed.sh`), 28 of 28 files identical. Deleted files
-come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). Not read yet: fscrypt-encrypted
-names and contents (Android's file-based encryption: listed as stored, with a note). EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
+come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). In an fscrypt-encrypted folder
+(Android's file-based encryption), names are shown as Linux shows them without the key (its no-key names: base64url
+of the entry's hash and the encrypted name, or of the name's first 149 bytes and a SHA-256 of the rest), and so are
+encrypted symlinks' targets; checked against Linux 6.1's own listing without the key (`make-f2fs-encrypted.sh`), 9 of
+9 names identical. Contents are not decrypted: they are listed as stored, with a note. EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
 compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA) and DEFLATE with compact or
 full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed
 inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and

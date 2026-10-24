@@ -330,3 +330,33 @@ def test_one_decompressed_cluster_is_kept_at_a_time():
     held = [c for c in clusters if c.__dict__.get("_data") is not None]
     held += [kept[0] for kept in [getattr(fs, "_cluster_kept", None)] if kept]
     assert len(held) == 1 and held[0] is clusters[-1]
+
+
+def test_encrypted_names_as_linux_shows_them_without_the_key():
+    """tests/fixtures/make-f2fs-encrypted.sh: an fscrypt v2 folder Linux 6.1 wrote (AES-256-XTS and -CTS, a test key
+    of 64 "K" bytes), and each inode's name as Linux listed it with the key and after the key was removed. The no-key
+    names (and the symlink's target) are what is shown, a long name's hashed form too; inodes match."""
+    want = {}
+    for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text().splitlines():
+        kind, ino, path = line.split(" ", 2)
+        if kind == "nokey" and path != ".":
+            want[path[1:]] = int(ino)
+    fs = F2fsFS(io.BytesIO(_image("encrypted")))
+    got = {e.path + (f" -> {e.link}" if e.kind == "symlink" else ""): e.ref for e in fs.entries()}
+    assert got == want and len(want) == 9
+    assert max(len(p.rsplit("/", 1)[-1]) for p in got) == 252          # the long name: 149 bytes and a SHA-256
+    assert any("no-key names" in p for p in fs.problems)
+    plain = next(e for e in fs.entries() if e.path == "/plain.txt")
+    assert fs.open(plain).read() == b"not encrypted\n"
+
+
+def test_nokey_names():
+    from cdexp.f2fs import nokey_name
+
+    assert nokey_name(b"\x01" * 16, 0x12345678) == "eFY0EgAAAAABAQEBAQEBAQEBAQEBAQEB"
+    long = nokey_name(bytes(range(200)), 0)
+    import base64
+
+    raw = base64.urlsafe_b64decode(long + "=" * (-len(long) % 4))
+    assert len(raw) == 8 + 149 + 32 and raw[8:157] == bytes(range(149))
+    assert raw[157:] == hashlib.sha256(bytes(range(149, 200))).digest()

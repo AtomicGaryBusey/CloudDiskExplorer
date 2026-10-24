@@ -615,7 +615,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - F2FS (`cdexp/f2fs.py`, written from these): the Linux kernel's F2FS documentation
   (`Documentation/filesystems/f2fs.rst`) and its on-disk structures (`include/linux/f2fs_fs.h`, GPL-2.0) as
   reference only; no code is taken from either. Its LZO and LZO-RLE decoder is written from the kernel's
-  `Documentation/staging/lzo.rst`.
+  `Documentation/staging/lzo.rst`, and its fscrypt no-key names from `fs/crypto/fname.c` (GPL-2.0, as reference
+  only).
 - EROFS (`cdexp/erofs.py`, written from these): the Linux kernel's EROFS documentation
   (`Documentation/filesystems/erofs.rst`) and its on-disk structures (`fs/erofs/erofs_fs.h`, GPL-2.0) as reference
   only, and the LZ4 block format's published description (**Yann Collet**); no code is taken from them. LZMA and

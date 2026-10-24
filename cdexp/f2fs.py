@@ -20,12 +20,17 @@ the file's addresses, then the blocks holding it, then NEW_ADDR for the blocks i
 did not compress is stored as it is. LZO (and its run-length variant, LZO-RLE: Linux's lib/lzo bitstream version 1,
 written here from Documentation/staging/lzo.rst), LZ4 and Zstandard (the zstandard module) are read.
 
-Not read yet: fscrypt-encrypted names and contents (Android's file-based encryption): those are listed as they are
-stored, with a note. Older copies of node blocks left in the log are read by f2fs-deleted.
+An fscrypt-encrypted folder's names (Android's file-based encryption) are shown as Linux shows them without the key:
+the no-key name, base64url (no padding) of the dentry's hash, a zero minor hash and the encrypted name, or of the
+name's first 149 bytes and a SHA-256 of the rest when it is longer (fs/crypto/fname.c's fscrypt_nokey_name, as
+reference only); an encrypted symlink's target the same way, with no hash. Contents are not decrypted (no key is
+asked for): they are listed as stored, with a note. Older copies of node blocks left in the log are read by f2fs-deleted.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import stat as statmod
 import struct
@@ -55,6 +60,7 @@ FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
 CP_COMPACT_SUM, CP_LARGE_NAT_BITMAP = 0x4, 0x400
 FADVISE_ENCRYPT = 0x04
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
+NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
 MAX_NODES = 5_000_000
 MAX_ENTRIES = 10_000_000
 MAX_FILE_BLOCKS = 1 << 32                   # 16 TiB of 4 KiB blocks (F2FS's own limit is near 4 TiB)
@@ -143,8 +149,8 @@ class F2fsFS:
         self._checkpoint()
         self.root_entry = Entry("/", "", "dir", 0, sb["root_ino"])
         features = sb["feature"]
-        for bit, what in ((FEATURE_ENCRYPT, "encryption (fscrypt: encrypted folders' names and files' contents are "
-                                            "listed as stored)"),
+        for bit, what in ((FEATURE_ENCRYPT, "encryption (fscrypt: encrypted folders' names are shown as Linux "
+                                            "shows them without the key; contents are listed as stored)"),
                           (FEATURE_COMPRESSION, "compression (compressed files are read decompressed)"),
                           (FEATURE_CASEFOLD, "case-folded names")):
             if features & bit:
@@ -439,14 +445,15 @@ class F2fsFS:
             if not area[bitmap_at + (i >> 3)] & (1 << (i & 7)):     # the dentry bitmap is little-endian bits
                 i += 1
                 continue
-            _hash, ino, length, kind = struct.unpack_from("<IIHB", area, entries_at + DENTRY_SIZE * i)
+            hash_, ino, length, kind = struct.unpack_from("<IIHB", area, entries_at + DENTRY_SIZE * i)
             if length == 0 or i + -(-length // SLOT_LEN) > slots:
                 i += 1
                 continue
-            yield area[names_at + SLOT_LEN * i:names_at + SLOT_LEN * i + length], ino, kind
+            yield area[names_at + SLOT_LEN * i:names_at + SLOT_LEN * i + length], ino, kind, hash_
             i += -(-length // SLOT_LEN)
 
-    def children(self, nid: int) -> list[tuple[bytes, int, int]]:
+    def children(self, nid: int) -> list[tuple[bytes, int, int, int]]:
+        """(name, inode, type, dentry hash) of each entry in a folder."""
         ino = self.inode(nid)
         out = []
         if ino["inline"] & INLINE_DENTRY:
@@ -486,9 +493,15 @@ class F2fsFS:
                 self.unreadable[path] = str(exc)
                 self.problems.append(f"{path}: not read ({exc})")
                 continue
-            for name, child, _kind in found:
+            try:
+                sealed = self.inode(nid)["encrypted"]       # its entries' names are encrypted
+            except F2fsError:
+                sealed = False
+            for name, child, _kind, hash_ in found:
                 if name in (b".", b".."):
                     continue
+                if sealed:
+                    name = nokey_name(name, hash_).encode()
                 if len(out) >= MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
                     self._entries = out
@@ -514,7 +527,12 @@ class F2fsFS:
                     try:
                         if kind in ("file", "symlink"):
                             entry.runs = self._runs(child, entry.size)
-                        if kind == "symlink":
+                        if kind == "symlink" and info["encrypted"]:
+                            # fscrypt_symlink_data: the encrypted target's length, then the target
+                            stored = self._read(child, entry.size, 4096)
+                            length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
+                            entry.link = nokey_name(stored[2:2 + length], 0)
+                        elif kind == "symlink":
                             entry.link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
                     except F2fsError as exc:
                         self.problems.append(f"{child_path}: its data not mapped ({exc})")
@@ -524,8 +542,9 @@ class F2fsFS:
                     walked.add(child)
                     stack.append((child_path, child))
         if encrypted:
-            self.problems.append(f"{encrypted} inode(s) are fscrypt-encrypted: their names and contents are listed "
-                                 f"as stored, encrypted")
+            self.problems.append(f"{encrypted} inode(s) are fscrypt-encrypted: names in encrypted folders and "
+                                 f"symlink targets are shown as Linux shows them without the key (no-key names); "
+                                 f"contents are listed as stored, encrypted")
         self._entries = out
         return out
 
@@ -657,6 +676,14 @@ class F2fsFS:
         from .reiserfs import _Contents
 
         return _Contents(self, entry.ref, entry.size)
+
+
+def nokey_name(name: bytes, dirhash: int) -> str:
+    """An encrypted name as Linux shows it without the key (fscrypt's no-key name)."""
+    body = struct.pack("<II", dirhash, 0) + name[:NOKEY_BYTES]
+    if len(name) > NOKEY_BYTES:
+        body += hashlib.sha256(name[NOKEY_BYTES:]).digest()
+    return base64.urlsafe_b64encode(body).rstrip(b"=").decode()
 
 
 class _Cluster:

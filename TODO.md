@@ -298,7 +298,9 @@ maintainer's (the project owner's) decision first.
   folders, node trees; two Linux-written fixtures identical). Moto-E's userdata read 2026-10-23 (America/New_York, 2015-08-19). NEXT:
   (done 2026-10-23: `f2fs-deleted`) deleted and earlier files from older node blocks; --extract for
   them; (done 2026-10-24: LZO, LZO-RLE, LZ4, Zstandard; 4 Linux-written images, 28/28) compressed
-  clusters; name fscrypt-encrypted folders plainly. Also EROFS (Android 10+ system partitions): read since 2026-10-23
+  clusters; (done 2026-10-24: Linux's no-key names, 9/9 against Linux 6.1) name fscrypt-encrypted folders
+  plainly. Still: f2fs-deleted gives an encrypted inode's own stored name (i_name) as bytes, not its no-key form
+  (that needs the folder's dentry hash, computed over the encrypted name). Also EROFS (Android 10+ system partitions): read since 2026-10-23
   (`erofs.py`, LZ4; LZMA, DEFLATE, big pclusters, ztailpacking, fragments and interlaced clusters done 2026-10-24, checked against Linux 6.12; Zstandard not yet: Python 3.14's compression.zstd).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux

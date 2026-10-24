@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### F2FS: encrypted names as Linux shows them without the key
+- **Changed:** names in an fscrypt-encrypted F2FS folder (Android's file-based encryption), and encrypted symlinks'
+  targets, are shown as Linux's no-key names instead of escaped ciphertext bytes, so they match what a live system
+  without the key lists. Checked on an image Linux 6.1 wrote (`tests/fixtures/make-f2fs-encrypted.sh`): 9 of 9 names.
+
 ### F2FS: compressed files read decompressed
 - **Added:** F2FS's compressed files (LZO, LZO-RLE, LZ4, Zstandard) are read decompressed, cluster by cluster, with
   their cluster checksums checked. Before, their stored (compressed) bytes were given as the file's. Checked on four

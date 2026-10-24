@@ -1,0 +1,20 @@
+with 3 .
+with 12 ./plain.txt
+with 4 ./secret
+with 10 ./secret/a-file-name-long-enough-that-its-encrypted-form-is-past-149-bytes-and-so-linux-shows-a-hash-of-it-instead-of-the-whole-name-without-the-key.txt
+with 9 ./secret/big.txt
+with 11 ./secret/link-to-note -> note.txt
+with 7 ./secret/note.txt
+with 5 ./secret/photos
+with 6 ./secret/photos/2024
+with 8 ./secret/photos/2024/IMG_0001.jpg
+nokey 3 .
+nokey 12 ./plain.txt
+nokey 4 ./secret
+nokey 5 ./secret/28951QAAAADFVtc7Wqycgm8u6B-8FlABaC89kSDw2zz5FTyJd5gaoA
+nokey 6 ./secret/28951QAAAADFVtc7Wqycgm8u6B-8FlABaC89kSDw2zz5FTyJd5gaoA/7PujeAAAAAAmZ8BmqFbLh2eNEHwtXVU7e6yoOK90wDeMqQ8y3S3w0Q
+nokey 8 ./secret/28951QAAAADFVtc7Wqycgm8u6B-8FlABaC89kSDw2zz5FTyJd5gaoA/7PujeAAAAAAmZ8BmqFbLh2eNEHwtXVU7e6yoOK90wDeMqQ8y3S3w0Q/Uwq6SQAAAAALgVpDleUH_FYusS9zDpXliHg3lLn-pLH4Uk0Kf7GFEA
+nokey 10 ./secret/PrKPAAAAAADvama0lPPibjIQuEwRCk1TJfX4UaWCHmSQROKCOovXF_fzuxP8R4fhN7Tob5tzBFPk-Uy4DMVyRnij8_wHN03cTtJ24fx-8zpzVUYq5864Dq9Wf0EI4G7mHARr2p5MJ7hcpDnF6NUTD2F-6k6LcmcWrBVe4KvhbkmiPfUaI1wrd9Lsdiv50BuFG6OmvPi6ONVPbKEREicZUqQ9nYlDdzIXnSS5FJIp7ge_j79sNpdSoKPNmhOb
+nokey 7 ./secret/_O70bQAAAABPlF_iqoe8t5xz2Ml3JNPxWTjf8at4SZGHVIdSF5Glyg
+nokey 11 ./secret/awew2gAAAAAVfnylmPQWD-461GMLw4wNQbwSpoyrFB8yf4mqRbSqNA -> AAAAAAAAAADvoxF618o1d2epH7ZgXFbUvV0FK6iH2a-Z2suClOQKJA
+nokey 9 ./secret/m9ijKAAAAADtTIg0RKAAToUvFd7lANke3R7H5qOp7KFDxM_srIB4HQ
