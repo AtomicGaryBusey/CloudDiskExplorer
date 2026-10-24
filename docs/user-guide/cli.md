@@ -1681,6 +1681,19 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### clock-changes
+
+```
+cdexp clock-changes [-v VOLUME] [--format csv|json] [-o FILE] DISK
+```
+
+Each change of the system clock Windows logged: the System log's Kernel-General event 1 (old time, new time, reason)
+and the Security log's event 4616 (also the process and account that changed it). `jump_seconds` is new minus old;
+`large` marks a jump of more than 60 s. Windows Time's corrections are fractions of a second. A clock set wrong at
+boot, or set by hand, jumps by minutes, hours or days, and timestamps written before such a jump are in the old,
+wrong time. On the Data Leakage PC, setup (`msoobe.exe`) set the clock back 2.8 days on 2015-03-22, and the clock
+jumped forward 674 s on 2015-03-23 and 2,640 s on 2015-03-25: a guest resumed with its clock stopped.
+
 ### packages
 
 List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.

@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### clock-changes: each change of the system clock Windows logged
+- **Added:** `clock-changes` reads Kernel-General 1 (System) and 4616 (Security): old and new time, the jump, the
+  reason, the process and account, with jumps over 60 s flagged (the cdexp MCP server's round 26).
+
 ### mail: mail or news
 - **Added:** `kind` (`mail` or `news`) and `newsgroups` on every `mail` row: a post's Newsgroups header, or the groups
   an Outlook Express record's Xref names (the cdexp MCP server's round 26: the Hacking Case's stores mix them).

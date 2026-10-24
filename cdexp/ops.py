@@ -2285,6 +2285,71 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "source", "reason", "process", "user",
+                 "log", "record"]
+CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
+
+
+def run_clock_changes(session, opts, log) -> Result:
+    """Each change of the system clock Windows logged: the System log's Kernel-General event 1 (the old and new time,
+    the reason) and the Security log's event 4616 (the process and account that changed it)."""
+    import datetime as _dt
+
+    from . import evtx
+
+    index = session.index
+    wanted = {("microsoft-windows-kernel-general", 1): "System log, Kernel-General 1",
+              ("microsoft-windows-security-auditing", 4616): "Security log, 4616"}
+    logs = []
+    for name in ("System.evtx", "Security.evtx"):
+        row = index.lookup(f"{EVTX_DEFAULT}/{name}")
+        if row is not None and row["kind"] == "file":
+            logs.append(row)
+    log(f"reading {len(logs)} event log(s)")
+    problems: list = []
+
+    def ns(value):
+        if isinstance(value, _dt.datetime):
+            moment = value if value.tzinfo else value.replace(tzinfo=_dt.timezone.utc)
+            return int(moment.timestamp()) * 1_000_000_000 + moment.microsecond * 1000
+        try:
+            return cli._when(str(value)) if value else None
+        except SystemExit:
+            return None
+
+    def rows(result):
+        found = large = 0
+        for row in logs:
+            try:
+                data = _read_capped(session, row, evtx.MAX_EVTX)
+                records = list(evtx.read(data, problems))
+            except Exception as exc:
+                problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            for rec in records:
+                source = wanted.get(((rec.provider or "").lower(), rec.event_id))
+                if source is None:
+                    continue
+                d = rec.data
+                old, new = ns(d.get("OldTime") or d.get("PreviousTime")), ns(d.get("NewTime"))
+                jump = round((new - old) / 1e9, 3) if old is not None and new is not None else None
+                big = jump is not None and abs(jump) > CLOCK_JUMP
+                found += 1
+                large += big
+                yield {"logged": rec.time_created.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if rec.time_created else None,
+                       "old_time": _ns_text(old), "new_time": _ns_text(new), "jump_seconds": jump, "large": big,
+                       "source": source, "reason": d.get("Reason"),
+                       "process": d.get("ProcessName"), "user": d.get("SubjectUserName"), "log": row["path"],
+                       "record": rec.record}
+        result.summary.update(changes=found, large=large, logs=len(logs))
+        result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
+                            f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
+                            f"hours; Windows Time's corrections are seconds")
+        result.notes.extend(problems)
+
+    return _simple_result("clock-changes", CLOCK_COLUMNS, rows)
+
+
 PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
                    "commandline", "requested_by", "note"]
 PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")

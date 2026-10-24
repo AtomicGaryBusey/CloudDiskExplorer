@@ -2475,6 +2475,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_clock_changes(args):
+    """Changes of the system clock Windows logged (see ops.run_clock_changes)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_clock_changes(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_packages(args):
     """Linux packages (see ops.run_packages)."""
     from . import ops
@@ -4732,6 +4741,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("clock-changes", cmd_clock_changes, "each change of the system clock Windows logged (System's "
+                                                         "Kernel-General 1, Security's 4616): old and new time, the "
+                                                         "jump, the reason or process; large jumps flagged")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
