@@ -2078,6 +2078,113 @@ LOGIN_FOLDERS = ("/var/log",)
 LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/lastlog/lastlog2.db")
 
 
+BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "drive_events", "note"]
+BURN_STAGING = __import__("re").compile(r"(?i)^(DAT|FIL|POST)(\d{5})\.tmp$")
+BURN_GAP_SECONDS = 120          # staging files this close together belong to one burn
+
+
+def run_burns(session, opts, log) -> Result:
+    """Discs burned the mastered way (Windows' "with a CD/DVD player" burns, through IMAPI): the staging files the
+    burn writes and deletes (DAT#####.tmp, then FIL#####.tmp and POST#####.tmp with one number), from the change
+    journal, grouped into burns by time, with the cdrom driver's events (133, and 113) from System.evtx at the same
+    time (the cdexp MCP server's round 17). A "like a USB flash drive" (Live File System) disc leaves no staging
+    files, so it is not listed here; udf-history reads such discs themselves."""
+    import datetime as _dt
+    import types as _types
+
+    from .gui.analysis import KINDS
+
+    def seconds(text):
+        if not text:
+            return None
+        try:
+            return _dt.datetime.fromisoformat(text[:19]).replace(tzinfo=_dt.timezone.utc).timestamp()
+        except ValueError:
+            return None
+
+    result = Result("burns", [(c, c.replace("_", " ")) for c in BURN_COLUMNS], [], {})
+    notes, staged = [], {}
+    log("reading the change journal for burn staging files")
+    try:
+        journal_opts = _types.SimpleNamespace(**{**KINDS["journal"][1], "name": ["DAT?????.tmp", "FIL?????.tmp",
+                                                                                 "POST?????.tmp"]})
+        for row in run_journal(session, journal_opts, lambda m: None).rows:
+            if not BURN_STAGING.match(row["name"] or ""):
+                continue
+            when = seconds(row["time"])
+            got = staged.setdefault((row["file"], row["name"]), {"name": row["name"], "path": row["path"],
+                                                                 "first": when, "last": when, "deleted": False})
+            if when is not None:
+                got["first"] = min(t for t in (got["first"], when) if t is not None)
+                got["last"] = max(t for t in (got["last"], when) if t is not None)
+            got["deleted"] |= "FILE_DELETE" in row["reasons"]
+    except SystemExit as exc:
+        notes.append(f"no change journal read ({exc}): staging files not looked for")
+    log("reading System.evtx for the cdrom driver's events")
+    events = []
+    try:
+        evtx_opts = _types.SimpleNamespace(**{**KINDS["evtx"][1], "path": ["/Windows/System32/winevt/Logs/System.evtx"],
+                                              "ids": ["133", "113"], "providers": ["cdrom"]})
+        events = [r for r in run_evtx(session, evtx_opts, lambda m: None).rows]
+    except SystemExit as exc:
+        notes.append(f"System.evtx not read ({exc}): no drive events")
+    burns = []
+    for item in sorted(staged.values(), key=lambda i: i["first"] or 0):
+        if burns and item["first"] is not None and burns[-1]["ended"] is not None and \
+                item["first"] <= burns[-1]["ended"] + BURN_GAP_SECONDS:
+            burns[-1]["files"].append(item)
+            burns[-1]["ended"] = max(burns[-1]["ended"], item["last"] or item["first"])
+        else:
+            burns.append({"started": item["first"], "ended": item["last"] or item["first"], "files": [item],
+                          "events": []})
+    loose = []
+    for event in events:
+        when = seconds(event["time_created"])
+        home = next((b for b in burns if when is not None and b["started"] is not None
+                     and b["started"] - BURN_GAP_SECONDS <= when <= b["ended"] + BURN_GAP_SECONDS), None)
+        (home["events"] if home else loose).append(event)
+
+    def stamp(value):
+        return _dt.datetime.fromtimestamp(value, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+
+    def rows():
+        for n, b in enumerate(burns, 1):
+            names = [f["name"] for f in b["files"]]
+            numbers = sorted({m.group(2) for f in b["files"] if (m := BURN_STAGING.match(f["name"]))
+                              and m.group(1).upper() in ("FIL", "POST")})
+            folders = sorted({f["path"].rsplit("/", 1)[0] for f in b["files"]})
+            mastered = any(n_.upper().startswith("FIL") for n_ in names) and \
+                any(n_.upper().startswith("POST") for n_ in names)
+            note = [] if mastered else ["no FIL/POST pair: an unfinished or other kind of staging"]
+            if b["files"] and all(f["deleted"] for f in b["files"]):
+                note.append("every staging file deleted when it ended, as a finished burn leaves them")
+            yield {"session": n, "started": stamp(b["started"]), "ended": stamp(b["ended"]),
+                   "staging_files": " ".join(names), "folder": " | ".join(folders),
+                   "burn_numbers": " ".join(numbers) or None,
+                   "drive_events": " | ".join(f"{e['time_created']} event {e['event_id']} (record {e['record']})"
+                                              for e in b["events"]) or None,
+                   "note": "; ".join(note) or None}
+        for e in loose:
+            yield {"session": None, "started": e["time_created"], "ended": None, "staging_files": None,
+                   "folder": None, "burn_numbers": None,
+                   "drive_events": f"{e['time_created']} event {e['event_id']} (record {e['record']})",
+                   "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
+                           "another program's exclusive use of the drive"}
+        result.summary.update(burns=len(burns), drive_events=len(events), events_without_staging=len(loose),
+                              staging_files=len(staged))
+        result.notes.append(f"{len(burns)} burn(s) from {len(staged)} staging file(s) in the change journal; "
+                            f"{len(events)} cdrom event(s) (133, 113) in System.evtx, {len(loose)} with no staging "
+                            f"files near them. Event 133 is the drive taken for exclusive use (by 'Windows', as "
+                            f"IMAPI takes it to burn). Times are UTC. A disc burned 'like a USB flash drive' leaves "
+                            f"no staging files: see udf-history on the disc")
+        result.notes.extend(notes)
+
+    result.rows = rows()
+    result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [BURN_COLUMNS] + [
+        [x[c] if x[c] is not None else "" for c in BURN_COLUMNS] for x in rows]), "json": _jsonl}
+    return result
+
+
 def run_logins(session, opts, log) -> Result:
     """Linux login records (linuxlogs.py): utmp, wtmp and btmp records (logins, logouts, boots, failed logins), and
     lastlog and lastlog2 (each account's last login), from the files named or the usual places."""

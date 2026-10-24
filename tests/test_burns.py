@@ -1,0 +1,54 @@
+"""`cdexp burns` (ops.run_burns): IMAPI's staging files from the change journal grouped into burns, with the cdrom
+driver's events. On the CFReDS Data Leakage PC it gives the four mastered burns of 2015-03-24 at 19:47:47, 19:56:11,
+20:24:46 and 20:41:21 UTC (event 133, records 1412, 1416, 1425, 1428); here the same shapes, made up."""
+
+import types
+
+from cdexp import ops
+
+
+def _journal_rows():
+    rows = []
+    for file, name, times in (("72040-3", "DAT67383.tmp", ("19:47:47", "19:47:47")), ("72058-3", "DAT34216.tmp", ("19:47:47", "19:49:26")),
+                              ("72040-4", "FIL39751.tmp", ("19:47:47", "19:49:26")),
+                              ("74311-7", "POST39751.tmp", ("19:47:47", "19:49:26")),
+                              ("74754-19", "FIL66692.tmp", ("19:56:11", "19:57:07")),
+                              ("74756-4", "POST66692.tmp", ("19:56:11", "19:57:07")),
+                              ("9-9", "dat326A.tmp", ("20:00:00",)),          # IE's temp file: not a staging name
+                              ("8-8", "DAT55555.tmp", ("21:30:00",))):        # alone: no FIL/POST pair
+        for k, t in enumerate(times):
+            rows.append({"file": file, "name": name, "path": f"/Users/u/AppData/Local/Temp/{name}",
+                         "time": f"2015-03-24T{t}.0000000Z",
+                         "reasons": ["FILE_CREATE"] if k == 0 else ["FILE_DELETE", "CLOSE"]})
+    return rows
+
+
+def test_staging_files_grouped_into_burns_with_their_drive_events(monkeypatch):
+    events = [{"time_created": "2015-03-24T19:47:47.6574310Z", "event_id": 133, "record": 1412},
+              {"time_created": "2015-03-24T19:56:11.9659350Z", "event_id": 133, "record": 1416},
+              {"time_created": "2015-03-24T23:00:00.0000000Z", "event_id": 133, "record": 1500}]
+    monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=_journal_rows()))
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=events))
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    burns = [r for r in rows if r["session"]]
+    assert [(r["started"], r["ended"], r["burn_numbers"]) for r in burns] == [
+        ("2015-03-24T19:47:47Z", "2015-03-24T19:49:26Z", "39751"),
+        ("2015-03-24T19:56:11Z", "2015-03-24T19:57:07Z", "66692"),
+        ("2015-03-24T21:30:00Z", "2015-03-24T21:30:00Z", None)]
+    assert burns[0]["drive_events"] == "2015-03-24T19:47:47.6574310Z event 133 (record 1412)"
+    assert burns[0]["staging_files"] == "DAT67383.tmp DAT34216.tmp FIL39751.tmp POST39751.tmp"
+    assert "every staging file deleted" in burns[0]["note"]
+    assert burns[2]["note"].startswith("no FIL/POST pair")
+    loose = [r for r in rows if not r["session"]]
+    assert len(loose) == 1 and "record 1500" in loose[0]["drive_events"]
+    assert result.summary == {"burns": 3, "drive_events": 3, "events_without_staging": 1, "staging_files": 7}
+
+
+def test_no_journal_is_said(monkeypatch):
+    def none(session, opts, log):
+        raise SystemExit("journal works on NTFS and ReFS volumes only")
+    monkeypatch.setattr(ops, "run_journal", none)
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    assert list(result.rows) == [] and any("no change journal read" in n for n in result.notes)

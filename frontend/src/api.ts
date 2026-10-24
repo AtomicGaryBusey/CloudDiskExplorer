@@ -243,7 +243,8 @@ export type AnalysisKind =
   | "free-search"
   | "sqlite"
   | "packages"
-  | "clock-changes";
+  | "clock-changes"
+  | "burns";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

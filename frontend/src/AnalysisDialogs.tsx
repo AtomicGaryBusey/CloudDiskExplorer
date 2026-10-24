@@ -93,6 +93,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   sqlite: "SQLite records",
   packages: "Linux packages",
   "clock-changes": "Clock changes",
+  burns: "Disc burns",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -103,6 +104,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
   logfile: ["ntfs"],
+  burns: ["ntfs"],
   dedup: ["ntfs"],
   mlog: ["refs"],
   "fat-orphans": ["fat"],
@@ -131,6 +133,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
   { kind: "diff", label: "Compare with…", icon: <SplitVertical16Regular />, hint: "cdexp diff: files added, removed and modified" },
   { group: "Windows artifacts", kind: "evtx", label: "Event logs…", icon: <DocumentSearch16Regular />, hint: "cdexp evtx: Windows event logs (.evtx, and XP's .evt), filtered by event ID, provider and time; records the header no longer counts are recovered" },
+  { group: "Windows artifacts", kind: "burns", label: "Disc burns…", icon: <History16Regular />, hint: "cdexp burns: discs burned with a CD/DVD player (mastered): IMAPI's staging files from the change journal, grouped into burns, with the cdrom driver's events" },
   { group: "Windows artifacts", kind: "clock-changes", label: "Clock changes…", icon: <History16Regular />, hint: "cdexp clock-changes: each change of the system clock Windows logged (Kernel-General 1, Security 4616), with the jump and who made it; large jumps flagged" },
   { group: "Windows artifacts", kind: "prefetch", label: "Prefetch…", icon: <History16Regular />, hint: "cdexp prefetch: each Prefetch file's executable, run count, last run times, volumes and loaded files" },
   { group: "Windows artifacts", kind: "execution", label: "Execution evidence…", icon: <History16Regular />, hint: "cdexp execution: UserAssist, the Shimcache and Amcache" },
@@ -519,6 +522,7 @@ export function AnalysisDialog({
         return {};
       case "packages":
       case "clock-changes":
+      case "burns":
         return {};
       case "ext-deleted":
         return { ...(hashing ? {} : { hash: false }), ...times() };

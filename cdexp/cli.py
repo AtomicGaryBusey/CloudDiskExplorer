@@ -2772,6 +2772,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_burns(args):
+    """Discs burned the mastered way: IMAPI's staging files and the cdrom driver's events (see ops.run_burns)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_burns(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_clock_changes(args):
     """Changes of the system clock Windows logged (see ops.run_clock_changes)."""
     from . import ops
@@ -5180,6 +5189,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("clock-changes", cmd_clock_changes, "each change of the system clock Windows logged (System's "
                                                          "Kernel-General 1, Security's 4616): old and new time, the "
                                                          "jump, the reason or process; large jumps flagged")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("burns", cmd_burns, "discs burned the mastered way (with a CD/DVD player): the staging files "
+                                         "IMAPI writes and deletes (DAT, FIL and POST#####.tmp) from the change "
+                                         "journal, grouped into burns, with the cdrom driver's events (133, 113)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

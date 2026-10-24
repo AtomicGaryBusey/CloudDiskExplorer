@@ -229,7 +229,8 @@ maintainer's (the project owner's) decision first.
   recipients; SMTP in place of Exchange DNs; `mail --help`); 2. usb:
   (done 2026-10-23: `portable_devices` from Windows Portable Devices, MTP phones included; EMDMgmt volumes paired
   with devices, proven or by time, and with their mounts; B4D8-5399 is E:, disk signature e221034c, rm#2. Not done:
-  Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: (done 2026-10-23: lastlog's user from /etc/passwd); 4. a `burns` view: mastered burns from System
+  Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: (done 2026-10-23: lastlog's user from /etc/passwd); 4. (done 2026-10-24: `burns`; the four burns found, event 133;
+  the staging files are in the user's Temp on Windows 7, not Burn\Burn) a `burns` view: mastered burns from System
   event 113 (cdrom) and the DAT#####/FIL#####/POST#####.tmp staging files under Burn\Burn in the journal (NIST's
   answers Q32 and Q33: four mastered burns on 2015-03-24, event-log entries at 15:47:47, 15:56:11, 16:24:46 and
   16:41:21 local time, with their DAT/FIL/POST names; then the switch to "like a USB flash drive" at 16:53:16; the

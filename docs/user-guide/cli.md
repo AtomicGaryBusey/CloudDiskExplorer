@@ -1842,6 +1842,26 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### burns
+
+Discs burned the mastered way (Windows' "with a CD/DVD player" burns, through IMAPI): the staging files a burn
+writes and then deletes, `DAT#####.tmp` and then `FIL#####.tmp` and `POST#####.tmp` with one number (in the user's
+Temp folder on Windows 7), taken from the change journal and grouped into burns by time, with the cdrom driver's
+events (133, and 113) from System.evtx at the same time. NTFS only (the journal).
+
+```
+cdexp burns [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+One row per burn: `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
+`staging_files`, `folder`, `burn_numbers` (the FIL/POST number), `drive_events` (`TIME event 133 (record N)`) and a
+`note` (every staging file deleted when it ended, as a finished burn leaves them; or no FIL/POST pair). A cdrom event
+with no staging files near it gets a row of its own. Event 133 is the drive taken for exclusive use, by "Windows" as
+IMAPI takes it to burn. A disc burned "like a USB flash drive" (a Live File System) leaves no staging files, so it is
+not listed: [`udf-history`](#udf-history) reads such a disc itself. On the CFReDS Data Leakage PC: four burns on
+2015-03-24, with events 133 at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC (NIST's key names the event 113; the
+image logs 133).
+
 ### clock-changes
 
 ```
