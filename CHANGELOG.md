@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: messages only Windows Search's index holds, listed
+- **Changed:** `mail` lists the Outlook messages only Windows Search's index holds as rows (store: the index; note:
+  "only in Windows Search's index"), not just their count (the cdexp MCP server's round 28). On the Data Leakage PC:
+  "RE: Last request", 2015-03-24 13:33:45 UTC.
+
 ### A secret source's host is not shown
 - **Changed:** a disk opened for the session from a URL, and any image open-inner opens on it, is described as `URL
   (its host and path are not shown)`: a host can name a storage account or bucket (the cdexp MCP server's review).

@@ -80,6 +80,13 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 28 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 6 of 8 ready-made
+  calls taken; doc-meta's recovered titles 17 of 17; sticky-notes found the note; W10 16.3 min, slowed by a 302 s
+  search_bytes and slow remote reads).** Ranked: 1. (done 2026-10-24: rows) mail: list the indexed-only messages, not
+  just their count. 2. timezone history: flag records out of time order (the DL PC's single Pacific record, stamped
+  by the pre-setup clock). 3. cdrom 133 decoded: say "Windows' own disc burning" for the caller "Windows", if that holds.
+  4. pcap: MAC addresses and HTTP user agents per conversation; find extensionless captures by default (cost). 5.
+  fat-orphans: "reformatted (quick format)" when orphans are intact, if that inference holds.
 - **The MCP server's real-world round 27 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; 1,833 s in all,
   the fastest yet; the Windows.edb fill answered DL PC Q59 unprompted; the diff move fix confirmed on the USB case;
   clock-changes measured the guest's -10,798 s corrections).** Ranked: 1. (done 2026-10-23: a note and summary.indexed_only; one on the DL PC) mail: say how many

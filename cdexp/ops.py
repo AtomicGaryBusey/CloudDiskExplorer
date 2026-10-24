@@ -2141,8 +2141,8 @@ def _indexed_messages(session, log) -> dict:
     return {"path": row["path"], "messages": messages}
 
 
-def _indexed_only(session, outlook: dict, indexed: dict, log) -> int | None:
-    """How many Outlook messages Windows Search's index holds that match none of `outlook` ({subject: [(submitted,
+def _indexed_only(session, outlook: dict, indexed: dict, log) -> list | None:
+    """The Outlook messages Windows Search's index holds that match none of `outlook` ({subject: [(submitted,
     delivered)]}, every Outlook message listed), or None when there is no index to ask."""
     if not indexed:
         try:
@@ -2156,12 +2156,34 @@ def _indexed_only(session, outlook: dict, indexed: dict, log) -> int | None:
 
     def near(a, b):
         return a is not None and b is not None and abs(a - b) <= window
-    only = 0
+    only = []
     for item in indexed["messages"]:
         times = outlook.get((item["subject"] or "").casefold(), [])
         if not any(near(sent, item["sent"]) or near(got, item["received"]) for sent, got in times):
-            only += 1
+            only.append(item)
     return only
+
+
+def _indexed_only_row(index_path: str, item: dict) -> dict:
+    """A message only Windows Search's index holds, as a mail row: what the index says of it, the store named as the
+    index, and a note saying so (the cdexp MCP server's round 28: the count alone left the gap unseen)."""
+    files_named = [f"{a['path'].rsplit(' : ', 1)[-1] if ' : ' in (a['path'] or '') else a['subject']} "
+                   f"({a['size']} bytes)" for a in item["attached"]] or ([item["attachments"]] if item["attachments"]
+                                                                         else [])
+    folder = item["path"].rsplit("/", 1)[0] or "/" if item["path"] else None
+    text = " ".join((item["text"] or "")[:480].split())[:200] if item.get("text") else None
+    return {"store": index_path, "user": None, "deleted": None, "folder": folder, "orphan": None, "kind": "mail",
+            "newsgroups": None, "subject": item["subject"],
+            "sender": _search_person(item["from_name"], item["from_address"]),
+            "from": _search_person(item["from_name"], item["from_address"]),
+            "to": _search_person(item["to_name"], item["to_address"]), "cc": item["cc_address"] or None,
+            "date": None, "recipients": None, "delivered": _ns_text(item["received"]),
+            "submitted": _ns_text(item["sent"]), "created": None, "modified": None, "conversation_topic": None,
+            "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
+            "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
+            "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
+                    "or from a part of these stores not read); its fields are the index's",
+            "body": None}
 
 
 def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> None:
@@ -2328,13 +2350,15 @@ def run_mail(session, opts, log) -> Result:
         if outlook:
             only = _indexed_only(session, outlook, indexed, log)
             if only is not None:
-                result.summary["indexed_only"] = only
+                result.summary["indexed_only"] = len(only)
+                for item in only:
+                    yield _indexed_only_row(indexed["path"], item)
                 if only:
                     result.notes.append(
-                        f"Windows Search's index ({cli._printable(indexed['path'])}) holds {only} Outlook message(s) "
-                        f"that match none listed here (by subject and sent or received time, within {MATCH_SECONDS} "
-                        f"s): indexed from a store since gone, or from parts of these stores not read. `cdexp "
-                        f"search-index` lists them, with their senders, recipients and text")
+                        f"Windows Search's index ({cli._printable(indexed['path'])}) holds {len(only)} Outlook "
+                        f"message(s) that match none in the stores (by subject and sent or received time, within "
+                        f"{MATCH_SECONDS} s): listed last, their store the index and their note \"only in Windows "
+                        f"Search's index\". `cdexp search-index` gives all the index holds of them")
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "

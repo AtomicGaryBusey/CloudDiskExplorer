@@ -107,7 +107,14 @@ def test_messages_only_the_index_holds_are_counted(monkeypatch):
     never ran search-index (on the Data Leakage PC, a "RE: Last request" sent at 13:33:45 that the OST lacks). Item
     393 is listed (the same subject and sent time), 395 is not (79 s later): one message only the index holds."""
     listed = {"re: good job, buddy.": [(SENT, None)]}
-    assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == 1
+    indexed: dict = {}
+    (only,) = ops._indexed_only(_session(monkeypatch), listed, indexed, lambda m: None)
+    assert only["sent"] == SENT + 79 * SEC
+    # Round 28: the message itself, as a row, not just the count
+    row = ops._indexed_only_row(indexed["path"], only)
+    assert row["store"] == indexed["path"] and row["note"].startswith("only in Windows Search's index")
+    assert row["subject"] == only["subject"] and row["submitted"] == ops._ns_text(SENT + 79 * SEC)
+    assert set(row) == set(ops.MAIL_COLUMNS)
     listed["re: good job, buddy."].append((SENT + 79 * SEC, None))
-    assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == 0
+    assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == []
     assert ops._indexed_only(_session(monkeypatch, present=False), listed, {}, lambda m: None) is None   # no index
