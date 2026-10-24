@@ -3110,7 +3110,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 key = (entry["name"], block, entry["state"])
                 if key in heard or len(heard) < MAX_NAMES_PER_INODE:
-                    heard.setdefault(key, []).append(tx.sequence)
+                    heard.setdefault(key, []).append(tx)
                 before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
                 if entry["state"] == "live" and before and (likely_ns is None or tx.commit_ns >= likely_ns):
                     likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
@@ -3135,10 +3135,16 @@ def run_ext_deleted(session, opts, log) -> Result:
             # (A file made and removed between two commits is never live in a copy: no name is marked for it. Picking
             # the name first seen near the deletion was tried on the OSDFCon webserver and chose wrongly among the
             # gcc temporaries that reused the same inodes.)
+            # each name with the copies holding it: their sequences and commit times (round 20: times per earlier name)
+            def seen_in(txs):
+                times = [t.commit_ns for t in txs if t.commit_ns is not None]
+                when = "" if not times else f", committed {_ext_time(min(times))}" + (
+                    f" to {_ext_time(max(times))}" if max(times) != min(times) else "")
+                return ("sequence " + (f"{txs[0].sequence}" if len(txs) == 1 else
+                                       f"{txs[0].sequence} to {txs[-1].sequence} in {len(txs)} copies") + when)
             heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
-                     f"(dir block {block}, {how}, sequence "
-                     + (f"{seqs[0]}" if len(seqs) == 1 else f"{seqs[0]} to {seqs[-1]} in {len(seqs)} copies") + ")"
-                     for (name, block, how), seqs in heard.items()]
+                     f"(dir block {block}, {how}, {seen_in(txs)})"
+                     for (name, block, how), txs in heard.items()]
             tx, then = earlier(number, now)
             recovery, runs, digest, earlier_extents = None, None, None, None
             kind = {"file_type": None, "type_mismatch": None}

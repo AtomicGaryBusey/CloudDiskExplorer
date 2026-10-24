@@ -364,12 +364,15 @@ def test_orphan_list_link_is_not_a_time_and_names_are_merged_over_copies():
     fs = _fs(data)
     bs = facts["bs"]
     old_dir = bytes(data[_jmap(fs)[3] * bs:_jmap(fs)[3] * bs + bs])
-    _put_journal(data, fs, {5: _descriptor(6, [facts["dir"]], bs), 6: old_dir, 7: _commit(6, bs)})
+    _put_journal(data, fs, {5: _descriptor(6, [facts["dir"]], bs), 6: old_dir, 7: _commit(6, bs, COMMIT_SEC + 60)})
     slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
     struct.pack_into("<I", data, slot + 0x14, 13)
     row = _run(data, "ext-deleted")[0][0]
     assert row["deleted"] == "on the orphan list (deleted while open): next orphan inode 13"
     assert "notes.txt (dir block" in row["names"] and "sequence 5 to 6 in 2 copies" in row["names"]
+    # The cdexp MCP server's round 20: each name's times, the copies' first and last commits
+    first, last = (ops._ext_time((COMMIT_SEC + d) * 10**9 + 250_000_000) for d in (0, 60))
+    assert f"in 2 copies, committed {first} to {last})" in row["names"]
 
 
 def test_cli_and_gui_kinds(env, tmp_path, capsys):

@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ext-deleted: when each name was seen
+- **Added:** each name in `names` gives the commit times of the journal copies holding it (the first and last), not
+  only their sequences (the cdexp MCP server's round 20).
+
 ### clock-changes: each change of the system clock Windows logged
 - **Added:** `clock-changes` reads Kernel-General 1 (System) and 4616 (Security): old and new time, the jump, the
   reason, the process and account, with jumps over 60 s flagged (the cdexp MCP server's round 26).

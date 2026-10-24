@@ -127,14 +127,14 @@ maintainer's (the project owner's) decision first.
   1. (done 2026-10-23: `doc-meta --recovered`). 2. prefetch: (done 2026-10-23: each file logged, in the GUI's
   progress form) and perhaps a filter beyond name globs; exif ran 8+
   min on /Users/John Doe before f0b1ecb, and usb took 103 s while both ran. 3. journal: (done 2026-10-23: not a reused record; the path is
-  the journal's own, and two files had it at once: `file_now` tells them apart). 4. ext-deleted times per earlier
-  name. 5. a guest clock-jump warning. 6. (done 2026-10-23: fat-orphans lists each folder once). 7. udf-history: a per-row pointer
+  the journal's own, and two files had it at once: `file_now` tells them apart). 4. (done 2026-10-23: commit times in `names`) ext-deleted times per
+  earlier name. 5. (done 2026-10-23: `clock-changes` lists each jump, large ones flagged) a guest clock-jump warning. 6. (done 2026-10-23: fat-orphans lists each folder once). 7. udf-history: a per-row pointer
   for a UDF deleted folder's contents. 8. (done 2026-10-23: doc-meta for PDFs).
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
   case now, and a test keeps it so; the MCP server stripped its own). 2. (done 2026-10-23: doc-meta --recovered; rm#3's 17 read). 3. (done
   2026-10-23: --changed-after/--changed-before) a ctime filter on `find` (inode change / MFT entry modified:
-  `changed_after`). 4. a warning when a guest's clock jumps
+  `changed_after`). 4. (done 2026-10-23: `clock-changes`) a warning when a guest's clock jumps
   at boot (the usb-drive-diff agent found the VM's clock about 3 h fast by itself). 5. (done: MTP/WPD devices in
   `usb`). 6. udf-history detail per file version. Also (done): evtx's dirty-header note once, not per file.
 - **The MCP server's real-world round 19 (2026-10-23; six of six succeeded, nothing invented, checked against the

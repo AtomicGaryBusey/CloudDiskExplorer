@@ -3031,7 +3031,7 @@ next orphan's inode instead of a time.
 ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
 journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
 inode-table block and for directory blocks naming it. `journal_copies` counts the copies, `names` gives every name a
-logged directory block holds for the inode (with the directory block, `live` or `slack`, and the sequences). An inode
+logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last). An inode
 number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
 listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
 marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
