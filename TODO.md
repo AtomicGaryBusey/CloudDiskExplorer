@@ -59,7 +59,8 @@ maintainer's (the project owner's) decision first.
   `under` (done 2026-10-22); find time ranges (done 2026-10-22); open-inner on an inner disk (a
   zip inside an opened VMDK); check-volume for FAT chains and UDF integrity. (Diff's moves, deleted entries and
   filters were already queued.)
-- **The MCP server's eval round 5 (2026-10-21), most useful first** (1, FAT times read as UTC, is fixed):
+- **The MCP server's eval round 5 (2026-10-21), most useful first** (1, FAT times read as UTC, is fixed; 2-5, 7 and 8
+  are done too, found 2026-10-23 in commits a21ac27, 1c76709, b0a7a5b, 31f0179, 7c35fa8 and the `network` command):
   2. a file-type (signature) column for fat-orphans and udf-history rows, and for find/ls, with an
   extension-versus-signature mismatch flag; 3. diff on exFAT: match moves by first cluster (four PDFs on usb-0716 came
   out as added plus deleted), and `stat` to show live exFAT entries' first cluster; 4. "cluster in use again" to name
