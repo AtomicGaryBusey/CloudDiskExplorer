@@ -290,3 +290,32 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert len(rows) == len({r["file"] for r in rows}) > 3000
     renamed = next(r for r in rows if len(json.loads(r["names"])) == 2)
     assert "RENAME_NEW_NAME" in renamed["reasons"] and renamed["records"] >= 2
+
+
+def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsys):
+    """The cdexp MCP server's round 31: took_name_of and name_taken_by on the journal's own rows too, found in its
+    first pass over every record (so a filter does not hide the other file); and file_now on lifecycle rows."""
+    from cdexp import ops
+
+    def rec(ref, reason, name, second):
+        return types.SimpleNamespace(ref=(ref, 1), parent=(5, 5), name=name, reason=reason,
+                                     time=(1_793_000_000 + second) * 1_000_000_000)
+    left, pairs = {}, {}
+    show = lambda ref: f"{ref[0]}-{ref[1]}"           # noqa: E731
+    for r in (rec(100, 0x100, "report.pdf", 0), rec(100, 0x200, "report.pdf", 9),
+              rec(101, 0x1000, "report.pdf.crdownload", 9), rec(101, 0x2000, "report.pdf", 9)):
+        ops._replacement(r, left, pairs, show)
+    spot = ((5, 5), "report.pdf")
+    assert pairs[((101, 1), spot, "took")] == "100-1: renamed to its name 0 s after it was deleted"
+    assert pairs[((100, 1), spot, "gave")] == "101-1, 0 s after this was deleted"
+    late, pairs = {}, {}
+    for r in (rec(100, 0x200, "report.pdf", 0), rec(101, 0x100, "report.pdf", 120)):
+        ops._replacement(r, late, pairs, show)
+    assert pairs == {}                                 # a minute and more later: not a replacement
+    # On the history fixture: the columns are there on every row, and lifecycles say whether each file is there now
+    cli.main(["journal", str(image), "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert all("took_name_of" in r and "name_taken_by" in r for r in rows)
+    cli.main(["journal", str(image), "--lifecycles", "--format", "json"])
+    lives = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert all(r["file_now"] for r in lives)

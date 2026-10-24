@@ -98,8 +98,29 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 # -- journal ----------------------------------------------------------------------------------------
 
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
-                   "security_id", "version", "renamed_from", "file_now"]
+                   "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by"]
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
+MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
+
+
+def _replacement(record, left: dict, pairs: dict, show) -> None:
+    """journal's first pass: a name given up (deleted, or renamed away) and taken by another file in the same folder
+    within REPLACE_SECONDS, kept in `pairs` by (file, folder, name, "gave" or "took") for both files' records (the
+    cdexp MCP server's round 31: outside --lifecycles too)."""
+    spot = (tuple(record.parent), (record.name or "").lower())
+    when = None if record.time is None else record.time // 1_000_000_000
+    if record.reason & (0x200 | 0x1000):            # FILE_DELETE, RENAME_OLD_NAME
+        if len(left) < MAX_REPLACEMENTS or spot in left:
+            left[spot] = (tuple(record.ref), when, "deleted" if record.reason & 0x200 else "renamed away")
+    elif record.reason & (0x100 | 0x2000):          # FILE_CREATE, RENAME_NEW_NAME
+        before = left.get(spot)
+        if before and before[0] != tuple(record.ref) and when is not None and before[1] is not None and \
+                0 <= when - before[1] <= REPLACE_SECONDS and len(pairs) < MAX_REPLACEMENTS:
+            how = "created with" if record.reason & 0x100 else "renamed to"
+            pairs.setdefault((tuple(record.ref), spot, "took"),
+                             f"{show(before[0])}: {how} its name {when - before[1]} s after it was {before[2]}")
+            pairs.setdefault((before[0], spot, "gave"),
+                             f"{show(tuple(record.ref))}, {when - before[1]} s after this was {before[2]}")
 
 
 def run_journal(session, opts, log) -> Result:
@@ -162,11 +183,16 @@ def run_journal(session, opts, log) -> Result:
         result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and the new names of files renamed from "
                             f"one (RENAME_NEW_NAME rows whose renamed_from matches)")
 
+    replacements: dict = {}         # see _replacement
+
     def rows():
         listed = 0
         try:
+            left: dict = {}
             for record in reader(session.volume, session.disk, log, Counter()):
                 paths.learn_ahead(record)
+                _replacement(record, left, replacements, show)
+            left.clear()
             for record in reader(session.volume, session.disk, lambda *_: None, versions):
                 paths.learn(record)
                 renamed_from = None
@@ -203,6 +229,10 @@ def run_journal(session, opts, log) -> Result:
                        "source": journal.flag_names(record.source, journal.SOURCES),
                        "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
                        "file_now": paths.file_now(tuple(record.ref)),
+                       "took_name_of": replacements.get((tuple(record.ref), (tuple(record.parent), (
+                           record.name or "").lower()), "took")) if record.reason & (0x100 | 0x2000) else None,
+                       "name_taken_by": replacements.get((tuple(record.ref), (tuple(record.parent), (
+                           record.name or "").lower()), "gave")) if record.reason & (0x200 | 0x1000) else None,
                        **({"rules": record.rules} if rules else {}),
                        "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
                        "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
@@ -212,6 +242,11 @@ def run_journal(session, opts, log) -> Result:
                 raise
             raise SystemExit(f"the change journal is not readable: {type(exc).__name__}: {exc}")
         result.summary["report"] = tally.as_dict(cli._time_full)
+        if replacements and listed:
+            result.notes.append(f"took_name_of and name_taken_by mark a name given up (deleted, or renamed away) and "
+                                f"taken by another file in the same folder within {REPLACE_SECONDS} s, on both files' "
+                                f"records: a replacement, as a browser's download placeholder and the partial file "
+                                f"renamed onto it")
         if versions[4]:
             result.notes.append(f"{versions[4]} range-tracking records (version 4) not listed")
         if not opts.summary:
@@ -232,7 +267,8 @@ def run_journal(session, opts, log) -> Result:
         for row in rows:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
-                             row["security_id"], row["version"], row["renamed_from"], row["file_now"]]
+                             row["security_id"], row["version"], row["renamed_from"], row["file_now"],
+                             row["took_name_of"], row["name_taken_by"]]
                             + (["|".join(row["rules"])] if rules else []))
 
     def as_bodyfile(rows, _summary):
@@ -282,7 +318,7 @@ def run_journal(session, opts, log) -> Result:
 
 
 LIFECYCLE_COLUMNS = ["file", "path", "names", "first", "last", "created", "deleted", "records", "closes", "reasons",
-                     "took_name_of", "name_taken_by"]
+                     "took_name_of", "name_taken_by", "file_now"]
 MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
 
@@ -306,12 +342,13 @@ def _lifecycles(records, result):
                 continue
             life = files[key] = {"file": key, "path": None, "names": [], "first": row["time"], "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
-                                 "took_name_of": None, "name_taken_by": None}
+                                 "took_name_of": None, "name_taken_by": None, "file_now": None}
             order.append(key)
         life["records"] += 1
         life["closes"] += "CLOSE" in reasons
         life["last"] = row["time"]
         life["reasons"] |= reasons
+        life["file_now"] = row.get("file_now") or life["file_now"]
         if row["path"] and (not life["names"] or life["names"][-1] != row["path"]) and len(life["names"]) < 64:
             life["names"].append(row["path"])
         life["path"] = row["path"] or life["path"]
