@@ -362,7 +362,10 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
 Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
 - (Done 2026-10-23.) A set of several segment files inside `inner:` (the others found in the same folder there).
-- Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name.
+- Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name. No reference to build against yet
+  (2026-10-23): Debian 12's ewf-tools (libewf 20140813) cannot write L01, and its `ewfacquire -f encase7-v2` silently
+  writes an EnCase 6 E01 (magic EVF, ewfinfo "EnCase 6"), not EWF2. Needs real L01/Ex01 files, or a newer libewf
+  built from source (the owner's OK first: it is downloaded and built code).
 
 ## GUI
 
