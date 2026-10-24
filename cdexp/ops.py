@@ -277,8 +277,8 @@ SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "change
 NAMESPACES = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
 
 
-MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "created", "modified", "changed", "accessed",
-                "opcodes", "in_checkpoint"]
+MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "size", "created", "modified", "changed",
+                "accessed", "opcodes", "in_checkpoint"]
 
 
 def run_mlog(session, opts, log) -> Result:
@@ -312,7 +312,7 @@ def run_mlog(session, opts, log) -> Result:
             times = [ns(t) for t in (e.times or (None, None, None, None))]
             yield {"lsn": f"{e.lsn:#x}", "action": e.action, "path": e.path, "old_path": e.old_path,
                    "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}" if e.file_id else None,
-                   "kind": "dir" if e.is_dir else "file", "created": cli._time_full(times[0]),
+                   "kind": "dir" if e.is_dir else "file", "size": e.size, "created": cli._time_full(times[0]),
                    "modified": cli._time_full(times[1]), "changed": cli._time_full(times[2]),
                    "accessed": cli._time_full(times[3]),
                    "opcodes": "|".join(OPCODES.get(c, f"{c:#x}") for c in e.opcodes),
@@ -327,7 +327,8 @@ def run_mlog(session, opts, log) -> Result:
         if pending:
             result.notes.append(f"{pending} of them were logged after the checkpoint this volume is read from "
                                 "(in_checkpoint = no): they are in the log only, so the browsed tree does not show them; "
-                                "Windows would replay them on the next mount")
+                                "Windows would replay them on the next mount. The log holds their names, times and "
+                                "(ReFS 3.14) sizes, not their data: a small file's bytes are not in it")
 
     def as_csv(rows, _summary):
         yield _csv_line(MLOG_COLUMNS)

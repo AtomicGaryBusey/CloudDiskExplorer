@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mlog: logged file sizes (ReFS 3.14)
+- **Added:** `mlog` gives each file's latest logged size on ReFS 3.14 and later (checked against 2,006 of 2,008 live
+  files on the 2025 test volume); for a file only in the log, its only size. The log does not hold such a file's
+  data, which the notes now say.
+
 ### f2fs-deleted, reiserfs-deleted: each run's place in the file
 - **Added:** `data_map` (each run as `FILEOFF@VOLOFF+LEN`) and `runs_complete`, so a hole or a part no record names
   never shifts later runs; adjacent blocks are merged in `data_runs` (reiserfs-deleted listed one per block) (the

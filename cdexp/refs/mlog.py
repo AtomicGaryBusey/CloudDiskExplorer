@@ -73,6 +73,7 @@ class Event:
     times: tuple | None                  # (created, modified, changed, accessed) FILETIMEs, from the record
     opcodes: list[int] = field(default_factory=list)
     in_checkpoint: bool = True           # False: logged after the checkpoint the reader shows (not applied yet)
+    size: int | None = None              # a file's latest logged size (ReFS 3.14 and later), when the log has one
 
 
 def _records(store):
@@ -164,6 +165,8 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
     events: list[Event] = []
     destroyed: dict[int, int] = {}          # directory object ID -> LSN where its own table was destroyed
     destroyed_named: dict = {}              # (directory, name) -> LSN where that name's own table was destroyed
+    sizes: dict = {}                        # (directory, name) -> the latest size logged for that file's data
+    log_sizes = (fs.store.boot.major, fs.store.boot.minor) >= (3, 14)
     for lsn, rec in _records(fs.store):
         transaction: list[Op] = []
         groups = []
@@ -178,6 +181,12 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
         for ops in groups:
             events.extend(_classify(fs, lsn, ops, paths, known))
             for o in ops:
+                # A row update in a file's own table with a 40-byte value: its data stream's sizes, the size at
+                # +0x10 and the valid length at +0x18 (ReFS 3.14: on the 2025 test volume 2,006 of the 2,008 files
+                # still there have the size their last such row logs; not seen on 3.4, and not this layout on 3.7)
+                if (log_sizes and o.opcode == 0x03 and o.nested is not None and o.directory
+                        and o.value is not None and len(o.value) == 40):
+                    sizes[(o.directory, o.nested)] = struct.unpack_from("<Q", o.value, 0x10)[0]
                 if o.opcode == 0x0F and o.nested is None and o.directory:
                     destroyed.setdefault(o.directory, lsn)
                 elif o.opcode == 0x0F and o.nested is not None and o.directory:
@@ -188,6 +197,10 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
     since = fs.store.checkpoint.log_lsn
     for e in events:
         e.in_checkpoint = not since or e.lsn < since
+    by_name = {f"{paths.get(d, '')}/{n}": size for (d, n), size in sizes.items() if d in paths}
+    for e in events:
+        if not e.is_dir and e.action != "delete":
+            e.size = by_name.get(e.path)
     # A directory's own table may be destroyed in a later transaction than the removal of its name.
     by_path = {p: oid for oid, p in paths.items()}
     renamed_away = {e.old_path for e in events if e.action in ("rename", "move")}

@@ -1582,7 +1582,19 @@ bytes were believed); now the file is read with its extents and the entry's size
 and `stat` says it was rebuilt. small.txt, held in its record, needed nothing. Our earlier 3.x test volumes never
 showed this because the deleted records they recovered from were copies written before the truncation.
 
-## 78. Open questions
+## 78. What the ReFS log holds of a file it alone knows (2026-10-23)
+
+The Dev Drive fixture's last checkpoint predates `/dev.txt` (22 bytes; its SHA-256 recorded when it was written),
+so the tree is empty and only the metadata log knows the file. Every logged entry after the checkpoint was searched
+for any 22-byte run with that hash, and the 13 clusters the file's own entries could name were read: the bytes are
+in none of them. The log holds the insert of its name (an empty record), the row updates in its own table and two
+"update data with root" entries, none with the data. One of those row updates, a 40-byte value, holds the data
+stream's size at +0x10 and valid length at +0x18: 22 and 22. Checked on the other ReFS 3.14 volumes: on the 2025
+test volume the last such row matches the live size of 2,006 of the 2,008 files still there, on the EFS volume all
+3; on 3.7 the one such row did not match, and 3.4 logs none. So `mlog` now reports that size on 3.14 and later, and
+a replay can restore a log-only file's name, times and size but not its contents.
+
+## 79. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

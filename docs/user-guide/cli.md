@@ -3205,6 +3205,7 @@ operations only.
 | `action` | `create`, `hard link`, `rename`, `move`, `delete`, or `name removed` (a name gone with no sign of what happened to the file) |
 | `path`, `old_path` | the name, and for a rename, move or hard link the old (or first) name |
 | `file`, `kind` | the file ID (`0xDIRECTORY:0xFILE`) when the record carries it, and file or dir |
+| `size` | ReFS 3.14 and later: a file's latest size the log records (a row update of its data stream) |
 | `created` ... `accessed` | the times in the logged record, when it carries them (creates, moves) |
 | `opcodes` | the redo operations in the transaction |
 | `in_checkpoint` | `no` when the transaction was logged after the checkpoint the volume is read from |
@@ -3214,7 +3215,10 @@ log only, and Windows replays them when it next mounts the volume. A volume take
 without a final checkpoint, can have its newest changes in the log alone: the tree Cloud Disk Explorer (or
 any reader that does not replay the log) shows does not have them. `mlog` marks those transactions
 `in_checkpoint = no` and says how many there are. Example: a Dev Drive in a VHDX, detached right after a
-file was written, browsed as an empty volume while `mlog` listed the file's create (`tests/test_refs_efs.py`).
+file was written, browsed as an empty volume while `mlog` listed the file's create and its size, 22 bytes
+(`tests/test_refs_efs.py`). The log holds such a file's name, times and size, not its data: that file's 22 bytes
+are in no logged entry, nor in any cluster the entries name, so a log-only file's contents cannot be recovered
+from the log.
 
 On the three ReFS 3.x test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
 every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations

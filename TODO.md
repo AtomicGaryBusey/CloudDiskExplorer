@@ -352,7 +352,10 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
   11 Dev Drive): the deleted record's stream says 0 bytes and keeps its extents; such files are read with them and
   the entry's size (`rebuilt`), tests/fixtures/refs-3.14-truncated-delete.vhdx.xz. Our earlier 3.x volumes
   recovered deleted files without this because their records were copies from before the truncation.
-- Replaying changes that are only in the metadata log (`mlog` lists them).
+- Replaying changes that are only in the metadata log (`mlog` lists them, and since 2026-10-23 their sizes on 3.14).
+  Measured on the Dev Drive fixture: a log-only file's data is not in the log (its bytes are in no logged entry nor
+  in any cluster the entries name), so replay can restore names, times and sizes but not contents. Still open: showing
+  log-only entries in the tree (marked, with no contents), and the "update data with root" layout.
 
 ## EnCase images (E01)
 

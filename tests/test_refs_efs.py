@@ -96,6 +96,8 @@ def test_changes_only_in_the_log_are_reported(images, capsys):
         ("/System Volume Information", "no"), ("/System Volume Information/WPSettings.dat", "no"), ("/dev.txt", "no")]
     assert "3 of them were logged after the checkpoint" in captured.err
     assert MANIFEST["devdrive"]["files_windows_saw"][0]["path"] == "/dev.txt"
+    # The log holds a log-only file's size (ReFS 3.14), not its data: /dev.txt's 22 bytes are in no logged entry
+    assert {r["path"]: r["size"] for r in rows}["/dev.txt"] == str(MANIFEST["devdrive"]["files_windows_saw"][0]["size"])
 
 
 def test_clean_volumes_have_everything_in_the_checkpoint(images):
@@ -105,6 +107,10 @@ def test_clean_volumes_have_everything_in_the_checkpoint(images):
     vol = next(v for v in volumes(disk) if v.fs_type == "refs")
     events = timeline(vol.fs)
     assert events and all(e.in_checkpoint for e in events)
+    # Each logged size is the live file's size (where the file is still there)
+    sized = [(e, vol.fs.lookup(e.path)) for e in events if e.size is not None]
+    still = [(e, found) for e, found in sized if found is not None and not found.deleted]
+    assert still and all(found.size == e.size for e, found in still)
 
 
 def _indexed(server, name, path):  # noqa: F811
