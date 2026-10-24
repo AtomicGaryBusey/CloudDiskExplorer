@@ -5,7 +5,8 @@
 # <linux/fscrypt.h>; Debian has no fscryptctl) to add a test key (64 bytes, made here; not secret) and set the
 # policy. f2fs-encrypted-names.txt lists each inode's name as Linux shows it with the key and, after the key
 # is removed, without it (the no-key name: base64url of the dentry hash and the encrypted name, or of its first 149
-# bytes and a SHA-256 of the rest for a long one), with the symlink's target both ways.
+# bytes and a SHA-256 of the rest for a long one), with the symlink's target both ways; and gone.txt, deleted after,
+# with its no-key name ("deleted INODE PATH").
 #
 #   docker run --rm -v "$PWD/tests/fixtures:/out" cdexp-linuxfs sh /out/make-f2fs-encrypted.sh
 set -eu
@@ -94,14 +95,19 @@ i=0; while [ $i -lt 2000 ]; do printf 'line %05d of a larger encrypted file\n' $
 LONG=a-file-name-long-enough-that-its-encrypted-form-is-past-149-bytes-and-so-linux-shows-a-hash-of-it-instead-of-the-whole-name-without-the-key.txt
 printf 'long\n' > "/mnt/secret/$LONG"
 ln -s note.txt /mnt/secret/link-to-note
+printf 'this file is deleted without the key\n' > /mnt/secret/gone.txt
 printf 'not encrypted\n' > /mnt/plain.txt
 sync
 echo WITHKEY-BEGIN; (cd /mnt && find . | sort | while read p; do
   if [ -L "$p" ]; then echo "$(stat -c %i "$p") $p -> $(readlink "$p")"; else echo "$(stat -c %i "$p") $p"; fi; done); echo WITHKEY-END
+GONE=$(stat -c %i /mnt/secret/gone.txt)       # its inode, while its name can still be read
 fsc remove "$KEY" /mnt
 echo 3 > /proc/sys/vm/drop_caches
 echo NOKEY-BEGIN; (cd /mnt && find . | sort | while read p; do
   if [ -L "$p" ]; then echo "$(stat -c %i "$p") $p -> $(readlink "$p")"; else echo "$(stat -c %i "$p") $p"; fi; done); echo NOKEY-END
+# gone.txt deleted by its no-key name (Linux lets a file be unlinked without the key): f2fs-deleted must name it so
+(cd /mnt/secret && for p in *; do [ "$(stat -c %i "$p")" = "$GONE" ] && rm "$p" && echo "DELETED $GONE ./secret/$p"; done)
+sync
 umount /mnt; sync
 echo WRITTEN
 poweroff -f
@@ -116,5 +122,5 @@ timeout 1500 $QEMU -m 512 -nographic -no-reboot -nic none -kernel /boot/vmlinuz-
 grep -q WRITTEN boot.log || { tail -40 boot.log; exit 1; }
 gzip -9 -c img > /out/f2fs-encrypted.img.gz
 tr -d '\r' < boot.log | awk '/^WITHKEY-BEGIN$/{k="with";next} /^NOKEY-BEGIN$/{k="nokey";next} /-END$/{k="";next}
-  k {print k, $0}' > /out/f2fs-encrypted-names.txt
+  /^DELETED /{print "deleted", $2, $3; next} k {print k, $0}' > /out/f2fs-encrypted-names.txt
 echo "made f2fs-encrypted: $(wc -l < /out/f2fs-encrypted-names.txt) names"

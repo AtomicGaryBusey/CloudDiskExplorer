@@ -336,11 +336,14 @@ def test_encrypted_names_as_linux_shows_them_without_the_key():
     """tests/fixtures/make-f2fs-encrypted.sh: an fscrypt v2 folder Linux 6.1 wrote (AES-256-XTS and -CTS, a test key
     of 64 "K" bytes), and each inode's name as Linux listed it with the key and after the key was removed. The no-key
     names (and the symlink's target) are what is shown, a long name's hashed form too; inodes match."""
-    want = {}
+    want, gone = {}, set()
     for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text().splitlines():
         kind, ino, path = line.split(" ", 2)
         if kind == "nokey" and path != ".":
             want[path[1:]] = int(ino)
+        elif kind == "deleted":                  # gone.txt, deleted after the listing
+            gone.add(path[1:])
+    want = {p: i for p, i in want.items() if p not in gone}
     fs = F2fsFS(io.BytesIO(_image("encrypted")))
     got = {e.path + (f" -> {e.link}" if e.kind == "symlink" else ""): e.ref for e in fs.entries()}
     assert got == want and len(want) == 9
@@ -360,3 +363,33 @@ def test_nokey_names():
     raw = base64.urlsafe_b64decode(long + "=" * (-len(long) % 4))
     assert len(raw) == 8 + 149 + 32 and raw[8:157] == bytes(range(149))
     assert raw[157:] == hashlib.sha256(bytes(range(149, 200))).digest()
+
+
+
+def test_a_deleted_encrypted_file_is_named_as_linux_named_it():
+    """make-f2fs-encrypted.sh deletes gone.txt by its no-key name, after listing it. f2fs-deleted names its older
+    inode copy the same way: the no-key name of the encrypted name the inode keeps, with F2FS's dentry hash of it."""
+    deleted = [line.split(" ", 2) for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text().splitlines()
+               if line.startswith("deleted ")]
+    assert len(deleted) == 1
+    _, ino, path = deleted[0]
+    fs = F2fsFS(io.BytesIO(_image("encrypted")))
+    fs.entries()
+    found = [f for f in fs.history() if f["nid"] == int(ino)]
+    assert found and found[0]["name"] == path.rsplit("/", 1)[1] and found[0]["state"].startswith("deleted")
+
+
+def test_the_dentry_hash_is_linuxs():
+    """F2FS's dentry hash, against every dentry of the Linux-written fixtures (names of 1 to 60-odd bytes, plain and
+    encrypted)."""
+    from cdexp.f2fs import dentry_hash
+
+    checked = 0
+    for name in ("default", "encrypted"):
+        fs = F2fsFS(io.BytesIO(_image(name)))
+        for folder in [fs.sb["root_ino"]] + [e.ref for e in fs.entries() if e.kind == "dir"]:
+            for entry, _ino, _kind, stored in fs.children(folder):
+                if entry not in (b".", b".."):
+                    assert dentry_hash(entry) == stored, entry
+                    checked += 1
+    assert checked > 300

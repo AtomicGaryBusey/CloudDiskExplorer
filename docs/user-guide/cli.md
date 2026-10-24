@@ -280,7 +280,10 @@ come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). I
 (Android's file-based encryption), names are shown as Linux shows them without the key (its no-key names: base64url
 of the entry's hash and the encrypted name, or of the name's first 149 bytes and a SHA-256 of the rest), and so are
 encrypted symlinks' targets; checked against Linux 6.1's own listing without the key (`make-f2fs-encrypted.sh`), 9 of
-9 names identical. Contents are not decrypted: they are listed as stored, with a note. EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
+9 names identical. `f2fs-deleted` names a deleted file of an encrypted folder the same way: its inode keeps its
+encrypted name, and F2FS's dentry hash of it (checked against all 645 dentries of the Linux-written fixtures) gives
+the no-key name (the fixture's `gone.txt`, deleted by that name, identical). Contents are not decrypted: they are
+listed as stored, with a note. EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
 compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA), DEFLATE and Zstandard
 (with the `zstandard` module) with compact or
 full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed

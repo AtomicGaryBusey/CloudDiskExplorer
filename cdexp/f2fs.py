@@ -632,8 +632,11 @@ class F2fsFS:
         for key, found in best.items():
             ino_info = found["inode"]
             found["copies"] = copies[key]
-            found["name"] = escape_component(ino_info["name"].decode("utf-8", "surrogateescape")
-                                             .encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"))
+            if ino_info["encrypted"]:      # its own stored name is the encrypted one: the no-key name Linux showed
+                found["name"] = nokey_name(ino_info["name"], dentry_hash(ino_info["name"]))
+            else:
+                found["name"] = escape_component(ino_info["name"].decode("utf-8", "surrogateescape")
+                                                 .encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"))
             parent = live.get(ino_info["parent"])
             found["parent_path"] = parent.path if parent is not None else None
             out.append(found)
@@ -676,6 +679,45 @@ class F2fsFS:
         from .reiserfs import _Contents
 
         return _Contents(self, entry.ref, entry.size)
+
+
+def dentry_hash(name: bytes) -> int:
+    """F2FS's hash of a name, as its dentries keep it (fs/f2fs/hash.c, reference only: TEA over the name in 16-byte
+    pieces). In an encrypted folder it is the encrypted name's, so a deleted inode's
+    stored name gives the no-key name Linux would have shown. Checked against every dentry of the Linux-written fixtures
+    (Linux 6.1 keeps the top bit, F2FS_HASH_COL_BIT, as computed)."""
+    if name in (b".", b".."):
+        return 0
+    mask = 0xFFFFFFFF
+    buf = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
+    at, left = 0, len(name)
+    while True:
+        piece = name[at:at + 16]
+        pad = (left | left << 8) & mask
+        pad |= (pad << 16) & mask
+        words, val = [], pad
+        for i, c in enumerate(piece):
+            if i % 4 == 0:
+                val = pad
+            val = (c + (val << 8)) & mask
+            if i % 4 == 3:
+                words.append(val)
+                val = pad
+        if len(words) < 4:
+            words.append(val)
+        while len(words) < 4:
+            words.append(pad)
+        a, b, c_, d = words
+        b0, b1, total = buf[0], buf[1], 0
+        for _ in range(16):
+            total = (total + 0x9E3779B9) & mask
+            b0 = (b0 + ((((b1 << 4) + a) & mask) ^ ((b1 + total) & mask) ^ (((b1 >> 5) + b) & mask))) & mask
+            b1 = (b1 + ((((b0 << 4) + c_) & mask) ^ ((b0 + total) & mask) ^ (((b0 >> 5) + d) & mask))) & mask
+        buf[0], buf[1] = (buf[0] + b0) & mask, (buf[1] + b1) & mask
+        if left <= 16:
+            break
+        at, left = at + 16, left - 16
+    return buf[0]
 
 
 def nokey_name(name: bytes, dirhash: int) -> str:
