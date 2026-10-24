@@ -168,6 +168,25 @@ def test_exfat_notes(images, tmp_path):
                for n in meta["notes"])
 
 
+def test_ext_free_space_from_the_superblock():
+    """The cdexp MCP server's round 33: free blocks (and reserved blocks and free inodes) from the superblock, as
+    dumpe2fs -h gives them for linux-ext4.img (made by mkfs.ext4 and Linux's ext4 driver): 933 of 2048 blocks of
+    1024 bytes free, 102 reserved, 43 inodes free."""
+    raw = gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes())
+    volume = SimpleNamespace(fh=io.BytesIO(raw))
+    fields, notes = {}, []
+    volmeta._ext(volume, fields, notes)
+    assert {k: fields[k] for k in ("block_size", "blocks", "free_blocks", "reserved_blocks", "free_inodes",
+                                   "free_bytes")} == {"block_size": 1024, "blocks": 2048, "free_blocks": 933,
+                                                      "reserved_blocks": 102, "free_inodes": 43, "free_bytes": 955392}
+    assert notes == []                                  # unmounted cleanly: no note about lazy counts
+    data = bytearray(raw)
+    struct.pack_into("<H", data, 1024 + 58, 0)          # s_state: not clean
+    fields, notes = {}, []
+    volmeta._ext(SimpleNamespace(fh=io.BytesIO(bytes(data))), fields, notes)
+    assert any("not unmounted cleanly, so they can be behind" in n for n in notes)
+
+
 def test_ext_and_udf_notes(images, tmp_path):
     def recover(data):
         data[1024 + 96] |= 0x4              # needs_recovery

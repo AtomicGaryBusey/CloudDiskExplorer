@@ -339,6 +339,19 @@ def _ext(volume, fields: dict, notes: list) -> None:
                   block_size=1024 << log_block if log_block <= 6 else None, blocks=blocks, inodes=inodes,
                   features_compat=_flags(compat, EXT_COMPAT), features_incompat=_flags(incompat, EXT_INCOMPAT),
                   features_ro_compat=_flags(ro_compat, EXT_RO_COMPAT))
+    # The superblock's free counts (the cdexp MCP server's round 33: free space for an estimate). Linux keeps the
+    # group descriptors' counts current and writes these lazily (at unmount, or a sync), so a volume in use when it
+    # was imaged can be off by what changed since.
+    reserved_lo, free_lo, free_inodes = struct.unpack_from("<III", sb, 8)
+    wide = incompat & 0x80 and len(sb) >= 0x15C
+    fields.update(free_blocks=free_lo | (struct.unpack_from("<I", sb, 0x158)[0] << 32 if wide else 0),
+                  reserved_blocks=reserved_lo | (struct.unpack_from("<I", sb, 0x154)[0] << 32 if wide else 0),
+                  free_inodes=free_inodes)
+    if fields["block_size"] and fields["free_blocks"] <= blocks:
+        fields["free_bytes"] = fields["free_blocks"] * fields["block_size"]
+    if "clean" not in fields["state"]:
+        notes.append("free_blocks and free_inodes are the superblock's, which Linux writes at unmount: this volume was "
+                     "not unmounted cleanly, so they can be behind its block groups' counts")
     if len(sb) >= 0x180:
         fields["lifetime_kib_written"] = struct.unpack_from("<Q", sb, 0x178)[0] or None
     if len(sb) >= 0x1D0:
