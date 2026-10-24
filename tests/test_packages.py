@@ -137,8 +137,12 @@ def test_hostile_lines_do_not_backtrack():
     import time
 
     dpkg = "2016-05-04 17:44:59 install " + "a:" * 1500 + "x"
-    apt = "Start-Date: 2016-05-04  17:44:58\nInstall: " + "a:" * 100_000 + "\n"
     start = time.perf_counter()
     assert list(packages.dpkg_log(dpkg, None, set())) == []
-    assert list(packages.apt_history(apt, None, set())) == []
-    assert time.perf_counter() - start < 1
+    for value in ("a:" * 30_000, "a" * 60_000, "(x " * 20_000, "a (1.0), " * 6_000):    # the second review's shapes
+        list(packages.apt_history(f"Start-Date: 2016-05-04  17:44:58\nInstall: {value}\n", None, set()))
+    assert time.perf_counter() - start < 2
+    found = list(packages.apt_history("Start-Date: 2016-05-04  17:44:58\nInstall: a:i386 (1.0), b (2.0, automatic)\n",
+                                      None, set()))
+    assert [(r["package"], r["arch"], r["version"], r["note"]) for r in found] == [
+        ("a", "i386", "1.0", None), ("b", None, "2.0", "installed as a dependency (automatic)")]

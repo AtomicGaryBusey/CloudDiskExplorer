@@ -24,12 +24,12 @@ MAX_HEADER_ENTRIES = 4096
 # Tokens that cannot overlap (a package name holds no ":", spaces or brackets), so a line that does not match
 # fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
 MAX_LINE = 4096
-MAX_APT_FIELD = 1 << 20
+MAX_APT_FIELD = 64 << 10        # characters of an apt history field read (a long Install: list still fits)
 DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge) ([^\s:]+)(?::([^\s:]+))? "
                        r"(\S+) (\S+)\s*$")
 APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Install|Upgrade|Remove|Purge|Downgrade|"
                        r"Reinstall): ?(.*)$")
-APT_PACKAGE = re.compile(r"([^\s:(),]+)(?::([^\s:(),]+))? \(([^)]*)\)")
+APT_PACKAGE = re.compile(r"([^\s:(),]{1,256})(?::([^\s:(),]{1,64}))? \(([^)]{0,512})\)")   # one piece, anchored
 
 
 def decompress(data: bytes, name: str) -> bytes:
@@ -96,7 +96,9 @@ def apt_history(text: str, zone, notes: set):
             continue
         when, local = _local(*(run.get("Start-Date", " ").split(None, 1) + [""])[:2], zone, notes) \
             if run.get("Start-Date") else (None, None)
-        for package, arch, versions in APT_PACKAGE.findall(value):
+        # "a:i386 (1.0), b:all (2.0, automatic)": split into pieces, each matched whole: no search across the field
+        pieces = [p if p.endswith(")") else p + ")" for p in value.split("), ")]
+        for package, arch, versions in (m.groups() for m in map(APT_PACKAGE.fullmatch, pieces) if m):
             parts = [v.strip() for v in versions.split(",")]
             automatic = "automatic" in parts
             parts = [v for v in parts if v != "automatic"]
