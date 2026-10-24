@@ -259,7 +259,8 @@ maintainer's (the project owner's) decision first.
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it. Read since 2026-10-23 (`f2fs.py`: checkpoint, NAT and its journal, inodes, inline data and
   folders, node trees; two Linux-written fixtures identical). Moto-E's userdata read 2026-10-23 (America/New_York, 2015-08-19). NEXT:
-  deleted and earlier files from older node blocks left in the log (as udf-history does for UDF); compressed
+  (done 2026-10-23: `f2fs-deleted`) deleted and earlier files from older node blocks; --extract for
+  them; compressed
   clusters; name fscrypt-encrypted folders plainly. Also EROFS (Android 10+ system partitions).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux

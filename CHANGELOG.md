@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### f2fs-deleted: deleted files from F2FS's log
+- **Added:** `f2fs-deleted` (CLI and GUI) reads the segment summary area and every node segment, and lists files
+  whose inode copies are no longer live: deleted ones (node ID free, or another file's now) with their own names,
+  folders, times and the data the copy still names (inline, its own addresses, nodes still its own), and whether a
+  live file holds those blocks now; `--earlier` adds earlier versions of live files. The fixtures' deleted
+  `/gone.txt` comes back whole.
+
 ### F2FS: read
 - **Added:** F2FS volumes (Android's userdata on many phones) are read: files, folders, times (creation times with
   extra attributes), owners and contents, through the index and every command. Checked on two images Linux 6.1

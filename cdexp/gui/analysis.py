@@ -44,6 +44,7 @@ KINDS = {
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
+    "f2fs-deleted": (("f2fs",), {"earlier": False, "no_hash": False, "format": "csv", "output": None}),
     "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "format": "csv", "output": None}),
     "ext-journal": (("ext",), {"format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
@@ -252,6 +253,8 @@ class Analyses:
             opts.update(extract=folder("extract"), no_hash=body.get("hash", True) is False)
         elif kind == "fat-orphans":
             opts["no_hash"] = body.get("hash", True) is False
+        elif kind == "f2fs-deleted":
+            opts.update(no_hash=body.get("hash", True) is False, earlier=body.get("earlier") is True)
         elif kind == "ext-deleted":
             opts["no_hash"] = body.get("hash", True) is False
             for key in ("after", "before"):
@@ -497,7 +500,7 @@ class Analyses:
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
-                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
+                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
                  "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
@@ -540,6 +543,8 @@ class Analyses:
                 return ops.run_fat_orphans(session, opts, log)
             if kind == "udf-history":
                 return ops.run_udf_history(session, opts, log)
+            if kind == "f2fs-deleted":
+                return ops.run_f2fs_deleted(session, opts, log)
             if kind == "ext-deleted":
                 return ops.run_ext_deleted(session, opts, log)
             if kind == "ext-journal":

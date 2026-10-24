@@ -149,3 +149,64 @@ def test_a_segment_size_other_than_512_blocks_is_refused():
     struct.pack_into("<I", data, 0x400 + 20, 0xFFFFFFFF)
     with pytest.raises(F2fsError, match="segments are 512 blocks"):
         F2fsFS(io.BytesIO(bytes(data)))
+
+
+def _deleted(tmp_path, capsys, *extra):
+    path = tmp_path / "f2fs.img"
+    path.write_bytes(_image("android"))
+    cli.main(["f2fs-deleted", str(path), "--format", "json", *extra])
+    import json
+
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+
+
+def test_a_deleted_file_comes_back_from_its_inodes_older_copy(env, capsys):
+    """make-f2fs.sh writes /gone.txt, syncs, and deletes it: its inode's copy stays in a node segment, its node ID
+    free, with its own name, folder and (inline) data."""
+    rows = _deleted(env, capsys)
+    gone, = rows
+    assert gone["path"] == "/gone.txt" and gone["state"] == "deleted: its node ID is free" and gone["parent_inode"] == 3
+    assert gone["sha256"] == hashlib.sha256(b"this file is deleted\n").hexdigest() and gone["size"] == 21
+    assert gone["data"] == "inline: held in the inode copy" and gone["created"] not in (None, "-")   # Android's i_crtime
+
+
+def test_earlier_versions_of_live_files(env, capsys):
+    rows = _deleted(env, capsys, "--earlier")
+    earlier = {r["path"]: r for r in rows if r["state"] == "earlier version of a live file"}
+    assert "/a.txt" in earlier and len(rows) == len(earlier) + 1
+    large = earlier["/docs/large.bin"]
+    assert large["data_runs"] and large["sha256"]
+
+
+def test_only_on_f2fs(env):
+    path = env / "zero.img"
+    path.write_bytes(bytes(1 << 20))
+    with pytest.raises(SystemExit):
+        cli.main(["f2fs-deleted", str(path)])
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_damaged_node_segments_do_not_stop_the_scan(seed):
+    rnd = random.Random(seed)
+    data = bytearray(_image("default"))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    main = fs.sb["main_blkaddr"]
+    for segno in fs.node_segments():
+        for _ in range(rnd.randrange(50, 400)):
+            data[(main + segno * 512) * 4096 + rnd.randrange(512 * 4096)] = rnd.randrange(256)
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    for found in fs.history(earlier=True):
+        pieces, _ = fs.history_pieces(found)
+        b"".join(fs.read_pieces(pieces, min(found["inode"]["size"], 1 << 20)))
+
+
+def test_an_inode_copy_too_large_to_map_is_a_note_not_an_error(env, capsys):
+    data = bytearray(_image("default"))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    gone, = fs.history()
+    struct.pack_into("<Q", data, gone["block"] * 4096 + 16, 1 << 62)            # its size
+    struct.pack_into("<B", data, gone["block"] * 4096 + 3, 0)                   # not inline
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    gone, = fs.history()
+    pieces, notes = fs.history_pieces(gone)
+    assert pieces == [] and "more than this reads" in notes[0]

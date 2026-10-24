@@ -2906,6 +2906,30 @@ On test volumes from Windows Server 2012 R2, 2016, 2019, 2022 and 2025 with garb
 files and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
 (`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
 
+### f2fs-deleted
+
+```
+cdexp f2fs-deleted [-v VOLUME] [--earlier] [--no-hash] [--format csv|json] [-o FILE] DISK
+```
+
+F2FS writes every change of a node to a new block and leaves the old one until its segment is cleaned, so a deleted
+file's inode is often still there, with its own name (`i_name`) and its folder's inode number. This reads the segment
+summary area and every node segment, and lists each file whose inode copy is no longer the live one: `deleted: its
+node ID is free`, or `deleted: its node ID is another file's now` (a different generation number); with
+`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them).
+
+| Column | Meaning |
+|---|---|
+| `path` | the live folder named by the copy's parent inode, and its own name; `(folder inode N)/name` when that folder is gone too |
+| `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
+| `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
+| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name |
+| `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks |
+| `live_overlap` | a live file holds some of those blocks now: the data was written over |
+| `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
+
+On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy).
+
 ### udf-history
 
 UDF: list the files and folders that earlier versions of the directories still name, and recover them.

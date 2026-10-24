@@ -2771,6 +2771,128 @@ def run_owner(session, opts, log) -> Result:
 
 # -- udf-history ------------------------------------------------------------------------------------
 
+F2FS_DELETED_COLUMNS = ["path", "name", "kind", "size", "state", "node_id", "parent_inode", "copies", "inode_block",
+                        "modified", "changed", "accessed", "created", "data", "data_runs", "live_overlap",
+                        "file_type", "type_mismatch", "sha256"]
+
+
+def _pieces_reader(fs, pieces, size: int):
+    """read(offset, length) over F2FS pieces (holes as zeros), for filetype.describe."""
+    def read(offset: int, length: int) -> bytes:
+        end = min(offset + length, size)
+        if offset >= end:
+            return b""
+        out = bytearray(end - offset)
+        for start, run, at, inline in pieces:
+            lo, hi = max(offset, start), min(end, start + run)
+            if lo >= hi:
+                continue
+            if inline is not None:
+                out[lo - offset:hi - offset] = inline[lo - start:hi - start].ljust(hi - lo, b"\0")
+            elif at is not None:
+                fs.fh.seek(at + lo - start)
+                out[lo - offset:hi - offset] = fs.fh.read(hi - lo).ljust(hi - lo, b"\0")
+        return bytes(out)
+    return read
+
+
+def run_f2fs_deleted(session, opts, log) -> Result:
+    """F2FS: files whose inodes' older copies are left in the log's node segments (cdexp/f2fs.py history): deleted
+    files, with their own name, folder, times and data where it is still named; --earlier adds earlier versions of
+    live files. Reads the segment summary area and every node segment."""
+    import bisect
+    import hashlib
+    import stat as statmod
+
+    from . import filetype
+    from .f2fs import F2fsFS
+
+    if session.volume.fs_type != "f2fs" or not isinstance(session.volume.fs, F2fsFS):
+        raise SystemExit("f2fs-deleted works on F2FS volumes only")
+    fs = session.volume.fs
+    found = fs.history(log, earlier=bool(getattr(opts, "earlier", False)))
+    hashing = not getattr(opts, "no_hash", False)
+    # Live files' blocks, to say when a found file's blocks are someone else's now
+    spans = sorted((at, at + n) for e in fs.entries() for at, n in (e.runs or []) if at is not None)
+    starts = [a for a, _ in spans]
+    widest = max((b - a for a, b in spans), default=0)
+
+    def overlaps(at: int, n: int) -> bool:
+        i = bisect.bisect_left(starts, at - widest)
+        while i < len(spans) and spans[i][0] < at + n:
+            if spans[i][1] > at:
+                return True
+            i += 1
+        return False
+
+    result = Result("f2fs-deleted", [(c, c.replace("_", " ")) for c in F2FS_DELETED_COLUMNS], [], {})
+    budget = {"bytes": MAX_TOTAL_HASHED}
+
+    def rows():
+        unknown = 0
+        for item in found:
+            ino = item["inode"]
+            mode = ino["mode"]
+            kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                    if statmod.S_ISLNK(mode) else "other")
+            pieces, notes = fs.history_pieces(item)
+            size = ino["size"] if kind in ("file", "symlink") else 0
+            runs = [(at, n) for _, n, at, inline in pieces if at is not None and inline is None]
+            if kind not in ("file", "symlink"):
+                data = None
+            elif pieces and pieces[0][3] is not None:
+                data = "inline: held in the inode copy"
+            elif not size:
+                data = "empty"
+            else:
+                held = sum(n for _, n in runs)
+                data = (f"{held} of {size} bytes named by the inode copy and the nodes still its own"
+                        + (f" ({len(notes)} node(s) freed or reused: their part is unknown)" if notes else ""))
+                unknown += bool(notes)
+            kinds = {"file_type": None, "type_mismatch": None}
+            digest = None
+            if kind == "file" and size and pieces:
+                read = _pieces_reader(fs, pieces, size)
+                kinds = filetype.describe(item["name"], read, size)
+                if hashing and size <= budget["bytes"]:
+                    budget["bytes"] -= size
+                    sha = hashlib.sha256()
+                    for chunk in fs.read_pieces(pieces, size):
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            parent = item["parent_path"]
+            path = (f"{parent.rstrip('/')}/{item['name']}" if parent is not None
+                    else f"(folder inode {ino['parent']})/{item['name']}")
+            yield {"path": path, "name": item["name"], "kind": kind, "size": size if kind != "dir" else None,
+                   "state": item["state"], "node_id": item["nid"], "parent_inode": ino["parent"],
+                   "copies": item["copies"], "inode_block": item["block"],
+                   "modified": cli._time_full(ino["mtime"]), "changed": cli._time_full(ino["ctime"]),
+                   "accessed": cli._time_full(ino["atime"]), "created": cli._time_full(ino["btime"]),
+                   "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
+                   "sha256": digest}
+        deleted = sum(1 for f in found if f["state"].startswith("deleted"))
+        result.summary.update(found=len(found), deleted=deleted)
+        result.notes.append(f"{len(found)} file(s) found in older inode copies ({deleted} deleted). F2FS writes "
+                            f"every change of a node to a new block, so a deleted file's inode stays in a node "
+                            f"segment, with its own name and folder, until the segment is cleaned. Its data is "
+                            f"what that copy names: inline bytes, the inode's own addresses, and nodes still its "
+                            f"own; live_overlap says a live file holds some of those blocks now (its data was "
+                            f"written over); data_runs are volume byte OFFSET+LENGTH ranges, read with "
+                            f"{rawread.how_to_read()}")
+        if unknown:
+            result.notes.append(f"{unknown} file(s) have part of their data in nodes since freed or reused")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(F2FS_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in F2FS_DELETED_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "unique_id", "versions",
                        "contents", "inside", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
 

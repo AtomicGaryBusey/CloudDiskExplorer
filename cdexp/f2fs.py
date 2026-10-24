@@ -92,7 +92,7 @@ def superblock(fh) -> dict | None:
         name = raw[124:124 + 1024].decode("utf-16-le", "replace").split("\0", 1)[0]
         return {"offset": at, "version": struct.unpack_from("<HH", raw, 4), "log_blocks_per_seg": log_bps,
                 "block_count": block_count, "segment_count_nat": seg_nat, "cp_blkaddr": cp, "nat_blkaddr": nat,
-                "main_blkaddr": main, "root_ino": root, "label": name, "uuid": raw[108:124].hex(),
+                "main_blkaddr": main, "ssa_blkaddr": ssa, "segment_count_main": seg_main, "root_ino": root, "label": name, "uuid": raw[108:124].hex(),
                 "cp_payload": struct.unpack_from("<I", raw, 1664)[0],
                 "feature": struct.unpack_from("<I", raw, 2180)[0]}
     return None
@@ -212,7 +212,8 @@ class F2fsFS:
             address += bps
         return struct.unpack_from("<I", self.block(address), index * 9 + 5)[0]
 
-    def node(self, nid: int) -> bytes:
+    def node(self, nid: int, owner: int | None = None) -> bytes:
+        """Node `nid`'s current block; with `owner`, only if its footer says it belongs to that inode."""
         self._nodes_read += 1
         if self._nodes_read > MAX_NODES:
             raise F2fsError(f"more than {MAX_NODES} node blocks read")
@@ -222,15 +223,20 @@ class F2fsFS:
         raw = self.block(address)
         if struct.unpack_from("<I", raw, BLOCK - 24)[0] != nid:
             raise F2fsError(f"node {nid}'s block {address} holds node {struct.unpack_from('<I', raw, BLOCK - 24)[0]}")
+        if owner is not None and struct.unpack_from("<I", raw, BLOCK - 20)[0] != owner:
+            raise F2fsError(f"node {nid} belongs to inode {struct.unpack_from('<I', raw, BLOCK - 20)[0]} now")
         return raw
 
     # -- inodes --------------------------------------------------------------------------------------------------
 
     def inode(self, nid: int) -> dict:
-        raw = self.node(nid)
+        return self.parse_inode(nid, self.node(nid))
+
+    def parse_inode(self, nid: int, raw: bytes) -> dict:
         (mode, advise, inline, uid, gid, links, size, _blocks, atime, ctime, mtime, atime_ns, ctime_ns,
          mtime_ns) = struct.unpack_from("<HBBIIIQQQQQIII", raw, 0)
-        flags = struct.unpack_from("<I", raw, 80)[0]
+        generation, = struct.unpack_from("<I", raw, 68)
+        flags, parent, name_length = struct.unpack_from("<3I", raw, 80)
         extra = btime = None
         extra_words = 0
         if inline & EXTRA_ATTR:
@@ -252,7 +258,8 @@ class F2fsFS:
         return {"nid": nid, "raw": raw, "mode": mode, "uid": uid, "gid": gid, "links": links, "size": size,
                 "atime": _ns(atime, atime_ns), "ctime": _ns(ctime, ctime_ns), "mtime": _ns(mtime, mtime_ns),
                 "btime": btime, "inline": inline, "flags": flags, "encrypted": bool(advise & FADVISE_ENCRYPT),
-                "first": I_ADDR + 4 * extra_words, "addrs": addrs,
+                "first": I_ADDR + 4 * extra_words, "addrs": addrs, "generation": generation, "parent": parent,
+                "name": raw[92:92 + min(name_length, 255)],
                 "inline_size": 4 * (addrs - 1)}
 
     def _inline(self, ino: dict) -> bytes:
@@ -285,7 +292,7 @@ class F2fsFS:
             return
         seen.add(nid)
         try:
-            raw = self.node(nid)
+            raw = self.node(nid, owner)
         except F2fsError as exc:
             self.problems.append(f"inode {owner}: a node of its data not read ({exc})")
             yield 0, count
@@ -302,10 +309,10 @@ class F2fsFS:
             yield from self._node_addresses(child, depth - 1, take, owner, seen)
             count -= take
 
-    def _pieces(self, nid: int, size: int):
+    def _pieces(self, nid: int, size: int, ino: dict | None = None):
         """(file offset, length, volume offset or None for a hole, bytes for inline data) in file order, contiguous
-        blocks and holes merged."""
-        ino = self.inode(nid)
+        blocks and holes merged. `ino`: an inode already parsed (an older copy found in the log)."""
+        ino = ino if ino is not None else self.inode(nid)
         if ino["inline"] & INLINE_DATA:
             return [(0, min(size, ino["inline_size"]), None, self._inline(ino)[:size])]
         blocks = -(-size // BLOCK)
@@ -462,6 +469,119 @@ class F2fsFS:
         if found is None:
             raise F2fsError(f"no inode {ref} in the tree")
         return found
+
+    # -- the log: older copies of inodes --------------------------------------------------------------------------
+
+    def node_segments(self) -> list[int]:
+        """Main-area segments the segment summary area marks as holding nodes, and the checkpoint's current node
+        segments (whose summaries may not be written there yet)."""
+        found, count = set(), self.sb["segment_count_main"]
+        for first in range(0, count, 256):
+            self.fh.seek((self.sb["ssa_blkaddr"] + first) * BLOCK)
+            area = self.fh.read(min(256, count - first) * BLOCK)
+            for i in range(len(area) // BLOCK):
+                if area[i * BLOCK + BLOCK - 5] == 1:          # the summary footer's entry type: SUM_TYPE_NODE
+                    found.add(first + i)
+        start = self.cp["start"]
+        raw = self.block(start)
+        found.update(n for n in struct.unpack_from("<3I", raw, 36) if n < count)
+        return sorted(found)
+
+    def history(self, log=lambda m: None, earlier: bool = False) -> list[dict]:
+        """Inodes whose older copies are left in node segments: deleted files (the copy's node ID is free now, or
+        another file's), and with `earlier`, earlier versions of live ones. One record per file (node ID and
+        generation), from its newest copy (the footer's checkpoint version)."""
+        live = {e.ref: e for e in self.entries()}
+        live[self.root_entry.ref] = self.root_entry
+        segments = self.node_segments()
+        log(f"reading {len(segments)} node segment(s) of {self.sb['segment_count_main']}")
+        current: dict[int, tuple[int | None, int | None]] = {}
+        best: dict[tuple[int, int], dict] = {}
+        copies: dict[tuple[int, int], int] = {}
+        for n, segno in enumerate(segments):
+            if n and n % 100 == 0:
+                log(f"{n} of {len(segments)} node segments read")
+            first = self.sb["main_blkaddr"] + segno * self.blocks_per_seg
+            self.fh.seek(first * BLOCK)
+            area = self.fh.read(self.blocks_per_seg * BLOCK)
+            for i in range(len(area) // BLOCK):
+                raw = area[i * BLOCK:(i + 1) * BLOCK]
+                nid, ino, flag, cp_version = struct.unpack_from("<IIIQ", raw, BLOCK - 24)
+                if not nid or nid != ino or flag >> 3 or not statmod.S_IFMT(struct.unpack_from("<H", raw, 0)[0]):
+                    continue                                    # not an inode's own node (offset 0)
+                address = first + i
+                if nid not in current:
+                    try:
+                        at = self.node_address(nid)
+                    except F2fsError:
+                        at = None
+                    generation = None
+                    if at not in (None, NULL_ADDR, NEW_ADDR) and at < self.sb["block_count"]:
+                        here = self.block(at)
+                        if struct.unpack_from("<I", here, BLOCK - 24)[0] == nid:
+                            generation = struct.unpack_from("<I", here, 68)[0]
+                    current[nid] = (at, generation)
+                at, generation = current[nid]
+                if at == address:
+                    continue                                    # the live copy itself
+                try:
+                    ino_info = self.parse_inode(nid, raw)
+                except F2fsError:
+                    continue
+                if at in (None, NULL_ADDR, NEW_ADDR):
+                    state = "deleted: its node ID is free"
+                elif generation is not None and generation != ino_info["generation"]:
+                    state = "deleted: its node ID is another file's now"
+                elif not earlier:
+                    continue
+                else:
+                    state = "earlier version of a live file"
+                key = (nid, ino_info["generation"])
+                copies[key] = copies.get(key, 0) + 1
+                if key not in best or cp_version > best[key]["cp_version"]:
+                    best[key] = {"nid": nid, "state": state, "block": address, "cp_version": cp_version,
+                                 "inode": ino_info}
+        out = []
+        for key, found in best.items():
+            ino_info = found["inode"]
+            found["copies"] = copies[key]
+            found["name"] = escape_component(ino_info["name"].decode("utf-8", "surrogateescape")
+                                             .encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"))
+            parent = live.get(ino_info["parent"])
+            found["parent_path"] = parent.path if parent is not None else None
+            out.append(found)
+        out.sort(key=lambda f: (f["parent_path"] or "~", f["name"], -f["cp_version"]))
+        return out
+
+    def history_pieces(self, found: dict) -> tuple[list, list[str]]:
+        """A found copy's data: its inline bytes, or the blocks its own addresses name, with the nodes that still
+        belong to it (a deleted file's nodes are usually freed: their part of the data is unknown)."""
+        ino_info = found["inode"]
+        kept, self.problems = self.problems, []
+        try:
+            size = ino_info["size"] if statmod.S_ISREG(ino_info["mode"]) or statmod.S_ISLNK(ino_info["mode"]) else 0
+            return self._pieces(found["nid"], size, ino_info), self.problems
+        except F2fsError as exc:            # a damaged copy (its size past what is read): its data is not mapped
+            return [], self.problems + [str(exc)]
+        finally:
+            self.problems = kept
+
+    def read_pieces(self, pieces, size: int, chunk: int = 1 << 20):
+        """The bytes of `pieces` (from _pieces or history_pieces), holes as zeros, in chunks."""
+        for start, length, at, inline in pieces:
+            if start >= size:
+                break
+            length = min(length, size - start)
+            if inline is not None:
+                yield inline[:length]
+                continue
+            for here in range(0, length, chunk):
+                n = min(chunk, length - here)
+                if at is None:
+                    yield bytes(n)
+                else:
+                    self.fh.seek(at + here)
+                    yield self.fh.read(n).ljust(n, b"\0")
 
     def open(self, entry: Entry):
         if entry.kind == "dir":

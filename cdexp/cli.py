@@ -3202,6 +3202,15 @@ def cmd_udf_history(args):
     session.close()
 
 
+def cmd_f2fs_deleted(args):
+    """F2FS: deleted files from older inode copies in the log (see ops.run_f2fs_deleted)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_f2fs_deleted(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_ext_deleted(args):
     """ext: deleted inodes, with the names and earlier extents the journal still holds (see ops.run_ext_deleted)."""
     from . import ops
@@ -4668,6 +4677,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
+
+    p = disk_command("f2fs-deleted", cmd_f2fs_deleted, "F2FS: deleted files whose inodes' older copies are left in "
+                                                       "the log, with their own names, folders, times and data "
+                                                       "(reads the node segments)")
+    p.add_argument("--earlier", action="store_true", help="also earlier versions of live files")
+    p.add_argument("--no-hash", action="store_true", help="do not read the files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("udf-history", cmd_udf_history, "UDF: files and folders that earlier versions of the directories "
                                                      "still name (write-once and VAT discs keep them), with their "

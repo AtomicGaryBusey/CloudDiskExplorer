@@ -210,6 +210,7 @@ export type AnalysisKind =
   | "mlog"
   | "fat-orphans"
   | "udf-history"
+  | "f2fs-deleted"
   | "owner"
   | "recycle-bin"
   | "timeline"
