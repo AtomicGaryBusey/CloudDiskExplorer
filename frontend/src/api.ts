@@ -238,7 +238,8 @@ export type AnalysisKind =
   | "sticky-notes"
   | "google-drive"
   | "free-search"
-  | "sqlite";
+  | "sqlite"
+  | "packages";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

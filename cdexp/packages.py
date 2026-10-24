@@ -1,0 +1,153 @@
+"""Linux packages: what is installed, and when each was installed, upgraded or removed.
+
+- Debian and Ubuntu: /var/lib/dpkg/status (each package's stanza: Package, Status, Version, Architecture), what is
+  installed now; /var/log/dpkg.log and its rotated copies (a line per action: "2016-05-04 17:44:59 install
+  eggdrop:i386 <none> 1.6.19-1.2ubuntu7", in the system's local time); /var/log/apt/history.log and its rotated copies
+  (a block per apt run: Start-Date, Commandline, Requested-By, then Install, Upgrade, Remove, Purge lists).
+- Red Hat and its kind: /var/lib/rpm/rpmdb.sqlite (RHEL 9, Fedora 33 on): each package's header, read for its name,
+  version, release, architecture and install time. The older Berkeley DB Packages file is not read.
+
+Local times are converted with the volume's zone (timezone.unix), as text-logs does.
+"""
+
+from __future__ import annotations
+
+import datetime
+import gzip
+import io
+import re
+import struct
+
+MAX_LOG = 256 << 20
+MAX_ROWS = 2_000_000
+MAX_HEADER_ENTRIES = 4096
+DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge) (\S+?)(?::(\S+))? "
+                       r"(\S+) (\S+)\s*$")
+APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Install|Upgrade|Remove|Purge|Downgrade|"
+                       r"Reinstall): ?(.*)$")
+APT_PACKAGE = re.compile(r"(\S+?)(?::(\S+))? \(([^)]*)\)")
+
+
+def decompress(data: bytes, name: str) -> bytes:
+    if name.lower().endswith(".gz"):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
+            out = fh.read(MAX_LOG + 1)
+        if len(out) > MAX_LOG:
+            raise ValueError(f"more than {MAX_LOG} bytes uncompressed")
+        return out
+    return data[:MAX_LOG]
+
+
+def _local(date: str, clock: str, zone, notes: set) -> tuple[int | None, str]:
+    from .textlogs import _local_ns
+
+    try:
+        y, mo, d = (int(x) for x in date.split("-"))
+        h, mi, s = (int(x) for x in clock.split(":"))
+    except ValueError:
+        return None, f"{date} {clock}"
+    return _local_ns(y, mo, d, h, mi, s, 0, zone, notes)
+
+
+def dpkg_status(text: str):
+    """(package, architecture, version, status) of each stanza of dpkg's status file."""
+    for stanza in text.split("\n\n"):
+        fields = {}
+        for line in stanza.splitlines():
+            if line[:1] in (" ", "\t") or ": " not in line:
+                continue
+            key, _, value = line.partition(": ")
+            fields.setdefault(key, value.strip())
+        if "Package" in fields:
+            yield fields["Package"], fields.get("Architecture"), fields.get("Version"), fields.get("Status")
+
+
+def dpkg_log(text: str, zone, notes: set):
+    for line in text.splitlines():
+        found = DPKG_LINE.match(line)
+        if not found:
+            continue
+        date, clock, action, package, arch, old, new = found.groups()
+        when, local = _local(date, clock, zone, notes)
+        yield {"time": when, "time_local": local, "action": action, "package": package, "arch": arch,
+               "version": None if new == "<none>" else new, "old_version": None if old == "<none>" else old}
+
+
+def apt_history(text: str, zone, notes: set):
+    """Each package of each apt run, with the run's start time, command line and who asked (Requested-By)."""
+    run: dict = {}
+    for line in text.splitlines() + [""]:
+        if not line.strip():
+            run = {}
+            continue
+        found = APT_FIELD.match(line)
+        if not found:
+            continue
+        key, value = found.groups()
+        if key in ("Start-Date", "End-Date", "Commandline", "Requested-By"):
+            run[key] = value.strip()
+            continue
+        when, local = _local(*(run.get("Start-Date", " ").split(None, 1) + [""])[:2], zone, notes) \
+            if run.get("Start-Date") else (None, None)
+        for package, arch, versions in APT_PACKAGE.findall(value):
+            parts = [v.strip() for v in versions.split(",")]
+            automatic = "automatic" in parts
+            parts = [v for v in parts if v != "automatic"]
+            old, new = (parts + [None, None])[:2] if key in ("Upgrade", "Downgrade") else (None, parts[0] if parts
+                                                                                         else None)
+            yield {"time": when, "time_local": local, "action": key.lower(), "package": package, "arch": arch,
+                   "version": new, "old_version": old, "commandline": run.get("Commandline"),
+                   "requested_by": run.get("Requested-By"),
+                   "note": "installed as a dependency (automatic)" if automatic else None}
+
+
+def rpm_header(blob: bytes) -> dict:
+    """NAME, VERSION, RELEASE, ARCH and INSTALLTIME of an rpm header blob (index count, data length, 16-byte index
+    entries tag/type/offset/count, all big-endian, then the data)."""
+    if len(blob) < 8:
+        raise ValueError("an rpm header shorter than its counts")
+    count, length = struct.unpack_from(">II", blob, 0)
+    if count > MAX_HEADER_ENTRIES or 8 + 16 * count + length > len(blob):
+        raise ValueError("an rpm header whose counts run past it")
+    store = 8 + 16 * count
+    wanted = {1000: "name", 1001: "version", 1002: "release", 1022: "arch", 1008: "installtime"}
+    out = {}
+    for i in range(count):
+        tag, kind, offset, n = struct.unpack_from(">IIII", blob, 8 + 16 * i)
+        if tag not in wanted or offset >= length:
+            continue
+        if kind == 6:                                   # STRING
+            end = blob.find(b"\0", store + offset, store + length)
+            out[wanted[tag]] = blob[store + offset:end if end >= 0 else store + length].decode("utf-8", "replace")
+        elif kind == 4 and offset + 4 <= length:        # INT32
+            out[wanted[tag]] = struct.unpack_from(">I", blob, store + offset)[0]
+    return out
+
+
+def rpm_sqlite(data: bytes, notes: list):
+    """Each package in rpmdb.sqlite (its Packages table's header blobs), read without SQLite."""
+    from . import sqlitecarve
+
+    _, records = sqlitecarve.read(data, None, "rpmdb.sqlite", notes)
+    for record in records:
+        if record.table != "Packages" or record.state != "live":
+            continue
+        blob = next((v for v in record.values.values() if isinstance(v, bytes)), None)
+        if blob is None:
+            continue
+        try:
+            header = rpm_header(blob)
+        except ValueError as exc:
+            notes.append(f"a package header not read: {exc}")
+            continue
+        when = header.get("installtime")
+        yield {"time": when * 1_000_000_000 if when else None,
+               "time_local": None, "action": "installed now", "package": header.get("name"), "arch": header.get("arch"),
+               "version": "-".join(filter(None, [header.get("version"), header.get("release")])) or None,
+               "old_version": None, "note": "INSTALLTIME, from the package's header"}
+
+
+def utc_text(ns: int | None) -> str | None:
+    if ns is None:
+        return None
+    return datetime.datetime.fromtimestamp(ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

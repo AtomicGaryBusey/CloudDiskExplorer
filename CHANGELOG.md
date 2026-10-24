@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### packages: a Linux system's packages and when they came
+- **Added:** `cdexp packages` (and the GUI's Linux menu): dpkg's status, dpkg.log and apt's history (with the command
+  and who asked; rotated and gzipped copies too) and rpmdb.sqlite's headers, local times converted with the volume's
+  zone (the cdexp MCP server's round 19).
+
 ### find: --changed-after/--changed-before
 - **Added:** `find` filters on the change time (the inode change time, the MFT entry's modified time: what a
   timestamp forger who sets the other times often leaves), in the CLI and the API (`changed_after`,

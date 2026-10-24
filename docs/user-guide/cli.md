@@ -1681,6 +1681,24 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### packages
+
+List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.
+
+```
+cdexp packages [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `arch`, `version`, `old_version`,
+`status`, `commandline`, `requested_by`, `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
+now`, or `listed (deinstall ok config-files)` and the like); from `/var/log/dpkg.log` and its rotated and `.gz`
+copies, each `install`, `upgrade`, `remove` and `purge`; from `/var/log/apt/history.log` and its copies, each package
+of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic`; from
+`/var/lib/rpm/rpmdb.sqlite` (RHEL 9, Fedora 33 and later), each package's header: name, version and release,
+architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is converted with the volume's zone, as
+`timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
+webserver, `eggdrop` (an IRC bot) was installed at 2016-05-04 15:44:58 UTC by `apt-get install eggdrop`.
+
 ### sqlite
 
 List any SQLite database's records without SQLite: the live ones, older copies of rows its `-wal` still holds, and

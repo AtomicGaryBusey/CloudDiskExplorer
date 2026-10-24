@@ -141,8 +141,8 @@ maintainer's (the project owner's) decision first.
   bytes; a note says so); browser-history's 43 rows were a weekly MSHist file's, `database` already named it, and they now get UTC
   times from the zone of record; an optical disc's E01 drive fields are labelled the reading drive's. Also seen: RM#2's
   E01 media type is 0x11, which MEDIA_TYPES does not name (shown "media type 0x11"; libewf's list to check). 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
-  without inflating, would do; see open-inner on an inner disk); 7. small: a Linux installed-package list (dpkg
-  status, rpm database), doc-meta for PDFs (done 2026-10-23), stat's UDF extents.
+  without inflating, would do; see open-inner on an inner disk); 7. small: (done 2026-10-23: `packages`) a Linux installed-package
+  list (dpkg status, rpm database), doc-meta for PDFs (done 2026-10-23), stat's UDF extents.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against
   the tool output; all six cases succeeded, no inventions. Hacking Case: mail read 27 .dbx stores and 2,035
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful

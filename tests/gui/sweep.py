@@ -665,8 +665,9 @@ class Sweep:
         self.open_analyze(page)
         self.submenu(page, "Linux")
         self.shot(page, "linux-submenu")
-        self.record("artifact-forms", "the Linux submenu has Search free space (enabled on ext volumes only)",
-                    page.get_by_role("menuitem", name="Search free space…").count() > 0)
+        self.record("artifact-forms", "the Linux submenu has Search free space (enabled on ext volumes only) and "
+                    "Packages", page.get_by_role("menuitem", name="Search free space…").count() > 0
+                    and page.get_by_role("menuitem", name="Packages…").count() > 0)
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
         page.wait_for_timeout(400)

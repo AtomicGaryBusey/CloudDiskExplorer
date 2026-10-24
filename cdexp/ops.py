@@ -2260,6 +2260,82 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
+                   "commandline", "requested_by", "note"]
+PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")
+
+
+def run_packages(session, opts, log) -> Result:
+    """Linux packages (packages.py): dpkg's status, dpkg.log and apt's history (rotated copies too), and rpmdb.sqlite;
+    local times converted with the volume's zone."""
+    import zoneinfo
+
+    from . import packages, timezone
+
+    index = session.index
+    zone_name = None
+    try:
+        finding = timezone.unix(session.volume, session.disk, index)
+        zone_name = finding.get("name") if finding else None
+        zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
+    except Exception:
+        zone = None
+    sources = []
+    for path in ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/lib/rpm/Packages"):
+        row = index.lookup(path)
+        if row is not None and row["kind"] == "file":
+            sources.append((path, row))
+    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                "(parent_path = '/var/log' OR parent_path = '/var/log/apt') ORDER BY path"):
+        if PACKAGE_LOGS.match(row["path"]):
+            sources.append((row["path"], row))
+    log(f"reading {len(sources)} package record file(s)")
+    problems: list = []
+
+    def rows(result):
+        listed, times_seen = 0, set()
+        for path, row in sources:
+            name = path.rsplit("/", 1)[1]
+            try:
+                if path.endswith("/Packages"):
+                    problems.append(f"{path}: rpm's Berkeley DB package database is not read (rpmdb.sqlite is)")
+                    continue
+                data = _read_capped(session, row, packages.MAX_LOG)
+                if name == "status":
+                    found = ({"action": "installed now" if (status or "").endswith(" installed") else
+                              f"listed ({status})", "package": pkg, "arch": arch, "version": version, "status": status}
+                             for pkg, arch, version, status in packages.dpkg_status(data.decode("utf-8", "replace")))
+                elif name == "rpmdb.sqlite":
+                    found = packages.rpm_sqlite(data, problems)
+                elif name.startswith("dpkg.log"):
+                    found = packages.dpkg_log(packages.decompress(data, name).decode("utf-8", "replace"), zone,
+                                              times_seen)
+                else:
+                    found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
+                                                 times_seen)
+                for item in found:
+                    listed += 1
+                    if listed > packages.MAX_ROWS:
+                        problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
+                        return
+                    yield {"source": path, "time": packages.utc_text(item.get("time")),
+                           "time_local": item.get("time_local"), "action": item.get("action"),
+                           "package": item.get("package"), "arch": item.get("arch"), "version": item.get("version"),
+                           "old_version": item.get("old_version"), "status": item.get("status"),
+                           "commandline": item.get("commandline"), "requested_by": item.get("requested_by"),
+                           "note": item.get("note")}
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+        result.summary.update(files=len(sources), rows=listed, problems=len(problems))
+        result.notes.append(f"{len(sources)} file(s), {listed} row(s); dpkg.log and apt's history record local "
+                            f"time: converted with the volume's zone ({zone_name or 'not found: times are left out'}); "
+                            f"time_local is as the log has it")
+        result.notes.extend(sorted(times_seen))
+        result.notes.extend(problems)
+
+    return _simple_result("packages", PACKAGE_COLUMNS, rows)
+
+
 SQLITE_COLUMNS = ["file", "table", "rowid", "state", "where", "values", "note"]
 MAX_SQLITE_FILE = 256 << 20
 

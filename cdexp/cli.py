@@ -2475,6 +2475,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_packages(args):
+    """Linux packages (see ops.run_packages)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_packages(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_sqlite(args):
     """Any SQLite database's records (see ops.run_sqlite)."""
     from . import ops
@@ -4723,6 +4732,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("packages", cmd_packages, "Linux packages: what is installed (dpkg's status, rpmdb.sqlite) and "
+                                               "when each was installed, upgraded or removed (dpkg.log, apt's "
+                                               "history, with the command and who asked)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

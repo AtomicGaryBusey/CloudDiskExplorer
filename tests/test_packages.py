@@ -1,0 +1,132 @@
+"""Linux packages (cdexp/packages.py; `cdexp packages`). Files written here; the real check was the OSDFCon 2019
+webserver: eggdrop (an IRC bot) installed 2016-05-04 15:44:58 UTC by "apt-get install eggdrop", 2,066 rows from
+dpkg's status, dpkg.log and apt's history, local times in Europe/Brussels."""
+
+import gzip
+import sqlite3
+import struct
+import types
+
+import pytest
+
+from cdexp import files, ops, packages
+from cdexp.index import Index
+
+STATUS = b"""Package: eggdrop
+Status: install ok installed
+Architecture: i386
+Version: 1.6.19-1.2ubuntu7
+Description: Advanced Internet Relay Chat bot
+ continued line: Package: not-a-package
+
+Package: oldtool
+Status: deinstall ok config-files
+Architecture: i386
+Version: 1.0
+"""
+DPKG_LOG = b"""2016-05-04 17:44:59 startup archives unpack
+2016-05-04 17:44:59 install eggdrop:i386 <none> 1.6.19-1.2ubuntu7
+2016-05-04 17:45:00 status installed eggdrop:i386 1.6.19-1.2ubuntu7
+2016-04-20 10:00:00 upgrade bash:i386 4.3-7ubuntu1 4.3-7ubuntu1.5
+2016-04-21 11:00:00 remove oldtool:i386 1.0 <none>
+"""
+HISTORY = b"""
+Start-Date: 2016-05-04  17:44:58
+Commandline: apt-get install eggdrop
+Requested-By: alice (1000)
+Install: eggdrop:i386 (1.6.19-1.2ubuntu7), eggdrop-data:i386 (1.6.19-1.2ubuntu7, automatic)
+End-Date: 2016-05-04  17:45:01
+
+Start-Date: 2016-04-20  10:00:00
+Commandline: apt-get upgrade
+Upgrade: bash:i386 (4.3-7ubuntu1, 4.3-7ubuntu1.5)
+End-Date: 2016-04-20  10:00:30
+"""
+ZONE = b"Europe/Brussels\n"
+
+
+def _rpm_header(fields: dict) -> bytes:
+    """An rpm header blob: (tag, type, value) entries, strings (6) and int32 (4)."""
+    index, store = b"", b""
+    for tag, (kind, value) in fields.items():
+        if kind == 4:
+            store += bytes(-len(store) % 4)
+            index += struct.pack(">IIII", tag, kind, len(store), 1)
+            store += struct.pack(">I", value)
+        else:
+            index += struct.pack(">IIII", tag, kind, len(store), 1)
+            store += value.encode() + b"\0"
+    return struct.pack(">II", len(fields), len(store)) + index + store
+
+
+def _session(tmp_path, monkeypatch, contents):
+    rows, dirs = [("/", None, "", "dir", 0, 1, 0)], set()
+    for path in contents:
+        parts = path.strip("/").split("/")
+        for i in range(1, len(parts)):
+            dirs.add("/" + "/".join(parts[:i]))
+    for d in sorted(dirs):
+        rows.append((d, d.rsplit("/", 1)[0] or "/", d.rsplit("/", 1)[1], "dir", 0, len(rows) + 2, 0))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[1], "file", len(data), len(rows) + 2, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+
+def test_debian_status_log_and_history(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": STATUS, "/var/log/dpkg.log": DPKG_LOG, "/var/log/dpkg.log.2.gz": gzip.compress(
+            b"2016-04-01 09:00:00 install curl:i386 <none> 7.35.0\n"),
+        "/var/log/apt/history.log": HISTORY, "/etc/timezone": ZONE})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    status = [r for r in rows if r["source"] == "/var/lib/dpkg/status"]
+    assert [(r["package"], r["action"]) for r in status] == [("eggdrop", "installed now"),
+                                                             ("oldtool", "listed (deinstall ok config-files)")]
+    log = [r for r in rows if r["source"] == "/var/log/dpkg.log"]
+    assert [(r["action"], r["package"], r["old_version"], r["version"]) for r in log] == [
+        ("install", "eggdrop", None, "1.6.19-1.2ubuntu7"), ("upgrade", "bash", "4.3-7ubuntu1", "4.3-7ubuntu1.5"),
+        ("remove", "oldtool", "1.0", None)]
+    assert log[0]["time"] == "2016-05-04T15:44:59Z" and log[0]["time_local"] == "2016-05-04T17:44:59"   # CEST
+    assert any(r["source"].endswith(".gz") and r["package"] == "curl" for r in rows)
+    apt = [r for r in rows if r["source"] == "/var/log/apt/history.log"]
+    first, dependency, upgrade = apt
+    assert (first["package"], first["commandline"], first["requested_by"], first["time"]) == (
+        "eggdrop", "apt-get install eggdrop", "alice (1000)", "2016-05-04T15:44:58Z")
+    assert dependency["note"] == "installed as a dependency (automatic)"
+    assert (upgrade["action"], upgrade["old_version"], upgrade["version"]) == ("upgrade", "4.3-7ubuntu1",
+                                                                               "4.3-7ubuntu1.5")
+    assert any("Europe/Brussels" in n for n in result.notes)
+
+
+def test_rpm_sqlite(tmp_path, monkeypatch):
+    db = sqlite3.connect(tmp_path / "rpmdb.sqlite")
+    db.execute("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY AUTOINCREMENT, blob BLOB NOT NULL)")
+    db.execute("INSERT INTO Packages (blob) VALUES (?)", (_rpm_header(
+        {1000: (6, "openssh-server"), 1001: (6, "8.7p1"), 1002: (6, "34.el9"), 1022: (6, "x86_64"),
+         1008: (4, 1_660_000_000)}),))
+    db.commit()
+    db.close()
+    session = _session(tmp_path, monkeypatch, {"/var/lib/rpm/rpmdb.sqlite": (tmp_path / "rpmdb.sqlite").read_bytes()})
+    (row,) = list(ops.run_packages(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert (row["package"], row["version"], row["arch"], row["time"]) == (
+        "openssh-server", "8.7p1-34.el9", "x86_64", "2022-08-08T23:06:40Z")
+
+
+@pytest.mark.parametrize("blob", [b"", struct.pack(">II", 10**6, 0), struct.pack(">II", 1, 4) + bytes(16)])
+def test_a_damaged_rpm_header(blob):
+    with pytest.raises(ValueError):                 # too short, too many entries, data past its end
+        packages.rpm_header(blob)
+
+
+def test_the_api_and_cli_take_packages():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    assert analysis.Analyses._options("packages", {}) is not None and "packages" in server.FEATURES
+    assert cli.build_parser().parse_args(["packages", "d"]).func is cli.cmd_packages
