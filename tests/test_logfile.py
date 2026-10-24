@@ -235,3 +235,32 @@ def test_lfs_2_0_newest_records_are_in_the_fast_pages(windows):
     walk.at = next(i for i, op in enumerate(ops) if op.lsn == created["live.txt"].lsn)
     walk.next(redo="InitializeFileRecordSegment", record=created["live.txt"].record, name="live.txt")
     walk.next(redo="UpdateMappingPairs", record=created["live.txt"].record, attribute="$DATA")
+
+
+@pytest.fixture(scope="module")
+def raw_log(tmp_path_factory):
+    path = tmp_path_factory.mktemp("logfile-raw") / "ntfs-logfile.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
+    return volume.fs.mft.get("$LogFile").open().read()
+
+
+def test_the_second_restart_page_stands_in_for_the_first(raw_log):
+    """NTFS keeps two restart pages; with the first gone the log is read from the second, record for record."""
+    whole = logfile.read(raw_log)
+    damaged = bytes(4096) + raw_log[4096:]
+    again = logfile.read(damaged)
+    assert [r.lsn for r in again.records] == [r.lsn for r in whole.records] and again.records
+
+
+def test_a_missing_restart_page_is_named_in_plain_words(raw_log):
+    """The cdexp MCP server's 2026-10-21 list: "no LFS restart page" did not say wiped, never written or damaged."""
+    size = len(raw_log)
+    cases = {bytes(size): "all zeros", b"\xff" * size: "all 0xFF",
+             b"BAAD" + bytes(8188) + raw_log[8192:]: "marked BAAD",
+             bytes(8192) + raw_log[8192:]: "damaged; log record pages (RCRD) are there",
+             b"MZ\x90\0" + bytes(size - 4): "not a $LogFile's contents", b"": "empty"}
+    for data, words in cases.items():
+        with pytest.raises(ValueError, match="no LFS restart page") as raised:
+            logfile.read(data)
+        assert words in str(raised.value), words

@@ -95,15 +95,45 @@ class Log:
     unjoined: list[int] = field(default_factory=list)
 
 
+def missing_restart(data: bytes) -> str:
+    """Why neither restart page is there, in plain words, from what the file holds instead."""
+    if not data:
+        return "no LFS restart page: the $LogFile is empty"
+    head = data[:1 << 20]
+    if not any(head) and not any(data[-(1 << 20):]):
+        return ("no LFS restart page: the $LogFile is all zeros where it was read (its start and end): wiped, or "
+                "never initialised; Windows writes restart pages when it formats or mounts the volume")
+    if head.count(0xFF) == len(head):
+        return ("no LFS restart page: the $LogFile is all 0xFF where it was read, the empty log a format or a reset "
+                "writes, without its restart pages")
+    if data[:4] == b"BAAD" or data[4096:4100] == b"BAAD":
+        return "no LFS restart page: the restart page is marked BAAD (a write that did not complete)"
+    if b"RCRD" in head:
+        return ("no LFS restart page: damaged; log record pages (RCRD) are there, but neither restart page (at 0 "
+                "and 4 KiB) is")
+    return (f"no LFS restart page: neither restart page (at 0 and 4 KiB) holds one (the file starts "
+            f"{bytes(data[:8]).hex()}): not a $LogFile's contents, or written over")
+
+
 def read(data: bytes) -> Log:
-    """Every log record in the contents of a $LogFile, by LSN."""
+    """Every log record in the contents of a $LogFile, by LSN. NTFS keeps two restart pages, at 0 and 4 KiB: the
+    second is read when the first is gone."""
+    at = 0
     restart = fixup(data[:4096]) if data[:4] == b"RSTR" else None
+    for second in (4096, 8192, 16384, 65536):   # the second copy is one system page in: its size not known yet
+        if restart is not None:
+            break
+        if data[second:second + 4] == b"RSTR":
+            restart = fixup(data[second:second + 4096])
+            at = second if restart is not None else 0
     if restart is None:
-        raise ValueError("no LFS restart page")
+        raise ValueError(missing_restart(data))
     system_page, log_page, ra_offset, minor, major = struct.unpack_from("<IIHhh", restart, 0x10)
     if log_page not in (4096, 8192, 16384, 65536) or system_page not in (4096, 8192, 16384, 65536):
         raise ValueError("unexpected LFS page sizes")
-    restart = fixup(data[:system_page]) or restart
+    if at and at != system_page:
+        raise ValueError(f"an LFS restart page at {at}, not one system page ({system_page}) in")
+    restart = fixup(data[at:at + system_page]) or restart
     ra = restart[ra_offset:]
     if len(ra) < 0x28:
         raise ValueError("unexpected LFS restart area")

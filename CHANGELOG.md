@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### logfile: the second restart page, and why there is none
+- **Changed:** a $LogFile whose first restart page is gone is read from the second (NTFS keeps two); with neither,
+  the error says what is there instead (all zeros: wiped or never initialised; all 0xFF: an empty log without its
+  restart pages; BAAD; record pages but no restart page: damaged) (the cdexp MCP server's 2026-10-21 list).
+
 ### evtx: drivers' packets decoded
 - **Added:** a `decoded` column: a driver's binary data, when it is its I/O error log packet, in words (the request,
   the control code, the status, the dump data). CD-ROM 133 names the caller that took exclusive access to the drive
