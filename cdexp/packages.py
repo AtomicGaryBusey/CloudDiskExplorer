@@ -21,11 +21,15 @@ import struct
 MAX_LOG = 256 << 20
 MAX_ROWS = 2_000_000
 MAX_HEADER_ENTRIES = 4096
-DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge) (\S+?)(?::(\S+))? "
+# Tokens that cannot overlap (a package name holds no ":", spaces or brackets), so a line that does not match
+# fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
+MAX_LINE = 4096
+MAX_APT_FIELD = 1 << 20
+DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge) ([^\s:]+)(?::([^\s:]+))? "
                        r"(\S+) (\S+)\s*$")
 APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Install|Upgrade|Remove|Purge|Downgrade|"
                        r"Reinstall): ?(.*)$")
-APT_PACKAGE = re.compile(r"(\S+?)(?::(\S+))? \(([^)]*)\)")
+APT_PACKAGE = re.compile(r"([^\s:(),]+)(?::([^\s:(),]+))? \(([^)]*)\)")
 
 
 def decompress(data: bytes, name: str) -> bytes:
@@ -64,6 +68,8 @@ def dpkg_status(text: str):
 
 def dpkg_log(text: str, zone, notes: set):
     for line in text.splitlines():
+        if len(line) > MAX_LINE:
+            continue
         found = DPKG_LINE.match(line)
         if not found:
             continue
@@ -80,9 +86,10 @@ def apt_history(text: str, zone, notes: set):
         if not line.strip():
             run = {}
             continue
-        found = APT_FIELD.match(line)
+        found = APT_FIELD.match(line[:64]) if len(line) <= MAX_APT_FIELD else None
         if not found:
             continue
+        found = APT_FIELD.match(line)
         key, value = found.groups()
         if key in ("Start-Date", "End-Date", "Commandline", "Requested-By"):
             run[key] = value.strip()

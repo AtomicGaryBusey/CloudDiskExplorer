@@ -130,3 +130,15 @@ def test_the_api_and_cli_take_packages():
 
     assert analysis.Analyses._options("packages", {}) is not None and "packages" in server.FEATURES
     assert cli.build_parser().parse_args(["packages", "d"]).func is cli.cmd_packages
+
+
+def test_hostile_lines_do_not_backtrack():
+    """The commit security review of 1269539: package patterns whose tokens overlapped backtracked on long lines."""
+    import time
+
+    dpkg = "2016-05-04 17:44:59 install " + "a:" * 1500 + "x"
+    apt = "Start-Date: 2016-05-04  17:44:58\nInstall: " + "a:" * 100_000 + "\n"
+    start = time.perf_counter()
+    assert list(packages.dpkg_log(dpkg, None, set())) == []
+    assert list(packages.apt_history(apt, None, set())) == []
+    assert time.perf_counter() - start < 1
