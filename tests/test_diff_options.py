@@ -343,3 +343,20 @@ def test_a_moves_side_a_copy_is_the_live_one(tmp_path, monkeypatch):
     _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
     moved = {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}
     assert moved == {"/sub/x.pdf": "same", "/sub/made.pdf": "not on side A: made after A"}
+
+
+def test_one_time_offset_for_every_file_is_named(tmp_path):
+    """The cdexp MCP server's round 30: the same files on FAT (local time) and UDF (UTC) differ by the time zone in
+    every modified time. One offset shared by most of them is named in a note; scattered changes are not."""
+    files_ = [(f"/f{n}.txt", "file", 10 + n, 40 + n, None, (1000 + n) * SEC, 0) for n in range(5)]
+    a = _index(tmp_path / "a", files_)
+    shifted = _index(tmp_path / "b", [(p, k, s, r, bt, mt + 7 * 3600 * SEC + 1, d)
+                                      for p, k, s, r, bt, mt, d in files_[:4]] + [files_[4][:5] + (99 * SEC, 0)])
+    _, _, result = _diff(_session(a, "fat"), _session(shifted, "udf"))
+    assert result.summary["time_offset_minutes"] == 420
+    assert any(n.startswith("4 of the 5 matching files whose modified times differ are B = A +7:00") for n in
+               result.notes)
+    scattered = _index(tmp_path / "c", [(p, k, s, r, bt, mt + n * 600 * SEC, d)
+                                        for n, (p, k, s, r, bt, mt, d) in enumerate(files_)])
+    _, _, result = _diff(_session(a), _session(scattered))
+    assert "time_offset_minutes" not in result.summary and not any("B = A" in n for n in result.notes)

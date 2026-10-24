@@ -3784,6 +3784,12 @@ file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file mad
 (`not on side A: made after A`). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
 Directories count only when they appear, disappear or move.
 
+**One time offset for every file.** When three or more matching files have modified times that differ, and at least
+80% of them differ by the same amount (to the minute), a note names it (`B = A +7:00`, and `summary.time_offset_minutes`):
+that is a time zone or a clock between the two sides, not that many edits. The same files copied to FAT (which keeps
+local time) and to NTFS, HFS+ or a UDF disc show this. The files are still listed as modified; their sizes, or
+`--hash`, say whether the contents changed.
+
 **Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly
 one candidate matches it, and the detail says how:
 

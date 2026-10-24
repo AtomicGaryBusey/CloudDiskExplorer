@@ -5094,6 +5094,9 @@ DIFF_NOISE = __import__("re").compile(
     r"|/AppData/Local/Packages/[^/]+/AC/INetCache/")
 
 
+DIFF_OFFSET_FILES = 3        # matching files sharing one modified-time offset before diff names it
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
     same_fs =a.volume.fs_type == b.volume.fs_type
@@ -5229,6 +5232,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         old, shift = shifted, moved_key
 
     changes = []
+    offsets: Counter = Counter()    # B's modified time less A's, in whole minutes, for each matching file that differs
     in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     for key in sorted(set(old) | set(new)):
@@ -5259,6 +5263,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append(f"size {before['size']} -> {after['size']}")
                 if not same_time(before["mtime"], after["mtime"]):
                     what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
+                    if before["mtime"] is not None and after["mtime"] is not None:
+                        offsets[round((after["mtime"] - before["mtime"]) / 60e9)] += 1
                 if before["ref"] != after["ref"] and compare_refs:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
@@ -5383,6 +5389,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                         if noise_counts.get(c)) + ("; left out (--noise exclude)" if noise_mode == "exclude" else
                                                    "; only these listed (--noise only)" if noise_mode == "only" else
                                                    "; marked noise, --noise exclude leaves them out"))
+    if offsets:
+        # The cdexp MCP server's round 30: FAT keeps local time and UDF UTC, so a copy of the same files on each
+        # differs by the time zone in every modified time, which reads as every file changed
+        minutes, n = offsets.most_common(1)[0]
+        if minutes and n >= DIFF_OFFSET_FILES and n >= 0.8 * sum(offsets.values()):
+            sign, whole = "+" if minutes > 0 else "-", abs(minutes)
+            result.summary["time_offset_minutes"] = minutes
+            result.notes.append(f"{n} of the {sum(offsets.values())} matching files whose modified times differ are "
+                                f"B = A {sign}{whole // 60}:{whole % 60:02} (to the minute): one offset for them all "
+                                f"is a time zone or clock between the sides (FAT keeps local time; NTFS and HFS+ keep "
+                                f"UTC), not that many edits; compare sizes or use --hash")
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
     if unread:
