@@ -328,7 +328,7 @@ def run_journal(session, opts, log) -> Result:
 
 
 LIFECYCLE_COLUMNS = ["file", "path", "names", "first", "last", "created", "deleted", "records", "closes", "reasons",
-                     "took_name_of", "name_taken_by", "file_now"]
+                     "took_name_of", "name_taken_by", "file_now", "hard_links"]
 MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
 
@@ -352,7 +352,7 @@ def _lifecycles(records, result):
                 continue
             life = files[key] = {"file": key, "path": None, "names": [], "first": row["time"], "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
-                                 "took_name_of": None, "name_taken_by": None, "file_now": None}
+                                 "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": []}
             order.append(key)
         life["records"] += 1
         life["closes"] += "CLOSE" in reasons
@@ -362,6 +362,11 @@ def _lifecycles(records, result):
         if row["path"] and (not life["names"] or life["names"][-1] != row["path"]) and len(life["names"]) < 64:
             life["names"].append(row["path"])
         life["path"] = row["path"] or life["path"]
+        if "HARD_LINK_CHANGE" in reasons and row["path"] and row["path"] not in life["hard_links"] and \
+                len(life["hard_links"]) < 64:
+            # a name added to or taken from the file as a hard link: one file, more than one name at once
+            # (the cdexp MCP server's round 37)
+            life["hard_links"].append(row["path"])
         if "FILE_CREATE" in reasons and life["created"] is None:
             life["created"] = row["time"]
         if "FILE_DELETE" in reasons:
@@ -381,13 +386,17 @@ def _lifecycles(records, result):
     for key in order:
         life = files[key]
         yield dict(life, names=json.dumps(life["names"], ensure_ascii=False),
-                   reasons="|".join(sorted(life["reasons"])))
+                   reasons="|".join(sorted(life["reasons"])),
+                   hard_links=json.dumps(life["hard_links"], ensure_ascii=False) if life["hard_links"] else None)
     result.summary["lifecycles"] = len(order)
     result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
                         + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
                            else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "
                         f"away) and taken by another file in the same folder within {REPLACE_SECONDS} s: a "
-                        f"replacement, as a browser's download placeholder and the partial file renamed onto it")
+                        f"replacement, as a browser's download placeholder and the partial file renamed onto it. "
+                        f"hard_links lists the names its HARD_LINK_CHANGE records give: names added to or taken from "
+                        f"the file as hard links, one file under more than one name at once (Windows' component "
+                        f"store and driver store make many)")
 
 
 # -- index-slack ------------------------------------------------------------------------------------

@@ -339,3 +339,27 @@ def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsy
     cli.main(["journal", str(image), "--lifecycles", "--format", "json"])
     lives = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert all(r["file_now"] for r in lives)
+
+
+def test_lifecycles_mark_hard_links():
+    """The cdexp MCP server's round 37: a file given a second name as a hard link (HARD_LINK_CHANGE), as on the DFIR
+    CTF 2021 Windows 10 image: a driver's SET3D10.tmp linked into the driver store as hidusb.sys."""
+    import types
+
+    from cdexp import ops
+
+    def row(time, reasons, path, file="45323-1"):
+        return {"file": file, "time": f"2021-04-25T18:32:{time}.0000000Z", "_seconds": int(time), "reasons": reasons,
+                "path": path, "name": path.rsplit("/", 1)[-1], "parent": "1-1", "file_now": None}
+    rows = [row("20", ["FILE_CREATE", "CLOSE"], "/Windows/System32/drivers/SET3D10.tmp"),
+            row("24", ["HARD_LINK_CHANGE", "CLOSE"], "/Windows/System32/drivers/SET3D10.tmp"),
+            row("30", ["HARD_LINK_CHANGE", "CLOSE"],
+                "/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9a5968777b504367/hidusb.sys"),
+            row("31", ["FILE_CREATE", "CLOSE"], "/other.txt", file="9-9")]
+    result = types.SimpleNamespace(summary={}, notes=[])
+    lives = {life["file"]: life for life in ops._lifecycles(rows, result)}
+    assert json.loads(lives["45323-1"]["hard_links"]) == [
+        "/Windows/System32/drivers/SET3D10.tmp",
+        "/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9a5968777b504367/hidusb.sys"]
+    assert lives["9-9"]["hard_links"] is None
+    assert any("hard_links lists the names its HARD_LINK_CHANGE records give" in n for n in result.notes)
