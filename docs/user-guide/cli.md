@@ -2197,7 +2197,10 @@ time of the key holding the value: it dates the change of that key's MRU positio
 own subkey's last-written time), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
 the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
 FAT times in UTC, in 2-second steps), `mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
-and `note`. Shell items cdexp does not decode (some URI, delegate and property-view items) are named
+`device` and `note`. A phone or camera opened in Explorer (Windows Portable Devices) is named as Explorer showed it
+("LG Q7"), and it and every folder on it carry `device`, `USB\VID_xxxx&PID_xxxx\SERIAL` from its interface path:
+the serial `usb` gives its portable device (on the Africa DFIR 2021 Windows 10 image, LMQ725K2C1B72A). Shell items
+cdexp does not decode (some URI, delegate and property-view items) are named
 `<UNKNOWN size=... type=...>`.
 
 The walk and the shell item parser are lifted from dissect.target's `regf/shellbags.py`, with dissect.target's records

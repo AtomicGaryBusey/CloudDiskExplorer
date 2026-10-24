@@ -548,6 +548,7 @@ class Bag:
     accessed: int | None
     file_reference: int | None
     problem: str | None = None
+    device: str | None = None       # a phone's or camera's USB VID, PID and serial, for it and every folder on it
 
 
 def _mru_list(key) -> list[int]:
@@ -576,11 +577,11 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
     except Exception:
         return
     count = 0
-    stack = [("key", root, root_path, "", 0)]
+    stack = [("key", root, root_path, "", 0, None)]
     while stack:
         task = stack.pop()
         if task[0] == "key":
-            _, key, key_path, prefix, depth = task
+            _, key, key_path, prefix, depth, device = task
             try:
                 values = {value.name: value for value in key.values() if value.name.isdigit()}
             except Exception as exc:
@@ -590,10 +591,10 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
             position = {str(slot): i for i, slot in enumerate(order)}
             written = _ts(key)
             names = sorted(values, key=lambda n: (position.get(n, len(order)), int(n)))
-            stack.extend(("value", key, key_path, prefix, depth, name, values[name], position.get(name), written)
-                         for name in reversed(names))
+            stack.extend(("value", key, key_path, prefix, depth, name, values[name], position.get(name), written,
+                          device) for name in reversed(names))
             continue
-        _, key, key_path, prefix, depth, name, value, mru, written = task
+        _, key, key_path, prefix, depth, name, value, mru, written, device = task
         try:
             data = bytes(value.value)
         except Exception:
@@ -613,17 +614,18 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
             if not path and depth == 0 and isinstance(item, shellitems.FILE_ENTRY):
                 path = "Desktop"            # BagMRU's top level is the Desktop's: a folder there is on the Desktop
             path = shellitems.path_of([item]) if not path else shellitems.path_of([_Named(path), item])
+            device = getattr(item, "device", None) or device
             count += 1
             if count > limit:
                 problems.append(f"{root_path}: more than {limit} shellbags; the rest were not read")
                 return
             yield Bag(key_path, name, mru, path, item.kind, written, sub_written, item.modification_time,
-                      item.creation_time, item.access_time, item.file_reference, item.problem)
+                      item.creation_time, item.access_time, item.file_reference, item.problem, device)
         if sub is not None:
             if depth + 1 >= MAX_BAG_DEPTH:
                 problems.append(f"{key_path}\\{name}: nested deeper than {MAX_BAG_DEPTH} levels; not read further")
             else:
-                stack.append(("key", sub, f"{key_path}\\{name}", path, depth + 1))
+                stack.append(("key", sub, f"{key_path}\\{name}", path, depth + 1, device))
 
 
 class _Named:

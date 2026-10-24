@@ -23,6 +23,7 @@ UTC"), to 2 seconds. Read from bytes; nothing here writes.
 from __future__ import annotations
 
 import io
+import re
 import uuid
 
 from dissect.cstruct import cstruct
@@ -657,16 +658,41 @@ class UNKNOWN_0x74(SHITEM):
         return dos_ns(self.subitem.modification_time) if self.subitem else None
 
 
+WPD_PATH = re.compile(r"^\\\\\?\\usb#vid_([0-9a-f]{4})&pid_([0-9a-f]{4})#([^#]+)#", re.IGNORECASE)
+_UTF16_RUN = re.compile(rb"(?:[\x20-\x7e]\x00){2,}")
+
+
 class DELEGATE(SHITEM):
+    """An item a delegate folder made: its data, then the delegate identifier and the shell identifier, the item's
+    last 32 bytes (where _item_class finds them; the struct's data_size can put them 2 bytes off). A phone or camera
+    in Explorer (Windows Portable Devices) is one: its data holds the name Explorer showed ("LG Q7") and the
+    device's interface path (usb#vid_1004&pid_633e#SERIAL#{...} after its long-path prefix), as on the Africa DFIR
+    CTF 2021 Windows 10 image."""
     STRUCT = c_bag.SHITEM_DELEGATE
 
     def __init__(self, buf):
         super().__init__(buf)
-        self.shell_identifier = uuid.UUID(bytes_le=self.item.shell_identifier)
+        size = int.from_bytes(bytes(buf[:2]), "little")
+        self.shell_identifier = uuid.UUID(bytes_le=bytes(buf[size - 16:size])) if 32 <= size <= len(buf) \
+            else uuid.UUID(bytes_le=self.item.shell_identifier)
+        self.device_name = self.device_path = None
+        runs = [m.group().decode("utf-16-le") for m in _UTF16_RUN.finditer(bytes(buf[:max(0, size - 32)]))]
+        for i, text in enumerate(runs):
+            if WPD_PATH.match(text):
+                self.device_path = text
+                self.device_name = runs[i - 1] if i > 0 else None
+                break
 
     @property
     def name(self) -> str:
-        return _guid_name(self.shell_identifier)
+        return self.device_name or _guid_name(self.shell_identifier)
+
+    @property
+    def device(self) -> str | None:
+        """USB VID_xxxx&PID_xxxx and the serial, joined by backslashes as Windows' USB enumeration key names the
+        device (its Portable Devices key names it the same way)."""
+        found = WPD_PATH.match(self.device_path or "")
+        return f"USB\\VID_{found[1].upper()}&PID_{found[2].upper()}\\{found[3].upper()}" if found else None
 
 
 class EXTENSION_BLOCK:

@@ -554,3 +554,37 @@ def test_a_network_shares_unc_name_starts_the_path_again():
     assert shellitems.path_of(named[:2]) == "Network\\10.11.11.128"
     assert shellitems.path_of(named) == "\\\\10.11.11.128\\secured_drive\\Common Data"
     assert shellitems.path_of([types.SimpleNamespace(name="C:\\"), types.SimpleNamespace(name="x")]) == "C:\\x"
+
+
+# The Africa DFIR CTF 2021 Windows 10 image's shellbag item for its phone (UsrClass.dat, BagMRU\1, value 4): a delegate
+# item whose data holds the name Explorer showed and the device's interface path. Read as a delegate's struct, its
+# shell identifier came out 2 bytes off ({6d3cba28-...}) and the phone was unnamed.
+PHONE_ITEM = bytes.fromhex(
+    "5e012e003801062031080300000000000000030000006800000001000000060000005000000000004c00470020005100370000005c005c00"
+    "3f005c0075007300620023007600690064005f00310030003000340026007000690064005f00360033003300650023006c006d0071003700"
+    "320035006b00320063003100620037003200610023007b00360061006300320037003800370038002d0061003600660061002d0034003100"
+    "350035002d0062006100380035002d006600390038006600340039003100640034006600330033007d0000000d00000003d5150c17d0ce47"
+    "90167b3f978721cc020000009a97d42643e626469e2b736dc0c92fdc0c0000001f0000000c0000004c0047002000510037000000932d058f"
+    "caabc54fa5acb01df4dbe59802000000480000006b46ea08a4e33643a1f3a44d2b5c438c0000741a595e96dfd3488d671733bcee28ba3c6d"
+    "783575b0b94988dd029876e11c010000")
+
+
+def test_a_phone_in_explorer_is_named_and_tied_to_its_usb_device():
+    """The cdexp MCP server's round 23, item 9: tie an MTP shellbag entry to its usb portable_devices row."""
+    (item,) = list(shellitems.parse_shell_item_list(PHONE_ITEM))
+    assert isinstance(item, shellitems.DELEGATE) and item.name == "LG Q7"
+    assert str(item.shell_identifier) == "35786d3c-b075-49b9-88dd-029876e11c01"
+    assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"          # usb's row: serial LMQ725K2C1B72A
+
+
+def test_the_device_reaches_every_folder_below_it():
+    root = hw.Key("UsrClass")
+    bags = root.key("Local Settings").key("Software").key("Microsoft").key("Windows").key("Shell").key("BagMRU")
+    bags.value("MRUListEx", hw.REG_BINARY, struct.pack("<2I", 0, 0xFFFFFFFF)).value("0", hw.REG_BINARY, PHONE_ITEM)
+    bags.key("0").value("MRUListEx", hw.REG_BINARY, struct.pack("<2I", 0, 0xFFFFFFFF)) \
+        .value("0", hw.REG_BINARY, file_item("DCIM", "DCIM") + b"\0\0")
+    hive, _ = registry.open_hive(hw.hive(root))
+    found = list(shortcuts.walk_bags(hive, shortcuts.USRCLASS_BAGS[0], []))
+    assert [(b.path, b.device) for b in found] == [
+        ("LG Q7", "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"),
+        ("LG Q7\\DCIM", "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A")]

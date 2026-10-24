@@ -1877,7 +1877,7 @@ JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream
                     "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS + ["note"]
 SHELLBAG_COLUMNS = ["hive", "user", "key", "slot", "mru_position", "path", "item_type", "key_written",
                     "folder_written", "item_modified", "item_created", "item_accessed", "mft_entry", "mft_sequence",
-                    "note"]
+                    "device", "note"]
 
 
 def _ns_text(ns):
@@ -2246,7 +2246,7 @@ def run_shellbags(session, opts, log) -> Result:
                            "item_modified": _ns_text(bag.modified), "item_created": _ns_text(bag.created),
                            "item_accessed": _ns_text(bag.accessed),
                            "mft_entry": ref & 0xFFFFFFFFFFFF if ref else None,
-                           "mft_sequence": ref >> 48 if ref else None, "note": bag.problem}
+                           "mft_sequence": ref >> 48 if ref else None, "device": bag.device, "note": bag.problem}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(hives=len(found), problems=len(problems))
         result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "

@@ -109,8 +109,8 @@ maintainer's (the project owner's) decision first.
   Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. (done 2026-10-23: `cdexp sqlite`) a generic SQLite
   row reader. 6. (done 2026-10-23: 5903f87 moved rows hashed;
   noise marked, counted and filterable) diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
-  likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
-  entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
+  likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. (done 2026-10-23: shellbags'
+  `device`, and the phone named) tie an MTP shellbag entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
   host and file only, and scrub() drops user:password@.
 - **The MCP server's real-world round 22 (2026-10-23; the first fully blind round: no case text anywhere; before
   678a23d, 1282a71 and f0b1ecb; 6 of 6 succeeded, no hallucinations in about 190 claims. DL PC: all four burns found

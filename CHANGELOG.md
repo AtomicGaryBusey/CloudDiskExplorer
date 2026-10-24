@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### shellbags: a phone named, and tied to its USB device
+- **Fixed:** a phone's or camera's delegate shell item read its shell identifier 2 bytes off, so the phone showed as
+  an unknown GUID ({6d3cba28-...}); the identifier is now the item's last 16 bytes. **Added:** the item is named as
+  Explorer showed it ("LG Q7"), and it and every folder on it carry `device` (`USB\VID_1004&PID_633E\LMQ725K2C1B72A`),
+  the serial `usb` gives its portable device (the cdexp MCP server's round 23).
+
 ### sqlite: any SQLite database's records, live and deleted
 - **Added:** `cdexp sqlite DISK PATH` (and the GUI's Any volume menu) lists a database's records through
   sqlitecarve.py, with its `-wal`: live, older copies and deleted ones, by `--table` and `--state` (the cdexp MCP
