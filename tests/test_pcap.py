@@ -117,6 +117,13 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
         captured.err.split("found by their contents")[1].split("\n")[0]
     assert {r["source_mac"] for r in one if r["kind"] == "flow"} == {"00:00:00:00:00:00"}
+    # METHOD path and the status line in columns of their own (the cdexp MCP server's round 31)
+    exchange = next(r for r in one if r["kind"] == "http exchange")
+    assert exchange["request"] + " -> " + exchange["status"] == exchange["detail"]
+    assert exchange["request"].split(" ")[0] == "GET" and exchange["status"].startswith("HTTP/1.")
+    asked = next(r for r in one if r["kind"] == "http request")
+    assert asked["request"] == asked["detail"] and asked["status"] is None
+    assert all(r["request"] is None for r in one if r["kind"] in ("flow", "dns query", "tls server name"))
     assert "screen.cap" not in captured.err and "memory.dmp" not in captured.err   # not captures: skipped quietly
     cli.main(["pcap", str(disk), "/screen.cap", "--format", "json"])
     assert "screen.cap: not a pcap or pcapng capture" in capsys.readouterr().err   # named: said why

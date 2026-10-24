@@ -80,6 +80,14 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
+  calls offered, 8 taken, 0 false positives; the HC agent found the Hotmail message through the POST note).** Ranked:
+  1. (done 2026-10-24: `request` and `status` columns) pcap: METHOD path in a column of its own. 2. mail: the search
+  index's items not in the store, of every kind. 3. evtx with a provider filter: say whether the clearing check saw
+  every record. 4. text-logs: continuation lines take the previous line's time. 5. browser-history MSHist: the offset
+  applied to local-only times. 6. journal: name_taken_by outside lifecycles; file_now by default. 7. exif: degrees,
+  minutes and seconds beside decimal GPS. 8. ext-deleted: inline (fast) symlink targets. 9. XP last_logon: SAM user and
+  SID. 10. UDF: a "Z" beside an offset in one time string.
 - **The MCP server's real-world round 30 (2026-10-24; 6 of 6 succeeded, no hallucinations in rounds 21-30, no
   leaks; check-image ran for the first time; misses now from agents not running offered analyses or hiding
   columns).** Ranked: 1. (done 2026-10-24: progress every 5 s and batch prefetch) check-image on a remote E01 stuck at

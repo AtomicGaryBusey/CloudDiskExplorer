@@ -1006,7 +1006,7 @@ def run_evtx(session, opts, log) -> Result:
 
 PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
                 "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac",
-                "user_agents", "http"]
+                "user_agents", "http", "request", "status"]
 MAX_SNIFFED = 2000              # files with no extension whose first bytes are checked for a capture's signature
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
 MAX_PCAP_FILES = 1000
@@ -1086,14 +1086,17 @@ def run_pcap(session, opts, log) -> Result:
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
-                       "user_agents": "; ".join(flow.user_agents) or None, "http": None}
+                       "user_agents": "; ".join(flow.user_agents) or None, "http": None, "request": None,
+                       "status": None}
             for when, kind, source, destination, name, detail, agent in names:
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
                 yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
-                       "destination_mac": None, "user_agents": agent, "http": None}
+                       "destination_mac": None, "user_agents": agent, "http": None,
+                       # an HTTP request's own METHOD path, in a column of its own (the cdexp MCP server's round 31)
+                       "request": detail if kind == "http request" else None, "status": None}
             try:
                 exchanges = pcap.http_exchanges(capture)
             except Exception as exc:          # never at the cost of the capture's other rows
@@ -1112,7 +1115,10 @@ def run_pcap(session, opts, log) -> Result:
                        "protocol": "TCP", "source": src, "source_port": int(sport), "destination": dst,
                        "destination_port": int(dport), "packets": None, "bytes": None, "name": host, "detail": line,
                        "source_mac": None, "destination_mac": None, "user_agents": agent,
-                       "http": json.dumps(bodies, separators=(",", ":"), ensure_ascii=False)}
+                       "http": json.dumps(bodies, separators=(",", ":"), ensure_ascii=False),
+                       "request": line.split(" -> ", 1)[0],
+                       "status": (line.split(" -> ", 1) + [None])[1] if not line.endswith("(no response captured)")
+                       else None}
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
             if capture.undecoded:
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
