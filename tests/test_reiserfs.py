@@ -153,3 +153,32 @@ def test_a_damaged_journal_does_not_stop_the_scan(seed):
         size = found["stat"].get("size", 0)
         if size < 1 << 24:
             fs._pieces(found["object"], size, found["items"])
+
+
+def test_journal_blocks_claimed_by_many_transactions_are_read_once():
+    """The commit security review: a journal whose every block is both a descriptor and a matching commit, each
+    claiming 2036 blocks, was 8193 x 2036 block reads; each journal block is read once now."""
+    import struct
+    import time
+
+    data = bytearray(_linux_image())
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    start, size, bs = fs.sb["journal_block"], fs.sb["journal_size"], fs.block_size
+    block = bytearray(bs)
+    struct.pack_into("<II", block, 0, 2, 2 * ((bs - 24) // 4))     # level 2: not a leaf; length 2036
+    block[bs - 12:bs - 4] = b"ReIsErLB"
+    for n in range(size):
+        data[(start + n) * bs:(start + n + 1) * bs] = block
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    assert sum(1 for _ in fs.journal_copies()) <= size            # not 8193 x 2036 (16.7 million) reads
+    began = time.perf_counter()
+    assert fs.history() == [] and time.perf_counter() - began < 20
+
+
+def test_a_hole_is_read_in_chunks():
+    """The commit security review: a gap before a piece was one bytes() of its whole length."""
+    from cdexp import ops
+
+    pieces = [(1 << 30, 10, None, b"x" * 10)]
+    sizes = [len(c) for c in ops._read_pieces(io.BytesIO(), pieces, (1 << 30) + 10)]
+    assert max(sizes) <= 1 << 20 and sum(sizes) == (1 << 30) + 10

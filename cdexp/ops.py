@@ -2816,12 +2816,16 @@ def _live_overlap(entries):
 
 def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
     """The bytes of (file offset, length, volume offset or None, inline bytes or None) pieces, holes as zeros."""
+    def zeros(n: int):                  # a hole, in chunks: never one allocation of its whole length
+        for here in range(0, n, chunk):
+            yield bytes(min(chunk, n - here))
+
     position = 0
     for start, length, at, inline in pieces:
         if start >= size:
             break
         if start > position:
-            yield bytes(start - position)
+            yield from zeros(start - position)
         length = min(length, size - start)
         if inline is not None:
             yield inline[:length].ljust(length, b"\0")
@@ -2835,7 +2839,7 @@ def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
                     yield fh.read(n).ljust(n, b"\0")
         position = start + length
     if position < size:
-        yield bytes(size - position)
+        yield from zeros(size - position)
 
 
 REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",

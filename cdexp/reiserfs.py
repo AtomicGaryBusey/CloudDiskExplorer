@@ -35,6 +35,7 @@ MAX_NODES = 2_000_000
 MAX_ITEMS = 20_000_000
 MAX_DEPTH = 64
 MAX_FILE_RUNS = 1_000_000
+MAX_HISTORY_OBJECTS = 1_000_000     # objects and names `history` keeps from the journal's copies
 TYPE_STAT, TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY = 0, 1, 2, 3
 V1_TYPES = {0: TYPE_STAT, 0xFFFFFFFE: TYPE_INDIRECT, 0xFFFFFFFF: TYPE_DIRECT, 500: TYPE_DIRECTORY}
 
@@ -349,6 +350,7 @@ class ReiserFS:
             self.problems.append(f"journal of {size} blocks at {start}: outside the volume, not read")
             return
         half = (bs - 24) // 4
+        claimed: set[int] = set()       # each journal block once, whatever transactions claim it
         for offset in range(size):
             try:
                 desc = self.block(start + offset)
@@ -369,6 +371,9 @@ class ReiserFS:
                      struct.unpack_from("<I", commit, 8 + 4 * (i - half))[0] for i in range(length)]
             for i, real in enumerate(reals):
                 where = start + (offset + 1 + i) % size
+                if where in claimed:
+                    continue
+                claimed.add(where)
                 try:
                     yield trans, real, where, self.block(where)
                 except ReiserError:
@@ -384,13 +389,18 @@ class ReiserFS:
         found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
         named: dict = {}            # obj -> (trans, parent obj, name)
         items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
-        leaves = 0
+        leaves = read = 0
+        full = False
         for trans, real, where, raw in self.journal_copies():
             level, nr = struct.unpack_from("<2H", raw, 0)
             if level != 1 or not nr:
                 continue
             leaves += 1
             for (dir_id, objectid, offset, kind), v2, count, body, _ in self._leaf_items(raw, where, None):
+                read += 1
+                if read > MAX_ITEMS or len(found) + len(named) + len(items) > 3 * MAX_HISTORY_OBJECTS:
+                    full = True
+                    break
                 obj = (dir_id, objectid)
                 if kind == TYPE_STAT and obj not in stats:
                     if obj not in found or trans > found[obj][0]:
@@ -405,6 +415,10 @@ class ReiserFS:
                     if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
                         held[offset] = (trans, kind, body, where * self.block_size + raw.index(body)
                                         if kind == TYPE_DIRECT else None)
+            if full:
+                self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
+                                     f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
+                break
         log(f"{leaves} leaf copies in the journal; {len(found)} object(s) not in the live tree")
         out = []
         for obj, (trans, v2, body, where, real) in found.items():
