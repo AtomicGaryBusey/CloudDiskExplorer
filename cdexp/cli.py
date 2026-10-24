@@ -2582,6 +2582,12 @@ def system_lines(finding: dict) -> list[str]:
                      + f"  ({logon['source']}, key written {_time(logon['written'])})")
         if logon.get("note"):
             lines.append(f"                 {logon['note']}")
+        sam = logon.get("sam") or {}
+        if sam.get("latest_user"):
+            lines.append(f"SAM last logon:  {_printable(sam['latest_user'])} at {_time(sam['latest_last_logon'])}"
+                         + (f"; {_printable(logon['user'])}'s own at {_time(sam['user_last_logon'])}"
+                            if sam.get("user_last_logon") and sam.get("latest_last_logon") != sam["user_last_logon"]
+                            else ""))
     lines.append(f"values from:     {finding['key']}")
     if finding.get("shutdown_key"):
         lines.append(f"last shutdown:   {_time(finding['shutdown_time'])} ({_printable(finding['system'])}, "

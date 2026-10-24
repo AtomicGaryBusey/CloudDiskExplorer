@@ -1465,7 +1465,11 @@ is written at each logon, so its time dates the last), or else XP's `Winlogon` `
 `DefaultDomainName` (the name the logon screen offers, which can be set by hand; the key's time is any change to
 Winlogon). XP keeps no SID with the name: the ProfileList entry whose profile folder has the user's name gives it (none
 when two do). On the CFReDS images: `.\informant` (Data Leakage PC, 2015-03-25 13:05:47 UTC) and
-`N-1A9ODN6ZXK4LQ\Mr. Evil`, S-1-5-21-2000478354-688789844-1708537768-1003 (Hacking Case). Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
+`N-1A9ODN6ZXK4LQ\Mr. Evil`, S-1-5-21-2000478354-688789844-1708537768-1003 (Hacking Case). With the SAM hive
+beside it, the logon is set against the SAM's last logons (`last_logon.sam`: that user's own, and the account the SAM
+has as the latest to log on), and a note says where they disagree: another account logged on later, or the same
+account's SAM last logon far (over 60 s) from the LogonUI key's time. On the Data Leakage PC, LogonUI's key was
+written at 13:05:47 and informant's SAM last logon is 14:45:59, 6,012 s later; Windows 10's agree within a second. Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
 Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
 `DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
 `InstallLocation`, the key's last-write time and its path, for [`reg`](#reg). Subkeys with no `DisplayName` (updates,

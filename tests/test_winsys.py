@@ -555,3 +555,27 @@ def test_the_last_user_to_log_on():
     profiles.key("S-1-5-21-9-9-9-1004").value("ProfileImagePath", hw.REG_SZ, "D:\\Mr. Evil")
     xp = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
     assert xp["sid"] is None and "2 ProfileList entries have a folder named 'Mr. Evil'" in xp["note"]
+
+
+def test_the_logon_screens_last_logon_against_the_sams():
+    """The cdexp MCP server's round 32: a note where LogonUI's last logon and the SAM's disagree: another account
+    logged on later, or the same one's SAM last logon far from the LogonUI key's time. Windows 7's LogonUI keeps no
+    SID: a local account (".\\NAME") is found by its name. On the Data Leakage PC: 6,012 s apart."""
+    sec = 10 ** 9
+    users = [{"name": "informant", "sid": "S-1-5-21-1-2-3-1000", "last_logon": 1427294759 * sec},
+             {"name": "admin", "sid": "S-1-5-21-1-2-3-500", "last_logon": 1427200000 * sec}]
+    logon = {"source": winsys.LOGONUI, "user": ".\\informant", "sid": None, "written": 1427288747 * sec}
+    notes = []
+    winsys.compare_logons(logon, users, notes)
+    assert logon["sam"]["user_last_logon"] == 1427294759 * sec and logon["sam"]["latest_user"] == "informant"
+    assert notes == ["the SAM's last logon of 'informant' and the LogonUI key's time are 6012 s apart: a logon one of "
+                     "them did not record (the SAM's counts network logons too; LogonUI's key can be written without "
+                     "a logon)"]
+    notes = []
+    logon = {"source": winsys.LOGONUI, "user": ".\\admin", "sid": "S-1-5-21-1-2-3-500", "written": 1427200000 * sec}
+    winsys.compare_logons(logon, users, notes)
+    assert len(notes) == 1 and notes[0].startswith("the SAM's latest logon is 'informant'")
+    notes = []
+    logon = {"source": winsys.LOGONUI, "user": "CORP\\informant", "sid": None, "written": 1427294759 * sec}
+    winsys.compare_logons(logon, users, notes)                # a domain account is not the local one of that name
+    assert logon["sam"]["user_last_logon"] is None

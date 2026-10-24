@@ -528,6 +528,39 @@ def last_logon(software) -> dict | None:
     return None
 
 
+LOGON_AGREE_SECONDS = 60    # LogonUI's key and the SAM's last logon of the same user this close: the same logon
+
+
+def compare_logons(logon: dict, users: list[dict], notes: list) -> None:
+    """The last logon the logon screen keeps against the SAM's (the cdexp MCP server's round 32): that user's own last
+    logon in the SAM, and the user the SAM has as the latest to log on, in logon["sam"]; a note where they disagree.
+    Only LogonUI's key time is the logon's (Winlogon's is any change to it)."""
+    sid = logon.get("sid")
+    own = next((u for u in users if sid and u.get("sid") == sid), None)
+    if own is None and not sid:         # Windows 7's LogonUI keeps no SID: a local account (".\\NAME") by its name
+        domain, _, name = (logon.get("user") or "").rpartition("\\")      # ".\\NAME": a local account
+        named = [u for u in users if domain in ("", ".") and (u.get("name") or "").casefold() == name.casefold()]
+        if len(named) == 1:
+            own = named[0]
+            sid = own.get("sid")
+    timed = [u for u in users if u.get("last_logon")]
+    latest = max(timed, key=lambda u: u["last_logon"]) if timed else None
+    logon["sam"] = {"user_last_logon": own.get("last_logon") if own else None,
+                    "latest_user": latest.get("name") if latest else None,
+                    "latest_sid": latest.get("sid") if latest else None,
+                    "latest_last_logon": latest["last_logon"] if latest else None}
+    if latest is not None and sid and latest.get("sid") != sid:
+        notes.append(f"the SAM's latest logon is {latest.get('name')!r} ({latest.get('sid')}), not the logon "
+                     f"screen's last user ({logon.get('user')}, {sid}): a later logon by another account, or a logon "
+                     f"the logon screen does not keep (a network or service logon)")
+    if own is not None and logon.get("source") == LOGONUI and own.get("last_logon") and logon.get("written"):
+        apart = abs(own["last_logon"] - logon["written"]) // 1_000_000_000
+        if apart > LOGON_AGREE_SECONDS:
+            notes.append(f"the SAM's last logon of {own.get('name')!r} and the LogonUI key's time are {apart} s apart: "
+                         f"a logon one of them did not record (the SAM's counts network logons too; LogonUI's key "
+                         f"can be written without a logon)")
+
+
 PROFILE_LIST = "Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
 
 
@@ -672,6 +705,14 @@ def find_system(volume, disk, index) -> list[dict]:
                 except Exception as exc:
                     finding["system_error"] = _hive_error(system_row["path"], exc)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **summary(software, system))
+            if finding.get("last_logon"):
+                sam_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SAM")
+                if sam_row is not None and sam_row["kind"] == "file":
+                    try:
+                        sam, _, _ = timezone.load_hive(volume, disk, index, sam_row)
+                        compare_logons(finding["last_logon"], accounts(sam)["users"], finding["notes"])
+                    except Exception as exc:
+                        finding["notes"].append(f"SAM hive not read for its last logons: {_hive_error(sam_row['path'], exc)}")
         except Exception as exc:
             finding["error"] = _hive_error(row["path"], exc)
         found.append(finding)

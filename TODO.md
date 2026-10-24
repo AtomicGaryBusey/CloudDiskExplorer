@@ -85,7 +85,7 @@ maintainer's (the project owner's) decision first.
   where its exchange row covers it) pcap: each POST listed twice. 2. (done 2026-10-24: 0x5855 read; each member's basis in stat, DOS-only counted) zip member times: DOS local shown as UTC; read
   the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. (done 2026-10-24: not stale: Google Instant's fragment holds the search, now read first; a really foreign
   URL row is flagged) browser-history: Chrome keyword rows
-  with a stale URL. 4. (done 2026-10-24: usb's label_shared_with and a note; DL PC IAMAN $_@) a volume label two volumes share. 5. system: LogonUI's last logon against the SAM's. 6.
+  with a stale URL. 4. (done 2026-10-24: usb's label_shared_with and a note; DL PC IAMAN $_@) a volume label two volumes share. 5. (done 2026-10-24: last_logon.sam and a note; DL PC 6,012 s apart) system: LogonUI's last logon against the SAM's. 6.
   recycle-bin `purged` null though the contents are gone. 7. logins: btmp's failed logins per user and host. 8. owner
   on UDF: name UDF's structures; doc-meta: created after the last save.
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
