@@ -1991,7 +1991,10 @@ cdexp doc-meta -v 1@vss1 --by-content pc '/$Recycle.Bin'
 One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `subject`, `author`, `last_saved_by`,
 `created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
 `application`, `producer` (a PDF's), `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
-`category`, and `note`.
+`category`, and `note`. A document whose own `created` is more than a minute after its `last_saved` gets a note
+(the times it keeps disagree: a clock changed, its properties edited, or a tool that set one and not the other), and
+the summary counts them (`created_after_last_save`); on the Data Leakage PC, 13 of Office's own QuickStyles
+templates.
 
 `--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
 [`fat-orphans`](#fat-orphans) on FAT and exFAT, [`udf-history`](#udf-history) on UDF and

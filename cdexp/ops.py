@@ -1637,7 +1637,16 @@ def run_doc_meta(session, opts, log) -> Result:
     recovered = recovered_documents(session, opts, log) if getattr(opts, "recovered", False) else None
     log(f"reading {len(found)} document(s)")
 
+    created_after_saved = [0]
+
     def meta_row(path, deleted, meta, note):
+        made, saved = meta.get("created"), meta.get("last_saved")
+        if isinstance(made, int) and isinstance(saved, int) and made - saved > 60 * 1_000_000_000:
+            # The cdexp MCP server's round 32: times the document keeps that disagree
+            created_after_saved[0] += 1
+            note = "; ".join(filter(None, [note, f"created {(made - saved) // 1_000_000_000} s after its last save: "
+                                                 f"the document's own times disagree (a clock changed, the "
+                                                 f"properties edited, or a tool that set one and not the other)"]))
         return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
@@ -1698,6 +1707,10 @@ def run_doc_meta(session, opts, log) -> Result:
             recovered_listed += 1
             yield meta_row(item["path"], True, meta, note)
         result.summary.update(documents=len(found) - zips, read=read)
+        if created_after_saved[0]:
+            result.summary["created_after_last_save"] = created_after_saved[0]
+            result.notes.append(f"{created_after_saved[0]} document(s) created after their last save, by their own "
+                                f"properties: each one's note says by how much")
         if recovered is not None:
             result.summary.update(recovered=recovered_listed, recovered_read=recovered_read)
             if "source" in recovered:

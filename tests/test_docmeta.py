@@ -102,6 +102,21 @@ def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
     assert result.summary == {"documents": 2, "read": 1}
 
 
+def test_a_document_created_after_its_last_save_is_flagged(monkeypatch):
+    """The cdexp MCP server's round 32: a document whose own created time is after its last save (by more than a
+    minute) gets a note, and the summary counts them; a minute's difference does not."""
+    rows = {("/a/late.doc", 0): {"path": "/a/late.doc"}, ("/a/fine.doc", 0): {"path": "/a/fine.doc"}}
+    times = {b"/a/late.doc": (10 ** 18 + 3600 * 10 ** 9, 10 ** 18), b"/a/fine.doc": (10 ** 18 + 30 * 10 ** 9, 10 ** 18)}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (dict(rows), []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
+    monkeypatch.setattr(docmeta, "read", lambda data: {"format": "OLE", "created": times[data][0],
+                                                       "last_saved": times[data][1]})
+    result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
+    found = {r["file"]: r for r in result.rows}
+    assert found["/a/late.doc"]["note"].startswith("created 3600 s after its last save")
+    assert found["/a/fine.doc"]["note"] is None and result.summary["created_after_last_save"] == 1
+
+
 FREE, END, FATSECT, DIFSECT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFC
 
 
