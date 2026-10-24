@@ -223,3 +223,14 @@ def test_bevy_indexes_are_kept_within_a_byte_budget(sets, monkeypatch):
     disk = aff4.Aff4Disk(io.BytesIO((sets / "snappy.aff4").read_bytes()), "budget")
     disk.read()
     assert len(disk._indexes) == 1 and disk._indexed == 96
+
+
+def test_a_member_read_is_bounded_by_its_limit_itself(sets):
+    """The commit security review (2): the read itself is held to the member's limit, not only the declared size
+    checked before it. (zipfile also stops at the declared size, then fails the CRC: measured, so the declared-size
+    check already held; this bound does not lean on that.)"""
+    container = aff4._Container(io.BytesIO((sets / "snappy.aff4").read_bytes()), "bounded")
+    whole = container.read("information.turtle")
+    assert container.read("information.turtle", len(whole)) == whole
+    with pytest.raises(aff4.Aff4ReadError, match=f"is more than {len(whole) - 1} bytes"):
+        container.read("information.turtle", len(whole) - 1)

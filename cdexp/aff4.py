@@ -240,15 +240,21 @@ class _Container:
         if info.file_size > MAX_TURTLE:
             raise Aff4Error(f"{name}: information.turtle is {info.file_size} bytes, more than this reads")
         self.turtle = self.read("information.turtle").decode("utf-8", "replace")
-        self.version = self.read("version.txt").decode("utf-8", "replace") if "version.txt" in self.members else ""
+        self.version = (self.read("version.txt", 1 << 16).decode("utf-8", "replace")
+                        if "version.txt" in self.members else "")
         self._where: dict[str, tuple[int, int]] = {}
 
-    def read(self, member: str) -> bytes:
+    def read(self, member: str, limit: int = MAX_TURTLE) -> bytes:
+        """A member's bytes, never more than `limit`: the read itself is bounded, not only the size the ZIP declares
+        (zipfile stops at the declared size too, and then fails its CRC; this does not lean on that)."""
         try:
             with self.zip.open(self.members[member]) as f:
-                return f.read()
+                data = f.read(limit + 1)
         except (zipfile.BadZipFile, OSError, zlib.error, EOFError) as exc:
             raise Aff4ReadError(f"{self.name}: member {member} not read ({exc})") from None
+        if len(data) > limit:
+            raise Aff4ReadError(f"{self.name}: member {member} is more than {limit} bytes")
+        return data
 
     def where(self, member: str) -> tuple[int, int]:
         """(file offset, length) of a stored member's data."""
@@ -341,7 +347,7 @@ class _ImageStream:
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index is {declared} bytes, more than "
                                     f"{self.per_bevy} chunks need")
             data_at, data_len = self.container.where(name)
-            found = (data_at, data_len, self.container.read(name + ".index"))
+            found = (data_at, data_len, self.container.read(name + ".index", self.per_bevy * INDEX_ENTRY.size))
             self.disk._index_put((self.urn, bevy), found)
         return found
 
@@ -437,10 +443,10 @@ class _Map:
             size = container.members[f"{urn}/{member}"].file_size
             if size > most:                                 # before reading it (the commit security review)
                 raise Aff4Error(f"map {urn}: its {member} is {size} bytes, more than this reads")
-        targets = container.read(f"{urn}/idx").decode("utf-8", "replace").splitlines()
+        targets = container.read(f"{urn}/idx", MAX_IDX).decode("utf-8", "replace").splitlines()
         if len(targets) > MAX_TARGETS:
             raise Aff4Error(f"map {urn}: {len(targets)} targets")
-        raw = container.read(f"{urn}/map")
+        raw = container.read(f"{urn}/map", MAX_MAP_ENTRIES * MAP_ENTRY.size)
         count = len(raw) // MAP_ENTRY.size
         if count > MAX_MAP_ENTRIES:
             raise Aff4Error(f"map {urn}: {count} entries, more than this reads")
