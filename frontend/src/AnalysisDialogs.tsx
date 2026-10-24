@@ -74,6 +74,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   evtx: "Event logs",
   prefetch: "Prefetch",
   execution: "Execution evidence",
+  hashset: "Hash sets",
   lnk: "Shortcuts",
   jumplists: "Jump lists",
   shellbags: "Shellbags",
@@ -158,6 +159,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
   { group: "Any volume", kind: "doc-meta", label: "Document metadata…", icon: <DocumentSearch16Regular />, hint: "cdexp doc-meta: who wrote an Office document or PDF and when, as the document says" },
   { group: "Any volume", kind: "exif", label: "Photo EXIF…", icon: <DocumentSearch16Regular />, hint: "cdexp exif: cameras, times and GPS positions from photos" },
+  { group: "Any volume", kind: "hashset", label: "Hash sets…", icon: <DocumentSearch16Regular />, hint: "cdexp hashset: files hashed (MD5, SHA-1, SHA-256) and looked up in registered hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged (reads every file it hashes)" },
   { group: "Any volume", kind: "zipscan", label: "ZIP records…", icon: <DocumentSearch16Regular />, hint: "cdexp zipscan: every ZIP record in a file or a byte range, intact or not" },
 ];
 
@@ -213,6 +215,7 @@ export function AnalyzeMenuItems({
 
 // The artifact analyses that take paths, and what they read with none.
 const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
+  hashset: "Empty: every file of the volume (on a cloud disk, all of its data is read).",
   evtx: "Empty: /Windows/System32/winevt/Logs and /Windows/System32/config (XP's .evt).",
   "browser-history": "Empty: every profile the index has.",
   mail: "Empty: every .pst, .ost and .dbx, and every mbox beside a Thunderbird .msf.",
@@ -350,6 +353,12 @@ export function AnalysisDialog({
   const [freeHex, setFreeHex] = useState("");
   const [freeCase, setFreeCase] = useState(false);
   const [freeLimit, setFreeLimit] = useState("");
+  // hashset
+  const [hashSets, setHashSets] = useState<{ name: string; kind: string }[] | null>(null);
+  const [chosenSets, setChosenSets] = useState<string[]>([]);
+  const [hashShow, setHashShow] = useState("matches");
+  const [hashDeleted, setHashDeleted] = useState(false);
+  const [hashMaxMiB, setHashMaxMiB] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -406,6 +415,20 @@ export function AnalysisDialog({
     setWholeText(false);
     setUseFolder(false);
     setFolder(stampedFolder(home, request.disk, request.kind === "check-volume" ? "badclus" : request.kind));
+    setChosenSets([]);
+    setHashShow("matches");
+    setHashDeleted(false);
+    setHashMaxMiB("");
+    if (request.kind === "hashset") {
+      setHashSets(null);
+      api.hashSets().then(
+        (list) => {
+          setHashSets(list);
+          setChosenSets(list.map((s) => s.name));
+        },
+        (e) => setError(e instanceof Error ? e.message : String(e)),
+      );
+    }
     if (request.kind === "collect") {
       setTargets(null);
       api.collectTargets().then(
@@ -579,6 +602,13 @@ export function AnalysisDialog({
       case "search-index":
         return { ...withPaths(), ...(indexStores.length ? { stores: indexStores } : {}),
                  ...(grep.trim() ? { grep: grep.trim() } : {}), ...(wholeText ? { text: true } : {}) };
+      case "hashset": {
+        if (!chosenSets.length) return "Choose a hash set.";
+        const mib = hashMaxMiB.trim();
+        if (mib && !/^\d+$/.test(mib)) return "The size limit is a whole number of MiB.";
+        return { sets: chosenSets, ...withPaths(), ...(hashShow !== "matches" ? { show: hashShow } : {}),
+                 ...(hashDeleted ? { deleted: true } : {}), ...(mib ? { max_size: Number(mib) * 1048576 } : {}) };
+      }
       case "zipscan": {
         const number = (x: string) => /^(\d+|0x[0-9a-fA-F]+)$/.test(x.trim());
         if (zipOffset.trim() && !number(zipOffset)) return "The offset is a whole number of bytes, or hex with 0x.";
@@ -1028,6 +1058,44 @@ export function AnalysisDialog({
                   <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (ASCII letters; --ignore-case)" />
                   <Field label="At most (MiB of free space; --max-bytes)" hint="Empty: all of it">
                     <Input className="mono" value={freeLimit} onChange={(_, d) => setFreeLimit(d.value)} />
+                  </Field>
+                </>
+              )}
+              {kind === "hashset" && (
+                <>
+                  {hashSets === null ? (
+                    <span>Loading the registered hash sets…</span>
+                  ) : hashSets.length === 0 ? (
+                    <span>
+                      No hash sets are registered. Register one on this computer with{" "}
+                      <code>cdexp hashsets add NAME PATH --known-good</code> (or <code>--known-bad</code>): NSRL RDS v3,
+                      NSRL RDS 2.x or hashdeep CSV, or a list of MD5, SHA-1 or SHA-256 hashes.
+                    </span>
+                  ) : (
+                    <Field label="Sets (--set)">
+                      <div style={{ display: "flex", flexDirection: "column" }}>
+                        {hashSets.map((s) => (
+                          <Checkbox
+                            key={s.name}
+                            checked={chosenSets.includes(s.name)}
+                            onChange={(_, d) => setChosenSets(toggle(chosenSets, s.name, !!d.checked))}
+                            label={`${s.name} (${s.kind})`}
+                          />
+                        ))}
+                      </div>
+                    </Field>
+                  )}
+                  <Field label="List (--show)">
+                    <RadioGroup value={hashShow} onChange={(_, d) => setHashShow(d.value)}>
+                      <Radio value="matches" label="Files in any set" />
+                      <Radio value="known-bad" label="Known-bad files" />
+                      <Radio value="not-known-good" label="Every file no known-good set holds" />
+                      <Radio value="all" label="Every file hashed" />
+                    </RadioGroup>
+                  </Field>
+                  <Checkbox checked={hashDeleted} onChange={(_, d) => setHashDeleted(!!d.checked)} label="Deleted files too (best effort; --deleted)" />
+                  <Field label="Skip files larger than (MiB; --max-size)" hint="Empty: hash every file">
+                    <Input className="mono" value={hashMaxMiB} onChange={(_, d) => setHashMaxMiB(d.value)} />
                   </Field>
                 </>
               )}

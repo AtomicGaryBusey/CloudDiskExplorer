@@ -244,7 +244,8 @@ export type AnalysisKind =
   | "sqlite"
   | "packages"
   | "clock-changes"
-  | "burns";
+  | "burns"
+  | "hashset";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
@@ -580,6 +581,8 @@ export const api = {
   resultTicket: async (jobId: string, format: ResultFormat) =>
     (await call<{ ticket: string }>("POST", `/api/jobs/${enc(jobId)}/result-ticket`, { format })).data.ticket,
   collectTargets: async () => (await call<CollectTarget[]>("GET", "/api/collect-targets")).data,
+  /** The registered hash sets (`cdexp hashsets add`): names and kinds, never their paths. */
+  hashSets: async () => (await call<{ name: string; kind: "known-good" | "known-bad" }[]>("GET", "/api/hashsets")).data,
   azureSubscriptions: async () => (await call<AzureSubscription[]>("GET", "/api/azure/subscriptions")).data,
   azureResources: async (subscription: string) =>
     (await call<AzureResource[]>("GET", `/api/azure/resources?subscription=${enc(subscription)}`)).data,

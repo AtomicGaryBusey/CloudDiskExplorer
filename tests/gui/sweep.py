@@ -819,6 +819,21 @@ class Sweep:
                     and dialog.get_by_role("checkbox", name="older copy").count() > 0)
         dialog.get_by_role("button", name="Cancel").first.click()
         page.wait_for_timeout(400)
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Hash sets…").first.click()
+        page.wait_for_timeout(900)
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(400)
+        self.shot(page, "hashset-dialog")
+        self.record("artifact-forms", "the Hash sets form says how to register a set when none is, has its list "
+                    "choices, and will not run without a set",
+                    dialog.get_by_text("No hash sets are registered").count() > 0
+                    and dialog.get_by_role("radio", name="Every file no known-good set holds").count() > 0
+                    and page.get_by_text("Choose a hash set.").count() > 0)
+        dialog.get_by_role("button", name="Cancel").first.click()
+        page.wait_for_timeout(400)
         self.open_volume(page, "udf-rm3")
         self.open_analyze(page)
         self.submenu(page, "Any volume")
