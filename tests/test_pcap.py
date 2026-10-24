@@ -127,3 +127,15 @@ def test_a_dns_name_cannot_outgrow_its_message():
     ok = struct.pack(">HHHHHH", 1, 0x0100, 2, 0, 0, 0) + b"\x03web\x07example\x00" + struct.pack(">HH", 1, 1) \
         + b"\x03www\xc0\x10" + struct.pack(">HH", 1, 1)
     assert [t for _, t in pcap.dns(ok)] == ["web.example (type 1)", "www.example (type 1)"]
+
+
+def test_a_chain_of_pointers_is_cut_short():
+    """The second commit review (2026-10-23): pointers that each point two bytes back could be followed thousands of
+    times in one name. At most 127 are."""
+    # The root name at 12, then pointers at 13, 15, 17, ... each to the one before it (the first to the root)
+    pointers = [struct.pack(">H", 0xC000 | (12 if k == 0 else 13 + 2 * (k - 1))) for k in range(400)]
+    message = b"\x00" * 12 + b"\x00" + b"".join(pointers)
+    at = len(message) - 2
+    assert pcap._dns_name(message, at) == (None, at - 2 * 127)
+    assert pcap._dns_name(message, 13 + 2 * 100) == ("", 13 + 2 * 100 + 2)       # 101 hops: within the cap
+    assert pcap._dns_name(b"\x00" * 12 + b"\x00" + b"\xc0\x0c", 13) == ("", 15)      # one hop to a root name: fine

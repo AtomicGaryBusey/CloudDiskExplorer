@@ -230,13 +230,15 @@ def _ip(kind: int | None, data: bytes):
 
 
 MAX_NAME = 255                  # a DNS name's longest (RFC 1035); longer is damage, not read
+MAX_HOPS = 127                  # compression pointers followed in one name
 MAX_TEXT = 2048                 # a name or detail kept, at most (an HTTP path can be long)
 
 
 def _dns_name(data: bytes, at: int) -> tuple[str | None, int]:
     """The DNS name at `at` and the offset after it. A compression pointer must point before the label it is in (as
-    every real one does), so a name cannot loop or be read longer than its message; past 255 bytes it is damage."""
-    labels, end, length, floor = [], None, 0, at
+    every real one does), so a name cannot loop, and at most 127 are followed (a 255-byte name needs no more); past
+    255 bytes it is damage."""
+    labels, end, length, floor, hops = [], None, 0, at, 0
     while at < len(data):
         n = data[at]
         if n == 0:
@@ -245,7 +247,8 @@ def _dns_name(data: bytes, at: int) -> tuple[str | None, int]:
             if at + 1 >= len(data):
                 return None, at
             target = ((n & 0x3F) << 8) | data[at + 1]
-            if target >= floor:
+            hops += 1
+            if target >= floor or hops > MAX_HOPS:
                 return None, at
             end = end if end is not None else at + 2
             at = floor = target
