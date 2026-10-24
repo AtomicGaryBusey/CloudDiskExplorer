@@ -1,4 +1,4 @@
-"""QEMU disk images (qcow2, versions 2 and 3): the disk inside, as a seekable file object.
+"""QEMU disk images (qcow2, versions 2 and 3, and the first qcow, version 1): the disk inside, as a seekable file object.
 
 Written from QEMU's published description of the format (docs/interop/qcow2.txt in QEMU's source) and checked
 against qemu-img on images it and qemu-io made. The header (big-endian, "QFI\\xfb") gives the cluster size, the
@@ -88,9 +88,23 @@ class QcowDisk(io.RawIOBase):
          snapshots, snapshots_at) = struct.unpack_from(">4sIQIIQIIQQIIQ", head, 0)
         if magic != MAGIC:
             raise QcowError("not a qcow image")
-        if version not in (2, 3):
-            raise QcowError(f"qcow version {version}: only 2 and 3 are read (version 1 is the old qcow format)")
-        if not 9 <= cluster_bits <= 21:
+        self.l2_bits = None
+        if version == 1:
+            # QEMU's first qcow (block/qcow.c): a 48-byte header, L2 tables of 2 ** l2_bits entries, no zero clusters,
+            # no snapshots, no header extensions; its own encryption only (old AES)
+            backing_at, backing_size, _mtime, size, cluster_bits, l2_bits, _pad, crypt, l1_at = struct.unpack_from(
+                ">QIIQBBHIQ", head, 8)
+            if crypt:
+                raise QcowError("an encrypted qcow version 1 image (its old AES): not read")
+            if not 9 <= cluster_bits <= 16 or not 6 <= l2_bits <= 16:
+                raise QcowError(f"a qcow version 1 image of 2 ** {cluster_bits}-byte clusters and 2 ** {l2_bits}-entry "
+                                f"L2 tables: not one QEMU writes")
+            self.l2_bits = l2_bits
+            l1_size = -(-size // (1 << (cluster_bits + l2_bits))) if size else 0
+            snapshots = snapshots_at = 0
+        elif version not in (2, 3):
+            raise QcowError(f"qcow version {version}: 1, 2 and 3 are read")
+        if version > 1 and not 9 <= cluster_bits <= 21:
             raise QcowError(f"clusters of 2 ** {cluster_bits} bytes: qcow2's are 512 bytes to 2 MiB")
         if crypt == 1:
             raise QcowError("an encrypted qcow2 image (qcow's old AES): not read")
@@ -100,8 +114,10 @@ class QcowDisk(io.RawIOBase):
         if size > MAX_SIZE:
             raise QcowError(f"a virtual size of {size} bytes is past what this reads")
         self.version, self.cluster_bits, self.cluster = version, cluster_bits, 1 << cluster_bits
+        self.l2_entries = 1 << self.l2_bits if self.l2_bits else self.cluster // 8
+        self.compressed_flag = 1 << 63 if version == 1 else COMPRESSED      # bit 63 in qcow version 1, 62 in qcow2
         self.size, self.compression = size, 0
-        incompatible, header_length = 0, 72
+        incompatible, header_length = 0, 72 if version > 1 else 48
         if version == 3:
             incompatible, = struct.unpack_from(">Q", head, 72)
             header_length, = struct.unpack_from(">I", head, 100)
@@ -117,11 +133,12 @@ class QcowDisk(io.RawIOBase):
                 raise QcowError(f"incompatible features {incompatible:#x} this does not know")
         self.dirty = bool(incompatible & INCOMPAT_DIRTY)
         self.backing_format = None
-        self._extensions(header_length, backing_at)
+        if version > 1:                 # version 1 has no header extensions
+            self._extensions(header_length, backing_at)
         if self.encrypted and self.crypto is None:      # never ciphertext read as the disk
             raise QcowError("an encrypted qcow2 image (LUKS) with no encryption header extension: not read")
         # L1 table
-        entries = -(-size // (self.cluster * (self.cluster // 8))) if size else 0
+        entries = -(-size // (self.cluster * self.l2_entries)) if size else 0
         if l1_size < entries or l1_size > MAX_L1 or l1_at + 8 * l1_size > self.file_size:
             raise QcowError(f"an L1 table of {l1_size} entries at {l1_at}: not one for a disk of {size} bytes")
         self.l1 = struct.unpack(f">{l1_size}Q", self._read(l1_at, 8 * l1_size)) if l1_size else ()
@@ -274,9 +291,9 @@ class QcowDisk(io.RawIOBase):
         if table is not None:
             self._tables.move_to_end(offset)
             return table
-        if offset + self.cluster > self.file_size:
+        if offset + 8 * self.l2_entries > self.file_size:
             raise QcowReadError(f"an L2 table at {offset} runs past the image")
-        table = struct.unpack(f">{self.cluster // 8}Q", self._read(offset, self.cluster))
+        table = struct.unpack(f">{self.l2_entries}Q", self._read(offset, 8 * self.l2_entries))
         self._tables[offset] = table
         while len(self._tables) > TABLE_CACHE:
             self._tables.popitem(last=False)
@@ -284,8 +301,7 @@ class QcowDisk(io.RawIOBase):
 
     def entry(self, number: int) -> int:
         """Cluster `number`'s L2 entry (0 when its L2 table is not allocated)."""
-        per = self.cluster // 8
-        i1, i2 = divmod(number, per)
+        i1, i2 = divmod(number, self.l2_entries)
         if i1 >= len(self.l1):
             return 0
         l2 = self.l1[i1] & L1_MASK
@@ -298,10 +314,15 @@ class QcowDisk(io.RawIOBase):
             return data
         if self.compression not in (0, 1):
             raise QcowReadError(f"compression type {self.compression}: not read (qcow2 has 0, deflate, and 1, zstd)")
-        bits = 62 - (self.cluster_bits - 8)
-        offset = entry & ((1 << bits) - 1)
-        sectors = ((entry >> bits) & ((1 << (self.cluster_bits - 8)) - 1)) + 1
-        length = min(sectors * 512 - (offset & 511), self.file_size - offset)
+        if self.version == 1:           # its compressed size in bytes above bit 63 - cluster_bits, then the offset
+            bits = 63 - self.cluster_bits
+            offset = entry & ((1 << bits) - 1)
+            length = min((entry >> bits) & (self.cluster - 1), self.file_size - offset)
+        else:
+            bits = 62 - (self.cluster_bits - 8)
+            offset = entry & ((1 << bits) - 1)
+            sectors = ((entry >> bits) & ((1 << (self.cluster_bits - 8)) - 1)) + 1
+            length = min(sectors * 512 - (offset & 511), self.file_size - offset)
         if length <= 0:
             raise QcowReadError(f"compressed cluster {number} lies past the image")
         if self.compression == 1:          # one Zstandard frame, then padding to the sector
@@ -334,7 +355,7 @@ class QcowDisk(io.RawIOBase):
             number, inside = divmod(offset, self.cluster)
             n = min(end - offset, self.cluster - inside)
             entry = self.entry(number)
-            if entry & COMPRESSED:
+            if entry & self.compressed_flag:
                 yield offset, n, ("compressed", number, entry, inside)
             elif entry & ZERO_FLAG and self.version == 3:
                 yield offset, n, "zero"
@@ -391,7 +412,7 @@ class QcowDisk(io.RawIOBase):
         zero clusters), from the L1 and L2 tables; None when a backing file cannot tell (a raw one)."""
         from .seeking import merge_ranges, parent_ranges
 
-        per, own, below = self.cluster // 8, [], []
+        per, own, below = self.l2_entries, [], []
         for i1, entry1 in enumerate(self.l1):
             l2 = entry1 & L1_MASK
             first = i1 * per
@@ -402,7 +423,7 @@ class QcowDisk(io.RawIOBase):
                 start = (first + i2) * self.cluster
                 if start >= self.size:
                     break
-                if entry & COMPRESSED or (entry & L1_MASK and not (entry & ZERO_FLAG and self.version == 3)):
+                if entry & self.compressed_flag or (entry & L1_MASK and not (entry & ZERO_FLAG and self.version == 3)):
                     own.append((start, min(start + self.cluster, self.size)))
                 elif not (entry & ZERO_FLAG and self.version == 3):
                     below.append((start, min(start + self.cluster, self.size)))
@@ -426,7 +447,7 @@ class QcowDisk(io.RawIOBase):
         return getattr(self.fh, "stats", None)
 
     def describe(self) -> str:
-        notes = [f"{self.cluster >> 10} KiB clusters"]
+        notes = [f"{self.cluster >> 10} KiB clusters" if self.cluster >= 1024 else f"{self.cluster}-byte clusters"]
         if self.crypto is not None:
             notes.append("LUKS-encrypted (aes-xts-plain64), unlocked with its password")
         if self.snapshots:
@@ -440,7 +461,8 @@ class QcowDisk(io.RawIOBase):
         if self.parent is not None:
             notes.append(f"backing file {self.backing[:200]!r}"
                          + (f" ({self.parent.describe()})" if hasattr(self.parent, "describe") else ""))
-        return f"qcow2 version {self.version}, {self.size / 2**30:.2f} GiB; " + "; ".join(notes)
+        return (f"qcow{'2' if self.version > 1 else ''} version {self.version}, {self.size / 2**30:.2f} GiB; "
+                + "; ".join(notes))
 
     def close(self):
         try:

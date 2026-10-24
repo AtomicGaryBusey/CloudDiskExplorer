@@ -256,3 +256,25 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
     assert cli.load_keys("gui-luks")["image"] == {"password": LUKS["password"]}
     bodies = b"".join(server.bodies)
     assert LUKS["password"].encode() not in bodies and b"wrong-guess" not in bodies
+
+
+# tests/fixtures/make-qcow1.sh: QEMU's first qcow (version 1), as qemu-img 7.2 writes it, each disk's SHA-256 as
+# qemu-img convert reads it
+V1 = {line.split()[2]: (line.split()[0], int(line.split()[1]))
+      for line in (FIXTURES / "qcow1-sets.txt").read_text().splitlines()}
+
+
+@pytest.mark.parametrize("name", sorted(V1))
+def test_qcow_version_1_reads_as_qemu_img_reads_it(tmp_path, name):
+    with tarfile.open(FIXTURES / "qcow1-sets.tar.gz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(tmp_path / name))
+    assert isinstance(disk, qcow.QcowDisk) and disk.version == 1
+    data = disk.read()
+    assert (hashlib.sha256(data).hexdigest(), len(data)) == V1[name]
+    if name == "packed.qcow":            # qemu-io's compressed writes: bit 63 set, the size above the offset
+        assert sum(1 for c in range(-(-disk.size // disk.cluster)) if disk.entry(c) & disk.compressed_flag) == 3
+        assert data[:4096] == b"A" * 4096 and data[8192:12288] == b"B" * 4096
+    if name == "child.qcow":
+        assert "backing file 'base.qcow'" in disk.describe() and disk.describe().startswith("qcow version 1")
+    disk.close()

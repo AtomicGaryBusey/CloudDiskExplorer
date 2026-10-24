@@ -333,7 +333,7 @@ maintainer's (the project owner's) decision first.
   qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
   allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd clusters done 2026-10-24, qemu-img's image identical; LUKS encryption done 2026-10-24, qemu-img's decryption
 identical; the old AES encryption not); VDI read since 2026-10-23
-  (dynamic, fixed; differencing refused); qcow version 1 is refused by name (AFF is read since 2026-10-23).
+  (dynamic, fixed; differencing refused); (done 2026-10-24: qcow version 1, qemu-img's four images identical) qcow version 1 is refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical
   to their E01s), AFD folders too. Correction 2026-10-23: CFReDS's bucket (cftt.cfreds.nist.gov, listed in full, about
   30,000 keys) holds no AFF image, only PDF font metrics named .afm; the NPS iPod and Seed 1 AFFs are Digital

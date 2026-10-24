@@ -827,8 +827,6 @@ def _unsupported_format(disk) -> str | None:
         raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
-    if head[:4] == b"QFI\xfb" and head[4:8] == b"\0\0\0\1":
-        return "a QEMU QCOW version 1 image (only qcow2 is read)"
     return None
 
 
@@ -850,7 +848,7 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
         head = disk.read(len(b"# Disk DescriptorFile"))
     except OSError:
         head = b""
-    if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2 (version 1 is refused above)
+    if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2, and the first qcow (version 1)
         try:
             return qcow.QcowDisk(disk, source, opener=opener, parent=parent, search=search,
                                  open_raw=_raw_backing_opener if opener is not None else None, password=password)
