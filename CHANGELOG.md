@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ReiserFS and Reiser4 volumes named
+- **Added:** a ReiserFS 3.5 or 3.6 volume (superblock magic at 64 KiB + 52, or 8 KiB + 52 in 3.5's original layout)
+  and a Reiser4 volume are named, "recognised by its superblock", instead of shown blank; the first step of the
+  ReiserFS reader (the owner's backlog).
+
 ### shellbags: a phone named, and tied to its USB device
 - **Fixed:** a phone's or camera's delegate shell item read its shell identifier 2 bytes off, so the phone showed as
   an unknown GUID ({6d3cba28-...}); the identifier is now the item's last 16 bytes. **Added:** the item is named as

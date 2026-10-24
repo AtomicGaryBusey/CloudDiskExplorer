@@ -251,6 +251,13 @@ UNREAD_FILESYSTEMS = (
     (1024, struct.pack("<I", 0xE0F5E1E2), "EROFS (Android 10 and later system partitions)"),
     (0, b"hsqs", "SquashFS"),
     (0x10040, b"_BHRfS_M", "Btrfs"),
+    # ReiserFS 3: the superblock at 64 KiB, its magic 52 bytes in (at 8 KiB in 3.5's original layout); Reiser4's
+    # master superblock at 64 KiB
+    (0x10000 + 52, b"ReIsErFs\0", "ReiserFS 3.5"),
+    (0x10000 + 52, b"ReIsEr2Fs\0", "ReiserFS 3.6"),
+    (0x10000 + 52, b"ReIsEr3Fs\0", "ReiserFS 3.6 with its journal on another device"),
+    (0x2000 + 52, b"ReIsErFs\0", "ReiserFS 3.5 (its original layout, the superblock at 8 KiB)"),
+    (0x10000, b"ReIsEr4\0", "Reiser4"),
 )
 
 

@@ -429,7 +429,11 @@ def test_a_gpt_whose_protective_entry_starts_at_lba_0_is_read_at_lba_1(tmp_path)
 
 @pytest.mark.parametrize("offset,magic,name", [(1024, struct.pack("<I", 0xF2F52010), "F2FS"),
                                                (1024, struct.pack("<I", 0xE0F5E1E2), "EROFS"),
-                                               (0, b"hsqs", "SquashFS"), (0x10040, b"_BHRfS_M", "Btrfs")])
+                                               (0, b"hsqs", "SquashFS"), (0x10040, b"_BHRfS_M", "Btrfs"),
+                                               (0x10034, b"ReIsEr2Fs\0", "ReiserFS 3.6"),
+                                               (0x10034, b"ReIsErFs\0", "ReiserFS 3.5"),
+                                               (0x2034, b"ReIsErFs\0", "original layout"),
+                                               (0x10000, b"ReIsEr4\0", "Reiser4")])
 def test_a_file_system_recognised_but_not_read_is_named(tmp_path, offset, magic, name):
     """Moto-E's userdata (NIST CFReDS) is F2FS: the volume said nothing at all before."""
     data = bytearray(1 * MB)

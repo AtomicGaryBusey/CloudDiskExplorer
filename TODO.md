@@ -251,8 +251,8 @@ maintainer's (the project owner's) decision first.
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux
-  kernel. First step: name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs` at 64 KiB + 52),
-  so a volume is not shown as blank. Then a reader: the S+tree (internal and leaf nodes, item heads, stat data,
+  kernel. First step (done 2026-10-23): name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs`
+  at 64 KiB + 52), so a volume is not shown as blank. Then a reader: the S+tree (internal and leaf nodes, item heads, stat data,
   directory items, indirect and direct items, tails packed into leaves), and its journal. No permissively or
   AGPL-compatibly licensed Python reader is known yet; check dissect and libyal before writing one, and use
   reiserfsprogs (GPL-2) as reference only. Test images need a Linux VM with an older kernel (or a reiserfsprogs
