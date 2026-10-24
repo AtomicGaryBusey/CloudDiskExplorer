@@ -220,7 +220,7 @@ maintainer's (the project owner's) decision first.
   read; upstream dissect.ole not yet told). (done too: `--recovered` reads fat-orphans, udf-history and ext-deleted recoveries); 2. mail: (done 2026-10-23: the unused-space scan, `pstcarve`, finds
   "It's me" and three more; recipients' SMTP addresses. Not done: an encrypted PST's unused space, and a recovered
   message's recipient rows, attachments and subnode body, which need the store's block index); 3. (done 2026-10-23: exif logs as it goes, where a cancel takes
-  effect); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
+  effect); 4. (done in 5903f87: moved files' contents compared, with a reason when not) diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
   reused names still noisy beyond likely_name. Already listed: burns (round 17 item 4), mail from/to (17.1), exif
   and prefetch speed (17.5, 17.6), last_mounted_on "/\u0000arget", open-inner on an inner disk.
 - **The MCP server's real-world round 17 (2026-10-22; all six cases succeeded, no hallucinations; the Data Leakage
