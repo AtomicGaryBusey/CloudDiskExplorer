@@ -231,3 +231,25 @@ def test_file_now_from_the_mft_record():
     assert paths.file_now((60, 7)).startswith("deleted; its MFT record was used again since (sequence 9)")
     assert paths.file_now((99, 1)) is None                       # a record the volume cannot give
     assert journal.RefsPaths({}).file_now((0x700, 0)) is None
+
+
+def test_several_names_in_one_call(env, image, capsys, server):
+    """The cdexp MCP server's round 27: an agent wanted several names in one call, as prefetch takes them."""
+    from test_gui import vol_url
+
+    one = _csv(capsys, str(image), "--name", "g1000.txt")
+    other = _csv(capsys, str(image), "--name", "*.TXT", "--reason", "FILE_CREATE")
+    other = [r for r in other if r["name"].lower() != "g1000.txt"][:1]
+    assert one and other
+    both = _csv(capsys, str(image), "--name", "g1000.txt", "--name", other[0]["name"])
+    names = {r["name"].lower() for r in both}
+    assert {"g1000.txt", other[0]["name"].lower()} <= names
+    assert names <= {"g1000.txt", other[0]["name"].lower()} | {r["name"].lower() for r in both if r["renamed_from"]}
+    server.json("POST", "/api/disks", {"name": "j2", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/j2")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("j2", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", vol_url("j2", label, "analysis/journal"), {"name": ["g1000.txt", other[0]["name"]]},
+                      expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    server.json("POST", vol_url("j2", label, "analysis/journal"), {"name": [3]}, expect=400)

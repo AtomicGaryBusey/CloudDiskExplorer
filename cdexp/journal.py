@@ -324,7 +324,7 @@ class Filter:
     reasons: int = 0                       # any of these
     since: int | None = None
     until: int | None = None
-    name: str | None = None                # glob, case-insensitive
+    name: str | tuple | list | None = None  # a glob, or several (any of them), case-insensitive
     segment: int | None = None
     sequence: int | None = None            # with segment: that one file (a segment is reused with a new sequence)
 
@@ -339,7 +339,16 @@ class Filter:
                 and (self.since is None or (record.time is not None and record.time >= self.since))
                 and (self.until is None or (record.time is not None and record.time <= self.until))
                 and wanted
-                and (self.name is None or fnmatch.fnmatch(record.name.lower(), self.name.lower())))
+                and (self.name is None or self.name_matches(record.name)))
+
+    def names(self) -> list[str]:
+        if self.name is None:
+            return []
+        return [self.name] if isinstance(self.name, str) else [n for n in self.name if n]
+
+    def name_matches(self, text: str) -> bool:
+        lowered = text.lower()
+        return any(fnmatch.fnmatch(lowered, glob.lower()) for glob in self.names())
 
 
 def parse_ref(text) -> tuple[int, int | None]:

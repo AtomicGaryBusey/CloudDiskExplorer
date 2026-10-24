@@ -5183,7 +5183,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "BASIC_INFO_CHANGE, ...); repeatable")
     p.add_argument("--since", metavar="TIME", help="only records at or after this ISO 8601 time (UTC by default)")
     p.add_argument("--until", metavar="TIME", help="only records at or before this time")
-    p.add_argument("--name", metavar="GLOB", help="only records whose name matches (wildcards * and ?; any case)")
+    p.add_argument("--name", metavar="GLOB", action="append",
+                   help="only records whose name matches (wildcards * and ?; any case); repeatable: any of them")
     p.add_argument("--under", metavar="PATH", help="only records whose reconstructed path is inside this folder (any "
                                                    "case)")
     p.add_argument("--ref", metavar="SEGMENT[-SEQUENCE]",

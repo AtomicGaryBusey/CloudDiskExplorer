@@ -241,7 +241,9 @@ class Analyses:
                     journal.parse_ref(ref)
                 except ValueError as exc:
                     raise ApiError(400, str(exc), "bad_request") from None
-            opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
+            name = body.get("name")      # one glob, or a list of them
+            names = strings("name") if isinstance(name, list) else ([text("name")] if text("name") else None)
+            opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=names,
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
                         under=text("under"), exclude=strings("exclude"),
                         keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True)

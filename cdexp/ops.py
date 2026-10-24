@@ -113,8 +113,9 @@ def run_journal(session, opts, log) -> Result:
         segment, sequence = journal.parse_ref(opts.ref) if opts.ref not in (None, "") else (None, None)
         if refs and sequence is not None:
             raise ValueError("on ReFS --ref is a directory object ID, with no sequence number")
+        names = [opts.name] if isinstance(opts.name, str) else list(opts.name or [])
         wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
-                                opts.name, segment, sequence)
+                                tuple(n for n in names if n) or None, segment, sequence)
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc))
     try:
@@ -158,7 +159,7 @@ def run_journal(session, opts, log) -> Result:
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
     if unnamed is not None:
-        result.notes.append(f"names matching {cli._printable(wanted.name)}, and the new names of files renamed from "
+        result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and the new names of files renamed from "
                             f"one (RENAME_NEW_NAME rows whose renamed_from matches)")
 
     def rows():
@@ -177,7 +178,7 @@ def run_journal(session, opts, log) -> Result:
                         else pending_renames.get(tuple(record.ref))
                 if not wanted.match(record) and not (
                         renamed_from and unnamed is not None and unnamed.match(record)
-                        and fnmatch.fnmatch(renamed_from.rsplit("/", 1)[-1].lower(), wanted.name.lower())):
+                        and wanted.name_matches(renamed_from.rsplit("/", 1)[-1])):
                     continue
                 if closes_only and not record.reason & 0x80000000:
                     continue
