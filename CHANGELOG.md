@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### VirtualBox VDI images
+- **Added:** VDI images (dynamic and fixed) open as the disk inside, read as qemu-img reads them; differencing
+  images are refused by name.
+
 ### qcow2 images
 - **Added:** QEMU qcow2 images (versions 2 and 3) open as the disk inside: stored, zero and zlib-compressed
   clusters, backing chains over qcow2 or raw files (a missing backing file is refused), internal snapshots listed.

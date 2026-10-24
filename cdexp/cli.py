@@ -690,15 +690,13 @@ def _unsupported_format(disk) -> str | None:
         return None
     if head[:4] == b"QFI\xfb" and head[4:8] == b"\0\0\0\1":
         return "a QEMU QCOW version 1 image (only qcow2 is read)"
-    if len(head) >= 0x44 and int.from_bytes(head[0x40:0x44], "little") == 0xBEDA107F:
-        return "a VirtualBox VDI image"
     return None
 
 
 def _open_container(disk, source: str, opener=None, parent=None, search=()):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
-    from . import aff, qcow, vhd, vhdx, vmdk
+    from . import aff, qcow, vdi, vhd, vhdx, vmdk
 
     if aff.is_aff(disk):            # an AFF image, wherever it was found (inside an archive too)
         try:
@@ -719,6 +717,11 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
                                  open_raw=_raw_backing_opener if opener is not None else None)
         except qcow.QcowError as exc:
             raise ContainerError(f"qcow2: {exc}") from None
+    if vdi.is_vdi(disk):
+        try:
+            return vdi.VdiDisk(disk, source)
+        except vdi.VdiError as exc:
+            raise ContainerError(f"VDI: {exc}") from None
     if head == b"# Disk DescriptorFile":       # a VMDK descriptor: its extents are files beside it
         try:
             disk.seek(0)

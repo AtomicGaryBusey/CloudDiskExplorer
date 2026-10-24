@@ -938,9 +938,9 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
 
 
 def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():
-    """QCOW version 1 and VDI are named, not read as raw disks (the cdexp MCP server opened Tracy's VM.vmdk as an
-    empty raw disk before cdexp read sparse VMDKs). AFF, VMDK descriptors and qcow2 are read now: a bare AFF header
-    (no page size), a descriptor naming no extents and a qcow2 header of zeros are errors naming them."""
+    """QCOW version 1 is named, not read as a raw disk (the cdexp MCP server opened Tracy's VM.vmdk as an empty raw
+    disk before cdexp read sparse VMDKs). AFF, VMDK descriptors, qcow2 and VDI are read now: a bare AFF header (no
+    page size), a descriptor naming no extents, and qcow2 and VDI headers of zeros are errors naming them."""
     import io
 
     def header(head: bytes) -> bytes:
@@ -949,7 +949,7 @@ def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():
     vdi = bytearray(header(b"<<< Oracle VM VirtualBox Disk Image >>>\n"))
     vdi[0x40:0x44] = (0xBEDA107F).to_bytes(4, "little")
     cases = {header(b"# Disk DescriptorFile\ncreateType=\"monolithicFlat\"\n"): "VMDK: a descriptor that names no",
-             header(b"AFF10\r\n\0"): "AFF", header(b"QFI\xfb\0\0\0\1"): "QCOW version 1", header(b"QFI\xfb\0\0\0\3"): "qcow2: clusters of", bytes(vdi): "VirtualBox VDI"}
+             header(b"AFF10\r\n\0"): "AFF", header(b"QFI\xfb\0\0\0\1"): "QCOW version 1", header(b"QFI\xfb\0\0\0\3"): "qcow2: clusters of", bytes(vdi): "VDI: VDI version 0.0"}
     for data, name in cases.items():
         with pytest.raises(cli.ContainerError, match=name):
             cli._open_container(io.BytesIO(data), "x")

@@ -265,8 +265,9 @@ disk in three extents, a two-level snapshot chain).
 QEMU images (qcow2, versions 2 and 3): clusters stored, zero and zlib-compressed, read through backing chains (a
 qcow2 or raw backing file, found as a differencing VHD's parent is; a missing one is refused, never read as zeros);
 internal snapshots are listed and the current state read. Checked against qemu-img on images it and qemu-io made.
-Encrypted images, zstd-compressed clusters, external data files and subclusters are refused by name, as are qcow
-version 1 and VirtualBox VDI files.
+Encrypted images, zstd-compressed clusters, external data files and subclusters are refused by name, as is qcow
+version 1. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img; a VDI differencing
+image is refused by name (its parent is named only by UUID, in VirtualBox's media registry).
 
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the
@@ -524,6 +525,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [libvmdk](https://github.com/libyal/libvmdk) (LGPL-3.0) was the reference reader the VMDK reader was checked
   against, used only in testing; **QEMU**'s `qemu-img` and `qemu-io` (GPL-2.0) made and read back the descriptor,
   extent and snapshot fixtures (`tests/fixtures/make-vmdk.sh`), run only to make them.
+- VirtualBox VDI images (`cdexp/vdi.py`): the VDI header layout as VirtualBox's open-source tree defines it, used
+  as a description only; its fixtures are made by `qemu-img`.
 - QEMU images (`cdexp/qcow.py`, written from it): QEMU's description of the qcow2 format (`docs/interop/qcow2.txt`
   in QEMU's source). Its fixtures (`tests/fixtures/make-qcow.sh`) are made and read back by QEMU's `qemu-img` and
   `qemu-io` (GPL-2.0), run only to make them.
