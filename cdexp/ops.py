@@ -4897,9 +4897,11 @@ def _check_aff(image, log, volumes=None) -> Result:
                          "finding": True})
         for h in hashes.values():
             h.update(data)
-    for n in image.missing:
-        rows.append({"offset": n * image.page_size, "length": min(image.page_size, image.size - n * image.page_size),
-                     "finding": True, "what": f"page {n} is not in the file (read as zeros)"})
+    for first, count in image.missing:
+        start = first * image.page_size
+        rows.append({"offset": start, "length": min(count * image.page_size, image.size - start), "finding": True,
+                     "what": (f"page {first}" if count == 1 else f"pages {first}-{first + count - 1}")
+                             + " not in the file (read as zeros)"})
     evidence = image.aff_evidence
     verdicts, computed = {}, {k: h.hexdigest() for k, h in hashes.items()}
     for name, value in computed.items():
@@ -4914,7 +4916,7 @@ def _check_aff(image, log, volumes=None) -> Result:
         log("naming the files in the damaged ranges")
         place_findings(rows, volumes, log)
     summary = {"image": image.describe(), "pages checked": total, "damaged pages": damaged,
-               "pages not in the file": len(image.missing),
+               "pages not in the file": image.missing_pages,
                **{k: v for k, v in computed.items()}, **{f"{k} check": v for k, v in verdicts.items()},
                "verified": damaged == 0 and not image.missing and "DIFFERS" not in str(verdicts)
                            and any(evidence.get(k) for k in computed)}

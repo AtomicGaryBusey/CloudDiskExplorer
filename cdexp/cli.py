@@ -571,8 +571,9 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
             ("afflib_version", "afflib version"), ("case_num", "case number")) if aff.get(key)]
         lines.append(("pages", f"{aff['pages']} of {disk.page_size} bytes, in {aff['segments']} segments"))
         if disk.missing:
-            lines.append(("not in the file", f"{len(disk.missing)} page(s), read as zeros: "
-                                             + ", ".join(str(n) for n in disk.missing[:MAX_ERROR_RANGES])))
+            lines.append(("not in the file", f"{disk.missing_pages} page(s), read as zeros: "
+                                             + ", ".join(str(a) if n == 1 else f"{a}-{a + n - 1}"
+                                                         for a, n in disk.missing[:MAX_ERROR_RANGES])))
         if aff.get("bad_sectors"):
             lines.append(("bad sectors", f"{aff['bad_sectors']} could not be read when the image was made"))
         for key, label in (("md5", "stored MD5"), ("sha1", "stored SHA-1"), ("sha256", "stored SHA-256")):

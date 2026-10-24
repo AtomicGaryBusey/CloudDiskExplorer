@@ -68,7 +68,7 @@ def test_every_kind_of_page(tmp_path):
 def test_a_page_not_in_the_file_is_zeros_and_said(tmp_path):
     data, media = _image(missing=True)
     disk, _ = _open(tmp_path, data)
-    assert disk.read() == media and disk.missing == [4]
+    assert disk.read() == media and disk.missing == [(4, 1)] and disk.missing_pages == 1
     assert disk.unread_sectors(0, len(media)) == [(4 * PAGE // 512, PAGE // 512)]
     assert "1 page(s) not in the file" in disk.describe()
 
@@ -109,7 +109,7 @@ def test_check_image_compares_the_stored_hashes(tmp_path):
     data, _ = _image(missing=True)
     disk, _ = _open(tmp_path, data, "m.aff")
     result = ops.run_check_image(disk, None, lambda m: None)
-    assert result.summary["verified"] is False and any("page 4 is not in the file" in r["what"] for r in result.rows)
+    assert result.summary["verified"] is False and any("page 4 not in the file" in r["what"] for r in result.rows)
 
 
 def test_info_lines(tmp_path):
@@ -135,3 +135,30 @@ def test_digital_corpora_ntfs1_gen0(tmp_path, monkeypatch):
 
     vol, = volumes(disk)
     assert vol.fs_type == "ntfs"
+
+
+def test_a_huge_declared_size_is_held_to_ranges(tmp_path):
+    """The commit security review: a 1 KiB file declaring 2 ** 49 bytes in 512-byte pages listed 2 ** 40 missing
+    pages one by one. They are ranges now; past 1 PiB the size is refused, and pages are 512 bytes at least."""
+    import time
+
+    start = time.perf_counter()
+    data = aff.MAGIC + _segment("pagesize", arg=512) + _segment("imagesize", _quad(1 << 49), 2) + \
+        _segment("page0", b"x" * 512)
+    disk, _ = _open(tmp_path, data)
+    assert disk.missing == [(1, (1 << 40) - 1)] and time.perf_counter() - start < 5
+    for size, page in ((1 << 51, 512), (4096, 16)):
+        bad = aff.MAGIC + _segment("pagesize", arg=page) + _segment("imagesize", _quad(size), 2)
+        with pytest.raises(aff.AffError):
+            _open(tmp_path, bad, "bad.aff")
+
+
+def test_an_lzma_page_asking_for_a_huge_dictionary_is_an_error(tmp_path):
+    """The commit security review: an LZMA page's own header sets the decoder's dictionary (up to 1.5 GiB here)."""
+    page = lzma.compress(bytes(PAGE), format=lzma.FORMAT_ALONE,
+                         filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 1536 << 20}])
+    data = aff.MAGIC + _segment("pagesize", arg=PAGE) + _segment("imagesize", _quad(PAGE), 2) + \
+        _segment("page0", page, aff.COMPRESSED | aff.ALG_LZMA)
+    disk, _ = _open(tmp_path, data)
+    with pytest.raises(aff.AffReadError, match="LZMA"):
+        disk.read()

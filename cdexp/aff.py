@@ -31,6 +31,8 @@ SEGMENT, TAIL = b"AFF\0", b"ATT\0"
 MAX_NAME = 1024
 MAX_SEGMENTS = 4_000_000
 MAX_PAGE = 1 << 30
+MIN_PAGE = 512
+MAX_IMAGE = 1 << 50                     # 1 PiB: a declared image size past this is refused
 MAX_METADATA = 1 << 20
 CACHE_BYTES = 256 << 20
 COMPRESSED, ALGORITHM, ALG_ZLIB, ALG_LZMA, ALG_ZERO = 0x1, 0xF0, 0x00, 0x20, 0x30
@@ -98,7 +100,9 @@ class AffDisk(io.RawIOBase):
             elif "/" in segment:
                 pass                                        # a signature (NAME/sha256), not read
             elif segment.startswith(("page", "seg")) and segment[4 if segment[0] == "p" else 3:].isdigit():
-                pages[int(segment[4 if segment[0] == "p" else 3:])] = (data_at, data_length, arg)
+                number = segment[4 if segment[0] == "p" else 3:]
+                if len(number) <= 15:           # page numbers past 10 ** 15 lie beyond MAX_IMAGE: not read
+                    pages[int(number)] = (data_at, data_length, arg)
             else:
                 args[segment] = arg
                 if data_length <= MAX_METADATA and segment in TEXT + ("imagesize", "md5", "sha1", "sha256",
@@ -109,13 +113,27 @@ class AffDisk(io.RawIOBase):
         if encrypted:
             raise AffError(f"an encrypted AFF ({encrypted} segments with afflib's AES-256 encryption): not read")
         page_size = args.get("pagesize", args.get("segsize"))
-        if not page_size or page_size > MAX_PAGE:
-            raise AffError(f"no usable page size ({page_size!r})")
+        if not page_size or not MIN_PAGE <= page_size <= MAX_PAGE:
+            raise AffError(f"no usable page size ({page_size!r}; AFF pages are {MIN_PAGE} bytes to 1 GiB)")
+        pages = {n: p for n, p in pages.items() if n * page_size < MAX_IMAGE}
         size = _quad(meta.get("imagesize", b""))
         if size is None:                        # no imagesize: the pages present, the last one as it is
             size = max(pages) * page_size + self._stored_length(pages[max(pages)], page_size) if pages else 0
+        if size > MAX_IMAGE:
+            raise AffError(f"an image size of {size} bytes is past what this reads ({MAX_IMAGE})")
         self.page_size, self.size, self.pages = page_size, size, pages
-        self.missing = [n for n in range(-(-size // page_size)) if n not in pages]
+        # Pages the size calls for that the file does not hold: (first, count) ranges, from the stored pages
+        self.missing: list[tuple[int, int]] = []
+        expected, total = 0, -(-size // page_size)
+        for n in sorted(pages):
+            if n >= total:
+                break
+            if n > expected:
+                self.missing.append((expected, n - expected))
+            expected = n + 1
+        if expected < total:
+            self.missing.append((expected, total - expected))
+        self.missing_pages = sum(count for _, count in self.missing)
         self.sector_size = args.get("sectorsize") or 512
         text = {k: meta[k].decode("utf-8", "replace").strip().strip('"') for k in TEXT if k in meta and k != "image_gid"}
         self.aff_evidence = {"segments": count, "pages": len(pages), **text,
@@ -150,8 +168,8 @@ class AffDisk(io.RawIOBase):
                            ("acquisition_commandline", "command")):
             if e.get(key):
                 parts.append(f"{label} {e[key]!r}")
-        if self.missing:
-            parts.append(f"{len(self.missing)} page(s) not in the file: read as zeros")
+        if self.missing_pages:
+            parts.append(f"{self.missing_pages} page(s) not in the file: read as zeros")
         if e.get("bad_sectors"):
             parts.append(f"{e['bad_sectors']} bad sector(s) at acquisition")
         return "; ".join(parts) + ")"
@@ -188,8 +206,9 @@ class AffDisk(io.RawIOBase):
                 except zlib.error as exc:
                     raise AffReadError(f"{where} does not decompress: {exc}") from None
             elif arg & ALGORITHM == ALG_LZMA:
-                try:
-                    data = lzma.LZMADecompressor(lzma.FORMAT_ALONE).decompress(raw, self.page_size)
+                try:      # the stream's header sets the decoder's dictionary: held to the page size, and a margin
+                    data = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=self.page_size + (64 << 20)).decompress(
+                        raw, self.page_size)
                 except lzma.LZMAError as exc:
                     raise AffReadError(f"{where} does not decompress (LZMA): {exc}") from None
             else:
@@ -248,11 +267,11 @@ class AffDisk(io.RawIOBase):
     def unread_sectors(self, offset: int, length: int) -> list[tuple[int, int]]:
         """(first sector, count) ranges in [offset, offset + length) of pages the file does not hold."""
         out = []
-        per = self.page_size // self.sector_size
-        for n in self.missing:
-            lo, hi = n * self.page_size, (n + 1) * self.page_size
+        per = max(1, self.page_size // self.sector_size)
+        for first, count in self.missing:
+            lo, hi = first * self.page_size, (first + count) * self.page_size
             if lo < offset + length and hi > offset:
-                out.append((n * per, per))
+                out.append((first * per, count * per))
         return out
 
     def close(self):
