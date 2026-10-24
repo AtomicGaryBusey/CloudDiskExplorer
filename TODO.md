@@ -438,8 +438,9 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 - AD1 (AccessData/Exterro "custom content image": FTK Imager's logical image of chosen files and folders; requested by
   the owner 2026-10-24). Not read at all yet. Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
-  the hashes it records. Needs: a format description (no official one is published; look for open readers to study,
-  without taking code, such as the AD1 support in open-source forensic tools), and test files: FTK Imager runs on
+  the hashes it records. Needs: a reader or a format description. dissect.evidence (AGPL-3.0, a dev dependency since 2026-10-24) has
+  one, `dissect.evidence.ad1`, and AD1 decryption, `dissect.evidence.adcrypt`: judge them as its EWF reader was
+  (docs/forensics/parser-sources.md, "EWF": checksums, bounds, real files) before taking them; and test files: FTK Imager runs on
   Windows (the "Windows 11 (Personal)" VM is cleared for Windows tasks), but its download from Exterro sits behind a
   registration form the owner must fill in. Also to cover: AD1 split into segments (.ad1, .ad2, ...) and AD1's own
   encryption ("Decrypt AD1 Image" in FTK Imager), at least refused by name.

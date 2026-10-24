@@ -50,3 +50,33 @@ native libraries (libpff, and libscca or libesedb if chosen) run in a subprocess
 records later). 3. Prefetch, Shimcache, UserAssist, Amcache (lifted). 4. LNK and jump lists with DestList, shellbags.
 5. USB device summary. 6. Linux: ext owner and mode, wtmp/lastlog, accounts; then deleted inodes and jbd2. 7. USN
 filters, file ranges, ZIP headers. 8. PST/OST with libpff in a subprocess.
+
+
+## EWF (E01, Ex01): our own reader, dissect.evidence as a cross-check (2026-10-24)
+
+The owner asked why EWF, unlike the dissect file systems, is read by our own code (`cdexp/ewf.py`, 2026-10-15, and
+`cdexp/ewf2.py`), when the policy above takes a dissect package that is a plain parser as a dependency. No reason was
+recorded when `ewf.py` was written, and dissect.evidence (Fox-IT, AGPL-3.0) had not been evaluated; on the owner's
+approval it was, version 3.13, installed in the dev environment only:
+
+- **Same bytes on clean images.** Its `EWF` reads the four E01 fixtures (EnCase 6 compressed and split, FTK split,
+  linen 6 with 4096-byte sectors) identical to ours.
+- **A damaged stored chunk is read as other bytes, silently.** It checks no checksum: not the section descriptors'
+  Adler-32, not the Adler-32 that follows a stored chunk (it is cut off unread). One byte flipped inside a stored chunk
+  of an `ewfacquire -c none` E01 comes back from it as one different byte with no error; ours refuses the chunk ("fails
+  its Adler-32 checksum: damaged"). A damaged compressed chunk fails in both, through zlib's own check.
+- **Unbounded decompression.** It inflates a chunk with `zlib.decompress` and no limit; ours stops at the chunk size.
+- **Not there:** EWF2 (Ex01), the table2 copy of a damaged table, the error2 ranges of sectors the acquisition could
+  not read, the stored MD5 and SHA-1 (so `check-image`), batched prefetch of a remote image's chunks, and L01 as files
+  (its signature is accepted and read as a disk).
+- Not compared: Nordvik et al.'s four E01 images (20 GiB) are in the research blob storage, which this session reads
+  only with the owner's OK.
+
+**Decision:** keep `ewf.py` and `ewf2.py` for reading evidence (a forensic reader must not return other bytes for a
+damaged chunk), and take dissect.evidence as a dev dependency that the tests check ours against
+(`tests/test_ewf_crosscheck.py`), as regipy is for hives. Upstream, the chunk checksum check, a bounded inflate and
+EWF2 would each be worth offering to dissect.evidence; any pull request is the owner's call.
+
+dissect.evidence also has an **AD1** reader (`dissect.evidence.ad1`) and AD1 decryption (`dissect.evidence.adcrypt`):
+the first candidate for the AD1 backlog item, to be judged the same way (checksums, bounds, on real FTK Imager files)
+before it is taken.

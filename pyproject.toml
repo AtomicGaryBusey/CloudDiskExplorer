@@ -26,10 +26,12 @@ dependencies = [
 
 [project.optional-dependencies]
 # regipy: an independent registry reader the tests check cdexp's hive reading against.
+# dissect.evidence: an independent EWF (E01) reader the tests check cdexp's against (not used to read evidence: it
+# checks no chunk checksum; docs/forensics/parser-sources.md, "EWF").
 # playwright, pillow: the GUI sweep in a headless browser (tests/gui/sweep.py); its Chromium once with
 # `python -m playwright install chromium`.
 dev = ["pytest>=8", "boto3[crt]>=1.34", "lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1", "zstandard>=0.22", "indexed_gzip>=1.8",
-       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000"]
+       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13"]
 # AWS: EBS snapshots through the EBS direct APIs (`pip install "CloudDiskExplorer[aws]"`).
 aws = ["boto3[crt]>=1.34"]
 # Apple disk images and file systems: LZFSE-compressed DMGs, HFS+ (libfshfs), APFS (dissect.apfs).
