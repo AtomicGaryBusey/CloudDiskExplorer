@@ -2532,18 +2532,30 @@ def run_shellbags(session, opts, log) -> Result:
             for root in shortcuts.USRCLASS_BAGS if kind == "usrclass" else shortcuts.NTUSER_BAGS:
                 for bag in shortcuts.walk_bags(hive, root, told):
                     ref = bag.file_reference
+                    note = bag.problem
+                    if bag.item_type == "ZIP_CONTENT":
+                        # The cdexp MCP server's round 29: an agent took a zip folder's folder_written (19:54) for the
+                        # time the zip was opened (20:44:18)
+                        said = ("folder_written is when this folder's own subkey was last written, as something inside "
+                                "it was opened or reordered: not when the zip was opened"
+                                + ("; key_written, with this at MRU position 0, is when it was last the one opened in "
+                                   "its parent" if bag.mru_position == 0 else
+                                   "; it was not the last opened in its parent, so no time here dates its opening"))
+                        note = "; ".join(filter(None, [note, said]))
                     yield {"hive": path, "user": shortcuts.user_of(path), "key": bag.key, "slot": bag.slot,
                            "mru_position": bag.mru_position, "path": bag.path, "item_type": bag.item_type,
                            "key_written": _ns_text(bag.written), "folder_written": _ns_text(bag.folder_written),
                            "item_modified": _ns_text(bag.modified), "item_created": _ns_text(bag.created),
                            "item_accessed": _ns_text(bag.accessed),
                            "mft_entry": ref & 0xFFFFFFFFFFFF if ref else None,
-                           "mft_sequence": ref >> 48 if ref else None, "device": bag.device, "note": bag.problem}
+                           "mft_sequence": ref >> 48 if ref else None, "device": bag.device, "note": note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(hives=len(found), problems=len(problems))
         result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "
-                            f"key holding the value (it dates the change of its MRU position 0), folder_written the "
-                            f"folder's own subkey; item_* are the shell item's own (FAT times, 2-second steps)")
+                            f"key holding the value (it dates the change of its MRU position 0: on the row at "
+                            f"mru_position 0, when that item was last opened), folder_written the folder's own subkey "
+                            f"(written when something inside it was opened or reordered, not when the folder itself "
+                            f"was opened); item_* are the shell item's own (FAT times, 2-second steps)")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

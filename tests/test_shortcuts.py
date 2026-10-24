@@ -423,6 +423,18 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert bags[2]["mft_entry"] == 77 and bags[2]["mft_sequence"] == 2 and bags[2]["user"] == "x"
     csv_text = "".join(ops.run_shellbags(session, opts, lambda m: None).render("csv"))
     assert csv_text.splitlines()[0] == ",".join(ops.SHELLBAG_COLUMNS)
+    # The cdexp MCP server's round 29: a zip folder's folder_written read as the zip's open time. Its rows say what
+    # that time is, and which time dates an opening (key_written, at MRU position 0 only)
+    def zip_bags(hive, root, told):
+        for position in (0, 3):
+            yield shortcuts.Bag("BagMRU\\1", str(position), position, f"C:\\a.zip\\ppt{position}", "ZIP_CONTENT",
+                                1_700_000_000 * 10**9, 1_699_990_000 * 10**9, None, None, None, None)
+    monkeypatch.setattr(shortcuts, "walk_bags", zip_bags)
+    result = ops.run_shellbags(session, opts, lambda m: None)
+    first, other = [b for b in result.rows if b["item_type"] == "ZIP_CONTENT"][:2]
+    assert "not when the zip was opened" in first["note"] and "key_written, with this at MRU position 0" in first["note"]
+    assert "no time here dates its opening" in other["note"]
+    assert any("not when the folder itself was opened" in n for n in result.notes)
 
 
 def test_gui_kinds_and_features():

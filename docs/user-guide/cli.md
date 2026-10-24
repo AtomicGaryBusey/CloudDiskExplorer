@@ -2374,8 +2374,10 @@ holding its shell item), `mru_position` (its place in the key's MRUListEx, 0 the
 shell item's kind: `ROOT_FOLDER`, `VOLUME`, `FILE_ENTRY (folder)`, `NETWORK`, ...; a network share's item is named
 by its UNC path, which starts the path again: `\\10.11.11.128\secured_drive\Common Data`, not under the shell's
 `Network\10.11.11.128`), `key_written` (the last-written
-time of the key holding the value: it dates the change of that key's MRU position 0), `folder_written` (the folder's
-own subkey's last-written time), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
+time of the key holding the value: it dates the change of that key's MRU position 0, so on the row at
+`mru_position` 0 it is when that item was last opened), `folder_written` (the folder's own subkey's last-written time:
+written when something inside it was opened or reordered, not when the folder itself was; a ZIP_CONTENT row's note says
+so, as it is easily read as the zip's opening), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
 the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
 FAT times in UTC, in 2-second steps), `mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
 `device` and `note`. A phone or camera opened in Explorer (Windows Portable Devices) is named as Explorer showed it

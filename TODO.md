@@ -80,6 +80,15 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 29 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 7 of 9
+  ready-made calls taken, 0 false positives; "No problem" reported for the first time, from mail's index-only rows; the
+  burns' caller kept an inference; the quick format quoted with its hedge; pcap's Windows CE user agent used).** Ranked:
+  1. (done 2026-10-24: the row's note and the result note say what it dates) shellbags: a ZIP_CONTENT item's
+  folder_written was read as the zip's open time. 2. packages: flag late or manual installs (apt history's Requested-By
+  and Commandline long after the base install; eggdrop missed twice). 3. pcap: HTTP bodies of short exchanges
+  (reassembly). 4. journal: one row per file lifecycle (create to close), with same-name replacements marked (Chrome's
+  download placeholder and rename). 5. match_hashes: say when the two sides' times have different bases (FAT local,
+  UDF UTC).
 - **The MCP server's real-world round 28 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 6 of 8 ready-made
   calls taken; doc-meta's recovered titles 17 of 17; sticky-notes found the note; W10 16.3 min, slowed by a 302 s
   search_bytes and slow remote reads).** Ranked: 1. (done 2026-10-24: rows) mail: list the indexed-only messages, not
