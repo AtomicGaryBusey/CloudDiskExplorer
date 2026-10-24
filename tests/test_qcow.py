@@ -132,3 +132,32 @@ def test_a_backing_search_from_a_signed_url_does_not_show_the_signature(sets):
     with pytest.raises(qcow.QcowError) as raised:
         qcow.QcowDisk(io.BytesIO(data), "https://host.example/c/child.qcow2?sv=1&sig=SECRETSIG", opener=opener)
     assert "SECRETSIG" not in str(raised.value) and "base.qcow2" in str(raised.value)
+
+
+
+def test_a_raw_backing_file_is_found_by_its_name_only(sets):
+    """The commit security review: a raw backing file named by a relative path was opened wherever the path pointed,
+    and a raw file is any file: a crafted image could show a file elsewhere on this computer as its data."""
+    folder, _ = sets
+    outside = folder.parent / "outside"
+    outside.mkdir()
+    (outside / "secret.img").write_bytes(b"SECRET" * 10_000_000)
+    data = bytearray((folder / "onraw.qcow2").read_bytes())
+    at, size = struct.unpack_from(">QI", data, 8)
+    name = b"../outside/secret.img"
+    data[at:at + len(name)] = name
+    struct.pack_into(">I", data, 16, len(name))
+    (folder / "crafted.qcow2").write_bytes(bytes(data))
+    with pytest.raises(SystemExit, match="backing file could not be opened"):     # secret.img is not beside it
+        cli.open_any(str(folder / "crafted.qcow2"))
+    (folder / "secret.img").write_bytes((folder / "raw.img").read_bytes())       # the same name, beside it: used
+    disk = cli.open_any(str(folder / "crafted.qcow2"))
+    assert b"SECRET" not in disk.read(1 << 20)
+    disk.close()
+
+
+def test_no_backing_file_is_followed_when_parents_are_not(sets):
+    folder, _ = sets
+    with pytest.raises(qcow.QcowError, match="is needed"):
+        qcow.QcowDisk(io.BytesIO((folder / "onraw.qcow2").read_bytes()), str(folder / "onraw.qcow2"),
+                      open_raw=cli._raw_backing_opener)

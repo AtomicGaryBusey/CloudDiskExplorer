@@ -9,8 +9,8 @@ no offset and no zero flag is unallocated: it reads from the backing file the he
 file when its format extension says raw), or as zeros when there is none. Internal snapshots are listed; the
 current state is what is read.
 
-The backing file is found as a differencing VHD's parent is (beside the image, or in a folder given with parents:)
-and must be there: an image whose backing file is missing is refused, never read as zeros. Not read: encrypted
+The backing file is found as a differencing VHD's parent is (beside the image, or in a folder given with parents:),
+a raw one by its file name only, never a path the image names, and must be there: an image whose backing file is missing is refused, never read as zeros. Not read: encrypted
 images (AES or LUKS), zstd-compressed clusters, external data files and extended L2 entries (subclusters); each is
 refused by name.
 """
@@ -159,14 +159,25 @@ class QcowDisk(io.RawIOBase):
 
     def _open_backing(self, opener, open_raw, search):
         from .blob import scrub
-        from .vhd import clip, parent_search
+        from .parts import sibling
+        from .vhd import clip, file_name, in_folder, parent_search
 
         raw = (self.backing_format or "").lower() == "raw"
+        if opener is None:                      # the caller does not follow parents: nor a raw backing file
+            raise QcowError(f"its backing file {clip(self.backing, 200)!r} is needed")
         use = open_raw if raw else opener
         if use is None:
-            raise QcowError(f"its backing file {self.backing[:200]!r} is needed")
+            raise QcowError(f"its backing file {clip(self.backing, 200)!r} is needed")
+        if raw:
+            # A raw file is any file: only its name is taken, beside the image or in a parents: folder, never a path
+            # from the evidence (which could name any file on this computer and show it as the disk's data)
+            name = file_name(self.backing)
+            candidates = ([sibling(self.source, name)] if name and self.source else []) + \
+                [in_folder(folder, name) for folder in search if name]
+        else:
+            candidates = parent_search(self.source, self.backing, [self.backing], search)
         errors = []
-        for candidate in parent_search(self.source, self.backing, [self.backing], search):
+        for candidate in candidates:
             try:
                 disk = use(candidate)
             except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)

@@ -715,8 +715,8 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
         head = b""
     if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2 (version 1 is refused above)
         try:
-            return qcow.QcowDisk(disk, source, opener=opener, open_raw=_raw_backing_opener, parent=parent,
-                                 search=search)
+            return qcow.QcowDisk(disk, source, opener=opener, parent=parent, search=search,
+                                 open_raw=_raw_backing_opener if opener is not None else None)
         except qcow.QcowError as exc:
             raise ContainerError(f"qcow2: {exc}") from None
     if head == b"# Disk DescriptorFile":       # a VMDK descriptor: its extents are files beside it
