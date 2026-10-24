@@ -56,8 +56,11 @@ maintainer's (the project owner's) decision first.
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), (`.evt` done 2026-10-23: read by `evtx`), (pcap done 2026-10-23: `pcap`, conversations and DNS, HTTP and TLS names; no reassembly, no file carving from streams). Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).
-  Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
-  kept per case.
+  (Done 2026-10-24: hash-set lookup, `hashset` and `hashsets add|list|remove`, CLI, API and GUI: NSRL RDS v3 SQLite
+  looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Still: run it on a
+  real RDS v3 download (NIST's layout as published, not yet checked); a shared database backend (Postgres, for sets
+  several machines or agents use; the owner agreed 2026-10-24 to files first, the backend kept swappable behind
+  HashSet.lookup).) Backlog, no urgency: case notes and bookmarks kept per case.
 - **From the MCP server's eval round on CFReDS Data Leakage rm#2/rm#3 and NGDC usb-0716 (2026-10-21).**
   UDF's older directory versions: done (`udf-history`, 2026-10-21; old VATs are not read: a file whose only File
   Entry an older VAT points at is found by the scan, but the scan does not use those VATs). volinfo: flag a
