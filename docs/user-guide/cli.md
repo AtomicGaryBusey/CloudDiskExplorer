@@ -1772,7 +1772,12 @@ of informant's replies to it.
 One row per item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`,
 `accessed`, `indexed` (when Windows Search read it), `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`,
 `attachments`, `ie_title`, `ie_visit_count`, `deleted`, and the indexed text's `text_length` and `text_preview` (its
-first 120 characters); `--text` adds the whole text in `text`. `--store` keeps the items of one store (repeatable),
+first 120 characters); `--text` adds the whole text in `text`; and for a file item, `on_volume`: `yes` (at its path on
+this volume), `deleted` (only a deleted entry there), `no` (nothing there: a file the index still knows after it was
+deleted, moved or renamed), or empty on another drive. It is looked up by the item's `url`, its path on the volume
+(`path` is the display path, whose names Windows localizes: `Chess.lnk` shows as "Chess Titans.lnk"); a drive letter
+counts as this volume's once one of its paths is found here. On the Data Leakage PC: 333 yes, 2 deleted, 29 no, among
+them the Desktop's `S data/Secret Project Data` documents and `temp` folder. `--store` keeps the items of one store (repeatable),
 `--grep` those whose path, URL, subject or text matches, in any case. Times are UTC.
 
 The database is ESE, read with dissect.database: Windows 7 keeps its items in `SystemIndex_0A`, its dates and sizes

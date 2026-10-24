@@ -157,3 +157,29 @@ def test_the_api_and_the_cli_take_it():
     assert "search-index" in server.FEATURES
     args = cli.build_parser().parse_args(["search-index", "d", "--store", "mapi15", "--grep", "x", "--text"])
     assert (args.func, args.stores, args.text) == (cli.cmd_search_index, ["mapi15"], True)
+
+
+def test_on_volume_says_which_indexed_files_the_volume_no_longer_holds():
+    """The cdexp MCP server's round 31: deleted files the index still knows. on_volume is looked up by the item's URL
+    (its path on the volume: `path` is the display path, whose names Windows localizes), and only on this volume's
+    drive: D:'s paths, none of them here, get None rather than "no"."""
+    import types
+
+    from cdexp import ops
+
+    on_disk = {"/users/a/kept.txt": [{"deleted": 0}], "/users/a/gone-but-listed.txt": [{"deleted": 1}]}
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=True: on_disk.get(path.lower(), []))
+    placed = ops._OnVolume(types.SimpleNamespace(index=index, case_insensitive=True))
+
+    def item(url, store="file", path="shown"):
+        return {"store": store, "url": url, "path": path}
+    rows = []
+    for row in (item("file:D:/elsewhere.txt"), item("file:C:/Users/a/missing.txt"),
+                item("file:C:/Users/a/kept.txt", path="C:\\\\Users\\\\a\\\\Localized Name.txt"),
+                item("file:C:/Users/a/gone-but-listed.txt"), item("mapi15://x", store="mapi15")):
+        rows.extend(placed.feed(row))
+    rows.extend(placed.finish())
+    assert [(r["url"], r["on_volume"]) for r in rows] == [
+        ("file:D:/elsewhere.txt", None), ("file:C:/Users/a/missing.txt", "no"), ("file:C:/Users/a/kept.txt", "yes"),
+        ("file:C:/Users/a/gone-but-listed.txt", "deleted"), ("mapi15://x", None)]
+    assert placed.counts == {"no": 1, "yes": 1, "deleted": 1}

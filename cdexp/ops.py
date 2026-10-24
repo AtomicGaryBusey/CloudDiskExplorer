@@ -1761,7 +1761,63 @@ def recovered_documents(session, opts, log) -> dict:
 
 SEARCH_INDEX_COLUMNS = ["database", "doc_id", "store", "path", "url", "item_type", "size", "created", "modified",
                         "accessed", "indexed", "owner", "subject", "from", "to", "cc", "sent", "received", "attachments",
-                        "ie_title", "ie_visit_count", "deleted", "text_length", "text_preview", "text"]
+                        "ie_title", "ie_visit_count", "deleted", "text_length", "text_preview", "text", "on_volume"]
+MAX_UNPLACED_ROWS = 1000        # search-index rows held while their drive letter is not yet known to be this volume
+
+
+class _OnVolume:
+    """search-index's on_volume for file items (the cdexp MCP server's round 31: deleted files the index still knows):
+    "yes" (live at its path on this volume), "deleted" (only a deleted entry there), "no" (nothing there), or None
+    (not a file item, or on another drive). A drive letter is taken as this volume's once one of its paths is found
+    on it; rows wait (in order) until their letter is decided, at most MAX_UNPLACED_ROWS of them, after which the
+    letter is taken as another drive's."""
+
+    def __init__(self, session):
+        self.session, self.drives, self.waiting = session, {}, []
+        self.counts = Counter()
+
+    def _look(self, path: str) -> str:
+        rel = "/" + path[3:].replace("\\", "/").strip("/") if len(path) > 2 else "/"
+        found = self.session.index.lookup_all(rel, case_insensitive=self.session.case_insensitive)
+        return "yes" if any(not e["deleted"] for e in found) else "deleted" if found else "no"
+
+    def feed(self, row: dict):
+        """The rows ready to be given, in order (none while some wait for their drive letter)."""
+        # The item's URL (file:C:/...) is its path on the volume; `path` is the display path, whose names Windows
+        # localizes (desktop.ini: Chess.lnk is shown as "Chess Titans.lnk")
+        url = row.get("url") or ""
+        path = url[5:].replace("/", "\\") if url.lower().startswith("file:") else ""
+        row["on_volume"] = None
+        if (row.get("store") or "").lower() == "file" and len(path) >= 2 and path[1] == ":" and path[0].isalpha():
+            letter = path[0].upper()
+            status = self._look(path)
+            if status != "no":
+                self.drives[letter] = True
+            row["on_volume"] = status
+            row["_letter"] = letter
+        self.waiting.append(row)
+        return self._release()
+
+    def _release(self, final: bool = False):
+        out = []
+        while self.waiting:
+            row = self.waiting[0]
+            letter = row.get("_letter")
+            if letter and row["on_volume"] == "no" and self.drives.get(letter) is None:
+                if not final and len(self.waiting) <= MAX_UNPLACED_ROWS:
+                    break                       # its letter is not decided yet
+                self.drives[letter] = False     # none of its paths found: another drive
+            row = self.waiting.pop(0)
+            if letter and self.drives.get(letter) is False:
+                row["on_volume"] = None
+            row.pop("_letter", None)
+            if row["on_volume"]:
+                self.counts[row["on_volume"]] += 1
+            out.append(row)
+        return out
+
+    def finish(self):
+        return self._release(final=True)
 
 
 def run_search_index(session, opts, log) -> Result:
@@ -1794,6 +1850,8 @@ def run_search_index(session, opts, log) -> Result:
     notes: list = []
 
     person = _search_person
+    placed = _OnVolume(session)
+
     def rows(result):
         items = shown = 0
         for path, row in sorted(found.items()):
@@ -1808,7 +1866,7 @@ def run_search_index(session, opts, log) -> Result:
                         continue
                     shown += 1
                     body = item["text"] or ""
-                    yield {"database": path, "doc_id": item["doc_id"], "store": item["store"], "path": item["path"],
+                    found_row = {"database": path, "doc_id": item["doc_id"], "store": item["store"], "path": item["path"],
                            "url": item["url"], "item_type": item["item_type"], "size": item["size"],
                            **{k: _ns_text(item[k]) for k in ("created", "modified", "accessed", "indexed", "sent",
                                                              "received")},
@@ -1820,10 +1878,20 @@ def run_search_index(session, opts, log) -> Result:
                            "text_length": len(body) if body else None,
                            "text_preview": " ".join(body[:480].split())[:120] or None,
                            "text": body if whole and body else None}
+                    for ready in placed.feed(found_row):
+                        yield ready
             except Exception as exc:
                 told.append(f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        yield from placed.finish()
         result.summary.update(databases=len(found), items=items, shown=shown)
+        if placed.counts:
+            result.summary["on_volume"] = dict(placed.counts)
+        if placed.counts.get("no") or placed.counts.get("deleted"):
+            result.notes.append(
+                f"on_volume: of the indexed files on this volume's drive, {placed.counts.get('no', 0)} are no longer "
+                f"on it and {placed.counts.get('deleted', 0)} only as a deleted entry: files the index still knows "
+                f"after they were deleted, moved or renamed (their path, times and indexed text here)")
         result.notes.append(f"{len(found)} Windows Search database(s), {items} item(s), {shown} shown; times are UTC; "
                             f"the index keeps items deleted from the volume or a mail store until it is updated; "
                             f"store says where an item is from (file, mapi15 for Outlook, iehistory, StickyNotes, csc "
