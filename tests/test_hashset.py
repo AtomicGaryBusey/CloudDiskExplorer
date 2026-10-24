@@ -126,6 +126,7 @@ def test_the_api_names_registered_sets_only(volume, tmp_path, server, capsysbina
                 {"sets": ["bad"], "max_size": -1}):
         with pytest.raises(ApiError):
             analysis.Analyses._options("hashset", bad)
+    assert server.json("GET", "/api/hashsets") == [{"name": "bad", "kind": "known-bad"}]     # names, no paths
     server.json("POST", "/api/disks", {"name": "hs", "url": str(image)}, expect=201)
     job = server.json("POST", vol_url("hs", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"     # cat above may have indexed it
@@ -134,5 +135,5 @@ def test_the_api_names_registered_sets_only(volume, tmp_path, server, capsysbina
     rows = server.json("GET", f"/api/jobs/{job['id']}/result")["rows"]
     assert [(r["path"], r["verdict"], r["sets"]) for r in rows] == [
         ("/owned.txt", "known-bad", "bad (known-bad, by sha256: owned.txt)")]
-    assert {"hashset", "check-archive-path", "registry-out-of-sequence"} <= set(
+    assert {"hashset", "hashsets-list", "check-archive-path", "registry-out-of-sequence"} <= set(
         server.json("GET", "/api/info")["features"])
