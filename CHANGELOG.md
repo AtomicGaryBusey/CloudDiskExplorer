@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### clock-changes: events inside a jump's window
+- **Added:** `events_in_window` lists the logons, logoffs, startups and shutdowns logged with times between a large
+  jump's old and new time (the cdexp MCP server's round 27; 182 on the Data Leakage PC's setup).
+
 ### journal: several names in one call
 - **Added:** `--name` is repeatable (any of the globs), and the API's `name` takes a list (the cdexp MCP server's
   round 27).

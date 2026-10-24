@@ -77,8 +77,8 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 27 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; 1,833 s in all,
   the fastest yet; the Windows.edb fill answered DL PC Q59 unprompted; the diff move fix confirmed on the USB case;
   clock-changes measured the guest's -10,798 s corrections).** Ranked: 1. (done 2026-10-23: a note and summary.indexed_only; one on the DL PC) mail: say how many
-  Outlook items only Windows Search's index holds, so agents run search-index (Q42-46 unreached). 2. clock-changes: flag
-  logons and shutdowns within a large jump's window. 3. (the MCP server's own cell cut: its agent saw only an earlier occupant's name; likely_from and the later
+  Outlook items only Windows Search's index holds, so agents run search-index (Q42-46 unreached). 2. (done 2026-10-23: events_in_window) clock-changes:
+  flag logons and shutdowns within a large jump's window. 3. (the MCP server's own cell cut: its agent saw only an earlier occupant's name; likely_from and the later
   names were cut; nothing here) ext-deleted likely_name still wrong in some cases. 4. timezone `earlier`: bound when the change happened (the key's write time, events 6013
   or Kernel-General 1). 5. decode cdrom event 133's data. Also: (done 2026-10-23) journal `--name` to take several names.
 - **The MCP server's real-world round 26 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; DL PC in 216 s;

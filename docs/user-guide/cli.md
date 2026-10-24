@@ -1727,6 +1727,10 @@ and the Security log's event 4616 (also the process and account that changed it)
 boot, or set by hand, jumps by minutes, hours or days, and timestamps written before such a jump are in the old,
 wrong time. On the Data Leakage PC, setup (`msoobe.exe`) set the clock back 2.8 days on 2015-03-22, and the clock
 jumped forward 674 s on 2015-03-23 and 2,640 s on 2015-03-25: a guest resumed with its clock stopped.
+`events_in_window` lists the logons, logoffs, startups and shutdowns (Security 4624, 4634, 4647, 4608, 4609; System
+6005, 6006, 6008, 1074, Kernel-General 12 and 13, Kernel-Power 41) logged with times between a large jump's old and
+new time: set back, the clock ran those times twice, so such an event may come from before or after the change; set
+forward, it never showed them. On the Data Leakage PC, the 2.8 days setup set back hold 182 of them.
 
 ### packages
 

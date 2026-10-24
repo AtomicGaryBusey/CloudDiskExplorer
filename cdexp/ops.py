@@ -2326,9 +2326,24 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
-CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "source", "reason", "process", "user",
+CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "events_in_window", "source", "reason",
+                 "process", "user",
                  "log", "record"]
 CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
+# Logons, logoffs, startups and shutdowns: their logged times inside a large jump's window are on a clock that ran
+# that stretch twice (set back) or never (set forward)
+WINDOW_EVENTS = {("microsoft-windows-security-auditing", 4624): "logon",
+                 ("microsoft-windows-security-auditing", 4634): "logoff",
+                 ("microsoft-windows-security-auditing", 4647): "logoff (user)",
+                 ("microsoft-windows-security-auditing", 4608): "startup",
+                 ("microsoft-windows-security-auditing", 4609): "shutdown",
+                 ("eventlog", 6005): "event log started", ("eventlog", 6006): "event log stopped",
+                 ("eventlog", 6008): "unexpected shutdown", ("user32", 1074): "shutdown or restart asked",
+                 ("microsoft-windows-kernel-general", 12): "system start",
+                 ("microsoft-windows-kernel-general", 13): "system shutdown",
+                 ("microsoft-windows-kernel-power", 41): "unexpected power loss"}
+MAX_WINDOW_EVENTS = 200_000
+MAX_EVENTS_SHOWN = 8
 
 
 def run_clock_changes(session, opts, log) -> Result:
@@ -2360,6 +2375,8 @@ def run_clock_changes(session, opts, log) -> Result:
 
     def rows(result):
         found = large = 0
+        changes: list = []
+        events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
         for row in logs:
             try:
                 data = _read_capped(session, row, evtx.MAX_EVTX)
@@ -2368,7 +2385,10 @@ def run_clock_changes(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             for rec in records:
-                source = wanted.get(((rec.provider or "").lower(), rec.event_id))
+                key = ((rec.provider or "").lower(), rec.event_id)
+                if key in WINDOW_EVENTS and rec.time_created is not None and len(events) < MAX_WINDOW_EVENTS:
+                    events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id))
+                source = wanted.get(key)
                 if source is None:
                     continue
                 d = rec.data
@@ -2377,12 +2397,31 @@ def run_clock_changes(session, opts, log) -> Result:
                 big = jump is not None and abs(jump) > CLOCK_JUMP
                 found += 1
                 large += big
-                yield {"logged": rec.time_created.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if rec.time_created else None,
-                       "old_time": _ns_text(old), "new_time": _ns_text(new), "jump_seconds": jump, "large": big,
-                       "source": source, "reason": d.get("Reason"),
-                       "process": d.get("ProcessName"), "user": d.get("SubjectUserName"), "log": row["path"],
-                       "record": rec.record}
-        result.summary.update(changes=found, large=large, logs=len(logs))
+                changes.append(({"logged": rec.time_created.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if rec.time_created
+                                 else None, "old_time": _ns_text(old), "new_time": _ns_text(new),
+                                 "jump_seconds": jump, "large": big, "events_in_window": None, "source": source,
+                                 "reason": d.get("Reason"), "process": d.get("ProcessName"),
+                                 "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
+                                old, new))
+        events.sort()
+        flagged: set = set()            # each event once, though a jump is logged twice (System and Security)
+        for change, old, new in changes:
+            if change["large"] and old is not None and new is not None:
+                lo, hi = min(old, new), max(old, new)
+                inside = [e for e in events if lo <= e[0] <= hi]
+                if inside:
+                    flagged.update(inside)
+                    shown = "; ".join(f"{what} ({event_id}) at {_ns_text(at)}" for at, what, event_id in
+                                      inside[:MAX_EVENTS_SHOWN])
+                    change["events_in_window"] = f"{len(inside)}: {shown}" + (
+                        "; ..." if len(inside) > MAX_EVENTS_SHOWN else "")
+            yield change
+        result.summary.update(changes=found, large=large, logs=len(logs), events_in_windows=len(flagged))
+        if flagged:
+            result.notes.append(f"{len(flagged)} logon, logoff, startup or shutdown event(s) were logged with times inside a "
+                                f"large jump's window (events_in_window): set back, the clock ran those times twice, so "
+                                f"such an event may come from before or after the change; set forward, it never "
+                                f"showed them, so the event was logged on the clock before the change")
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")
