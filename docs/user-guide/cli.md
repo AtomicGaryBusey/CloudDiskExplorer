@@ -3295,7 +3295,7 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
 | `page_cluster`, `page_clock` | where the copy was found (physical cluster in the volume) and the clock it was written at; of several copies, the newest that still has the file's data is shown |
 | `copies` | how many copies of this name and file ID were found |
 | `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256. A copy whose size or runs do not fit in the volume is listed, not recovered |
-| `data_runs` | for recovered files: `record` (the copy says where the data is) or `rebuilt from slack` (ReFS 1.x: the runs from the slack of the truncated data attribute, the size from the directory entry) |
+| `data_runs` | for recovered files: `record` (the copy says where the data is), `rebuilt from slack` (ReFS 1.x: the runs from the slack of the truncated data attribute, the size from the directory entry) or `rebuilt from the record's extents` (ReFS 3.x: the stream truncated to 0 bytes, its extents still in the record, the size from the directory entry) |
 
 `--extract DIR` writes the recovered deleted files under `DIR` (at their old paths, with the same safe names as
 `cp`, never over an existing file) with a manifest, `cdexp-recovered.csv`. If that name is taken (by an earlier
@@ -3304,7 +3304,10 @@ recovered file's clusters may have been reused since it was deleted, so check it
 of the file before relying on it.
 
 The index (`ls`, the GUI) lists the deleted entries found in node slack, struck through; `cat` reads one when
-its record still holds the data, or the data was rebuilt from slack (`stat` then shows a `data` line saying so),
+its record still holds the data, or the data was rebuilt (`stat` then shows a `data` line saying so): Windows
+truncates a file before deleting it, on ReFS 1.x and on 3.x (seen on 3.14), so a deleted record's data stream says
+0 bytes; on 1.x the runs are rebuilt from the slack of the data attribute, on 3.x from the extents the record still
+holds, the size in both from the directory entry,
 and otherwise says that `index-slack --old-pages` may find an older copy.
 
 ### check-disk

@@ -1571,7 +1571,18 @@ through a backup-privilege open, but worked through one opened with create-subke
 With both fixed, all ten loaded hives flushed. `SYSTEM.LOG1` grew from 20,480 to 163,840 bytes while its last write
 time stayed where it was: a flush shows in the logs' sizes, not in their timestamps.
 
-## 77. Open questions
+## 77. ReFS 3.x truncates a file before deleting it (2026-10-23)
+
+An open question since 1.x's truncation was found (section on deleted 1.x files): does 3.x do the same? On a
+Windows 11 test VM (build 26200), a ReFS 3.14 Dev Drive in a dynamic VHDX held keep.txt, a 1 MiB big.bin and a
+100-byte small.txt; the two were flushed, then deleted. The deleted big.bin's record says 0 bytes in its data stream
+and still holds its 3 extents; the directory entry still says 1,048,576 bytes; the data is on disk. So 3.14 truncates
+too, but unlike 1.x the runs stay in the record rather than only in slack. `cat` read nothing before (the stream's 0
+bytes were believed); now the file is read with its extents and the entry's size, byte for byte (SHA-256 checked),
+and `stat` says it was rebuilt. small.txt, held in its record, needed nothing. Our earlier 3.x test volumes never
+showed this because the deleted records they recovered from were copies written before the truncation.
+
+## 78. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

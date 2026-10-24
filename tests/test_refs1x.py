@@ -217,7 +217,7 @@ def test_gui_browses_refs_1x(image, env, server):  # noqa: F811
     assert {"readme.txt", "backdated.txt", "one.bin"} <= names
     # A deleted file whose data was rebuilt from slack says so, as `cdexp stat` does
     entry = server.json("GET", vol_url("r12", vol["label"], "entry", path="/gone/deleted-small.txt"))
-    assert entry["deleted"] and entry["refs"]["data"].startswith("rebuilt from slack")
+    assert entry["deleted"] and entry["refs"]["data"].startswith("rebuilt: Windows truncated the file")
     assert "data" not in (server.json("GET", vol_url("r12", vol["label"], "entry", path="/docs/readme.txt"))
                           .get("refs") or {})
 
@@ -231,7 +231,7 @@ def test_stat_says_data_was_rebuilt(image, manifest, capsysbinary):
     want = next(a["sha256"] for a in manifest["actions"] if a["path"] == "/gone/deleted-small.txt")
     assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == want
     cli.main(["stat", str(image), "/docs/readme.txt"])
-    assert b"rebuilt from slack" not in capsysbinary.readouterr().out
+    assert b"rebuilt: Windows truncated" not in capsysbinary.readouterr().out
 
 
 def test_integrity_stream_checksums(image, fs, tmp_path, capsys):

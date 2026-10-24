@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ReFS 3.x: files truncated before their delete are read
+- **Fixed:** ReFS 3.14 (a Windows 11 Dev Drive) truncates a file before deleting it, as 1.x does: the deleted
+  record's data stream says 0 bytes but keeps its extents. `cat` read nothing ("short read"); such a file is now read
+  with its extents and the directory entry's size, and `stat` says it was rebuilt. `index-slack` names the source
+  (`rebuilt from the record's extents`).
+
 ### Live response: a hive flush helper (writes to the live system)
 - **Added:** `tools/live/cdexp-flush-hives.ps1` flushes a running Windows system's loaded hives (`RegFlushKey`)
   before imaging and logs each hive's logs before and after, with a spoliation warning in the tool and its page

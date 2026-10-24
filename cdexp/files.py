@@ -728,12 +728,13 @@ def _refs_found(volume: Volume, entry):
     return _refs_found_in(volume.fs, entry)
 
 
-REFS_REBUILT = ("rebuilt from slack: Windows truncated the file before deleting it; its runs come from the slack "
-                "of its data attribute and its size from the directory entry (the clusters may since hold other data)")
+REFS_REBUILT = ("rebuilt: Windows truncated the file before deleting it; its runs come from the slack of its data "
+                "attribute (ReFS 1.x) or the extents its record still holds (3.x), and its size from the directory "
+                "entry (the clusters may since hold other data)")
 
 
 def refs_rebuilt(volume: Volume, entry) -> bool:
-    """A deleted ReFS 1.x file whose data location was rebuilt from slack (Stream.rebuilt), for stat and the GUI."""
+    """A deleted ReFS file truncated before its delete, read with its size from the entry (Stream.rebuilt)."""
     from .refs.minstore import RefsError
 
     if not entry["deleted"] or entry["kind"] != "file":

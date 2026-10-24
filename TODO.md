@@ -348,8 +348,10 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
 - ReFS 3.0 to 3.3: needs volumes made by those Windows versions; the owner has the installation media. Planned:
   install them in Parallels VMs on the Mac (2026-10-20), as the Windows 11 VM made the .avhdx and VHD Set fixtures.
 - ReFS 2.0: refused; a reader would need a volume made by a 2015 preview build.
-- Whether ReFS 3.x truncates a file before deleting it, as 1.x does: not checked. Our 3.x test volumes recover
-  deleted files without the slack rebuild, and Nordvik's 3.2 image has no deleted file.
+- (Answered 2026-10-23.) Whether ReFS 3.x truncates a file before deleting it, as 1.x does: it does (3.14, a Windows
+  11 Dev Drive): the deleted record's stream says 0 bytes and keeps its extents; such files are read with them and
+  the entry's size (`rebuilt`), tests/fixtures/refs-3.14-truncated-delete.vhdx.xz. Our earlier 3.x volumes
+  recovered deleted files without this because their records were copies from before the truncation.
 - Replaying changes that are only in the metadata log (`mlog` lists them).
 
 ## EnCase images (E01)

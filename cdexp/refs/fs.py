@@ -73,7 +73,8 @@ class Stream:
     valid: int                  # valid data length (bytes past it read as zeros)
     inline: bytes | None = None
     extents: list[Extent] = field(default_factory=list)
-    rebuilt: bool = False       # 1.x deleted file: runs from the data attribute's slack, size from the entry
+    rebuilt: bool = False       # a deleted file truncated before the delete: size from the entry; 1.x runs from the
+                                # data attribute's slack, 3.x runs the record still holds
 
 
 @dataclass
@@ -431,6 +432,7 @@ class RefsFS:
         # Stream size and valid data length: at +0x38/+0x40 from ReFS 3.7 on, 4 bytes later on 3.4. Take the
         # layout whose size field agrees with the size the directory entry records. A deleted file's record may be
         # a copy from mid-deletion whose stream size no longer agrees: then the stream's own size is used.
+        listed = size                           # the directory entry's
         at = 0x38 if struct.unpack_from("<Q", value, 0x38)[0] == size else 0x3C
         if struct.unpack_from("<Q", value, at)[0] != size:
             # A size of 0 in the directory entry with data in the stream: system files such as the change
@@ -442,7 +444,15 @@ class RefsFS:
         valid, = struct.unpack_from("<Q", value, at + 8)
         if valid > size:
             valid = size
-        return Stream(name, size, valid, extents=sorted(self._extents(value, 0), key=lambda e: e.vcn))
+        extents = sorted(self._extents(value, 0), key=lambda e: e.vcn)
+        if deleted and size == 0 and listed and extents:
+            # Windows truncates a file before it deletes it (3.14 on Windows 11, as 1.x): the stream says 0 bytes
+            # while the record keeps its extents and the directory entry its size. When the extents cover that
+            # size, the file is read with them (the clusters may since hold other data).
+            covered = max(e.vcn + e.length for e in extents) * self.cluster
+            if covered >= listed:
+                return Stream(name, listed, listed, extents=extents, rebuilt=True)
+        return Stream(name, size, valid, extents=extents)
 
     def _extents(self, buf: bytes, base: int, depth: int = 0, seen: set | None = None) -> list[Extent]:
         header = base + struct.unpack_from("<I", buf, base)[0]
