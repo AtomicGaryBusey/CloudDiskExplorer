@@ -37,6 +37,11 @@ Requested-By: alice (1000)
 Install: eggdrop:i386 (1.6.19-1.2ubuntu7), eggdrop-data:i386 (1.6.19-1.2ubuntu7, automatic)
 End-Date: 2016-05-04  17:45:01
 
+Start-Date: 2016-04-03  18:06:12
+Commandline: apt-get -o APT::Status-Fd=4 -o APT::Keep-Fds::=5 -q -y --no-remove install linux-generic
+Install: linux-generic:i386 (3.13.0.24.28)
+End-Date: 2016-04-03  18:06:40
+
 Start-Date: 2016-04-20  10:00:00
 Commandline: apt-get upgrade
 Upgrade: bash:i386 (4.3-7ubuntu1, 4.3-7ubuntu1.5)
@@ -95,10 +100,18 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     assert log[0]["time"] == "2016-05-04T15:44:59Z" and log[0]["time_local"] == "2016-05-04T17:44:59"   # CEST
     assert any(r["source"].endswith(".gz") and r["package"] == "curl" for r in rows)
     apt = [r for r in rows if r["source"] == "/var/log/apt/history.log"]
-    first, dependency, upgrade = apt
+    first, dependency, installer, upgrade = apt
     assert (first["package"], first["commandline"], first["requested_by"], first["time"]) == (
         "eggdrop", "apt-get install eggdrop", "alice (1000)", "2016-05-04T15:44:58Z")
-    assert dependency["note"] == "installed as a dependency (automatic)"
+    assert dependency["note"] == ("installed as a dependency (automatic); by a command typed by hand (apt's command "
+                                  "line), not the installer's")
+    assert installer["note"] is None and "typed by hand" not in (upgrade["note"] or "")
+    # The cdexp MCP server's round 29: the installs typed by hand, listed with how long after the installer
+    (said,) = [n for n in result.notes if "typed by hand" in n]
+    assert said.startswith("1 install command(s) typed by hand") and "installer's last ran 2016-04-03T16:06:12Z" in said
+    assert "2016-05-04T15:44:58Z `apt-get install eggdrop` (by alice (1000)), 31 days after the installer: eggdrop, " \
+           "eggdrop-data" in said
+    assert result.summary["installs_by_hand"] == 1
     assert (upgrade["action"], upgrade["old_version"], upgrade["version"]) == ("upgrade", "4.3-7ubuntu1",
                                                                                "4.3-7ubuntu1.5")
     assert any("Europe/Brussels" in n for n in result.notes)

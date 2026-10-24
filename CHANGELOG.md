@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### packages: installs typed by hand
+- **Added:** rows installed by a command typed by hand are marked, and a note lists those commands, oldest first, with
+  how long after the installer each ran (the webserver's eggdrop and ngircd, 31 days later).
+
 ### EROFS: mkfs.erofs 1.8's images
 - **Added:** LZMA and DEFLATE compression, big physical clusters (mkfs.erofs 1.8's default), ztailpacking, fragments
   and interlaced clusters, checked against Linux 6.12 on six images. **Fixed:** images with fragments had files read

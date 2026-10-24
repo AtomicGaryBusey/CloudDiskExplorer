@@ -1770,6 +1770,14 @@ architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is c
 `timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
 webserver, `eggdrop` (an IRC bot) was installed at 2016-05-04 15:44:58 UTC by `apt-get install eggdrop`.
 
+**Installs typed by hand.** apt's history keeps each run's command line. The installer runs apt with
+`-o APT::Status-Fd=N` (its progress pipe); a command a person typed has none. Rows installed by such a command say so
+in `note`, and a note lists every typed install command, oldest first, with its time, who asked (`Requested-By`, when
+apt recorded it), how long after the installer's last run, and the packages it installed (`summary.installs_by_hand`
+counts them). On the webserver image the last three, 31 days after the installer, are `apt-get install ngircd`,
+`apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
+IRC server and an IRC bot, among 2,066 rows.
+
 ### sqlite
 
 List any SQLite database's records without SQLite: the live ones, older copies of rows its `-wal` still holds, and

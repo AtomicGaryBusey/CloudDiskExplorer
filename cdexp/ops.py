@@ -2713,6 +2713,17 @@ def run_packages(session, opts, log) -> Result:
     log(f"reading {len(sources)} package record file(s)")
     problems: list = []
 
+    # apt's history keeps each run's command line. The installer runs apt with -o APT::Status-Fd=N (its progress
+    # pipe); one a person typed has none: the installs typed by hand, after the system was installed, are what an
+    # examiner looks for (the cdexp MCP server's round 29: the webserver's last, `apt-get install eggdrop`, a month
+    # after the installer, was missed among 2,066 rows two rounds running)
+    typed: dict = {}            # command line -> [first time, requested_by, packages]
+    installer_end = [None]
+
+    def by_hand(commandline: str | None) -> bool:
+        return bool(commandline) and "APT::Status-Fd" not in commandline and \
+            not commandline.startswith(("/usr/bin/unattended-upgrade", "/usr/sbin/unattended-upgrade"))
+
     def rows(result):
         listed, times_seen = 0, set()
         for path, row in sources:
@@ -2735,6 +2746,18 @@ def run_packages(session, opts, log) -> Result:
                     found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
                                                  times_seen)
                 for item in found:
+                    commandline, when = item.get("commandline"), item.get("time")
+                    if commandline and not by_hand(commandline) and when is not None and \
+                            (installer_end[0] is None or when > installer_end[0]):
+                        installer_end[0] = when
+                    if by_hand(commandline) and item.get("action") in ("install", "reinstall"):
+                        seen = typed.setdefault(commandline, [when, item.get("requested_by"), []])
+                        if when is not None and (seen[0] is None or when < seen[0]):
+                            seen[0] = when
+                        if item.get("package") and len(seen[2]) < 50:
+                            seen[2].append(item["package"])
+                        item = dict(item, note="; ".join(filter(None, [
+                            item.get("note"), "by a command typed by hand (apt's command line), not the installer's"])))
                     listed += 1
                     if listed > packages.MAX_ROWS:
                         problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
@@ -2747,7 +2770,24 @@ def run_packages(session, opts, log) -> Result:
                            "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
-        result.summary.update(files=len(sources), rows=listed, problems=len(problems))
+        result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed))
+        if typed:
+            ordered = sorted(typed.items(), key=lambda kv: (kv[1][0] is None, kv[1][0] or 0))
+            end = installer_end[0]
+
+            def after(when):
+                if end is None or when is None or when <= end:
+                    return ""
+                days = (when - end) / 86_400e9
+                return f", {days:.0f} days after the installer" if days >= 1 else f", {days * 24:.1f} h after the installer"
+            said = "; ".join(f"{packages.utc_text(when) or '?'} `{cli._printable(command)}`"
+                             + (f" (by {cli._printable(who)})" if who else "") + after(when)
+                             + f": {', '.join(sorted(set(pkgs))[:8])}" + (" ..." if len(set(pkgs)) > 8 else "")
+                             for command, (when, who, pkgs) in ordered[-30:])
+            result.notes.append(
+                f"{len(typed)} install command(s) typed by hand (apt's history: without the installer's progress pipe, "
+                f"APT::Status-Fd)" + (f"; the installer's last ran {packages.utc_text(end)}" if end else "")
+                + (f"; the last 30 of them" if len(typed) > 30 else "") + ", oldest first: " + said)
         result.notes.append(f"{len(sources)} file(s), {listed} row(s); dpkg.log and apt's history record local "
                             f"time: converted with the volume's zone ({zone_name or 'not found: times are left out'}); "
                             f"time_local is as the log has it")
