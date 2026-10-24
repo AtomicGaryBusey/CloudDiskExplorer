@@ -512,11 +512,36 @@ def last_logon(software) -> dict | None:
         user = _text(values, "DefaultUserName")
         if user:
             domain = _text(values, "DefaultDomainName")
-            return {"source": WINLOGON, "user": f"{domain}\\{user}" if domain else user, "sam_user": None, "sid": None,
-                    "display_name": None, "written": registry.filetime_ns(key.timestamp),
-                    "note": "DefaultUserName: the name the logon screen offers, the last to log on interactively "
-                            "unless it was set by hand; the key's time is any change to Winlogon, not the logon"}
+            note = ("DefaultUserName: the name the logon screen offers, the last to log on interactively unless it was "
+                    "set by hand; the key's time is any change to Winlogon, not the logon")
+            # XP keeps no SID with the name: the profile whose folder is the user's gives it (the cdexp MCP server's
+            # round 31), where exactly one does
+            sids = _profile_sids(software, user)
+            if len(sids) == 1:
+                note += f"; sid from the ProfileList entry whose folder is {user!r}"
+            elif sids:
+                note += f"; {len(sids)} ProfileList entries have a folder named {user!r}: no sid given"
+            return {"source": WINLOGON, "user": f"{domain}\\{user}" if domain else user,
+                    "sam_user": f"{domain}\\{user}" if domain else None,
+                    "sid": sids[0] if len(sids) == 1 else None, "display_name": None,
+                    "written": registry.filetime_ns(key.timestamp), "note": note}
     return None
+
+
+PROFILE_LIST = "Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
+
+
+def _profile_sids(software, user: str) -> list[str]:
+    """The SIDs of the ProfileList entries whose profile folder (ProfileImagePath's last part) is `user`."""
+    key = _open(software, PROFILE_LIST)
+    found = []
+    for i, sub in enumerate(key.subkeys() if key is not None else ()):
+        if i >= 10_000:
+            break
+        path = _text(_values(sub), "ProfileImagePath") or ""
+        if path.replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1].casefold() == user.casefold():
+            found.append(sub.name)
+    return found
 
 
 def summary(software, system=None) -> dict:

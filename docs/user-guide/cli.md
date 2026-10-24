@@ -1448,8 +1448,9 @@ there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Window
 `Microsoft\Windows\CurrentVersion\Authentication\LogonUI` (`LastLoggedOnUser`, with the SID and display name; the key
 is written at each logon, so its time dates the last), or else XP's `Winlogon` `DefaultUserName` and
 `DefaultDomainName` (the name the logon screen offers, which can be set by hand; the key's time is any change to
-Winlogon). On the CFReDS images: `.\informant` (Data Leakage PC, 2015-03-25 13:05:47 UTC) and
-`N-1A9ODN6ZXK4LQ\Mr. Evil` (Hacking Case). Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
+Winlogon). XP keeps no SID with the name: the ProfileList entry whose profile folder has the user's name gives it (none
+when two do). On the CFReDS images: `.\informant` (Data Leakage PC, 2015-03-25 13:05:47 UTC) and
+`N-1A9ODN6ZXK4LQ\Mr. Evil`, S-1-5-21-2000478354-688789844-1708537768-1003 (Hacking Case). Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
 Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
 `DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
 `InstallLocation`, the key's last-write time and its path, for [`reg`](#reg). Subkeys with no `DisplayName` (updates,

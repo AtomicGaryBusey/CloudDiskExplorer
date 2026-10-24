@@ -540,8 +540,18 @@ def test_the_last_user_to_log_on():
     xp = winsys.summary(registry.open_hive(_xp_software())[0])["last_logon"]
     assert xp is None                                                      # the XP fixture has no Winlogon value
     software = hw.Key("SOFTWARE")
-    software.key("Microsoft").key("Windows NT").key("CurrentVersion").value("ProductName", hw.REG_SZ, "XP") \
-        .key("Winlogon").value("DefaultUserName", hw.REG_SZ, "Mr. Evil").value("DefaultDomainName", hw.REG_SZ,
-                                                                             "N-1A9ODN6ZXK4LQ")
+    current = software.key("Microsoft").key("Windows NT").key("CurrentVersion").value("ProductName", hw.REG_SZ, "XP")
+    current.key("Winlogon").value("DefaultUserName", hw.REG_SZ, "Mr. Evil").value("DefaultDomainName", hw.REG_SZ,
+                                                                                "N-1A9ODN6ZXK4LQ")
+    profiles = current.key("ProfileList")
+    profiles.key("S-1-5-21-1-2-3-1003").value("ProfileImagePath", hw.REG_SZ,
+                                              "%SystemDrive%\\Documents and Settings\\Mr. Evil")
+    profiles.key("S-1-5-18").value("ProfileImagePath", hw.REG_SZ, "%SystemRoot%\\system32\\config\\systemprofile")
     xp = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
     assert xp["user"] == "N-1A9ODN6ZXK4LQ\\Mr. Evil" and xp["source"] == winsys.WINLOGON and "set by hand" in xp["note"]
+    # XP keeps no SID with the name: the profile whose folder is the user's gives it (the cdexp MCP server's round 31)
+    assert (xp["sid"], xp["sam_user"]) == ("S-1-5-21-1-2-3-1003", "N-1A9ODN6ZXK4LQ\\Mr. Evil")
+    assert "sid from the ProfileList entry whose folder is 'Mr. Evil'" in xp["note"]
+    profiles.key("S-1-5-21-9-9-9-1004").value("ProfileImagePath", hw.REG_SZ, "D:\\Mr. Evil")
+    xp = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
+    assert xp["sid"] is None and "2 ProfileList entries have a folder named 'Mr. Evil'" in xp["note"]
