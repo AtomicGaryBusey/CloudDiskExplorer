@@ -426,3 +426,13 @@ def test_check_image_says_where_it_is_and_stops_on_cancel(env, monkeypatch):
         assert len(fetched) == 1 and fetched[0][0][0] == 0           # the first batch, fetched ahead
     finally:
         image.close()
+
+
+def test_a_header_section_cut_short_is_refused():
+    """The zlib truncation audit (2026-10-24): a header section whose stream was cut short (or lost its Adler-32) gave
+    the case details from part of the text, with no error."""
+    text = "1\nmain\nc\tn\ta\ne\tt\nCASE-1\t1\tEXAMINER\tnotes\t\n\n".encode()
+    assert ewf._inflate(zlib.compress(text), 1 << 20, "header section") == text
+    for cut in (4, len(zlib.compress(text)) // 2):
+        with pytest.raises(ewf.EwfError, match="header section is cut short"):
+            ewf._inflate(zlib.compress(text)[:-cut], 1 << 20, "header section")

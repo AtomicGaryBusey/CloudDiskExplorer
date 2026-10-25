@@ -32,4 +32,6 @@ Assumption the fixes rest on, to confirm by test before relying on it: `eof` is 
   not when the stream is cut short (sizes 512, 4096 and 65536; zeros, random and patterned data; zlib levels 0-9).
 - Fixed: `udif.py` (b647e71: refused, not zero-filled; a decompression bomb refused too, where it was cut to the
   chunk size), `vmdk.py` (grains), `ad1.py` (chunks), `aff.py` (zlib and LZMA pages), `aff4.py` (zlib chunks; the
-  Evimetry and pyaff4 reference images still read and verify).
+  Evimetry and pyaff4 reference images still read and verify), `ewf.py` header sections and `ewf2.py` device
+  information and case data (refused, as a header that does not decompress already was; FTK Imager's E01s still
+  read).

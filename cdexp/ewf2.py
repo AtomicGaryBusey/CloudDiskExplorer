@@ -147,6 +147,8 @@ def _object(fh, section: Section, compression: int) -> dict:
             raise EwfError(f"the {section.name} does not decompress: {exc}") from None
         if len(raw) > MAX_HEADER:
             raise EwfError(f"the {section.name} decompresses to more than {MAX_HEADER >> 20} MiB; refused")
+        if not engine.eof:   # the zlib truncation audit (2026-10-24): geometry read from part of the object
+            raise EwfError(f"the {section.name} is cut short: its compressed stream does not end")
     text = raw.decode("utf-16", "replace").replace("\r\n", "\n")
     lines = text.split("\n")
     try:

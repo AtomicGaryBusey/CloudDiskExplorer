@@ -237,6 +237,8 @@ def _inflate(raw: bytes, limit: int, what: str) -> bytes:
         raise EwfError(f"the {what} does not decompress: {exc}") from None
     if len(out) > limit:
         raise EwfError(f"the {what} decompresses to more than {limit >> 20} MiB; refused")
+    if not engine.eof:   # the zlib truncation audit (2026-10-24): case details read from part of the text
+        raise EwfError(f"the {what} is cut short: its compressed stream does not end")
     return out
 
 

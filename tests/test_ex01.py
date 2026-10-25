@@ -3,6 +3,7 @@ compressed in two segment files with MD5 and SHA-1, one stored, one of 4096-byte
 kind (compressed, stored with an Adler-32, pattern fill). Each disk against its SHA-256 as made."""
 
 import hashlib
+import io
 import shutil
 import struct
 import tarfile
@@ -157,3 +158,16 @@ def test_gui_opens_an_ex01(made, env, server):  # noqa: F811
     server.json("POST", "/api/disks", {"name": "gui-ex01", "url": str(made / "deflate.Ex01")}, expect=201)
     body = server.json("GET", "/api/disks/gui-ex01")
     assert body["size"] == SETS["deflate"][1]
+
+
+def test_a_device_information_section_cut_short_is_refused():
+    """The zlib truncation audit (2026-10-24): an EWF2 device information section (the image's geometry) whose stream
+    was cut short gave the values from part of the object, with no error."""
+    text = "1\nmain\nsn\tts\tbp\nSERIAL\t2880\t512\n\n".encode("utf-16-le")
+    for stream, ok in ((zlib.compress(text), True), (zlib.compress(text)[:-4], False)):
+        section = ewf2.Section(kind=1, flags=0, descriptor=0, data=0, size=len(stream), padding=0)
+        if ok:
+            assert ewf2._object(io.BytesIO(stream), section, 1)["ts"] == "2880"
+        else:
+            with pytest.raises(ewf.EwfError, match="device information is cut short"):
+                ewf2._object(io.BytesIO(stream), section, 1)
