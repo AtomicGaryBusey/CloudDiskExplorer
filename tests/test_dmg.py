@@ -894,6 +894,12 @@ def test_apfs_keybag_extents_are_bounded_before_they_are_read(apfs_encrypted):
     with pytest.raises(apple.AppleError, match="volume keybag of 1000000000 blocks"):
         apple.unlock_apfs(volume, APFS_ENC["password"])
 
+    for start in (-5, 1 << 63):                                       # paddr_t is signed: negative, or wrapped
+        volume = sealed()
+        volume.container.sb.object.nx_keylocker.pr_start_paddr = start
+        with pytest.raises(apple.AppleError, match="container keybag of 1 blocks"):
+            apple.unlock_apfs(volume, APFS_ENC["password"])
+
     volume = sealed()
     volume.container.sb.object.nx_keylocker.pr_start_paddr = 0   # no keylocker at all
     with pytest.raises(apple.AppleError, match="holds no key for it"):

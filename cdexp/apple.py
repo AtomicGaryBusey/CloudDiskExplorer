@@ -36,7 +36,7 @@ class ApfsWrongPassword(AppleError):
 MAX_KEK_ITERATIONS = 10_000_000
 MAX_KEK_ITERATIONS_TOTAL = 20_000_000
 MAX_KEKS = 64   # unlock records per volume: macOS writes a few (users, the recovery key)
-MAX_KEYBAG_BLOCKS = 16   # a keybag's extent, read whole and decrypted by dissect: macOS writes one block
+MAX_KEYBAG_BLOCKS = 16   # a keybag's extent, read whole and decrypted by dissect: one block in the images seen
 
 
 def _check_keybags(volume) -> bool:
@@ -50,7 +50,9 @@ def _check_keybags(volume) -> bool:
         blocks = sb.nx_block_count
 
         def check(prange, what):
-            if not 0 < prange.pr_block_count <= MAX_KEYBAG_BLOCKS or prange.pr_start_paddr + prange.pr_block_count > blocks:
+            # pr_start_paddr is signed: a negative start passed the end check (the review of dissect.apfs#11's fix)
+            if (not 0 < prange.pr_block_count <= MAX_KEYBAG_BLOCKS or prange.pr_start_paddr <= 0
+                    or prange.pr_start_paddr + prange.pr_block_count > blocks):
                 raise AppleError(f"an APFS {what} keybag of {prange.pr_block_count} blocks at block "
                                  f"{prange.pr_start_paddr}: damaged")
         if sb.nx_keylocker.pr_start_paddr == 0:
