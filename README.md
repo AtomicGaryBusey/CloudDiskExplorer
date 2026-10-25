@@ -759,7 +759,8 @@ surrogate), [dissect.fat#44](https://github.com/fox-it/dissect.fat/issues/44) (t
 [dissect.apfs#9](https://github.com/fox-it/dissect.apfs/issues/9) (sparse files' holes),
 [dissect.apfs#10](https://github.com/fox-it/dissect.apfs/issues/10) (decmpfs size without UF_COMPRESSED),
 [dissect.apfs#11](https://github.com/fox-it/dissect.apfs/issues/11) (hardening: unbounded keybag and attribute reads),
-[dissect.apfs#12](https://github.com/fox-it/dissect.apfs/issues/12) (empty B-tree nodes),
+[dissect.apfs#12](https://github.com/fox-it/dissect.apfs/issues/12) (empty B-tree nodes; fix offered as
+[pull request #13](https://github.com/fox-it/dissect.apfs/pull/13)),
 [libfshfs#16](https://github.com/libyal/libfshfs/issues/16) (HFS+ resource forks past their eighth extent),
 [libfshfs#17](https://github.com/libyal/libfshfs/issues/17) (decmpfs without the UF_COMPRESSED flag), and in
 dissect.evidence,
