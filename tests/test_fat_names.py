@@ -12,6 +12,8 @@ from cdexp.fatfix import cased_short_name
 
 def test_cased_short_name():
     assert cased_short_name("AGENT.LOG", 0x18) == "agent.log"
+    # Only A-Z, as Windows lowers them (fastfat's Fat8dot3ToString): other letters keep their stored case
+    assert cased_short_name("\u00c4GENT.\u00c9LG", 0x18) == "\u00c4gent.\u00c9lg"
     assert cased_short_name("AGENT.LOG", 0x08) == "agent.LOG"
     assert cased_short_name("AGENT.LOG", 0x10) == "AGENT.log"
     assert cased_short_name("AGENT.LOG", 0x00) == "AGENT.LOG"

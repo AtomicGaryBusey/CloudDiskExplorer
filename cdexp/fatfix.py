@@ -13,7 +13,9 @@ an unreadable directory and `cat`/`cp` report as an error.
 A name such as `agent.log` that fits 8.3 and is all lower case gets no long-name entries: Windows stores it as
 `AGENT   LOG` and records the case in two bits of the entry's reserved byte (DIR_NTRes): 0x08, the name is lower
 case, and 0x10, the extension is. Windows and Linux (`CASE_LOWER_BASE` and `CASE_LOWER_EXT` in the kernel's
-include/uapi/linux/msdos_fs.h) show it as `agent.log`; dissect.fat ignores the bits and gives `AGENT.LOG`.
+include/uapi/linux/msdos_fs.h) show it as `agent.log`; dissect.fat ignores the bits and gives `AGENT.LOG`
+(dissect.fat#44). Only A-Z are lowered, as Windows lowers them; Linux lowers through its code page's table, so for
+other letters the two can differ, and Windows is followed.
 `patch()` applies them to the name of an entry without a long name. `short_name` stays as stored.
 """
 
@@ -25,8 +27,10 @@ CASE_LOWER_BASE, CASE_LOWER_EXT = 0x08, 0x10
 
 
 def _lower(text: str) -> str:
-    """Lower case, one character for one (as Linux's NLS tables map them): 'İ'.lower() would add a character."""
-    return "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+    """Lower case A-Z only, as Windows does (`Fat8dot3ToString` in Microsoft's fastfat source, which skips a
+    double-byte character's two bytes): every other character keeps the case it is stored in. Until 2026-10-24 this
+    lowered every letter, so 'Ä' (cp437 0x8E) showed as 'ä', a name Windows does not show."""
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
 
 
 def cased_short_name(short_name: str, nt_res: int) -> str:
