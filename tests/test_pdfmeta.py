@@ -81,6 +81,24 @@ def test_info_in_an_object_stream():
     assert (found["author"], found["title"]) == ("Packed Person", "In a stream")
 
 
+def test_an_object_stream_cut_short_gives_no_part_of_its_last_object():
+    """The zlib truncation audit (2026-10-24): an object stream cut short was read as it was, so its last object (the
+    Info dictionary here) gave values from part of itself: a CreationDate cut to 14:00 rather than 14:32, or text past
+    a cut. The objects before the last end where the next starts; the last is dropped when the stream does not end.
+    Every value read is now the whole document's, or the XMP's."""
+    info = (b"/Author <FEFF0049006100630061006E> /Title (A title of some length \\(with parens\\)) "
+            b"/Creator (Microsoft\\256 Word) /CreationDate (D:20150324143200-04'00')")
+    whole = pdf(info, packed=True)
+    stream = zlib.compress(b"4 0 << " + info + b" >>")
+    assert whole.count(stream) == 1
+    full = pdfmeta.read(whole)
+    xmp = {"author": "Iaman Informant; Second Author", "created": full["created"]}
+    for cut in range(1, len(stream)):
+        found = pdfmeta.read(whole.replace(stream, stream[:cut]))
+        for key in ("author", "title", "creator", "created"):
+            assert found.get(key) in (None, full.get(key), xmp.get(key)), (cut, key, found.get(key))
+
+
 def test_an_encrypted_pdfs_strings_are_not_decoded():
     found = pdfmeta.read(pdf(INFO, encrypt=True))
     assert "title" not in found and "encrypted" in found["pdf_note"]

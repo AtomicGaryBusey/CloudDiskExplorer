@@ -167,6 +167,8 @@ def _object_streams(data: bytes, budget: list) -> dict:
         budget[0] -= len(out)
         pairs = re.findall(rb"(\d{1,10})\s+(\d{1,10})", out[:int(first.group(1))])[:int(n.group(1))]
         offsets = [(int(a), int(first.group(1)) + int(b)) for a, b in pairs]
+        if not engine.eof:   # cut short, or at the cap: the last object may be part of itself (the zlib truncation
+            offsets = offsets[:-1]   # audit, 2026-10-24); the others end where the next starts, so are whole
         for i, (number, at) in enumerate(offsets):
             end = offsets[i + 1][1] if i + 1 < len(offsets) else len(out)
             if 0 <= at <= end <= len(out):

@@ -34,4 +34,8 @@ Assumption the fixes rest on, to confirm by test before relying on it: `eof` is 
   chunk size), `vmdk.py` (grains), `ad1.py` (chunks), `aff.py` (zlib and LZMA pages), `aff4.py` (zlib chunks; the
   Evimetry and pyaff4 reference images still read and verify), `ewf.py` header sections and `ewf2.py` device
   information and case data (refused, as a header that does not decompress already was; FTK Imager's E01s still
-  read), `pstcarve.py` (a block cut short, or short of its footer's size, is not recovered).
+  read), `pstcarve.py` (a block cut short, or short of its footer's size, is not recovered), `pdfmeta.py` object
+  streams (the last object dropped when the stream does not end: cut at each of its lengths, the old code gave a
+  CreationDate of 14:00 for 14:32 and garbage titles). PDF XMP needs no change: `_xmp` reads only a packet with its
+  closing `</x:xmpmeta>` that parses as XML, so a cut packet gives no values. Refusing every PDF stream without its
+  Adler-32 was not done: writers omit it and readers accept that, so it would lose metadata from whole documents.
