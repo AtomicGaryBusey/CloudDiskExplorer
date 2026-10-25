@@ -2,12 +2,14 @@
 system around them), read as its files: Ad1Image over the stream its segments hold (Ad1Stream), which an encrypted
 image (ADCRYPT) decrypts first.
 
-Written from real FTK Imager 8.3.0.27 output (tests/fixtures/ad1-sets: a folder of known files, plain, split and
+Written from real FTK Imager 8.3.0.27 output (AD1 version 4) and 3.1.1.8 output (version 3, the image name at
+offset 48 rather than 92; times UTC there too) (tests/fixtures/ad1-sets: a folder of known files, plain, split and
 encrypted), with dissect.evidence's ad1 and adcrypt modules (AGPL-3.0, a dev dependency) as a description and a
 cross-check, not code: see docs/forensics/parser-sources.md, "AD1".
 
 A segment file (.ad1, .ad2, ...) is a 512-byte header ("ADSEGMENTEDFILE\\0"; the segment number, from 1, and the
-count; the segment's size, header included) and data: the segments' data joined is one stream, whose offset 0 is the
+count; the fragment size chosen, header included, which every segment but the last fills: 1,500 MB by default)
+and data: the segments' data joined is one stream, whose offset 0 is the
 logical image header ("ADLOGICALIMAGE\\0\\0": version 3 or 4, the zlib chunk size, the offset of the first entry and
 the image's name, the folder or "Custom Content Image([Multi])"). An entry is the offsets of its next sibling, its
 first child, its first metadata item and its chunk table, its size, its type (0 file, 2 deleted, 5 folder) and its

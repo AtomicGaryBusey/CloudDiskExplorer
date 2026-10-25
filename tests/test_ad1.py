@@ -53,9 +53,18 @@ def sets(tmp_path_factory):
     return folder
 
 
-@pytest.mark.parametrize("name", ["small", "small-nocomp"])
+@pytest.mark.parametrize("name", ["small", "small-nocomp", "v311"])
 def test_plain_images_read_as_the_source(sets, name):
     assert _files(str(sets / f"{name}.ad1")) == EXPECTED["source"]
+
+
+def test_ftk_imager_3_writes_version_3_and_encrypts_it_the_same_way(sets):
+    disk = cli.open_any(str(sets / "v311-pw.ad1"), {"image": {"password": "cdexp-test-only"}})
+    try:
+        assert Ad1FS(disk).image.version == 3
+    finally:
+        disk.close()
+    assert _files(str(sets / "v311-pw.ad1"), {"image": {"password": "cdexp-test-only"}}) == EXPECTED["source"]
 
 
 def test_encrypted_with_a_password(sets, env, capsysbinary):  # noqa: F811
