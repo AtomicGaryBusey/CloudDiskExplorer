@@ -280,8 +280,9 @@ internal snapshots are listed and the current state read. Checked against qemu-i
 LUKS-encrypted images (qemu's `encrypt.format=luks`, aes-xts-plain64) are read with their password (`cdexp unlock
 DISK -v image`, or the GUI's Image password, as for encrypted Apple images), checked against qemu-img's own
 decryption; the old AES encryption, external data files and subclusters are refused by name. QEMU's first qcow format (version
-1) is read too, compressed clusters and backing files included, checked against qemu-img. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img; a VDI differencing
-image is refused by name (its parent is named only by UUID, in VirtualBox's media registry).
+1) is read too, compressed clusters and backing files included, checked against qemu-img. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img, and VDI snapshots
+(differencing images) through their parents, found by UUID beside them or above their Snapshots folder and checked,
+identical to VirtualBox 7.2's own flattening of a two-level chain.
 
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the

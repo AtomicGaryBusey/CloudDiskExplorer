@@ -4,9 +4,17 @@ Written from the layout VirtualBox documents in its VDI header (VBox/vd-ifs and 
 open-source tree, used as a description only) and checked against qemu-img on images it made. After 64 bytes of
 text, the header has the signature 0xBEDA107F, the version (1.1), the image type (1 dynamic, 2 fixed, 3 undo, 4
 differencing), the offsets of the block map and of the data, the disk size and the block size (1 MiB), and the
-image's UUIDs. Each 32-bit block map entry gives the block's number in the data area, or 0xFFFFFFFF (never written:
-zeros) or 0xFFFFFFFE (written as zeros). A differencing image names its parent only by UUID, kept in VirtualBox's
-media registry, so it is refused by name rather than read without its parent.
+image's UUIDs: its own (0x188), its last modification's (0x198), and for a differencing image its parent's (0x1A8)
+and the parent's modification UUID when the child was made (0x1B8). Each 32-bit block map entry gives the block's
+number in the data area, or 0xFFFFFFFF (never written: zeros, or in a differencing image the parent's) or 0xFFFFFFFE
+(written as zeros).
+
+A differencing image (a snapshot) names its parent only by UUID, so the parent is found by it: given as
+chain:CHILD+PARENT, or among the .vdi files beside the child, in the folder above a Snapshots folder (VirtualBox's
+layout: the base disk in the VM's folder, snapshots in Snapshots/{UUID}.vdi) and in folders given with parents:. A
+parent whose UUID is not the one named, or that was modified after the snapshot was taken (its modification UUID
+differs), is refused, never read in its place. Checked against VirtualBox 7.2.22's own flattening of a base, child
+and grandchild it made (tests/fixtures/make-vdi-chain.ps1).
 """
 
 from __future__ import annotations
@@ -23,6 +31,8 @@ FREE, ZERO = 0xFFFFFFFF, 0xFFFFFFFE
 TYPES = {1: "dynamic", 2: "fixed", 3: "undo", 4: "differencing"}
 MAX_BLOCK = 1 << 30
 MAX_BLOCKS = 1 << 28
+MAX_PARENT_CANDIDATES = 512     # .vdi files whose headers are read looking for a parent by UUID
+NIL = "00000000-0000-0000-0000-000000000000"
 
 
 class VdiError(Exception):
@@ -42,9 +52,59 @@ def is_vdi(fh) -> bool:
     return len(raw) == 4 and struct.unpack("<I", raw)[0] == SIGNATURE
 
 
+def header_uuids(fh) -> tuple[str, str] | None:
+    """(UUID, modification UUID) of a VDI image, or None if it is not one."""
+    try:
+        fh.seek(0)
+        head = fh.read(0x1C8)
+    except OSError:
+        return None
+    if len(head) < 0x1C8 or struct.unpack_from("<I", head, 0x40)[0] != SIGNATURE:
+        return None
+    return str(uuid.UUID(bytes_le=head[0x188:0x198])), str(uuid.UUID(bytes_le=head[0x198:0x1A8]))
+
+
+def parent_candidates(source: str, wanted: str, folders=()) -> list[str]:
+    """Local .vdi files whose own UUID is `wanted`: beside `source`, in the folder above a Snapshots folder, and in
+    `folders` (parents:); at most MAX_PARENT_CANDIDATES headers read."""
+    import os
+
+    places = []
+    if source and "://" not in source and not source.startswith(("inner:", "chain:", "parts:")):
+        here = os.path.dirname(os.path.abspath(source))
+        places.append(here)
+        if os.path.basename(here).lower() == "snapshots":
+            places.append(os.path.dirname(here))
+    places += [f for f in folders if f and "://" not in f]
+    found, read = [], 0
+    for folder in dict.fromkeys(places):
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if not name.lower().endswith(".vdi") or os.path.abspath(path) == os.path.abspath(source or ""):
+                continue
+            if read >= MAX_PARENT_CANDIDATES:
+                return found
+            read += 1
+            try:
+                if not os.path.isfile(path):
+                    continue
+                with open(path, "rb") as fh:
+                    ids = header_uuids(fh)
+            except OSError:
+                continue
+            if ids and ids[0] == wanted:
+                found.append(path)
+    return found
+
+
 class VdiDisk(io.RawIOBase):
-    def __init__(self, fh, source: str = ""):
+    def __init__(self, fh, source: str = "", opener=None, parent=None, search=()):
         self.fh, self.source = fh, source
+        self.parent = None
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
         self.file_size = fh.tell()
@@ -55,9 +115,8 @@ class VdiDisk(io.RawIOBase):
         if version >> 16 != 1:
             raise VdiError(f"VDI version {version >> 16}.{version & 0xFFFF}: only 1.x is read")
         kind, = struct.unpack_from("<I", head, 0x4C)
-        if kind not in (1, 2):
-            raise VdiError(f"a VirtualBox {TYPES.get(kind, f'type {kind}')} image: its parent is named only by UUID "
-                           f"in VirtualBox's media registry, so it is not read")
+        if kind not in (1, 2, 4):
+            raise VdiError(f"a VirtualBox {TYPES.get(kind, f'type {kind}')} image: not read")
         map_at, data_at = struct.unpack_from("<II", head, 0x154)
         size, block, extra, blocks, allocated = struct.unpack_from("<QIIII", head, 0x170)
         if not 512 <= block <= MAX_BLOCK or block & (block - 1):
@@ -69,6 +128,9 @@ class VdiDisk(io.RawIOBase):
         self.kind, self.size, self.block, self.extra, self.data_at = TYPES[kind], size, block, extra, data_at
         self.allocated_blocks = allocated
         self.uuid = str(uuid.UUID(bytes_le=head[0x188:0x198]))
+        self.modified_uuid = str(uuid.UUID(bytes_le=head[0x198:0x1A8]))
+        self.parent_uuid = str(uuid.UUID(bytes_le=head[0x1A8:0x1B8]))
+        self.parent_modified_uuid = str(uuid.UUID(bytes_le=head[0x1B8:0x1C8]))
         self.map = array("I", self._read(map_at, 4 * blocks)) if blocks else array("I")   # 4 bytes an entry
         if self.map.itemsize != 4:
             raise VdiError("no 32-bit array type")
@@ -78,7 +140,50 @@ class VdiDisk(io.RawIOBase):
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
         self.allocated = None
+        if kind == 4:
+            self.parent = self._parent(parent, opener, search)
 
+    def _parent(self, given, opener, search):
+        """The parent this snapshot names, checked: its UUID, and its modification UUID when the child was made."""
+        wanted = self.parent_uuid
+        if wanted == NIL:
+            raise VdiError("a differencing image that names no parent")
+        errors = []
+        if given is not None:
+            candidates = [given]
+        else:
+            if opener is None:
+                raise VdiError(f"a VirtualBox snapshot (differencing image): its parent {wanted} is needed; give it as "
+                               f"chain:CHILD+PARENT")
+            candidates = parent_candidates(self.source, wanted, search)
+            if not candidates:
+                raise VdiError(f"a VirtualBox snapshot (differencing image) whose parent {wanted} was not found: no "
+                               f".vdi with that UUID beside it (or above its Snapshots folder); give a folder to look "
+                               f"in as parents:DIR#CHILD, or the parent as chain:CHILD+PARENT")
+        for candidate in candidates:
+            parent = candidate
+            try:
+                if not isinstance(candidate, io.IOBase) and not hasattr(candidate, "read"):
+                    parent = opener(candidate)
+            except Exception as exc:
+                errors.append(f"{candidate}: {exc}")
+                continue
+            theirs = getattr(parent, "uuid", None)
+            problem = None
+            if theirs != wanted:
+                problem = f"its UUID is {theirs or 'not a VDI UUID'}, not the parent {wanted} this snapshot names"
+            elif getattr(parent, "modified_uuid", None) != self.parent_modified_uuid:
+                problem = (f"it was modified after this snapshot was taken (modification UUID "
+                           f"{getattr(parent, 'modified_uuid', None)}, the snapshot recorded "
+                           f"{self.parent_modified_uuid}): reading through it would mix two states")
+            elif parent.size < self.size:
+                problem = "it is smaller than the snapshot"
+            if problem is None:
+                return parent
+            errors.append(f"{candidate}: {problem}" if isinstance(candidate, str) else problem)
+            if parent is not given:
+                parent.close()
+        raise VdiError("the parent is not the one this snapshot names: " + "; ".join(errors))
     def _read(self, offset: int, length: int) -> bytes:
         with self.lock:
             self.fh.seek(offset)
@@ -94,7 +199,9 @@ class VdiDisk(io.RawIOBase):
             number, inside = divmod(offset, self.block)
             n = min(end - offset, self.block - inside)
             entry = self.map[number] if number < len(self.map) else FREE
-            if entry in (FREE, ZERO):
+            if entry == FREE and self.parent is not None:
+                yield offset, n, "parent"                # never written here: the parent's
+            elif entry in (FREE, ZERO):
                 yield offset, n, None
             else:
                 at = self.data_at + entry * (self.block + self.extra) + self.extra + inside
@@ -124,23 +231,47 @@ class VdiDisk(io.RawIOBase):
         done = 0
         for voff, n, at in self.runs(self.pos, want):
             i = voff - self.pos
-            buffer[i:i + n] = bytes(n) if at is None else self._read(at, n)
+            buffer[i:i + n] = bytes(n) if at is None else self._from_parent(voff, n) if at == "parent" \
+                else self._read(at, n)
             done = i + n
         self.pos += done
         return done
 
-    def allocated_ranges(self) -> list[tuple[int, int]]:
-        """The virtual ranges the image stores blocks for (not free or zero blocks)."""
-        from .seeking import merge_ranges
+    def _from_parent(self, offset: int, length: int) -> bytes:
+        with self.lock:
+            self.parent.seek(offset)
+            data = self.parent.read(length)
+        if len(data) < length:
+            raise VdiReadError(f"short read at byte {offset} of the parent image")
+        return data
 
-        return merge_ranges([(i * self.block, min((i + 1) * self.block, self.size)) for i, entry in enumerate(self.map)
-                             if entry not in (FREE, ZERO) and i * self.block < self.size])
+    def allocated_ranges(self) -> list[tuple[int, int]] | None:
+        """The virtual ranges the image (or, for a snapshot, its parent) stores blocks for (not free or zero
+        blocks); None when the parent cannot tell."""
+        from .seeking import merge_ranges, parent_ranges
+
+        spans = [(i * self.block, min((i + 1) * self.block, self.size)) for i in range(len(self.map))
+                 if i * self.block < self.size]
+        own = merge_ranges([span for span, entry in zip(spans, self.map) if entry not in (FREE, ZERO)])
+        if self.parent is None:
+            return own
+        inherited = parent_ranges(self.parent, self.size)
+        if inherited is None:
+            return None
+        below = merge_ranges([span for span, entry in zip(spans, self.map) if entry == FREE])
+        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in below if max(a, c) < min(b, d)]
+        return merge_ranges(own, clipped)
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        if not hasattr(self.fh, "prefetch_ranges"):
-            return 0
-        own = [(at, n) for offset, length in ranges for _, n, at in self.runs(offset, length) if at is not None]
-        return self.fh.prefetch_ranges(own, progress) if own else 0
+        runs = [(offset, n, at) for start, length in ranges for offset, n, at in self.runs(start, length)]
+        done = 0
+        own = [(at, n) for _, n, at in runs if isinstance(at, int)]
+        if own and hasattr(self.fh, "prefetch_ranges"):
+            done += self.fh.prefetch_ranges(own, progress)
+        below = [(offset, n) for offset, n, at in runs if at == "parent"]
+        if below and hasattr(self.parent, "prefetch_ranges"):
+            done += self.parent.prefetch_ranges(below, progress) or 0
+        return done
 
     @property
     def stats(self):
@@ -149,10 +280,14 @@ class VdiDisk(io.RawIOBase):
     def describe(self) -> str:
         text = (f"VirtualBox VDI, {self.kind}, {self.size / 2**30:.2f} GiB, {self.block >> 20 or self.block} "
                 f"{'MiB' if self.block >= 1 << 20 else 'byte'} blocks, UUID {self.uuid}")
+        if self.parent is not None:
+            text += f"; snapshot of {self.parent_uuid}, below it: {self.parent.describe()}"
         return text + (f"; description {self.description[:100]!r}" if self.description else "")
 
     def close(self):
         try:
             self.fh.close()
+            if self.parent is not None:
+                self.parent.close()
         finally:
             super().close()

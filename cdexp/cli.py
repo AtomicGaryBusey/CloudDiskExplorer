@@ -903,7 +903,7 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
             raise ContainerError(f"qcow2: {exc}") from None
     if vdi.is_vdi(disk):
         try:
-            return vdi.VdiDisk(disk, source)
+            return vdi.VdiDisk(disk, source, opener=opener, parent=parent, search=search)
         except vdi.VdiError as exc:
             raise ContainerError(f"VDI: {exc}") from None
     if head == b"# Disk DescriptorFile":       # a VMDK descriptor: its extents are files beside it

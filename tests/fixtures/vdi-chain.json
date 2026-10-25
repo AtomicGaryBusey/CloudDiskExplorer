@@ -1,0 +1,18 @@
+{
+ "_source": "VirtualBox 7.2.22 (Windows 11 ARM64): VBoxManage clonemedium --format RAW of each, 2026-10-24",
+ "base.vdi": {
+  "uuid": "91e44010-e4dd-4192-8e1b-085fa866b740",
+  "flat_sha256": "d2de272b30017f7ac4a1856c1ec1fe99a7ff0339be8c57070ab519f916b4018d",
+  "size": 16777216
+ },
+ "child.vdi": {
+  "uuid": "90e0723a-080f-4643-9dc0-739fd8bbaaeb",
+  "flat_sha256": "79332b75443e3f500f7e3735012c68c4ea2958e9d07881871176e33adc8d4895",
+  "size": 16777216
+ },
+ "grandchild.vdi": {
+  "uuid": "1c2b98a3-0473-4815-a2e4-fadda577762d",
+  "flat_sha256": "88b2e516f013cd0dbb6880a7076aad34c18c26513cd27944b4162613d28ae630",
+  "size": 16777216
+ }
+}
