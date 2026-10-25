@@ -189,11 +189,13 @@ class AffDisk(io.RawIOBase):
 
     def _date_basis(self) -> str:
         """What acquisition_date's clock is: FTK Imager writes the acquiring computer's local time there (checked on
-        4.2.2.0 at UTC-7: its report 20:17:29, the segment 20:17:29; its E01s hold UTC); no zone is recorded."""
+        4.2.2.0 and 8.3.0.27 at UTC-7: their reports 20:17:29 and 21:38:41, the segments the same; their E01s hold
+        UTC); no zone is recorded."""
         creator = str(self.aff_evidence.get("creator") or "")
         if creator.startswith("ADI"):
             return (" (the acquiring computer's local time, no zone recorded: FTK Imager writes AFF times so, checked "
-                    "on 4.2.2.0" + ("" if creator == "ADI4.2.2.0" else f"; {creator} not checked") + ")")
+                    "on 4.2.2.0 and 8.3.0.27" + ("" if creator in ("ADI4.2.2.0", "ADI8.3.0.27")
+                                                 else f"; {creator} not checked") + ")")
         return " (no zone recorded)"
 
     def page(self, n: int) -> bytes:

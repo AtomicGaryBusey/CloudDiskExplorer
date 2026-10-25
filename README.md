@@ -265,9 +265,9 @@ unlock -v image`, `--keyfile` for the key: PEM, DER or an unprotected .pfx); che
 output: compressed and not, split, and encrypted with a password and to a certificate. The same AD encryption on
 E01 and SMART images (FTK Imager's command line: `--outpass`, `--outcert`) is decrypted the same way, split sets
 included, and SMART images (EWF-S01, `.s01`) are read; checked against FTK Imager 3.1.1's own. An E01 header's times
-written by FTK Imager are UTC, not local time as EnCase writes them, and are shown so (checked on 3.1.1 and
-4.2.2.0); an AFF's acquisition time written by FTK Imager is the acquiring computer's local time, and is shown so
-(checked on 4.2.2.0).
+written by FTK Imager are UTC, not local time as EnCase writes them, and are shown so (checked on 3.1.1, 4.2.2.0
+and 8.3.0.27); an AFF's acquisition time written by FTK Imager is the acquiring computer's local time, and is shown
+so (checked on 4.2.2.0 and 8.3.0.27).
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it

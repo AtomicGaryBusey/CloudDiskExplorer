@@ -575,7 +575,7 @@ named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name. An
 `file_000.aff`, `file_001.aff`, ... with the image's pages spread over them) opens as one image, locally or at a URL
 (its files are tried in turn, to the first missing). AFM is not read; AFF4 is (below). An AFF records its acquisition
 time with no zone: written by FTK Imager (its creator `ADI...`), it is the acquiring computer's local time, and is
-shown so (checked on 4.2.2.0, whose E01s of the same disk hold UTC); from another writer it says no zone is recorded. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
+shown so (checked on 4.2.2.0 and 8.3.0.27, whose E01s of the same disk hold UTC); from another writer it says no zone is recorded. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
 identical byte for byte to the E01 copies beside them, and match their own stored hashes.
 
 ```sh
@@ -715,7 +715,8 @@ entries, the chunks following in the same section. An E01 or SMART image FTK Ima
 command line's `--outpass` or `--outcert`) opens with its password or the certificate's private key, as an
 [AD1](#ad1-images) does (`cdexp unlock DISK -v image`, the same encryption), split sets included. An E01 header's
 times written by FTK Imager (its `acquired with` is `ADI...`) are UTC, not the acquiring computer's local time as
-EnCase writes them, and are shown so: checked on FTK Imager 3.1.1 and 4.2.2.0, at UTC-7, against their own reports;
+EnCase writes them, and are shown so: checked on FTK Imager 3.1.1, 4.2.2.0 and 8.3.0.27, at UTC-7, against their
+own reports;
 another FTK version is shown as UTC too, saying it was not checked. Checked on images FTK Imager 3.1.1 and 4.2.2.0
 made (`tests/fixtures/ftk311.tar.xz`, `ftk422.tar.xz`).
 

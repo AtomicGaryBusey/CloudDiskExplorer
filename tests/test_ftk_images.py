@@ -89,3 +89,21 @@ def test_ftk_imager_4_e01_utc_and_aff_local(tmp_path, env):  # noqa: F811
     finally:
         e01.close()
         aff.close()
+
+
+
+def test_ftk_imager_8_3_the_same_and_named_as_checked(tmp_path, env):  # noqa: F811
+    """FTK Imager 8.3.0.27, its report 21:38:41 local at UTC-7: E01 header 4 38 40 (UTC), AFF 21:38:41 (local)."""
+    with tarfile.open(FIXTURES / "ftk422.tar.xz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    e01 = cli.open_any(str(tmp_path / "v83-e01.E01"))
+    aff = cli.open_any(str(tmp_path / "v83-aff.aff"))
+    try:
+        assert hashlib.sha256(e01.read()).hexdigest() == EXPECTED["disk_sha256"]
+        assert hashlib.sha256(aff.read()).hexdigest() == EXPECTED["disk_sha256"]
+        assert "acquired 2026-10-25 04:38:40 UTC (FTK Imager writes UTC here" in e01.describe()
+        assert "not checked" not in e01.describe() and "not checked" not in aff.describe()
+        assert "acquired '2026-10-24 21:38:41' (the acquiring computer's local time" in aff.describe()
+    finally:
+        e01.close()
+        aff.close()

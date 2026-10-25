@@ -476,8 +476,8 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   FTK Imager 3.1.1 is command-line only (no AD1). Its images (2026-10-24): SMART read (its tables have no footer: it
   was refused), E01 and SMART with AD encryption decrypted (password, certificate, split sets), and its E01 header
   times found to be UTC (EnCase's are local): labelled so for av ADI3. 4.2.2.0 (2026-10-24): AD1 version 4, plain and
-  encrypted, read; its E01 header times UTC too, its AFF's acquisition time local (both now labelled so). Still: an
-  E01 from FTK Imager 8.x (its header times), and the AFF time basis of afflib's own aimage. (Done 2026-10-24: AD1 version 3, from FTK Imager 3.1.1.8's GUI, plain and encrypted, read; its
+  encrypted, read; its E01 header times UTC too, its AFF's acquisition time local (both now labelled so). (Done 2026-10-24: FTK
+  Imager 8.3.0.27 the same, E01 header UTC, AFF local.) Still: the AFF time basis of afflib's own aimage. (Done 2026-10-24: AD1 version 3, from FTK Imager 3.1.1.8's GUI, plain and encrypted, read; its
   times UTC too.) Running old FTK Imager on Windows 11: its AccessData signing certificate (2012) is revoked, so
   Windows blocks its elevation prompt ("An administrator has blocked you from running this app"); started from an
   elevated terminal it runs (no prompt to block). A note for the user guide, as examiners meet it too. Common because FTK Imager is free and widely used for file
