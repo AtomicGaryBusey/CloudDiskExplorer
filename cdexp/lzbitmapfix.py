@@ -4,6 +4,9 @@
 - A chunk whose last token has no nibble after it raised a bare StopIteration (`next(tokens)` with no default): the
   file could not be read, and the error named nothing. First seen on a Siri voice asset macOS 27 wrote.
 - A repeated token went on being output after the chunk was complete: the data came out too long, with no error.
+- Hardened here after cdexp's commit security review: a compressed chunk smaller than its own header and token map
+  read that header again forever (dissect.util has the same loop); one cut short, or whose tokens end before its
+  size, raised nothing and gave part of the chunk.
 
 Checked against macOS's own libcompression (COMPRESSION_LZBITMAP) on 3,000 streams its encoder wrote: dissect.util's
 decoder raised on 223 and decoded 133 wrong; this one decodes all of them. Reported upstream with a fix staged
@@ -61,9 +64,14 @@ def decompress(src: bytes | BinaryIO) -> bytes:
             token_offset = int.from_bytes(src.read(3), "little")
             literal_offset = 15
 
-            # Buffer the whole chunk
+            # Buffer the whole chunk: its 15-byte header, and the 17 bytes of its token map at its end, at least (a
+            # smaller size read the same header again forever: the commit security review of cdexp/lzbitmapfix.py)
+            if compressed_size < 15 + 17:
+                raise ValueError(f"Invalid LZBITMAP chunk size {compressed_size}")
             src.seek(-15, io.SEEK_CUR)
             buf = memoryview(src.read(compressed_size))
+            if len(buf) != compressed_size:
+                raise ValueError("Truncated LZBITMAP chunk")
 
             # Build the bitmap/token map
             token_map = []
@@ -84,7 +92,8 @@ def decompress(src: bytes | BinaryIO) -> bytes:
             prev_token = None
             while uncompressed_size > 0:
                 if (idx := next(tokens, None) if prev_token is None else prev_token) is None:
-                    break
+                    # The tokens ended before the chunk did: not the data, but part of it
+                    raise ValueError("LZBITMAP chunk ends before its uncompressed size")
 
                 if idx == 0xF:
                     # 0xF indicates a repeat count

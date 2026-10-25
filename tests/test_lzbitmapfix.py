@@ -61,3 +61,15 @@ def test_against_apples_library():
         assert lzbitmapfix.decompress(stream) == data, (n, size)
         compared += 1
     assert compared > 250
+
+
+def test_damaged_chunks_are_errors_not_loops_or_part_of_the_data():
+    """The commit security review: a compressed chunk declaring 0 bytes was read again forever."""
+    header = b"ZBM\x09"
+    for chunk in (b"\x00\x00\x00" + b"\x10\x00\x00" + bytes(9),                 # compressed size 0
+                  b"\x1f\x00\x00" + b"\x10\x00\x00" + bytes(9)):                # 31: under header + token map
+        with pytest.raises(ValueError, match="Invalid LZBITMAP chunk size"):
+            lzbitmapfix.decompress(header + chunk)
+    stream = bytes.fromhex(APPLE[1][0])
+    with pytest.raises(ValueError):
+        lzbitmapfix.decompress(stream[:100])                                       # cut short
