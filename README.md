@@ -754,7 +754,9 @@ Bugs found while building this were reported to the projects we depend on:
 [dissect.util#144](https://github.com/fox-it/dissect.util/issues/144),
 [dissect.target#1944](https://github.com/fox-it/dissect.target/issues/1944) (Prefetch run counts and times),
 [dissect.xfs#56](https://github.com/fox-it/dissect.xfs/issues/56) (directory blocks larger than file system blocks),
-[dissect.apfs#9](https://github.com/fox-it/dissect.apfs/issues/9) (sparse files' holes), and in dissect.evidence,
+[dissect.apfs#9](https://github.com/fox-it/dissect.apfs/issues/9) (sparse files' holes),
+[libfshfs#16](https://github.com/libyal/libfshfs/issues/16) (HFS+ resource forks past their eighth extent), and in
+dissect.evidence,
 which the E01 and AD1 tests check against,
 [dissect.evidence#62](https://github.com/fox-it/dissect.evidence/issues/62) (AD1 empty files) and
 [dissect.evidence#63](https://github.com/fox-it/dissect.evidence/issues/63) (EWF stored chunks' checksums), and, in
