@@ -1,5 +1,5 @@
 {
- "_made_by": "FTK Imager 8.3.0.27 (Windows 11 ARM64 VM), 2026-10-24: small (compression 6), small-nocomp (0), small-pw (password cdexp-test-only), small-cert (to the test certificate below); v311 and v311-pw (password cdexp-test-only): FTK Imager 3.1.1.8 (2011), AD1 version 3, run from an elevated terminal (its AccessData signing certificate is revoked, so Windows blocks its elevation prompt)",
+ "_made_by": "FTK Imager 8.3.0.27 (Windows 11 ARM64 VM), 2026-10-24: small (compression 6), small-nocomp (0), small-pw (password cdexp-test-only), small-cert (to the test certificate below); v311 and v311-pw (password cdexp-test-only): FTK Imager 3.1.1.8 (2011), AD1 version 3, run from an elevated terminal (its AccessData signing certificate is revoked, so Windows blocks its elevation prompt); v422: FTK Imager 4.2.2.0, AD1 version 4",
  "password": "cdexp-test-only",
  "source": {
   "caf\u00e9 \u2615.txt": "cfba917bb45eea5ebd1635f52537eec06b6232489cf58c95cfb9a6f49454b631",

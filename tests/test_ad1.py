@@ -53,7 +53,7 @@ def sets(tmp_path_factory):
     return folder
 
 
-@pytest.mark.parametrize("name", ["small", "small-nocomp", "v311"])
+@pytest.mark.parametrize("name", ["small", "small-nocomp", "v311", "v422"])
 def test_plain_images_read_as_the_source(sets, name):
     assert _files(str(sets / f"{name}.ad1")) == EXPECTED["source"]
 

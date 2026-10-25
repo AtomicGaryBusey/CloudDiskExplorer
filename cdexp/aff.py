@@ -180,12 +180,21 @@ class AffDisk(io.RawIOBase):
         for key, label in (("device_model", "device"), ("device_sn", "serial"), ("acquisition_date", "acquired"),
                            ("acquisition_commandline", "command")):
             if e.get(key):
-                parts.append(f"{label} {e[key]!r}")
+                parts.append(f"{label} {e[key]!r}" + (self._date_basis() if key == "acquisition_date" else ""))
         if self.missing_pages:
             parts.append(f"{self.missing_pages} page(s) not in the file: read as zeros")
         if e.get("bad_sectors"):
             parts.append(f"{e['bad_sectors']} bad sector(s) at acquisition")
         return "; ".join(parts) + ")"
+
+    def _date_basis(self) -> str:
+        """What acquisition_date's clock is: FTK Imager writes the acquiring computer's local time there (checked on
+        4.2.2.0 at UTC-7: its report 20:17:29, the segment 20:17:29; its E01s hold UTC); no zone is recorded."""
+        creator = str(self.aff_evidence.get("creator") or "")
+        if creator.startswith("ADI"):
+            return (" (the acquiring computer's local time, no zone recorded: FTK Imager writes AFF times so, checked "
+                    "on 4.2.2.0" + ("" if creator == "ADI4.2.2.0" else f"; {creator} not checked") + ")")
+        return " (no zone recorded)"
 
     def page(self, n: int) -> bytes:
         """Page `n`'s bytes, decompressed; a page not in the file is zeros."""

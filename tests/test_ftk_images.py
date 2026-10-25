@@ -42,7 +42,7 @@ def test_smart_reads_and_its_times_are_utc(images, env):  # noqa: F811
     disk = cli.open_any(str(images / "smart.s01"))
     try:
         said = disk.describe()
-        assert said.startswith("SMART image (EWF-S01") and EXPECTED["acquired"] + " (FTK Imager 3" in said
+        assert said.startswith("SMART image (EWF-S01") and EXPECTED["acquired"] + " (FTK Imager writes UTC here" in said
     finally:
         disk.close()
 
@@ -70,3 +70,22 @@ def test_split_e01_plain_and_encrypted(name, keys, env):  # noqa: F811
     folder = Path(os.environ["CDEXP_FTK_LOCAL"])
     want = hashlib.sha256((folder / "rand.img").read_bytes()).hexdigest()
     assert _sha256(str(folder / name), keys) == want
+
+
+
+def test_ftk_imager_4_e01_utc_and_aff_local(tmp_path, env):  # noqa: F811
+    """FTK Imager 4.2.2.0's GUI (tests/fixtures/ftk422.tar.xz) on the same disk, at UTC-7, its report saying the
+    acquisition started at 20:17:29 local: its E01 header holds 3 17 29 (UTC, as 3.1.1's), its AFF 20:17:29 (local).
+    Each image reads as the disk."""
+    with tarfile.open(FIXTURES / "ftk422.tar.xz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    e01 = cli.open_any(str(tmp_path / "v422-e01.E01"))
+    aff = cli.open_any(str(tmp_path / "v422-aff.aff"))
+    try:
+        assert hashlib.sha256(e01.read()).hexdigest() == EXPECTED["disk_sha256"]
+        assert hashlib.sha256(aff.read()).hexdigest() == EXPECTED["disk_sha256"]
+        assert "acquired 2026-10-25 03:17:29 UTC (FTK Imager writes UTC here" in e01.describe()
+        assert "acquired '2026-10-24 20:17:29' (the acquiring computer's local time" in aff.describe()
+    finally:
+        e01.close()
+        aff.close()

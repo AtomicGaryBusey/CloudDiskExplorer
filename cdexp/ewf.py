@@ -263,22 +263,25 @@ def parse_header(text: str) -> dict:
     return details
 
 
+FTK_UTC_CHECKED = ("ADI3", "ADI4.2.2.0")     # FTK Imager versions whose E01 header times were checked to be UTC
+
+
 def _header_time(value: str, writer: str = "") -> str | None:
     """A header time as text with its basis. "YYYY M D h m s" is the acquiring computer's local time as EnCase writes
-    it; FTK Imager 3.1.1 (av "ADI3") writes UTC there, checked 2026-10-24 on a machine at UTC-7 (its own report
-    19:52:28, the header 2 52 28); other FTK Imager versions (av "ADI...") are not checked, and say so."""
+    it; FTK Imager (av "ADI...") writes UTC there, checked 2026-10-24 on a machine at UTC-7: 3.1.1 (av ADI3: its own
+    report 19:52:28, the header 2 52 28) and 4.2.2.0 (av ADI4.2.2.0: 20:17:29, the header 3 17 29). Another FTK
+    Imager version is shown as UTC too, and says it was not checked."""
     try:
         if value.isdigit():
             return datetime.fromtimestamp(int(value), timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         parts = [int(p) for p in value.split()]
         if len(parts) == 6:
             when = datetime(*parts).strftime("%Y-%m-%d %H:%M:%S")
-            if writer == "ADI3":
-                return (f"{when} UTC (FTK Imager 3, av ADI3, writes UTC here, not local time: checked on 3.1.1, the "
-                        f"other 3.x versions taken to be the same)")
             if writer.startswith("ADI"):
-                return (f"{when} (written by FTK Imager {writer}: local time as EnCase writes it, or UTC as FTK "
-                        f"Imager 3.1.1 does; this version not checked)")
+                checked = writer in FTK_UTC_CHECKED
+                return (f"{when} UTC (FTK Imager writes UTC here, not local time as EnCase does: checked on 3.1.1 "
+                        f"and 4.2.2.0" + ("" if checked else f"; this one, {writer}, not checked, taken to be the "
+                                                              f"same") + ")")
             return f"{when} (acquiring computer's local time)"
     except (ValueError, OverflowError, OSError):
         pass
