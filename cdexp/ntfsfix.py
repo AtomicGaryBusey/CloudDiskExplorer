@@ -9,9 +9,10 @@ treats as "no more attributes": the attribute silently disappears. Found on a fi
 links whose resident $DATA sat at offset 960 of a 1,024-byte record; dissect reported the file as
 having no data.
 
-`patch()` pads the header read with zeros when fewer than 72 bytes remain. Fields beyond the real
-header are never used for resident attributes, and a genuinely truncated record still fails on the
-record length checks.
+`patch()` pads the header read with zeros when fewer than 72 bytes remain, the attribute is resident and its 24
+bytes are all there: fields beyond them are never used for a resident attribute. A non-resident header cut short
+still ends the list, as in dissect (until 2026-10-25 it was padded too, so its run list and sizes read as zeros);
+the fix offered upstream does the same.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from __future__ import annotations
 import io
 
 _patched = False
+
+RESIDENT_HEADER_SIZE = 24   # the common header and its Resident form
 
 
 def patch() -> None:
@@ -39,9 +42,9 @@ def patch() -> None:
         self.record = record
         fh.seek(offset)
         raw = fh.read(size)
-        if len(raw) < 16:  # not even the common header: a real end of data
-            raise EOFError
-        self.header = c_ntfs._ATTRIBUTE_RECORD_HEADER(io.BytesIO(raw.ljust(size, b"\x00")))
+        if len(raw) < size and len(raw) >= RESIDENT_HEADER_SIZE and raw[8] == 0:   # resident (FormCode 0)
+            raw = raw.ljust(size, b"\x00")
+        self.header = c_ntfs._ATTRIBUTE_RECORD_HEADER(io.BytesIO(raw))   # EOFError when cut short otherwise
 
     attr.AttributeHeader.__init__ = __init__
     _patched = True
