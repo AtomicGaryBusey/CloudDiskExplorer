@@ -468,9 +468,9 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   reports name the VM's computer): an empty folder's AD1, and an encrypted (password cdexp-test-only) set split in
   four. dissect.evidence reads the encrypted set (every file's SHA-256 the source's) except the empty file (a bug to
   report upstream); times are UTC in this FTK version (docs/forensics/parser-sources.md, "AD1"). Done 2026-10-24: our own
-  reader (`cdexp/ad1.py`, `archive/ad1fs.py`): plain, split, encrypted by password, checked on FTK's files; by
-  certificate written but not yet checked (owner asked for both; FTK's options: password, or a certificate
-  .pfx/.p12/.pem; the owner is making small-cert, small-pw, small, small-nocomp), unlock -v image and the GUI; check-archive checks the
+  reader (`cdexp/ad1.py`, `archive/ad1fs.py`): compression 6 and 0, split, encrypted by password and by
+  certificate (owner asked for both; FTK's options: password, or a certificate .pfx/.p12/.pem), all checked on FTK
+  Imager 8.3's own files (tests/fixtures/ad1-sets.tar.xz), unlock -v image and the GUI; check-archive checks the
   recorded MD5 and SHA-1. Still: an "AD1 version 3" image (older FTK Imager), a "Custom Content Image([Multi])" of
   several sources, deleted entries (type 2) seen in a real image, and the empty-file bug reported to dissect. Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check

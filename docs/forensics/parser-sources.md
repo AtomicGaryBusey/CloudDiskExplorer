@@ -84,8 +84,8 @@ before it is taken.
 ## AD1 (FTK Imager's logical images): our own reader, dissect.evidence as a description and cross-check (2026-10-24)
 
 cdexp reads AD1 with its own reader (`cdexp/ad1.py`, `cdexp/archive/ad1fs.py`), written against real FTK Imager
-8.3.0.27 output, plain, split and encrypted with a password, every file checked against the source's SHA-256
-(encryption to a certificate and compression level 0: written, waiting for FTK Imager's own images of them). It has the guards dissect's lacks (below): loops and repeated offsets in the entry and
+8.3.0.27 output, compression 6 and 0, split in four, and encrypted with a password and to a certificate (RSA-2048:
+the salt wrapped with PKCS#1 v1.5), every file checked against the source's SHA-256 (tests/fixtures/ad1-sets.tar.xz). It has the guards dissect's lacks (below): loops and repeated offsets in the entry and
 metadata chains are errors, names and values are capped, a chunk table must hold the chunks the file's size needs in
 order, each chunk inflates to its size and no more, an empty file reads as empty, and `check-archive` compares each
 file with its recorded MD5 and SHA-1. Before, from earlier the same day, an AD1 was refused by name.

@@ -262,8 +262,7 @@ AD1, FTK Imager's logical image, opens as a volume of its files and folders (spl
 included), with their recorded times, and `check-archive` compares each file with the MD5 and SHA-1 the image
 records; an encrypted AD1 opens with its password or the private key of the certificate it was encrypted to (`cdexp
 unlock -v image`, `--keyfile` for the key: PEM, DER or an unprotected .pfx); checked against FTK Imager 8.3's own
-output, plain and split, and encrypted with a password (the certificate path is written but not yet checked against
-an image FTK Imager encrypted to one).
+output: compressed and not, split, and encrypted with a password and to a certificate.
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
