@@ -73,3 +73,9 @@ def test_damaged_chunks_are_errors_not_loops_or_part_of_the_data():
     stream = bytes.fromhex(APPLE[1][0])
     with pytest.raises(ValueError):
         lzbitmapfix.decompress(stream[:100])                                       # cut short
+    # An Apple stream with its first match distance set to 0: dissect.util read the output's first byte for it
+    zero = ("5a424d098000009100004f00005c000064000064636164616164626163626364626363646262626462626462626364626364"
+            "62616464636263626364636464636263626261646363636164616463626363646100101f252d1d1a45112f5a2e75ffb90603"
+            "33707801008a9e4c5d711b6000301f0000b7186270add5155739891452440000060000000000")
+    with pytest.raises(ValueError, match="Invalid match distance"):
+        lzbitmapfix.decompress(bytes.fromhex(zero))

@@ -4,6 +4,14 @@
 
 **Output too long.** When a chunk's last token was repeated, the loop over a bitmap's 8 bits stopped at the chunk's size, but the loop over the repeats went on and appended more bytes, with no error. The chunk now ends when its size is reached.
 
+**Damaged chunks.** These also became errors, found while reviewing this change:
+- a compressed chunk smaller than its 15-byte header and 17-byte token map, which made the decoder seek back and read the same header again forever (a declared size of 0 is enough);
+- a chunk cut short;
+- a chunk whose tokens end before its size, which used to end short in silence;
+- a match distance of 0, which read the first byte of the output.
+
+Left as they are: distances under 8 decode differently from Apple's decoder, which seems to copy in 8-byte groups. Apple's encoder never writes them, so only a crafted stream has them.
+
 **Testing:**
 - These were checked against macOS's `libcompression` (`COMPRESSION_LZBITMAP`, called through `ctypes`). Its encoder wrote 3,000 streams of random data, text, zeros and few-valued bytes, 1 to 200,000 bytes each, and each round-tripped through Apple's decoder. With `main`, 223 raise `StopIteration` and 133 decode to the wrong data; with this change, all 3,000 decode to the original data.
 - `tests/compression/test_lzbitmap.py::test_lzbitmap_decompress_apple` adds the smallest of each case found:
@@ -11,6 +19,7 @@
   - 256 bytes of text whose last token stands alone, where `main` raises `StopIteration`.
 
   Each is checked by its length and the SHA-256 of the data given to Apple's encoder. Both fail on `main`.
+- `test_lzbitmap_decompress_damaged` covers chunks of 0 and 31 bytes, one cut short, and a stream from Apple's encoder with its first distance set to 0. On `main` the 0-byte chunk never returns; the others decode or raise something else.
 - `tox -e lint` and `tox -e py3` pass.
 
 Fixes #ISSUE

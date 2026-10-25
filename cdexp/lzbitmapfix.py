@@ -6,7 +6,8 @@
 - A repeated token went on being output after the chunk was complete: the data came out too long, with no error.
 - Hardened here after cdexp's commit security review: a compressed chunk smaller than its own header and token map
   read that header again forever (dissect.util has the same loop); one cut short, or whose tokens end before its
-  size, raised nothing and gave part of the chunk.
+  size, raised nothing and gave part of the chunk; and a match distance of 0 read the output's first byte (the
+  security review of the upstream fix).
 
 Checked against macOS's own libcompression (COMPRESSION_LZBITMAP) on 3,000 streams its encoder wrote: dissect.util's
 decoder raised on 223 and decoded 133 wrong; this one decodes all of them. Reported upstream with a fix staged
@@ -144,7 +145,7 @@ def decompress(src: bytes | BinaryIO) -> bytes:
                             literal_offset += 1
                         else:
                             # Match
-                            if distance > len(dst):
+                            if not 0 < distance <= len(dst):
                                 raise ValueError("Invalid match distance in LZBITMAP stream")
                             dst.append(dst[-distance])
 
