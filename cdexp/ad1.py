@@ -481,6 +481,8 @@ class Ad1Image:
         if len(data) != want or inflater.unconsumed_tail:
             raise Ad1Error(f"{entry.name}: chunk {number} decompresses to {len(data)}"
                            f"{' or more' if inflater.unconsumed_tail else ''} bytes, not {want}")
+        if not inflater.eof:   # the zlib truncation audit (2026-10-24): the stream ends, its Adler-32 checked
+            raise Ad1Error(f"{entry.name}: chunk {number} is cut short: its compressed stream does not end")
         return data
 
     def describe(self) -> str:

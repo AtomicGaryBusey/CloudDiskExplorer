@@ -241,3 +241,12 @@ def test_paths_past_their_cap_are_refused():
     entries = [{"name": "n" * 3000 + str(i), "kind": 5, "child": i + 1} for i in range(12)] + [{"name": "f"}]
     with pytest.raises(ad1.Ad1Error, match="paths longer than 32768 characters"):
         ad1.Ad1Image(io.BytesIO(_image(entries)))
+
+
+def test_a_chunk_without_its_adler32_is_refused():
+    """The zlib truncation audit (2026-10-24): a chunk whose zlib stream lacks its Adler-32 trailer gave all its bytes
+    with nothing checked them."""
+    data = b"hello, AD1" * 100
+    image = ad1.Ad1Image(io.BytesIO(_image([{"name": "a", "size": len(data), "pieces": [zlib.compress(data)[:-4]]}])))
+    with pytest.raises(ad1.Ad1Error, match="chunk 0 is cut short"):
+        ad1.Ad1File(image, image.entries[0]).read()
