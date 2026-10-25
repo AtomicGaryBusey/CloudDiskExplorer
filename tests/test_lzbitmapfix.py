@@ -79,3 +79,9 @@ def test_damaged_chunks_are_errors_not_loops_or_part_of_the_data():
             "33707801008a9e4c5d711b6000301f0000b7186270add5155739891452440000060000000000")
     with pytest.raises(ValueError, match="Invalid match distance"):
         lzbitmapfix.decompress(bytes.fromhex(zero))
+    # The same distance set to 3 and to 7: into the 8-byte group being written
+    for distance in (3, 7):
+        small = zero.replace("6100101f", f"610{distance}101f")
+        assert small != zero
+        with pytest.raises(ValueError, match="Invalid match distance"):
+            lzbitmapfix.decompress(bytes.fromhex(small))

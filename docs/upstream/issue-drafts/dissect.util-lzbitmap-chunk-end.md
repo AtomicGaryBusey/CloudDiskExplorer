@@ -26,3 +26,12 @@ print(len(lzbitmap.decompress(stream)))  # 185, not 145
 ## Suggested fix
 
 Read the repeat nibble with `next(tokens, None)`: none means the token is the chunk's last, repeated once. Stop the chunk, not only the bitmap, when its size is reached. A cut-off repeat count is malformed (a `ValueError`, as the decoder's other checks raise). A fix is ready as a pull request.
+
+## Damaged and crafted chunks
+
+The same pull request makes malformed chunks errors rather than loops or part of the data: a compressed chunk smaller
+than its 15-byte header and 17-byte token map (it read the same header again forever; a size of 0 is enough), one cut
+short, one whose tokens end before its size, and a match distance under 8.
+
+A distance under 8 reaches into the 8-byte group being written. Apple's encoder never writes one: over 1,201
+inputs, including data repeating every 1 to 16 bytes, it wrote about 3 million distances, the smallest 8.
