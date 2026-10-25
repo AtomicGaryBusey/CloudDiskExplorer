@@ -236,12 +236,15 @@ class Store:
             return raw
         if self.inflated > MAX_TOTAL_INFLATED:
             return None
+        engine = zlib.decompressobj()
         try:
-            out = zlib.decompressobj().decompress(raw, inflated)
+            out = engine.decompress(raw, inflated)
         except zlib.error:
             return None
         self.inflated += len(out)
-        return out
+        # the zlib truncation audit (2026-10-24): a stream cut short, or short of the size its footer gives, is not
+        # recovered (it was returned as the block)
+        return out if engine.eof and len(out) == inflated else None
 
     def value(self, bid: int) -> bytes | None:
         """A data block, or the blocks an XBLOCK lists, joined (one level; [MS-PST] 2.2.2.8.3.2)."""

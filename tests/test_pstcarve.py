@@ -345,3 +345,15 @@ def test_the_indexes_are_capped(monkeypatch):
     notes = []
     store = pstcarve.Store(deleted_message(), notes)
     assert len(store.blocks) == 1 and any("blocks: the rest" in n for n in notes)
+
+
+def test_a_block_cut_short_is_not_recovered():
+    """The zlib truncation audit (2026-10-24): a compressed block whose stream was cut short, lost its Adler-32, or
+    inflated to less than its footer says was returned as the block."""
+    data = bytes(range(256)) * 8
+    stream = zlib.compress(data)
+    for raw, inflated, ok in ((stream, len(data), True), (stream[:-4], len(data), False),
+                              (stream[: len(stream) // 2], len(data), False), (stream, len(data) + 100, False)):
+        found = pstcarve.Store(raw, [])                                 # not an OST: no blocks found, set by hand
+        found.blocks[4] = (0, len(raw), inflated)
+        assert (found.block(4) == data) if ok else found.block(4) is None
