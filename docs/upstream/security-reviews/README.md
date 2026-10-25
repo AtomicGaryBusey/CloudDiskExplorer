@@ -7,3 +7,4 @@ candidate rejected and why, and any follow-up.
 | Date | Project | Branch | Issue | Result |
 |---|---|---|---|---|
 | 2026-10-24 | dissect.apfs | [`fix/empty-btree-node`](2026-10-24-dissect.apfs-fix-empty-btree-node.md) | [#12](https://github.com/fox-it/dissect.apfs/issues/12), [PR #13](https://github.com/fox-it/dissect.apfs/pull/13) | No vulnerabilities found |
+| 2026-10-24 | dissect.apfs | [`fix/sparse-file-holes`](2026-10-24-dissect.apfs-fix-sparse-file-holes.md) | [#9](https://github.com/fox-it/dissect.apfs/issues/9) | No vulnerabilities found |
