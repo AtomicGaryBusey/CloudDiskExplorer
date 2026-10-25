@@ -31,3 +31,4 @@ candidate rejected and why, and any follow-up.
 | 2026-10-25 | dissect.volume | [`fix/vss-block-chain-loops`](2026-10-25-dissect.volume-fix-vss-block-chain-loops.md) | not yet filed ([draft](../issue-drafts/dissect.volume-vss-chain-loops.md)) | No vulnerabilities found |
 | 2026-10-25 | dissect.fat | [`fix/fat-chain-loops`](2026-10-25-dissect.fat-fix-fat-chain-loops.md) | not yet filed ([draft](../issue-drafts/dissect.fat-chain-loops.md)) | No vulnerabilities found |
 | 2026-10-25 | dissect.extfs | [`fix/extent-tree-bounds`](2026-10-25-dissect.extfs-fix-extent-tree-bounds.md) | not yet filed ([draft](../issue-drafts/dissect.extfs-extent-tree-bounds.md)) | No vulnerabilities found |
+| 2026-10-25 | dissect.xfs | [`fix/btree-walk-bounds`](2026-10-25-dissect.xfs-fix-btree-walk-bounds.md) | not yet filed ([draft](../issue-drafts/dissect.xfs-btree-walk-bounds.md)) | No vulnerabilities found |
