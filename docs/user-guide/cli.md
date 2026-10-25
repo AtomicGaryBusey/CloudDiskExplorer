@@ -14,6 +14,10 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
   - [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)
   - [Archives](#archives)
   - [Floppy images](#floppy-images)
+  - [AFF images](#aff-images)
+  - [AFF4 images](#aff4-images)
+  - [AD1 images](#ad1-images)
+  - [EnCase images (E01)](#encase-images-e01)
   - [Split sets](#split-sets)
   - [A file inside another source](#a-file-inside-another-source)
   - [Path syntax](#path-syntax)
@@ -569,7 +573,9 @@ serial number, date, command) and the stored MD5, SHA-1 and SHA-256; `check-imag
 them. A page the file does not hold reads as zeros and is named. Encrypted AFF files (afflib's AES-256: segments
 named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name. An AFD folder (`disk.afd/`, holding
 `file_000.aff`, `file_001.aff`, ... with the image's pages spread over them) opens as one image, locally or at a URL
-(its files are tried in turn, to the first missing). AFM is not read; AFF4 is (below). Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
+(its files are tried in turn, to the first missing). AFM is not read; AFF4 is (below). An AFF records its acquisition
+time with no zone: written by FTK Imager (its creator `ADI...`), it is the acquiring computer's local time, and is
+shown so (checked on 4.2.2.0, whose E01s of the same disk hold UTC); from another writer it says no zone is recorded. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
 identical byte for byte to the E01 copies beside them, and match their own stored hashes.
 
 ```sh
@@ -641,6 +647,34 @@ cdexp check-image Base-Linear.aff4       # every chunk, and each stream's hashes
 cdexp volumes Base-Linear_2.aff4         # a striped set, from any of its files
 ```
 
+### AD1 images
+
+An AD1 (FTK Imager's logical image: chosen files and folders, "Contents of a Folder" or a custom content image, no
+file system around them) opens as one volume of its files and folders, under the name of the folder imaged (its
+drive letter kept as a note). A set split in fragments (`case.ad1`, `case.ad2`, ...) is found from its first file.
+Times are the image's own (accessed, created, modified, and the MFT change time from an NTFS source), recorded in UTC
+by the FTK Imager versions checked; `stat` shows them as recorded. `check-archive` compares each file with the MD5
+and SHA-1 the image records. AD1 versions 3 (FTK Imager 3) and 4 (FTK Imager 4 and later) are read.
+
+```sh
+cdexp ls evidence.ad1 /                          # the image's top folders
+cdexp check-archive evidence.ad1                 # every file against its recorded MD5 and SHA-1
+cdexp unlock evidence.ad1 -v image --password-stdin < pw.txt     # an encrypted one, by its password
+cdexp unlock evidence.ad1 -v image --keyfile cert-key.pem        # or by its certificate's private key
+```
+
+An AD1 encrypted with FTK Imager's AD encryption (ADCRYPT: AES with a password, or to a certificate's RSA key) opens
+once its password, or the private key of the certificate it was encrypted to, is given with `cdexp unlock DISK -v
+image` (or the GUI's image unlock); a wrong one is refused by the image's own key check. The key file may be PEM, DER
+or an unprotected .pfx/.p12. A damaged or crafted image is refused, never read past its bounds: entry and metadata
+chains that loop, chunk tables that do not fit the file's size, and a chunk that inflates past its size are errors.
+Checked on images FTK Imager 3.1.1.8, 4.2.2.0 and 8.3.0.27 made of a folder of known files, compressed and not,
+split, and encrypted both ways (`tests/fixtures/ad1-sets.tar.xz`).
+
+Old FTK Imager on Windows 11: its AccessData code-signing certificate (2012) has been revoked, so Windows refuses its
+elevation prompt ("An administrator has blocked you from running this app"). Started from an already elevated
+terminal it runs, as there is no prompt to refuse.
+
 ### EnCase images (E01)
 
 An EnCase image (EWF-E01, the format of EnCase, FTK Imager, linen and libewf's `ewfacquire`) is opened as the disk
@@ -675,6 +709,15 @@ Adler-32), stored with an Adler-32 after it, or a pattern fill (8 bytes repeated
 SHA-1 are shown and checked by `check-image`, and an error table's ranges are counted as E01's are. Encrypted images
 and BZip2 compression are refused by name. Checked on sets libewf 20260924 wrote (`tests/fixtures/make-ex01.sh`: two
 segment files, 512- and 4096-byte sectors, every chunk kind); no EnCase-written Ex01 has been tried.
+
+SMART images (EWF-S01, `.s01`, as FTK Imager writes them) open the same way: their tables have no checksum after the
+entries, the chunks following in the same section. An E01 or SMART image FTK Imager encrypted (AD encryption: its
+command line's `--outpass` or `--outcert`) opens with its password or the certificate's private key, as an
+[AD1](#ad1-images) does (`cdexp unlock DISK -v image`, the same encryption), split sets included. An E01 header's
+times written by FTK Imager (its `acquired with` is `ADI...`) are UTC, not the acquiring computer's local time as
+EnCase writes them, and are shown so: checked on FTK Imager 3.1.1 and 4.2.2.0, at UTC-7, against their own reports;
+another FTK version is shown as UTC too, saying it was not checked. Checked on images FTK Imager 3.1.1 and 4.2.2.0
+made (`tests/fixtures/ftk311.tar.xz`, `ftk422.tar.xz`).
 
 ### Split sets
 
@@ -1073,7 +1116,7 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
 
 | Line | Meaning |
 |---|---|
-| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. For an optical disc, `model`, `serial number` and `device label` are the drive it was read in, not the disc, and are named `reading drive's model`, `reading drive's serial number` and `reading drive's label` (the Data Leakage case's CD-R RM#3: an HL-DT-ST DVD+-RW GT80N). `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so |
+| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. For an optical disc, `model`, `serial number` and `device label` are the drive it was read in, not the disc, and are named `reading drive's model`, `reading drive's serial number` and `reading drive's label` (the Data Leakage case's CD-R RM#3: an HL-DT-ST DVD+-RW GT80N). `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so; FTK Imager writes UTC there, and an image it wrote says so (see [EnCase images](#encase-images-e01)) |
 | `media` | The media type and its sectors |
 | `segment files` | How many segment files were read |
 | `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
@@ -4127,8 +4170,9 @@ cdexp ls mac -v 0:apfs1 /
 AES-128 or AES-256) is unlocked as a whole, before any volume, with the label `image`. The password is read as an
 archive's is (from `FILE`, standard input, or a prompt; never an argument), checked against the image's passphrase
 key entries, and saved with mode 0600. An image encrypted to a certificate (`hdiutil create -certificate`, with or
-without a password) opens instead with the certificate's private key: `--keyfile KEY.pem` (PEM or DER, RSA, not
-itself encrypted), checked against the image's certificate key entry (the one naming that key: RSA PKCS#1 v1.5 over
+without a password) opens instead with the certificate's private key: `--keyfile KEY.pem` (PEM, DER or an
+unprotected .pfx/.p12, RSA, not itself encrypted; the same option opens an AD1, E01 or SMART image FTK Imager
+encrypted to a certificate), checked against the image's certificate key entry (the one naming that key: RSA PKCS#1 v1.5 over
 the same data key a password unwraps) and saved the same way. Every command then decrypts the image as it reads it, and the volumes inside
 can be listed, indexed and read like any other (a BitLocker or LUKS volume inside would be unlocked by its own label
 as usual):

@@ -234,7 +234,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}`](#get-apidisksdisk) | 200 | Open a disk; layout and volumes |
 | `DELETE` | [`/api/disks/{disk}`](#delete-apidisksdisk) | 200 | Remove a saved disk |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/open-inner`](#post-apidisksdiskvolumeslabelopen-inner) | 201 | Open an image file on the volume, unsaved |
-| `POST` | [`/api/disks/{disk}/unlock-image`](#post-apidisksdiskunlock-image) | 200 | Verify and save an encrypted Apple disk image's or LUKS qcow2 image's password |
+| `POST` | [`/api/disks/{disk}/unlock-image`](#post-apidisksdiskunlock-image) | 200 | Verify and save the password (or a certificate's private key) of an encrypted Apple disk image, LUKS qcow2 image, AFF4 container, or image FTK Imager encrypted (AD1, E01, SMART) |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/unlock`](#post-apidisksdiskvolumeslabelunlock) | 200 | Verify and save a key for an encrypted volume |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
@@ -499,9 +499,10 @@ Verify the password of an encrypted Apple disk image (a DMG, sparse image or spa
 unlocked as a whole, before any volume; the disk then opens like an unencrypted one. A LUKS-encrypted qcow2 image
 (qemu's `encrypt.format=luks`) takes its password here too, in the same body: it is checked by opening the image with
 it (its LUKS key derivation takes a few seconds), and a wrong one is `422 bad_key`. Such an image answers
-`423 image_locked` until then, as an encrypted Apple image does. An encrypted AFF4 container, and an Apple disk image
-encrypted to a certificate (`hdiutil create -certificate`), take a password the same way, or instead the
-certificate's private key: `{"keyfile_base64": "..."}` (a PEM or DER RSA private key, not
+`423 image_locked` until then, as an encrypted Apple image does. An encrypted AFF4 container, an Apple disk image
+encrypted to a certificate (`hdiutil create -certificate`), and an AD1, E01 or SMART image FTK Imager encrypted (AD
+encryption: `423 image_locked` until then) take a password the same way, or instead the certificate's private key:
+`{"keyfile_base64": "..."}` (a PEM, DER or unprotected PKCS#12 RSA private key, not
 itself encrypted, at most 1 MiB), given alone, with `"save": false` as for a password; a key that opens none of its
 certificate key bags (or the image's certificate key entries) is `422 bad_key`, a key file that cannot be used (itself encrypted, not RSA) `422 unsupported`.
 
