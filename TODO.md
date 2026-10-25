@@ -480,7 +480,7 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   Imager 8.3.0.27 the same, E01 header UTC, AFF local.) The AFF time basis of afflib's own aimage: not measurable
   now (2026-10-24): current afflib (Debian's 3.7.20) has no aimage, and its affconvert and affcopy refuse a raw input
   ("Invalid argument", arm64 and amd64 alike); such AFFs say "no zone recorded", which stands. The dissect empty-file
-  bug: report drafted, waiting for the owner's OK to post it to fox-it/dissect.evidence. (Done 2026-10-24: AD1 version 3, from FTK Imager 3.1.1.8's GUI, plain and encrypted, read; its
+  bug: reported 2026-10-24 with the owner's OK, fox-it/dissect.evidence#62. (Done 2026-10-24: AD1 version 3, from FTK Imager 3.1.1.8's GUI, plain and encrypted, read; its
   times UTC too.) Running old FTK Imager on Windows 11: its AccessData signing certificate (2012) is revoked, so
   Windows blocks its elevation prompt ("An administrator has blocked you from running this app"); started from an
   elevated terminal it runs (no prompt to block). A note for the user guide, as examiners meet it too. Common because FTK Imager is free and widely used for file
