@@ -273,6 +273,10 @@ class VmdkDisk(io.RawIOBase):
             data = inflater.decompress(self._read(sector * SECTOR + 12, size), self.grain)
         except zlib.error as exc:
             raise VmdkReadError(f"grain {number} cannot be decompressed: {exc}") from None
+        if not inflater.eof:   # the zlib truncation audit (2026-10-24): its stream must end, its Adler-32 checked
+            if inflater.unconsumed_tail:
+                raise VmdkReadError(f"grain {number} decompresses to more than a grain ({self.grain} bytes)")
+            raise VmdkReadError(f"grain {number} is cut short: its compressed stream does not end")
         if len(data) < self.grain:
             if number != self.grains - 1:
                 raise VmdkReadError(f"grain {number} decompresses to {len(data)} bytes, not {self.grain}")

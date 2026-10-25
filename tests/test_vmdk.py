@@ -63,6 +63,24 @@ def test_a_snapshot_disk_is_refused_not_read_as_zeros():
         vmdk.VmdkDisk(io.BytesIO(vw.monolithic_sparse(_disk(), parent_cid="1a2b3c4d")))
 
 
+def test_a_last_grain_cut_short_is_refused_not_zero_filled():
+    """The zlib truncation audit (2026-10-24): a grain whose stream was cut short (or lost its Adler-32) decompressed
+    to what it had without an error, and the last grain was zero-filled to a whole grain: other bytes, silently."""
+    disk = random.Random(5).randbytes(3 * 65536 + 4096)
+    good = vw.stream_optimized(disk)
+    image = vmdk.VmdkDisk(io.BytesIO(good))
+    last = image.grains - 1
+    at = image.grain_sector(last) * 512
+    size = struct.unpack_from("<I", good, at + 8)[0]
+    for cut in (4, size // 2):                                          # its Adler-32 only; half its stream
+        short = bytearray(good)
+        struct.pack_into("<I", short, at + 8, size - cut)
+        bad = vmdk.VmdkDisk(io.BytesIO(bytes(short)))
+        bad.seek(last * 65536)
+        with pytest.raises(vmdk.VmdkReadError, match="cut short"):
+            bad.read(10)
+
+
 def test_damaged_extents_are_errors_not_wrong_data():
     disk = _disk()
     good = vw.stream_optimized(disk)

@@ -28,3 +28,7 @@ Assumption the fixes rest on, to confirm by test before relying on it: `eof` is 
 ## Status
 
 - Recorded 2026-10-24; fixes to follow, each with a test that fails on the old code, in the priority order above.
+- The eof assumption confirmed: zlib, bzip2 and LZMA each set `eof` when the output exactly fills the limit, and
+  not when the stream is cut short (sizes 512, 4096 and 65536; zeros, random and patterned data; zlib levels 0-9).
+- Fixed: `udif.py` (b647e71: refused, not zero-filled; a decompression bomb refused too, where it was cut to the
+  chunk size), `vmdk.py` (grains).
