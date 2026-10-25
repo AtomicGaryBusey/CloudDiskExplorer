@@ -742,43 +742,40 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 
 ### Upstream reports
 
-Bugs found while building this were reported to the projects we depend on:
-[dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30),
-[dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55),
-[dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60),
-[dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59) (evidence added),
-[dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67),
-[dissect.volume#68](https://github.com/fox-it/dissect.volume/issues/68),
-[dissect.volume#69](https://github.com/fox-it/dissect.volume/issues/69),
-[dissect.volume#70](https://github.com/fox-it/dissect.volume/issues/70),
-[dissect.util#144](https://github.com/fox-it/dissect.util/issues/144),
-[dissect.cstruct#173](https://github.com/fox-it/dissect.cstruct/issues/173) (NTFS names holding a lone UTF-16
-surrogate), [dissect.fat#44](https://github.com/fox-it/dissect.fat/issues/44) (the 8.3 lower-case bits),
-[dissect.target#1944](https://github.com/fox-it/dissect.target/issues/1944) (Prefetch run counts and times),
-[dissect.xfs#56](https://github.com/fox-it/dissect.xfs/issues/56) (directory blocks larger than file system blocks),
-[dissect.apfs#9](https://github.com/fox-it/dissect.apfs/issues/9) (sparse files' holes),
-[dissect.apfs#10](https://github.com/fox-it/dissect.apfs/issues/10) (decmpfs size without UF_COMPRESSED),
-[dissect.apfs#11](https://github.com/fox-it/dissect.apfs/issues/11) (hardening: unbounded keybag and attribute reads),
-[dissect.apfs#12](https://github.com/fox-it/dissect.apfs/issues/12) (empty B-tree nodes; fix offered as
-[pull request #13](https://github.com/fox-it/dissect.apfs/pull/13)),
-[libfshfs#16](https://github.com/libyal/libfshfs/issues/16) (HFS+ resource forks past their eighth extent),
-[libfshfs#17](https://github.com/libyal/libfshfs/issues/17) (decmpfs without the UF_COMPRESSED flag), and in
-dissect.evidence,
-which the E01 and AD1 tests check against,
-[dissect.evidence#62](https://github.com/fox-it/dissect.evidence/issues/62) (AD1 empty files) and
-[dissect.evidence#63](https://github.com/fox-it/dissect.evidence/issues/63) (EWF stored chunks' checksums), and, in
-regipy (which the registry tests check against), [regipy#355](https://github.com/mkorman90/regipy/issues/355) and
-[regipy#356](https://github.com/mkorman90/regipy/issues/356) (transaction-log recovery). And to ntfstool, whose
-journal rules `journal --rules` reads: [ntfstool#37](https://github.com/thewhiteninja/ntfstool/issues/37) (rules
-matched case-sensitively).
+Bugs found while building this were reported as Issues and fixes submitted via PR to the projects we depend on:
+
+| Repo | Issue | PR | Bug | Cross-Check |
+|---|---|---|---|---|
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | [#9](https://github.com/fox-it/dissect.apfs/issues/9) | — | A sparse file's holes read as container block 0 (the superblock) instead of zeros. Fix: an extent at physical block 0 reads as zeros | macOS's own reading of an APFS image `hdiutil` made (the hole reads as zeros there); reproduced on `main` |
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | [#10](https://github.com/fox-it/dissect.apfs/issues/10) | — | `INode.size` takes the size from a `com.apple.decmpfs` attribute even when the file is not marked `UF_COMPRESSED`, so size and contents disagree | macOS's flags and size (`ls -lO`, `stat`) for a file on an image it wrote; reproduced on `main` |
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | [#11](https://github.com/fox-it/dissect.apfs/issues/11) | — | Hardening: keybags and extended attributes are read as whole as the image declares | Measured on images macOS 27 wrote (an encrypted volume from `diskutil`; a file with 100,000 attributes) |
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | [#12](https://github.com/fox-it/dissect.apfs/issues/12) | [#13](https://github.com/fox-it/dissect.apfs/pull/13) | `BTree._node_search` raises `UnboundLocalError` on a node with no keys (an empty tree's root). Fix: such a node finds nothing | The code path, with a unit test; security review in [`docs/upstream/security-reviews/`](docs/upstream/security-reviews/) |
+| [dissect.cstruct](https://github.com/fox-it/dissect.cstruct) | [#173](https://github.com/fox-it/dissect.cstruct/issues/173) | — | A `wchar` string holding a lone UTF-16 surrogate raises `UnicodeDecodeError`, so an NTFS record whose name holds one cannot be read at all | NTFS names as Windows stores them (it does not check surrogate pairs); a test volume (`tests/fixtures/make-emoji.sh`); reproduced on `main` |
+| [dissect.evidence](https://github.com/fox-it/dissect.evidence) | [#62](https://github.com/fox-it/dissect.evidence/issues/62) | — | AD1: an empty file cannot be read (no chunk table; offset 0 is parsed as one) | Images FTK Imager 3.1.1.8, 4.2.2.0 and 8.3.0.27 made of a folder of known files, and the MD5 and SHA-1 they record |
+| [dissect.evidence](https://github.com/fox-it/dissect.evidence) | [#63](https://github.com/fox-it/dissect.evidence/issues/63) | — | EWF: a stored chunk's Adler-32 is cut off unread, so a damaged chunk returns changed bytes with no error; chunks inflate with no limit | Images libewf's `ewfacquire` wrote, with the Adler-32 it stores after each chunk; reproduced on `main` after the EWF rewrite |
+| [dissect.fat](https://github.com/fox-it/dissect.fat) | [#44](https://github.com/fox-it/dissect.fat/issues/44) | — | 8.3 names ignore the `DIR_NTRes` lower-case bits: `agent.log` lists as `AGENT.LOG` | How Windows, macOS and Linux show such names; images macOS wrote; reproduced on `main` |
+| [dissect.fve](https://github.com/fox-it/dissect.fve) | [#30](https://github.com/fox-it/dissect.fve/issues/30) | — | BitLocker Encrypt-On-Write: some sectors get the wrong condition (encrypted or plaintext), so plaintext is decrypted or ciphertext is not (`_iter_bitmap`, `_iter_run_state`) | The OS disk of an Azure VM (Windows Server 2022) with Azure Disk Encryption: EOW with 2 MiB chunks |
+| [dissect.ntfs](https://github.com/fox-it/dissect.ntfs) | [#59](https://github.com/fox-it/dissect.ntfs/issues/59) (evidence added) | — | `ValidDataLength` is not used, so bytes past a file's valid data length read as stale data instead of zeros | The issue (filed by another contributor) cites **Joachim Metz**'s [libfsntfs NTFS documentation](https://github.com/libyal/libfsntfs); our evidence added real volumes where it matters |
+| [dissect.ntfs](https://github.com/fox-it/dissect.ntfs) | [#60](https://github.com/fox-it/dissect.ntfs/issues/60) | — | A resident attribute in the last 72 bytes of an MFT record is not found | A volume ntfs-3g wrote (a file with 1,101 hard links, its `$DATA` at offset 960 of the record) |
+| [dissect.target](https://github.com/fox-it/dissect.target) | [#1944](https://github.com/fox-it/dissect.target/issues/1944) | — | Prefetch: run count and last run time read from the wrong offsets (Windows XP's in 1601; Windows 10's run count); version 26 not mapped | **Joachim Metz**'s [libscca](https://github.com/libyal/libscca) documentation; the CFReDS Hacking Case (81 of 81 XP files) and the Africa DFIR 2021 Windows 10 image |
+| [dissect.util](https://github.com/fox-it/dissect.util) | [#144](https://github.com/fox-it/dissect.util/issues/144) | — | `lzxpress_huffman.decompress` does not decode the last symbols, so the output is short with no error | Files Windows Server 2022 compressed with WOF (Windows Overlay Filter) on an Azure VM, against the original files' SHA-256 |
+| [dissect.volume](https://github.com/fox-it/dissect.volume) | [#67](https://github.com/fox-it/dissect.volume/issues/67) | — | VSS: `Store.previous_bitmap` reads offset 0 when a store has no previous bitmap, so the first shadow copy cannot be read | A data disk of an Azure VM (Windows Server 2022): 21 files unchanged since the shadow copy, read through it, against the live volume's |
+| [dissect.volume](https://github.com/fox-it/dissect.volume) | [#68](https://github.com/fox-it/dissect.volume/issues/68) | — | VSS: `BlockList` stops at the first empty entry, so a shadow copy shows current data for most changed blocks | **Joachim Metz**'s [libvshadow](https://github.com/libyal/libvshadow) 20260714 (LGPL-3.0) and its VSS format documentation, a reference reader in testing only: with #68 to #70 fixed, 2,280 blocks from all 18 shadow copies of the NPS 2011 Drug Traffic image were identical |
+| [dissect.volume](https://github.com/fox-it/dissect.volume) | [#69](https://github.com/fox-it/dissect.volume/issues/69) | — | VSS: the bitmap test in `Store.read_block` is inverted, so blocks in use read as zeros | As #68 |
+| [dissect.volume](https://github.com/fox-it/dissect.volume) | [#70](https://github.com/fox-it/dissect.volume/issues/70) | — | VSS: `BlockMap.add` puts a descriptor that a forwarder points to under the wrong block | As #68 |
+| [dissect.xfs](https://github.com/fox-it/dissect.xfs) | [#55](https://github.com/fox-it/dissect.xfs/issues/55) | — | Unwritten extents (`fallocate`) give stale disk data, not zeros (`INode.dataruns`) | Linux's own reading of the files (their hashes after `fallocate`) |
+| [dissect.xfs](https://github.com/fox-it/dissect.xfs) | [#56](https://github.com/fox-it/dissect.xfs/issues/56) | — | Directory blocks larger than file system blocks (`mkfs.xfs -n size=16384`, Amazon Linux 2023) list empty or lose names | Images `mkfs.xfs` (xfsprogs) made; an Amazon Linux 2023 root disk: 22,042 entries through dissect alone, 50,977 read at the real directory block size; reproduced on `main` |
+| [libfshfs](https://github.com/libyal/libfshfs) | [#16](https://github.com/libyal/libfshfs/issues/16) | — | A resource fork past its eighth extent reads the data fork's bytes from there on | macOS 27's own HFS+ driver, through `..namedfork/rsrc`, on an image it wrote |
+| [libfshfs](https://github.com/libyal/libfshfs) | [#17](https://github.com/libyal/libfshfs/issues/17) | — | A `com.apple.decmpfs` attribute is treated as compression without the `UF_COMPRESSED` flag: an empty file reads as the attribute's payload, a normal one cannot be read | macOS 27's flags, sizes and contents for the same files |
+| [ntfstool](https://github.com/thewhiteninja/ntfstool) | [#37](https://github.com/thewhiteninja/ntfstool/issues/37) | — | `usn.analyze` rules match file names case-sensitively, so the default mimikatz rule misses Windows' Prefetch file (`MIMIKATZ.EXE-....pf`) | Windows' Prefetch file names; the source on `master` |
+| [regipy](https://github.com/mkorman90/regipy) | [#355](https://github.com/mkorman90/regipy/issues/355) | — | Recovery: a DIRT (old format) log is read from offset 1024 and applied to a clean hive, which corrupts it | **Maxim Suhanov**'s [Windows registry file format specification](https://github.com/msuhanov/regf); the NPS 2011 Drug Traffic SYSTEM hive and the CFReDS Hacking Case |
+| [regipy](https://github.com/mkorman90/regipy) | [#356](https://github.com/mkorman90/regipy/issues/356) | — | Recovery: HvLE entries that do not continue the hive's sequence are applied after a warning, rolling the hive back | The Magnet Virtual Summit 2023 image's SYSTEM hive: every key's newest last-write time in the hive and in its logs |
+
 Registry hives are read with **[dissect.regf](https://github.com/fox-it/dissect.regf)** (Fox-IT, AGPL-3.0); their
 transaction-log formats follow **Maxim Suhanov**'s
 [Windows registry file format specification](https://github.com/msuhanov/regf); and
 **[regipy](https://github.com/mkorman90/regipy)** by Martin Korman (MIT) is the independent reader the registry tests
 check against, its SAM parser included (it is not used at run time).
-The three shadow-copy reports (#68 to #70) were checked against **Joachim Metz**'s
-[libvshadow](https://github.com/libyal/libvshadow) (LGPL-3.0) and its VSS format documentation, used only as a
-reference reader in testing.
 
 ### Forensic test images: NIST CFReDS and the dataset authors
 
