@@ -212,9 +212,18 @@ def _decompress(kind: int, data: bytes, size: int) -> bytes:
         engine = (zlib.decompressobj() if kind == ZLIB else bz2.BZ2Decompressor() if kind == BZIP2
                   else lzma.LZMADecompressor())
         try:
-            return engine.decompress(data, size)
+            out = engine.decompress(data, size)
         except (zlib.error, OSError, lzma.LZMAError, EOFError) as exc:
             raise UdifError(f"a {NAMES[kind]} chunk does not decompress: {exc}") from None
+        # A stream cut short (or a zlib one missing its Adler-32) gives what it has without an error: refused, never
+        # read as the chunk (the zlib truncation audit, docs/findings/2026-10-24-zlib-truncation-audit.md)
+        if not engine.eof:
+            # more output waiting (input left over, or the decompressor not asking for more): a decompression bomb,
+            # or damage; otherwise the input ran out first: the stream was cut short (or lost its Adler-32)
+            if engine.unconsumed_tail if kind == ZLIB else not engine.needs_input:
+                raise UdifError(f"a {NAMES[kind]} chunk decompresses to more than its {size} bytes; refused")
+            raise UdifError(f"a {NAMES[kind]} chunk is cut short: its stream does not end")
+        return out
     if kind == ADC:
         return adc_decompress(data, size)
     if kind == LZFSE:
@@ -339,8 +348,9 @@ class UdifDisk(io.RawIOBase):
         if len(raw) < c.length:
             raise UdifError(f"short read of a chunk at {c.offset}")
         data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
-        if len(data) < size:
-            data += bytes(size - len(data))
+        if len(data) < size:   # zero-filled before the zlib truncation audit: other bytes for a damaged chunk
+            raise UdifError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk at {c.offset} gives {len(data)} bytes, not "
+                            f"the {size} its sectors need")
         data = data[:size]
         with self._lock:
             self._cache[i] = data

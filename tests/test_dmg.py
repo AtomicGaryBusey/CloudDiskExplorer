@@ -119,7 +119,24 @@ def test_gui_reads_a_dmg(env, server):  # noqa: F811
 def test_decompression_is_capped_at_the_chunk_size(kind, compress):
     bomb = compress(bytes(8 << 20))  # 8 MiB of zeros in a few kilobytes
     assert len(bomb) < 64 << 10
-    assert len(udif._decompress(kind, bomb, 4096)) == 4096  # never more than the chunk's declared size
+    with pytest.raises(udif.UdifError, match="decompresses to more than its 4096 bytes"):
+        udif._decompress(kind, bomb, 4096)  # never more than the chunk's declared size, nor cut down to it
+    data = bytes(range(256)) * 16
+    assert udif._decompress(kind, compress(data), 4096) == data       # a stream that ends at the size reads
+
+
+@pytest.mark.parametrize("kind,compress", [(udif.ZLIB, __import__("zlib").compress),
+                                           (udif.BZIP2, __import__("bz2").compress),
+                                           (udif.LZMA, __import__("lzma").compress)])
+def test_a_chunk_cut_short_is_refused_not_zero_filled(kind, compress):
+    """The zlib truncation audit (2026-10-24): a stream cut short gave what it had without an error, and the chunk
+    was zero-filled to its size: a damaged chunk read as other bytes."""
+    stream = compress(bytes(range(256)) * 16)
+    with pytest.raises(udif.UdifError, match="cut short"):
+        udif._decompress(kind, stream[: len(stream) // 2], 4096)
+    if kind == udif.ZLIB:                                              # its Adler-32 missing: not verified
+        with pytest.raises(udif.UdifError, match="cut short"):
+            udif._decompress(kind, stream[:-4], 4096)
 
 
 def test_lzfse_bomb_is_refused_before_decompressing():
