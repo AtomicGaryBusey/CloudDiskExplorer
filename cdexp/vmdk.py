@@ -340,7 +340,7 @@ class VmdkDisk(io.RawIOBase):
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """The virtual ranges this extent (or, for a snapshot, its parent) holds grains for; not grains written as
         zeros. None when what lies below cannot tell."""
-        from .seeking import merge_ranges, parent_ranges
+        from .seeking import intersect_ranges, merge_ranges, parent_ranges
 
         own, below = [], []
         for number in range(self.grains):
@@ -358,7 +358,7 @@ class VmdkDisk(io.RawIOBase):
         inherited = parent_ranges(self.parent, self.size)
         if inherited is None:
             return None
-        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in merge_ranges(below) if max(a, c) < min(b, d)]
+        clipped = intersect_ranges(merge_ranges(inherited), merge_ranges(below))     # linear (security review)
         return merge_ranges(own, clipped)
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
@@ -516,7 +516,7 @@ class VmdkComposite(io.RawIOBase):
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """Written ranges: flat extents whole, sparse extents' grains, with the parent's where a snapshot leaves
         grains to it; None when a part cannot tell."""
-        from .seeking import merge_ranges, parent_ranges
+        from .seeking import intersect_ranges, merge_ranges, parent_ranges
 
         own, below = [], []
         for start, length, kind, target, _ in self.extents:
@@ -534,7 +534,7 @@ class VmdkComposite(io.RawIOBase):
         inherited = parent_ranges(self.parent, self.size) if self.parent is not None else []
         if inherited is None:
             return None
-        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in merge_ranges(below) if max(a, c) < min(b, d)]
+        clipped = intersect_ranges(merge_ranges(inherited), merge_ranges(below))     # linear (security review)
         return merge_ranges(own, clipped)
 
     @property

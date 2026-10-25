@@ -64,9 +64,9 @@ def header_uuids(fh) -> tuple[str, str] | None:
     return str(uuid.UUID(bytes_le=head[0x188:0x198])), str(uuid.UUID(bytes_le=head[0x198:0x1A8]))
 
 
-def parent_candidates(source: str, wanted: str, folders=()) -> list[str]:
-    """Local .vdi files whose own UUID is `wanted`: beside `source`, in the folder above a Snapshots folder, and in
-    `folders` (parents:); at most MAX_PARENT_CANDIDATES headers read."""
+def parent_candidates(source: str, wanted: str, folders=()) -> list[tuple[str, str]]:
+    """(path, modification UUID) of the local .vdi files whose own UUID is `wanted`: beside `source`, in the folder
+    above a Snapshots folder, and in `folders` (parents:); at most MAX_PARENT_CANDIDATES headers read."""
     import os
 
     places = []
@@ -97,7 +97,7 @@ def parent_candidates(source: str, wanted: str, folders=()) -> list[str]:
             except OSError:
                 continue
             if ids and ids[0] == wanted:
-                found.append(path)
+                found.append((path, ids[1]))
     return found
 
 
@@ -155,7 +155,13 @@ class VdiDisk(io.RawIOBase):
             if opener is None:
                 raise VdiError(f"a VirtualBox snapshot (differencing image): its parent {wanted} is needed; give it as "
                                f"chain:CHILD+PARENT")
-            candidates = parent_candidates(self.source, wanted, search)
+            found = parent_candidates(self.source, wanted, search)
+            # One file is opened, and so searched for its own parent in turn: the first whose header has both the
+            # UUID and the modification UUID this snapshot recorded, else the first with the UUID (refused below,
+            # saying why). Trying each copy would search again under each, multiplying at every level of the chain
+            # (automated security review).
+            exact = [path for path, modified in found if modified == self.parent_modified_uuid]
+            candidates = exact[:1] or [path for path, _ in found[:1]]
             if not candidates:
                 raise VdiError(f"a VirtualBox snapshot (differencing image) whose parent {wanted} was not found: no "
                                f".vdi with that UUID beside it (or above its Snapshots folder); give a folder to look "
@@ -248,7 +254,7 @@ class VdiDisk(io.RawIOBase):
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """The virtual ranges the image (or, for a snapshot, its parent) stores blocks for (not free or zero
         blocks); None when the parent cannot tell."""
-        from .seeking import merge_ranges, parent_ranges
+        from .seeking import intersect_ranges, merge_ranges, parent_ranges
 
         spans = [(i * self.block, min((i + 1) * self.block, self.size)) for i in range(len(self.map))
                  if i * self.block < self.size]
@@ -259,8 +265,7 @@ class VdiDisk(io.RawIOBase):
         if inherited is None:
             return None
         below = merge_ranges([span for span, entry in zip(spans, self.map) if entry == FREE])
-        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in below if max(a, c) < min(b, d)]
-        return merge_ranges(own, clipped)
+        return merge_ranges(own, intersect_ranges(merge_ranges(inherited), below))
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
         runs = [(offset, n, at) for start, length in ranges for offset, n, at in self.runs(start, length)]

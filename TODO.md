@@ -459,7 +459,12 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 - AD1 (AccessData/Exterro "custom content image": FTK Imager's logical image of chosen files and folders; requested by
   the owner 2026-10-24). (Done 2026-10-24: recognized and refused by name, encrypted and later segments too,
   `cdexp/ad1.py`; dissect.evidence's reader judged in docs/forensics/parser-sources.md, "AD1": hashes unchecked, no
-  cycle guards, times assumed UTC.) Not read yet. Common because FTK Imager is free and widely used for file
+  cycle guards, times assumed UTC.) Not read yet. Test files being made by the owner with FTK Imager in the Windows
+  11 VM (2026-10-24). FTK Imager's own warning when imaging a folder: the logical image holds only logical files, no
+  file system metadata, deleted files or unallocated space, and cannot be converted to a sector image (E01); FTK
+  Imager 2.x and newer read AD1, FTK 1.x only from 1.62.1. So AD1 is versioned by its writer: record the FTK Imager
+  version with each fixture, and say in cdexp's output which AD1 version a file is (dissect.evidence reads v3 and v4
+  headers). Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
   the hashes it records. Needs: a reader or a format description. dissect.evidence (AGPL-3.0, a dev dependency since 2026-10-24) has
   one, `dissect.evidence.ad1`, and AD1 decryption, `dissect.evidence.adcrypt`: judge them as its EWF reader was

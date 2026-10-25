@@ -130,3 +130,43 @@ def test_a_missing_wrong_or_changed_parent_is_refused(chain, tmp_path):
     (chain / "base.vdi").write_bytes(bytes(changed))
     with pytest.raises(SystemExit, match="modified after this snapshot was taken"):
         cli.open_any(str(chain / "child.vdi"))
+
+
+def test_one_parent_is_opened_per_level(chain, monkeypatch):
+    """Automated security review: every .vdi with the parent's UUID was opened, each searching for its own parent in
+    turn, multiplying at every level. A copy of the child modified after the grandchild was made sorts first here:
+    only the copy whose header matches both UUIDs is opened."""
+    copy = bytearray((chain / "child.vdi").read_bytes())
+    copy[0x198:0x1A8] = bytes(16)
+    (chain / "a-child-copy.vdi").write_bytes(bytes(copy))
+    opened = []
+    real = cli._open_parent
+    monkeypatch.setattr(cli, "_open_parent", lambda source, *a, **k: opened.append(source) or real(source, *a, **k))
+    disk = cli.open_any(str(chain / "grandchild.vdi"))
+    assert _sha256(disk) == CHAIN["grandchild.vdi"]["flat_sha256"]
+    disk.close()
+    assert [Path(p).name for p in opened] == ["child.vdi", "base.vdi"]
+
+
+def test_a_snapshots_ranges_are_intersected_in_one_pass():
+    """Automated security review: the parent's ranges and the child's unwritten blocks were intersected with a nested
+    loop, quadratic in their number (millions of blocks are allowed)."""
+    import time
+    from array import array
+
+    from cdexp.seeking import intersect_ranges
+
+    assert intersect_ranges([(0, 10), (20, 30)], [(5, 25)]) == [(5, 10), (20, 25)]
+    n = 200_000
+
+    class Parent:
+        allocated = [(i * 512, i * 512 + 256) for i in range(n)]
+
+    disk = object.__new__(vdi.VdiDisk)
+    disk.block, disk.size, disk.parent = 512, n * 512, Parent()
+    disk.map = array("I", [vdi.FREE if i % 2 else i for i in range(n)])
+    began = time.monotonic()
+    ranges = disk.allocated_ranges()
+    assert time.monotonic() - began < 10
+    # each even block the child's own, each odd one the parent's first 256 bytes: joined, n / 2 ranges
+    assert ranges[:2] == [(0, 768), (1024, 1792)] and len(ranges) == n // 2

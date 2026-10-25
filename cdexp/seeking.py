@@ -35,6 +35,21 @@ def merge_ranges(*lists) -> list[tuple[int, int]]:
     return [(a, b) for a, b in out]
 
 
+def intersect_ranges(a, b) -> list[tuple[int, int]]:
+    """Where two sorted lists of non-overlapping (start, end) ranges overlap: one pass over both (a nested loop is
+    quadratic, and a snapshot's ranges can number in the millions; automated security review)."""
+    out, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        start, end = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if start < end:
+            out.append((start, end))
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
 def parent_ranges(parent, size: int) -> list[tuple[int, int]] | None:
     """A parent disk's written ranges up to `size`, or None when it cannot tell (a raw file: all of it)."""
     if parent is None:
