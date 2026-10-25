@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
+                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "ad1": "AD1 logical image (FTK Imager)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
@@ -331,6 +331,8 @@ def recognize(fh) -> str | None:
         return None
     if head.startswith(b"7z\xbc\xaf\x27\x1c"):
         return "7z"
+    if head.startswith(b"ADLOGICALIMAGE\0\0"):     # an AD1's segments joined (ad1.Ad1Stream)
+        return "ad1"
     if head.startswith(b"MSCF\0\0\0\0"):
         return "cab"
     if head.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")):
@@ -455,6 +457,10 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .aff4l import Aff4LogicalFS
 
         return Aff4LogicalFS(fh)
+    if kind == "ad1":
+        from .ad1fs import Ad1FS
+
+        return Ad1FS(fh)
     if kind == "tar":
         from .tar import TarFS
 

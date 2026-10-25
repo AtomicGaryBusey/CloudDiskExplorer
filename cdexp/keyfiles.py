@@ -1,5 +1,6 @@
 """Private key files an encrypted image is opened with (an AFF4 container's certificate key bag, an Apple disk image
-encrypted to a certificate): PEM or DER, RSA, not itself encrypted."""
+encrypted to a certificate, an AD1 encrypted to a certificate): PEM, DER or PKCS#12 (.pfx, .p12), RSA, not itself
+encrypted."""
 
 from __future__ import annotations
 
@@ -16,18 +17,39 @@ def rsa_private_key(data: bytes):
     from cryptography.exceptions import UnsupportedAlgorithm
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives.serialization import load_der_private_key, load_pem_private_key
+    from cryptography.hazmat.primitives.serialization.pkcs12 import load_key_and_certificates
 
     if len(data) > MAX_KEY_FILE:
         raise KeyFileError(f"the private key file is {len(data)} bytes, more than a key's")
     try:
-        key = (load_pem_private_key if b"-----BEGIN" in data else load_der_private_key)(data, password=None)
+        if b"-----BEGIN" in data:
+            key = load_pem_private_key(data, password=None)
+        else:
+            try:
+                key = load_der_private_key(data, password=None)
+            except ValueError:
+                key = _pkcs12_key(data, load_key_and_certificates)
     except TypeError:
         raise KeyFileError("the private key file is itself encrypted: give it decrypted (`openssl pkey -in KEY -out "
                            "PLAIN.pem`)") from None
     except (ValueError, UnsupportedAlgorithm) as exc:
         raise KeyFileError(f"not a private key file this reads ({exc})") from None
+    if key is None:
+        raise KeyFileError("the PKCS#12 file holds no private key")
     if not isinstance(key, rsa.RSAPrivateKey):
         raise KeyFileError("the private key is not an RSA key: certificates' keys here are RSA")
     if key.key_size > MAX_RSA_BITS:
         raise KeyFileError(f"a {key.key_size}-bit RSA key: this reads up to {MAX_RSA_BITS}")
+    return key
+
+
+def _pkcs12_key(data: bytes, load):
+    """The private key of an unprotected PKCS#12 file (.pfx, .p12); a protected one is refused with how to give it."""
+    try:
+        key, _, _ = load(data, None)
+    except ValueError as exc:
+        if "password" in str(exc).lower() or "mac" in str(exc).lower():
+            raise KeyFileError("the PKCS#12 file is protected by a password: give its key as PEM (`openssl pkcs12 -in "
+                               "FILE.pfx -nocerts -nodes -out KEY.pem`)") from None
+        raise
     return key

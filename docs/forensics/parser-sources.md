@@ -81,11 +81,14 @@ dissect.evidence also has an **AD1** reader (`dissect.evidence.ad1`) and AD1 dec
 the first candidate for the AD1 backlog item, to be judged the same way (checksums, bounds, on real FTK Imager files)
 before it is taken.
 
-## AD1 (FTK Imager's logical images): refused by name; dissect.evidence's reader not taken yet (2026-10-24)
+## AD1 (FTK Imager's logical images): our own reader, dissect.evidence as a description and cross-check (2026-10-24)
 
-cdexp recognizes an AD1 segment file (`ADSEGMENTEDFILE`) and an AD1 that FTK Imager encrypted (`ADCRYPT`), and
-refuses them by name with what the header says (segment N of M, version, the image's name): `cdexp/ad1.py`. Without
-it, an AD1 was opened as a raw disk with no file system found.
+cdexp reads AD1 with its own reader (`cdexp/ad1.py`, `cdexp/archive/ad1fs.py`), written against real FTK Imager
+8.3.0.27 output, plain, split and encrypted with a password, every file checked against the source's SHA-256
+(encryption to a certificate and compression level 0: written, waiting for FTK Imager's own images of them). It has the guards dissect's lacks (below): loops and repeated offsets in the entry and
+metadata chains are errors, names and values are capped, a chunk table must hold the chunks the file's size needs in
+order, each chunk inflates to its size and no more, an empty file reads as empty, and `check-archive` compares each
+file with its recorded MD5 and SHA-1. Before, from earlier the same day, an AD1 was refused by name.
 
 dissect.evidence 3.13's `ad1` and `adcrypt` modules, judged as its EWF reader was:
 
@@ -113,6 +116,6 @@ known files, encrypted with a password and split in 1 MB segments, and an AD1 of
   so FTK Imager 8.3 writes UTC, as dissect assumes; other FTK versions not checked.
 - An alternate data stream on a file in the folder is not in the image (FTK's CSV does not list it either).
 
-So, as for EWF: a reader of our own (or dissect's, with fixes sent upstream) checked against real FTK Imager
-output, with dissect as a cross-check. Blocked on test files: FTK Imager's download needs the owner to fill in
-Exterro's registration form.
+So, as for EWF: a reader of our own, checked against real FTK Imager output, with dissect as a cross-check (it
+reads the same files the same way, the empty file apart: to report upstream). One thing dissect leaves out that the
+real files settle: ADCRYPT's PBKDF2 is HMAC-SHA1 (pycryptodome's default, which dissect relies on without naming).

@@ -1,19 +1,71 @@
-"""AD1, the AccessData logical image FTK Imager writes ("custom content image": chosen files and folders), recognized
-and refused by name: not read yet (no real AD1 to check a reader against; FTK Imager's download sits behind a
-registration form).
+"""AD1, the AccessData logical image FTK Imager writes ("custom content image": chosen files and folders, no file
+system around them), read as its files: Ad1Image over the stream its segments hold (Ad1Stream), which an encrypted
+image (ADCRYPT) decrypts first.
 
-A segment file (.ad1, .ad2, ...) starts with a 512-byte header: "ADSEGMENTEDFILE\\0", then two words (1 and 2), the
-segment number (from 1), the segment count, the segment size and the offset of the logical image header
-("ADLOGICALIMAGE\\0", its version and the image's name) in the first segment. An image FTK Imager encrypted starts
-with "ADCRYPT\\0" instead. Layouts from dissect.evidence's ad1 and adcrypt modules (reverse engineered; several fields
-unknown), which cdexp has not taken: see docs/forensics/parser-sources.md, "AD1"."""
+Written from real FTK Imager 8.3.0.27 output (tests/fixtures/ad1-sets: a folder of known files, plain, split and
+encrypted), with dissect.evidence's ad1 and adcrypt modules (AGPL-3.0, a dev dependency) as a description and a
+cross-check, not code: see docs/forensics/parser-sources.md, "AD1".
 
+A segment file (.ad1, .ad2, ...) is a 512-byte header ("ADSEGMENTEDFILE\\0"; the segment number, from 1, and the
+count; the segment's size, header included) and data: the segments' data joined is one stream, whose offset 0 is the
+logical image header ("ADLOGICALIMAGE\\0\\0": version 3 or 4, the zlib chunk size, the offset of the first entry and
+the image's name, the folder or "Custom Content Image([Multi])"). An entry is the offsets of its next sibling, its
+first child, its first metadata item and its chunk table, its size, its type (0 file, 2 deleted, 5 folder) and its
+name; a chunk table is a count n and n + 1 offsets (each chunk zlib-compressed, the last offset where the last
+chunk ends). A metadata item is the next one's offset, a category, a type and a value as text: times as
+YYYYMMDDTHHMMSS[.ffffff], in UTC as FTK Imager 8.3 writes them (checked against the clock of the machine that wrote
+them), the size, and the MD5 and SHA-1 of the file's data, which check-archive compares.
+
+An encrypted image starts with a 512-byte ADCRYPT header: the cipher (AES-128, -192 or -256), a hash (SHA-256 or
+-512), PBKDF2's round count, a salt and the data key encrypted, with its HMAC. The password is hashed with that hash,
+PBKDF2 (HMAC-SHA1, as FTK Imager uses it) turns it and the salt into the key that decrypts the data key (AES-CTR,
+its counter from 0), the HMAC checking it first, so a wrong password is said as one. Each segment file is then
+AES-CTR with a little-endian 128-bit counter: the segment's index (from 0) times 2^64, plus the 16-byte block
+number within the segment, counted after the ADCRYPT header in the first.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
 import struct
+import threading
+import zlib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 SEGMENT = b"ADSEGMENTEDFILE\x00"
 LOGICAL = b"ADLOGICALIMAGE\x00\x00"
 ADCRYPT = b"ADCRYPT\x00"
-MAX_NAME = 1024                  # the image name shown from the header
+SEGMENT_HEADER = 512
+CRYPT_HEADER = 512
+MAX_NAME = 32768                # an entry's name, in bytes
+MAX_META = 1 << 20              # one metadata item's value
+MAX_META_ITEMS = 4096           # metadata items of one entry
+MAX_ENTRIES = 10_000_000
+MAX_DEPTH = 4096
+MAX_CHUNK = 64 << 20            # the zlib chunk size an image may give
+MAX_SEGMENTS = 100_000
+MAX_PBKDF2 = 10_000_000         # rounds a crafted header may ask for, per password tried
+TYPES = {0: "file", 1: "file", 2: "deleted", 5: "dir"}
+TIMES = {0x7: "atime", 0x8: "btime", 0x9: "mtime", 0xA002: "ctime"}     # accessed, created, modified, MFT changed
+HASHES = {0x5001: "md5", 0x5002: "sha1"}
+CIPHERS = {1: 16, 2: 24, 3: 32}                     # AES-128, -192, -256: key bytes
+DIGESTS = {1: "sha256", 2: "sha512"}
+
+
+class Ad1Error(Exception):
+    pass
+
+
+class Ad1Locked(Ad1Error, SystemExit):
+    """An encrypted AD1 with no password, or a wrong one: a SystemExit too, so the command line says why, and a
+    caller that asks for the password (the GUI) can tell it apart (as aff4.Aff4Locked)."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.code = args[0] if args else 1      # Exception.__init__ comes first in the MRO: SystemExit's never runs
 
 
 def kind_of(fh) -> str | None:
@@ -30,35 +82,389 @@ def kind_of(fh) -> str | None:
     return None
 
 
-def refusal(fh) -> str | None:
-    """Why the image is refused, with what its header says, or None when it is not an AD1."""
-    kind = kind_of(fh)
-    if kind == "adcrypt":
-        return ("an AD1 logical image encrypted by FTK Imager (ADCRYPT): it holds files, not a disk; "
-                "not supported yet")
-    if kind != "ad1":
+def segment_header(raw: bytes) -> tuple[int, int, int]:
+    """(segment number, segment count, segment size with its header) from a segment's first 512 bytes."""
+    if len(raw) < 44 or raw[:16] != SEGMENT:
+        raise Ad1Error("not an AD1 segment (no ADSEGMENTEDFILE header)")
+    number, count, size = struct.unpack_from("<IIQ", raw, 24)
+    return number, count, size
+
+
+def segment_names(first: str, count: int) -> list[str]:
+    """X.ad1 -> X.ad1 .. X.adN, the extension's case kept."""
+    stem, dot, ext = first.rpartition(".")
+    if not dot or ext.lower() != "ad1":
+        raise Ad1Error(f"the first segment of a set of {count} is named X.ad1, not {first.rsplit('/', 1)[-1]!r}")
+    letters = ext[:2]
+    return [f"{stem}.{letters}{n}" for n in range(1, count + 1)]
+
+
+# -- ADCRYPT ---------------------------------------------------------------------------------------------------
+
+@dataclass
+class CryptHeader:
+    key_bytes: int
+    digest: str
+    rounds: int
+    salt: bytes
+    wrapped: bytes
+    check: bytes
+
+
+def crypt_header(raw: bytes) -> CryptHeader:
+    if raw[:8] != ADCRYPT:
+        raise Ad1Error("no ADCRYPT header")
+    version, size = struct.unpack_from("<II", raw, 8)
+    if version != 1 or size != CRYPT_HEADER:
+        raise Ad1Error(f"ADCRYPT version {version}, header of {size} bytes: only version 1, 512 bytes, is read")
+    algo, digest, rounds, salt_len, key_len, hmac_len = struct.unpack_from("<IIIIII", raw, 24)
+    if algo not in CIPHERS or digest not in DIGESTS:
+        raise Ad1Error(f"ADCRYPT cipher {algo}, hash {digest}: not one FTK Imager writes")
+    if not 0 < rounds <= MAX_PBKDF2 or 48 + salt_len + key_len + hmac_len > size or key_len != CIPHERS[algo]:
+        raise Ad1Error("an ADCRYPT header whose sizes do not fit (rounds, salt, key or HMAC)")
+    at = 48
+    salt, wrapped, check = raw[at:at + salt_len], raw[at + salt_len:at + salt_len + key_len], \
+        raw[at + salt_len + key_len:at + salt_len + key_len + hmac_len]
+    return CryptHeader(key_len, DIGESTS[digest], rounds, salt, wrapped, check)
+
+
+def _keystream(key: bytes, first_block: int, blocks: int) -> bytes:
+    """AES-CTR's keystream with a little-endian 128-bit counter (cryptography's CTR counts big-endian)."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    counters = b"".join(((first_block + i) & ((1 << 128) - 1)).to_bytes(16, "little") for i in range(blocks))
+    encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+    return encryptor.update(counters) + encryptor.finalize()
+
+
+def unwrap_key(header: CryptHeader, password: str | bytes | None = None, private_key=None) -> bytes:
+    """The data key, from the password, or (an image encrypted to a certificate) the certificate's RSA private key
+    (keyfiles.rsa_private_key), which decrypts the salt (PKCS#1 v1.5), the password then empty; Ad1Locked when the
+    result does not check against the header's HMAC."""
+    if private_key is not None:
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        if len(header.salt) * 8 != private_key.key_size:
+            raise Ad1Locked(f"this AD1 was not encrypted to a {private_key.key_size}-bit key (its wrapped salt is "
+                            f"{len(header.salt)} bytes)")
+        try:
+            salt = private_key.decrypt(header.salt, padding.PKCS1v15())
+        except ValueError:
+            raise Ad1Locked("the private key does not unlock this encrypted AD1 (not the certificate it was "
+                            "encrypted to)") from None
+        hashed = b""
+    else:
+        if password is None:
+            raise Ad1Locked("an encrypted AD1: its password (or its certificate's private key) is needed (`cdexp "
+                            "unlock DISK -v image` asks for the password; --keyfile gives the key)")
+        secret = password.encode("utf-8") if isinstance(password, str) else password
+        hashed, salt = hashlib.new(header.digest, secret).digest(), header.salt
+    derived = hashlib.pbkdf2_hmac("sha1", hashed, salt, header.rounds, header.key_bytes)
+    if not hmac.compare_digest(hmac.digest(derived, header.wrapped, header.digest), header.check):
+        raise Ad1Locked("the " + ("private key" if private_key is not None else "password") + " does not unlock this "
+                        "encrypted AD1 (its key check fails)")
+    stream = _keystream(derived, 0, -(-len(header.wrapped) // 16))
+    return bytes(a ^ b for a, b in zip(header.wrapped, stream))
+
+
+def first_segment_header(fh, key: bytes | None) -> bytes:
+    """The first segment's own 512-byte header, decrypted when `key` is given."""
+    fh.seek(CRYPT_HEADER if key is not None else 0)
+    raw = fh.read(SEGMENT_HEADER)
+    if key is None:
+        return raw
+    return bytes(a ^ b for a, b in zip(raw, _keystream(key, 0, SEGMENT_HEADER // 16)))
+
+
+# -- the stream the segments hold -----------------------------------------------------------------------------
+
+class Ad1Stream(io.RawIOBase):
+    """The segments' data joined, decrypted when `key` is given: offset 0 is the logical image header. `segments`
+    are open files, first to last, each checked (its number, the count, its size)."""
+
+    def __init__(self, segments: list, key: bytes | None = None, names: list[str] | None = None):
+        if not segments:
+            raise Ad1Error("no segments")
+        if len(segments) > MAX_SEGMENTS:
+            raise Ad1Error(f"more than {MAX_SEGMENTS} segments")
+        self.segments, self.key, self.names = segments, key, names or []
+        self.lock = threading.Lock()
+        self.starts, self.lengths = [], []
+        total = 0
+        for index, fh in enumerate(segments):
+            fh.seek(0, io.SEEK_END)
+            file_size = fh.tell()
+            plain = file_size - (CRYPT_HEADER if key is not None and index == 0 else 0)
+            number, count, size = segment_header(self._raw(index, 0, SEGMENT_HEADER))
+            if number != index + 1 or count != len(segments):
+                raise Ad1Error(f"segment {index + 1} of {len(segments)} says it is segment {number} of {count}")
+            if size < SEGMENT_HEADER or plain > size or (index + 1 < len(segments) and plain != size):
+                raise Ad1Error(f"segment {index + 1} holds {plain} bytes; its header says {size}")
+            self.starts.append(total)
+            self.lengths.append(plain - SEGMENT_HEADER)
+            total += plain - SEGMENT_HEADER
+        self.size = total
+        self.pos = 0
+        self.allocated = None                    # the disk layer's: no allocation map (all of it is the image's)
+        self.cache_path = getattr(segments[0], "cache_path", None)
+
+    @property
+    def stats(self):
+        return getattr(self.segments[0], "stats", None)
+
+    def describe(self) -> str:
+        return (f"AD1 (FTK Imager), {len(self.segments)} segment{'s' if len(self.segments) > 1 else ''}"
+                + (", encrypted (ADCRYPT), unlocked" if self.key is not None else ""))
+
+    def _raw(self, index: int, offset: int, length: int) -> bytes:
+        """Bytes of segment `index`, decrypted, at `offset` counted from where its own AD1 header starts."""
+        fh = self.segments[index]
+        skip = CRYPT_HEADER if self.key is not None and index == 0 else 0
+        if self.key is None:
+            with self.lock:
+                fh.seek(skip + offset)
+                return fh.read(length)
+        start = offset - offset % 16
+        with self.lock:
+            fh.seek(skip + start)
+            data = fh.read(offset + length - start)
+        stream = _keystream(self.key, (index << 64) | (start // 16), -(-len(data) // 16))
+        plain = bytes(a ^ b for a, b in zip(data, stream))
+        return plain[offset - start:]
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        if offset < 0 or length < 0 or offset + length > self.size:
+            raise Ad1Error(f"{length} bytes at {offset}: past the end of the image's {self.size}")
+        out = []
+        index = max(0, next((i for i in range(len(self.starts) - 1, -1, -1) if self.starts[i] <= offset), 0))
+        while length > 0:
+            inside = offset - self.starts[index]
+            n = min(length, self.lengths[index] - inside)
+            data = self._raw(index, SEGMENT_HEADER + inside, n)
+            if len(data) < n:
+                raise Ad1Error(f"segment {index + 1} ends early")
+            out.append(data)
+            offset, length, index = offset + n, length - n, index + 1
+        return b"".join(out)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
+                       else self.size + offset)
+        return self.pos
+
+    def readinto(self, buffer):
+        n = min(len(buffer), max(0, self.size - self.pos))
+        data = self.read_at(self.pos, n) if n else b""
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+    def close(self):
+        try:
+            for fh in self.segments:
+                fh.close()
+        finally:
+            super().close()
+
+
+# -- the logical image ------------------------------------------------------------------------------------------
+
+@dataclass
+class Entry:
+    offset: int
+    name: str
+    kind: str                       # file, dir or deleted
+    size: int
+    path: list = field(default_factory=list)       # the names above it, from the image's top
+    meta: dict = field(default_factory=dict)       # metadata type -> value (text)
+    chunks: int = 0                 # the chunk table's offset, 0 for none
+
+
+def parse_time(text: str | None) -> int | None:
+    """ns since 1970 of an AD1 time (YYYYMMDDTHHMMSS[.ffffff], UTC), or None."""
+    if not text:
         return None
-    said = []
+    whole, _, fraction = text.partition(".")
     try:
-        fh.seek(0)
-        head = fh.read(512)
-        number, count = struct.unpack_from("<II", head, 24)
-        logical_at = struct.unpack_from("<I", head, 40)[0]
-        said.append(f"segment {number} of {count}")
-        if number != 1:
-            said.append("the logical image header is in segment 1 (.ad1)")
-        elif 512 <= logical_at:
-            fh.seek(logical_at)
-            image = fh.read(48 + 4 + 40 + MAX_NAME)
-            if image[:16] == LOGICAL:
-                version, name_len = struct.unpack_from("<I", image, 16)[0], struct.unpack_from("<I", image, 44)[0]
-                at = 92 if version >= 4 else 48
-                name = image[at:at + min(name_len, MAX_NAME)].decode("utf-8", "replace")
-                said.append(f"version {version}")
-                if name and name.isprintable():
-                    said.append(f"of {name!r}")
-    except (OSError, struct.error):
-        pass
-    return ("an AD1 logical image, as FTK Imager writes (" + ", ".join(said) + "): it holds files, not a disk; "
-            "not supported yet" if said else
-            "an AD1 logical image, as FTK Imager writes: it holds files, not a disk; not supported yet")
+        when = datetime.strptime(whole, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    if fraction and not fraction.isdigit():
+        return None
+    return int(when.timestamp()) * 1_000_000_000 + int((fraction or "0")[:9].ljust(9, "0"))
+
+
+class Ad1Image:
+    """The files and folders of an AD1 stream (Ad1Stream, or any seekable file whose offset 0 is its logical image
+    header)."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        stream.seek(0, io.SEEK_END)
+        self.size = stream.tell()
+        head = self._at(0, 52)
+        if head[:16] != LOGICAL:
+            raise Ad1Error("no AD1 logical image header (ADLOGICALIMAGE)")
+        self.version, _, self.chunk_size, _, self.first, name_len = struct.unpack_from("<IIIQQI", head, 16)
+        if self.version not in (3, 4):
+            raise Ad1Error(f"AD1 logical image version {self.version}: only 3 and 4 are read")
+        if not 0 < self.chunk_size <= MAX_CHUNK or name_len > MAX_NAME:
+            raise Ad1Error(f"a chunk size of {self.chunk_size} or a name of {name_len} bytes: not an image's")
+        name_at = 92 if self.version >= 4 else 48
+        self.name = self._at(name_at, name_len).decode("utf-8", "replace")
+        self.entries = self._walk()
+
+    def _at(self, offset: int, length: int) -> bytes:
+        if offset < 0 or length < 0 or offset + length > self.size:
+            raise Ad1Error(f"{length} bytes at {offset}: past the end of the image ({self.size} bytes)")
+        self.stream.seek(offset)
+        data = self.stream.read(length)
+        if len(data) < length:
+            raise Ad1Error(f"the image ends early at {offset}")
+        return data
+
+    def _entry(self, offset: int, path: list) -> tuple[Entry, int, int]:
+        fixed = self._at(offset, 48)
+        following, child, meta, chunks, size, kind, name_len = struct.unpack_from("<QQQQQII", fixed)
+        if name_len > MAX_NAME:
+            raise Ad1Error(f"an entry at {offset} with a name of {name_len} bytes")
+        name = self._at(offset + 48, name_len).decode("utf-8", "replace")
+        entry = Entry(offset, name, TYPES.get(kind, f"type {kind}"), size, path, self._meta(meta), chunks)
+        return entry, following, child
+
+    def _meta(self, offset: int) -> dict:
+        found, seen = {}, set()
+        while offset:
+            if offset in seen or len(seen) >= MAX_META_ITEMS:
+                raise Ad1Error(f"an entry's metadata loops or runs past {MAX_META_ITEMS} items")
+            seen.add(offset)
+            following, _category, kind, length = struct.unpack_from("<QIII", self._at(offset, 20))
+            if length > MAX_META:
+                raise Ad1Error(f"a metadata item at {offset} of {length} bytes")
+            found.setdefault(kind, self._at(offset + 20, length).decode("utf-8", "replace"))
+            offset = following
+        return found
+
+    def _walk(self) -> list[Entry]:
+        """Every entry, parents before children, siblings in the image's order; a loop, a repeated offset or a
+        depth past MAX_DEPTH is an error, not followed."""
+        out, seen = [], set()
+        stack = [(self.first, [])]                  # (first sibling's offset, the path above)
+        while stack:
+            offset, path = stack.pop()
+            siblings = []
+            while offset:
+                if offset in seen:
+                    raise Ad1Error(f"the entry at {offset} is reached twice: the image's entries loop")
+                if len(seen) >= MAX_ENTRIES:
+                    raise Ad1Error(f"more than {MAX_ENTRIES} entries")
+                seen.add(offset)
+                entry, following, child = self._entry(offset, path)
+                siblings.append((entry, child))
+                offset = following
+            for entry, child in siblings:
+                out.append(entry)
+            for entry, child in reversed(siblings):
+                if child:
+                    if len(path) >= MAX_DEPTH:
+                        raise Ad1Error(f"folders nested deeper than {MAX_DEPTH}")
+                    stack.append((child, path + [entry.name]))
+        return out
+
+    def chunk_offsets(self, entry: Entry) -> list[int]:
+        """The n + 1 offsets of the entry's chunks (the last where the last chunk ends), checked against its size."""
+        if not entry.size:
+            return []
+        if not entry.chunks:
+            raise Ad1Error(f"{entry.name}: {entry.size} bytes but no chunk table")
+        count, = struct.unpack("<Q", self._at(entry.chunks, 8))
+        wanted = -(-entry.size // self.chunk_size)
+        if count != wanted:
+            raise Ad1Error(f"{entry.name}: {count} chunks for {entry.size} bytes in chunks of {self.chunk_size}")
+        offsets = list(struct.unpack(f"<{count + 1}Q", self._at(entry.chunks + 8, 8 * (count + 1))))
+        if any(b <= a for a, b in zip(offsets, offsets[1:])) or offsets[-1] > self.size:
+            raise Ad1Error(f"{entry.name}: its chunk offsets are out of order or past the image")
+        return offsets
+
+    def chunk(self, entry: Entry, offsets: list[int], number: int) -> bytes:
+        """Chunk `number` of the entry, decompressed: chunk_size bytes, the last what is left."""
+        want = min(self.chunk_size, entry.size - number * self.chunk_size)
+        raw = self._at(offsets[number], offsets[number + 1] - offsets[number])
+        try:
+            inflater = zlib.decompressobj()
+            data = inflater.decompress(raw, want)
+        except zlib.error as exc:
+            raise Ad1Error(f"{entry.name}: chunk {number} does not decompress ({exc})") from None
+        if len(data) != want or inflater.unconsumed_tail:
+            raise Ad1Error(f"{entry.name}: chunk {number} decompresses to {len(data)}"
+                           f"{' or more' if inflater.unconsumed_tail else ''} bytes, not {want}")
+        return data
+
+    def describe(self) -> str:
+        files = sum(1 for e in self.entries if e.kind == "file")
+        folders = sum(1 for e in self.entries if e.kind == "dir")
+        return (f"AD1 logical image version {self.version} of {self.name!r}: {files} files, {folders} folders, "
+                f"{self.chunk_size >> 10} KiB zlib chunks")
+
+
+class Ad1File(io.RawIOBase):
+    """One entry's data as a seekable file, a chunk decompressed at a time."""
+
+    def __init__(self, image: Ad1Image, entry: Entry):
+        self.image, self.entry, self.size, self.pos = image, entry, entry.size, 0
+        self.offsets = image.chunk_offsets(entry)
+        self._cached = (-1, b"")
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
+                       else self.size + offset)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        while done < want:
+            number, inside = divmod(self.pos, self.image.chunk_size)
+            if self._cached[0] != number:
+                self._cached = (number, self.image.chunk(self.entry, self.offsets, number))
+            data = self._cached[1][inside:inside + want - done]
+            buffer[done:done + len(data)] = data
+            done += len(data)
+            self.pos += len(data)
+        return done
+
+
+def verify(image: Ad1Image, entry: Entry) -> tuple[bool | None, str]:
+    """The entry's data against the MD5 and SHA-1 the image records: (True, ...) when every recorded hash matches,
+    (False, why) when one does not, (None, why) when none is recorded."""
+    recorded = {name: entry.meta[code].strip().lower() for code, name in HASHES.items() if entry.meta.get(code)}
+    if not recorded:
+        return None, "no hash recorded"
+    digests = {name: hashlib.new(name) for name in recorded}
+    reader = Ad1File(image, entry)
+    while chunk := reader.read(1 << 20):
+        for digest in digests.values():
+            digest.update(chunk)
+    wrong = [f"{name} {digests[name].hexdigest()}, recorded {value}" for name, value in recorded.items()
+             if digests[name].hexdigest() != value]
+    if wrong:
+        return False, "; ".join(wrong)
+    return True, "matches the recorded " + " and ".join(name.upper().replace("SHA1", "SHA-1") for name in recorded)

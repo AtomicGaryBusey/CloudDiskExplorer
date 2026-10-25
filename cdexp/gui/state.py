@@ -940,6 +940,7 @@ class Library:
                     return state
             source = self._source(name)
             from ..applecrypt import IMAGE_LABEL, ImageLocked, describe_header
+            from ..ad1 import Ad1Locked
             from ..aff4 import Aff4Locked
             from ..qcow import QcowLocked
 
@@ -956,6 +957,10 @@ class Library:
             except Aff4Locked:              # an encrypted AFF4 container: the same image password
                 raise ApiError(423, f"{name} is an encrypted AFF4 container: enter its password to open it",
                                "image_locked",
+                               unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
+            except Ad1Locked:               # an encrypted AD1: the same image password, or a certificate's key
+                raise ApiError(423, f"{name} is an encrypted AD1 (FTK Imager): enter its password, or give its "
+                                    f"certificate's private key, to open it", "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except SystemExit as exc:
                 raise ApiError(404, scrub(exc), "no_disk") from None
@@ -991,7 +996,9 @@ class Library:
         """Check an encrypted Apple disk image's, a LUKS qcow2 image's or an encrypted AFF4 container's password as
         `cdexp unlock DISK -v image` does, then save it (0600); or an encrypted AFF4 container's certificate private key
         (`keyfile`), checked by opening the container with it.
-        Failures count against the disk as volume unlocks do; messages never hold the password."""
+        Failures count against the disk as volume unlocks do; messages never hold the password. An encrypted AD1
+        (FTK Imager) takes its password or its certificate's private key the same way."""
+        from ..ad1 import Ad1Locked
         from ..aff4 import Aff4Locked
         from ..applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked, WrongPassword
         from ..qcow import QcowLocked
@@ -1010,14 +1017,14 @@ class Library:
                 disk = cli.open_any(source)   # without keys: an encrypted image is refused, with its header
             except ImageLocked as exc:
                 header = exc.header
-            except (QcowLocked, Aff4Locked) as locked:  # a LUKS qcow2 or an AFF4: checked by opening it
-                if keyfile is not None and not isinstance(locked, Aff4Locked):
-                    raise ApiError(409, f"disk {name} is not an encrypted AFF4 container: keyfile_base64 is for "
-                                        f"one's certificate private key", "not_encrypted") from None
+            except (QcowLocked, Aff4Locked, Ad1Locked) as locked:  # LUKS qcow2, AFF4, AD1: checked by opening
+                if keyfile is not None and isinstance(locked, QcowLocked):
+                    raise ApiError(409, f"disk {name} is not an encrypted AFF4 container or AD1: keyfile_base64 is "
+                                        f"for one's certificate private key", "not_encrypted") from None
                 key = {"keyfile": keyfile} if keyfile is not None else {"password": password}
                 try:
                     cli.open_any(source, {IMAGE_LABEL: key}).close()
-                except (QcowLocked, Aff4Locked):
+                except (QcowLocked, Aff4Locked, Ad1Locked):
                     self._image_failures[name].append(time.monotonic())
                     raise ApiError(422, "the private key does not unlock this container" if keyfile is not None
                                    else "the password does not unlock this image", "bad_key") from None

@@ -312,8 +312,10 @@ def open_any(source: str, keys: dict | None = None):
             from . import aff, aff4, ewf, udif
 
             disk = _decrypted(disk, password, private_key)
-            _refuse_ad1(disk)
-            if ewf.is_ewf(disk):
+            inner = _open_ad1(source, disk, password, private_key, nested=True)
+            if inner is not None:
+                pass                        # an AD1's files: its volume is the file list (archive/ad1fs.py)
+            elif ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
             elif aff.is_aff(disk):
                 inner = _open_aff(source, disk)
@@ -388,7 +390,9 @@ def open_any(source: str, keys: dict | None = None):
         if not found and aff4.is_aff4(disk):   # an AFF4 container (with the rest of a striped set beside it)
             return _open_aff4(source, disk, password=password, private_key=private_key)
         if not found:
-            _refuse_ad1(disk)
+            opened = _open_ad1(source, disk, password, private_key)
+            if opened is not None:
+                return opened               # an AD1's files: its volume is the file list (archive/ad1fs.py)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -496,14 +500,55 @@ def _inner_segments(source: str) -> list[str]:
     return found
 
 
-def _refuse_ad1(disk) -> None:
-    """An AD1 (FTK Imager's logical image) is refused by name, not opened as a raw disk (see ad1.py)."""
+def _open_ad1(source: str, first, password=None, private_key: bytes | None = None, nested: bool = False):
+    """An AD1 (FTK Imager's logical image) whose first segment is open as `first`: its segments' data joined
+    (ad1.Ad1Stream), decrypted with `password` or a certificate's `private_key` when it is encrypted (ad1.Ad1Locked
+    without the right one); None when `first` is not an AD1. The other segments (X.ad2 ...) are found beside it;
+    inside another source (`nested`), only a set of one segment is read."""
     from . import ad1
+    from .keyfiles import KeyFileError, rsa_private_key
+    from .parts import sibling
 
-    reason = ad1.refusal(disk)
-    if reason:
-        disk.close()
-        raise SystemExit(f"AD1: {reason}")
+    kind = ad1.kind_of(first)
+    if kind is None:
+        return None
+    opened = [first]
+    try:
+        key = None
+        if kind == "adcrypt":
+            first.seek(0)
+            header = ad1.crypt_header(first.read(ad1.CRYPT_HEADER))
+            try:
+                rsa = rsa_private_key(private_key) if private_key is not None else None
+            except KeyFileError as exc:
+                raise ad1.Ad1Locked(f"the key file: {exc}") from None
+            key = ad1.unwrap_key(header, password, rsa)
+        number, count, _ = ad1.segment_header(ad1.first_segment_header(first, key))
+        if number != 1:
+            raise ad1.Ad1Error(f"segment {number} of {count}: open the set's first segment (X.ad1)")
+        if count > 1:
+            if nested:
+                raise ad1.Ad1Error(f"a set of {count} segments inside another source: copy them out together "
+                                   f"(cdexp cp) and open the first")
+            if count > ad1.MAX_SEGMENTS:
+                raise ad1.Ad1Error(f"{count} segments")
+            remote = source.startswith(("http://", "https://"))
+            base = source.rsplit("/", 1)[0] + "/" if remote else os.path.dirname(source)
+            for name in ad1.segment_names(source.rsplit("/", 1)[-1] if remote else os.path.basename(source),
+                                          count)[1:]:
+                path = sibling(base, name) if remote else os.path.join(base, name)
+                if not remote and not os.path.isfile(path):
+                    raise ad1.Ad1Error(f"segment {name} of {count} is not beside the first")
+                opened.append(open_source(path, cache_dir=CACHE))
+        return ad1.Ad1Stream(opened, key, [source])
+    except ad1.Ad1Locked:
+        for fh in opened:
+            fh.close()
+        raise                               # its password or key is wanted: said as it is, for a caller to ask
+    except (ad1.Ad1Error, OSError, RemoteError) as exc:
+        for fh in opened:
+            fh.close()
+        raise SystemExit(f"AD1: {exc}")
 
 
 def _open_ewf(source: str, first, nested: bool = False):
@@ -3259,11 +3304,11 @@ def _unlock_apfs(args, disk, vol) -> None:
 
 def _unlock_image(args, source: str) -> None:
     """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle), of a
-    LUKS-encrypted qcow2 image, or of an encrypted AFF4 container."""
-    from . import aff4, qcow
+    LUKS-encrypted qcow2 image, of an encrypted AFF4 container, or of an encrypted AD1."""
+    from . import ad1, aff4, qcow
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
 
-    locked_qcow = locked_aff4 = False
+    locked_qcow = locked_aff4 = locked_ad1 = False
     if not source.startswith(("inner:", "chain:", "parts:", "parents:", "spaces:", "optical:")) and not (
             "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
         try:
@@ -3274,15 +3319,17 @@ def _unlock_image(args, source: str) -> None:
             try:
                 locked_qcow = qcow.is_qcow(raw) and qcow.is_luks(raw)
                 locked_aff4 = not locked_qcow and aff4.is_encrypted(raw)
+                locked_ad1 = ad1.kind_of(raw) == "adcrypt"
             finally:
                 raw.close()
     keyfile = Path(args.keyfile).expanduser().read_bytes() if getattr(args, "keyfile", None) else None
     if keyfile is not None and locked_qcow:
         raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate (an encrypted AFF4 "
-                         "container, or an Apple disk image made with hdiutil -certificate): a LUKS qcow2 takes its "
-                         "password")
-    if locked_qcow or locked_aff4:
-        what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container"
+                         "container, an AD1 encrypted to a certificate, or an Apple disk image made with hdiutil -certificate): a "
+                         "LUKS qcow2 takes its password")
+    if locked_qcow or locked_aff4 or locked_ad1:
+        what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container" if locked_aff4 else \
+            "encrypted AD1"
         problem = None
         if keyfile is not None:
             tries = [{"keyfile": keyfile}]
@@ -3291,7 +3338,7 @@ def _unlock_image(args, source: str) -> None:
         for key in tries:
             try:
                 disk = open_any(source, {IMAGE_LABEL: key})
-            except (qcow.QcowLocked, aff4.Aff4Locked) as exc:  # a wrong password among them
+            except (qcow.QcowLocked, aff4.Aff4Locked, ad1.Ad1Locked) as exc:  # a wrong password among them
                 problem = exc
                 continue
             try:

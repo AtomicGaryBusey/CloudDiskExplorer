@@ -1,49 +1,200 @@
-"""AD1, FTK Imager's logical image, recognized and refused by name (cdexp/ad1.py): not read yet. The headers here are
-laid out as dissect.evidence's ad1 module reads them (no real AD1 file to test against yet)."""
+"""AD1, FTK Imager's logical image (cdexp/ad1.py, cdexp/archive/ad1fs.py).
 
+Real images: tests/fixtures/ad1-sets.tar.xz, made by the owner with FTK Imager 8.3.0.27 in the Windows 11 VM from a
+folder of known files (tests/fixtures/make-ad1-source.ps1; the files' SHA-256s in ad1-sets.json): plain, uncompressed,
+encrypted with a password, and encrypted to a test certificate (its private key, made for these images only, in
+ad1-sets.json). Larger split sets (four segments) are tested when CDEXP_AD1_LOCAL names the folder holding them.
+The damage tests build images by hand, laid out as FTK Imager's are."""
+
+import base64
+import hashlib
+import io
+import json
+import os
 import struct
+import tarfile
+import zlib
+from pathlib import Path
 
 import pytest
 
 from cdexp import ad1, cli
+from cdexp.archive import ArchiveError
+from cdexp.archive.ad1fs import Ad1FS
+from test_gui import env  # noqa: F401 (fixture)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SETS = FIXTURES / "ad1-sets.tar.xz"
+EXPECTED = json.loads((FIXTURES / "ad1-sets.json").read_text(encoding="utf-8")) if SETS.exists() else {}
 
 
-def _segment(number=1, count=2, version=4, name=b"C:\\Users\\Alice\\Documents"):
-    head = ad1.SEGMENT + struct.pack("<IIIIQI", 1, 2, number, count, 1 << 30, 512)
-    head += bytes(512 - len(head))
-    image = ad1.LOGICAL + struct.pack("<IIIQQI", version, 1, 65536, 0, 0, len(name))
-    image += (b"AD\0\0" + bytes(40) if version >= 4 else b"") + name
-    return head + image + bytes(4096)
+def _files(path: str, keys=None) -> dict:
+    """{path: sha256} of every file `cdexp` reads from the image, through the archive volume."""
+    disk = cli.open_any(path, keys)
+    try:
+        fs = Ad1FS(disk)
+        out = {}
+        for member in fs.entries():
+            if member.kind == "file":
+                with fs.open(member) as fh:
+                    out[member.path.split("/ad1src/", 1)[1]] = hashlib.sha256(fh.read()).hexdigest()
+        return out
+    finally:
+        disk.close()
 
 
-def test_an_ad1_is_refused_by_name_with_what_its_header_says(tmp_path):
-    path = tmp_path / "evidence.ad1"
-    path.write_bytes(_segment())
-    with pytest.raises(SystemExit) as exc:
-        cli.open_any(str(path))
-    assert str(exc.value) == ("AD1: an AD1 logical image, as FTK Imager writes (segment 1 of 2, version 4, "
-                              "of 'C:\\\\Users\\\\Alice\\\\Documents'): it holds files, not a disk; not supported yet")
-    path.write_bytes(_segment(version=3, name=b"/home/alice"))
-    with pytest.raises(SystemExit, match=r"version 3, of '/home/alice'\)"):
-        cli.open_any(str(path))
-    second = tmp_path / "evidence.ad2"
-    second.write_bytes(_segment(number=2))
-    with pytest.raises(SystemExit, match=r"segment 2 of 2, the logical image header is in segment 1 \(.ad1\)"):
-        cli.open_any(str(second))
+@pytest.fixture(scope="module")
+def sets(tmp_path_factory):
+    if not SETS.exists():
+        pytest.skip("tests/fixtures/ad1-sets.tar.xz not made yet")
+    folder = tmp_path_factory.mktemp("ad1")
+    with tarfile.open(SETS) as tar:
+        tar.extractall(folder, filter="data")
+    return folder
 
 
-def test_an_encrypted_ad1_and_a_damaged_header(tmp_path):
-    path = tmp_path / "locked.ad1"
-    path.write_bytes(ad1.ADCRYPT + bytes(4096))
-    with pytest.raises(SystemExit, match="^AD1: an AD1 logical image encrypted by FTK Imager \\(ADCRYPT\\)"):
-        cli.open_any(str(path))
-    short = tmp_path / "short.ad1"
-    short.write_bytes(ad1.SEGMENT + b"\x01")        # the header cut short: still refused, by its magic alone
-    with pytest.raises(SystemExit, match="^AD1: an AD1 logical image, as FTK Imager writes: it holds files"):
-        cli.open_any(str(short))
-    with open(tmp_path / "locked.ad1", "rb") as fh:
-        assert ad1.kind_of(fh) == "adcrypt"
-    plain = tmp_path / "plain.img"
-    plain.write_bytes(bytes(4096))
-    with open(plain, "rb") as fh:
-        assert ad1.kind_of(fh) is None and ad1.refusal(fh) is None
+@pytest.mark.parametrize("name", ["small", "small-nocomp"])
+def test_plain_images_read_as_the_source(sets, name):
+    assert _files(str(sets / f"{name}.ad1")) == EXPECTED["source"]
+
+
+def test_encrypted_with_a_password(sets, env, capsysbinary):  # noqa: F811
+    path = str(sets / "small-pw.ad1")
+    with pytest.raises(ad1.Ad1Locked, match="password .*is needed"):
+        cli.open_any(path)
+    with pytest.raises(ad1.Ad1Locked, match="the password does not unlock"):
+        cli.open_any(path, {"image": {"password": "wrong"}})
+    assert _files(path, {"image": {"password": "cdexp-test-only"}}) == EXPECTED["source"]
+
+
+def test_encrypted_to_a_certificate(sets, tmp_path):
+    path = str(sets / "small-cert.ad1")
+    key = base64.b64decode(EXPECTED["test_private_key_der_base64"])
+    assert _files(path, {"image": {"keyfile": key}}) == EXPECTED["source"]
+    with pytest.raises(ad1.Ad1Locked, match="password .*is needed"):
+        cli.open_any(path)
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    with pytest.raises(ad1.Ad1Locked, match="private key does not unlock"):
+        cli.open_any(path, {"image": {"keyfile": other}})
+
+
+def test_check_archive_verifies_the_recorded_hashes(sets):
+    disk = cli.open_any(str(sets / "small.ad1"))
+    try:
+        fs = Ad1FS(disk)
+        results = [fs.verify(m) for m in fs.entries() if m.kind == "file"]
+        assert results and all(ok is True and "MD5 and SHA-1" in why for ok, why in results)
+    finally:
+        disk.close()
+
+
+@pytest.mark.skipif(not os.environ.get("CDEXP_AD1_LOCAL"), reason="CDEXP_AD1_LOCAL names the folder of the split sets")
+@pytest.mark.parametrize("name,password", [("ad1src3", None), ("ad1src2", "cdexp-test-only")])
+def test_split_sets_of_four_segments(name, password):
+    folder = Path(os.environ["CDEXP_AD1_LOCAL"])
+    want = {}
+    for line in (folder / "source-sha256.txt").read_text(encoding="utf-8-sig").splitlines():
+        digest, _, file = line.partition("  ")
+        want[file.replace("\\", "/")] = digest.lower()
+    keys = {"image": {"password": password}} if password else None
+    assert _files(str(folder / f"{name}.ad1"), keys) == want
+
+
+# -- built by hand: what a damaged or hostile image must not do ------------------------------------------------
+
+def _image(entries: list[dict], chunk_size: int = 65536) -> bytes:
+    """A logical image (offset 0 its header): entries as dicts with name, data or kind, laid out as FTK Imager's,
+    their offsets patched in by index (next, child)."""
+    out = bytearray(LOGICAL_HEADER(chunk_size, b"X:\\src"))
+    at = []
+    for e in entries:
+        at.append(len(out))
+        name = e["name"].encode()
+        size = e.get("size", len(e.get("data", b"")))
+        out += struct.pack("<QQQQQII", 0, 0, 0, 0, size, e.get("kind", 0), len(name)) + name
+        out += struct.pack("<Q", 0)
+        chunks_at = 0
+        if e.get("data") or e.get("pieces"):
+            chunks_at = len(out)
+            pieces = e.get("pieces") or [zlib.compress(e["data"][i:i + chunk_size])
+                                         for i in range(0, len(e["data"]), chunk_size)]
+            first = chunks_at + 8 + 8 * (len(pieces) + 1)
+            offsets = [first]
+            for piece in pieces:
+                offsets.append(offsets[-1] + len(piece))
+            out += struct.pack(f"<Q{len(offsets)}Q", len(pieces), *offsets) + b"".join(pieces)
+        meta_at = len(out)
+        out += struct.pack("<QIII", 0, 3, 3, len(str(len(e.get("data", b""))))) + str(len(e.get("data", b""))).encode()
+        struct.pack_into("<QQ", out, at[-1] + 16, meta_at, chunks_at)
+    for i, e in enumerate(entries):
+        if "next" in e:
+            struct.pack_into("<Q", out, at[i], at[e["next"]])
+        if "child" in e:
+            struct.pack_into("<Q", out, at[i] + 8, at[e["child"]])
+    struct.pack_into("<Q", out, 36, at[0] if at else 0)
+    return bytes(out)
+
+
+def LOGICAL_HEADER(chunk_size: int, name: bytes) -> bytes:
+    head = ad1.LOGICAL + struct.pack("<IIIQQI", 4, 1, chunk_size, 0, 0, len(name)) + b"AD\0\0" + bytes(40)
+    return head + name
+
+
+def test_a_hand_built_image_reads():
+    data = _image([{"name": "a.txt", "data": b"hello", "next": 1}, {"name": "d", "kind": 5, "child": 2},
+                   {"name": "b.bin", "data": bytes(range(256)) * 600}])
+    image = ad1.Ad1Image(io.BytesIO(data))
+    assert [("/".join(e.path + [e.name]), e.kind) for e in image.entries] == [
+        ("a.txt", "file"), ("d", "dir"), ("d/b.bin", "file")]
+    assert ad1.Ad1File(image, image.entries[2]).read() == bytes(range(256)) * 600
+
+
+def test_loops_and_damage_are_errors():
+    looped = _image([{"name": "a", "kind": 5, "child": 1}, {"name": "b", "kind": 5, "child": 0}])
+    with pytest.raises(ad1.Ad1Error, match="reached twice"):
+        ad1.Ad1Image(io.BytesIO(looped))
+    sibling_loop = _image([{"name": "a", "next": 1}, {"name": "b", "next": 0}])
+    with pytest.raises(ad1.Ad1Error, match="reached twice"):
+        ad1.Ad1Image(io.BytesIO(sibling_loop))
+    data = bytearray(_image([{"name": "a", "data": b"x" * 70000}]))
+    image = ad1.Ad1Image(io.BytesIO(bytes(data)))
+    struct.pack_into("<Q", data, image.entries[0].chunks, 7)           # 7 chunks named for 2 chunks' worth
+    with pytest.raises(ad1.Ad1Error, match="7 chunks for 70000 bytes"):
+        ad1.Ad1File(ad1.Ad1Image(io.BytesIO(bytes(data))), image.entries[0])
+    meta_loop = bytearray(_image([{"name": "a", "data": b"x"}]))
+    entry = ad1.Ad1Image(io.BytesIO(bytes(meta_loop))).entries[0]
+    meta_at = struct.unpack_from("<Q", meta_loop, entry.offset + 16)[0]
+    struct.pack_into("<Q", meta_loop, meta_at, meta_at)                 # an item whose next is itself
+    with pytest.raises(ad1.Ad1Error, match="metadata loops"):
+        ad1.Ad1Image(io.BytesIO(bytes(meta_loop)))
+
+
+def test_a_chunk_that_inflates_past_its_size_is_refused():
+    """A 10-byte file whose one chunk inflates to 50 MiB: only its 10 bytes are inflated, and the rest refused."""
+    bomb = zlib.compress(bytes(50 << 20))                               # 50 MiB of zeros in a few KiB
+    image = ad1.Ad1Image(io.BytesIO(_image([{"name": "a", "size": 10, "pieces": [bomb]}])))
+    with pytest.raises(ad1.Ad1Error, match="decompresses to 10 or more bytes, not 10"):
+        ad1.Ad1File(image, image.entries[0]).read()
+
+
+def test_chunk_offsets_out_of_order_are_refused():
+    data = bytearray(_image([{"name": "a", "data": b"y" * 100}]))
+    image = ad1.Ad1Image(io.BytesIO(bytes(data)))
+    struct.pack_into("<Q", data, image.entries[0].chunks + 16, 3)       # the end before the start
+    with pytest.raises(ad1.Ad1Error, match="out of order"):
+        ad1.Ad1File(ad1.Ad1Image(io.BytesIO(bytes(data))), image.entries[0])
+
+
+def test_kind_of_and_names():
+    assert ad1.kind_of(io.BytesIO(ad1.SEGMENT + bytes(100))) == "ad1"
+    assert ad1.kind_of(io.BytesIO(ad1.ADCRYPT + bytes(100))) == "adcrypt"
+    assert ad1.kind_of(io.BytesIO(bytes(100))) is None
+    assert ad1.segment_names("/x/Case.AD1", 3) == ["/x/Case.AD1", "/x/Case.AD2", "/x/Case.AD3"]
+    with pytest.raises(ad1.Ad1Error, match="named X.ad1"):
+        ad1.segment_names("/x/case.ad2", 3)
+    with pytest.raises(ArchiveError):
+        Ad1FS(io.BytesIO(b"not an image" * 10))

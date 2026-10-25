@@ -258,6 +258,12 @@ AFF4 Canonical Reference Images against pyaff4's reading of them (identical) and
 recorded times, and `check-archive` compares their recorded hashes and a hash-based image's SHA-512-named blocks;
 checked on containers pyaff4 wrote. An encrypted AFF4 (AES-XTS, its key in a password key bag) opens with its
 password (`cdexp unlock -v image`, or the GUI), the container inside read as any; a certificate's key bag is not read.
+AD1, FTK Imager's logical image, opens as a volume of its files and folders (split sets of `.ad1`, `.ad2`, ...
+included), with their recorded times, and `check-archive` compares each file with the MD5 and SHA-1 the image
+records; an encrypted AD1 opens with its password or the private key of the certificate it was encrypted to (`cdexp
+unlock -v image`, `--keyfile` for the key: PEM, DER or an unprotected .pfx); checked against FTK Imager 8.3's own
+output, plain and split, and encrypted with a password (the certificate path is written but not yet checked against
+an image FTK Imager encrypted to one).
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
