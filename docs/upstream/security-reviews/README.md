@@ -29,3 +29,4 @@ candidate rejected and why, and any follow-up.
 | 2026-10-25 | dissect.volume | [`fix/mbr-ebr-loops`](2026-10-25-dissect.volume-fix-mbr-ebr-loops.md) | not yet filed ([draft](../issue-drafts/dissect.volume-mbr-extended-loops.md)) | No vulnerabilities; stops the chain instead of raising, after the review |
 | 2026-10-25 | dissect.volume | [`fix/gpt-entry-array-bounds`](2026-10-25-dissect.volume-fix-gpt-entry-array-bounds.md) | not yet filed ([draft](../issue-drafts/dissect.volume-gpt-entry-array.md)) | No vulnerabilities found |
 | 2026-10-25 | dissect.volume | [`fix/vss-block-chain-loops`](2026-10-25-dissect.volume-fix-vss-block-chain-loops.md) | not yet filed ([draft](../issue-drafts/dissect.volume-vss-chain-loops.md)) | No vulnerabilities found |
+| 2026-10-25 | dissect.fat | [`fix/fat-chain-loops`](2026-10-25-dissect.fat-fix-fat-chain-loops.md) | not yet filed ([draft](../issue-drafts/dissect.fat-chain-loops.md)) | No vulnerabilities found |

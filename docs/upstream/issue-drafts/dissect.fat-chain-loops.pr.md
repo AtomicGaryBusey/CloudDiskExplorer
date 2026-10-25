@@ -7,4 +7,6 @@
 - `test_fat_chain` checks that a chain ending in an end-of-chain value reads `[2, 3, 4]`, as before.
 - `tox -e lint` and `tox -e py3` pass.
 
+exFAT's `get_cluster_chain` (`exfat.py`) follows its FAT the same way, with no loop check; it is left for a separate change.
+
 Fixes #ISSUE
