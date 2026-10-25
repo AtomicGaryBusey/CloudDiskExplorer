@@ -581,6 +581,13 @@ multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (th
 same way by libmirage). CDI: the owner decided (2026-10-13) to wait for a real sample (a file made
 with DiscJuggler, or a freely licensed homebrew disc) and build it then, tested against real output; the
 format is only partly reverse-engineered (libmirage's notes), so it is not built from those alone.
+**Daemon Tools Ultra on the owner's Mac** (noted 2026-10-25, for later): it writes CD, DVD, DVD DL and BD data images
+as MDX, MDS and ISO (optional compression and encryption), audio CD images as MDX and MDS, and converts images to MDX,
+MDS, ISO and DMG. Useful as an independent writer: real third-party MDS files (still open above), DMGs not made by
+`hdiutil`, and MDX, its own format, which cdexp does not read yet (compressed and encrypted variants included).
+Probed read-only: version 8.6 has no command line for making images. The app bundle holds only the GUI, a
+`DiskWriter` burning helper (options such as `--source`, `--target`, `--erase`) and a privileged helper, so images
+would be made through its GUI, by the owner or by driving it on screen. Not started.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 
