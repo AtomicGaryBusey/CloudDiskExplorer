@@ -1,0 +1,9 @@
+# Security reviews of upstream pull requests
+
+Every pull request prepared for an upstream project (Fox-IT's dissect.* and others) gets a security review before
+it is opened, recorded here: one file per pull request, `DATE-PROJECT-BRANCH.md`, with what was examined, every
+candidate rejected and why, and any follow-up.
+
+| Date | Project | Branch | Issue | Result |
+|---|---|---|---|---|
+| 2026-10-24 | dissect.apfs | [`fix/empty-btree-node`](2026-10-24-dissect.apfs-fix-empty-btree-node.md) | [#12](https://github.com/fox-it/dissect.apfs/issues/12) | No vulnerabilities found |
