@@ -230,3 +230,24 @@ def test_a_request_with_no_exchange_keeps_its_row(env, disk, capsys, monkeypatch
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     asked = next(r for r in rows if r["kind"] == "http request")
     assert asked["request"] == asked["detail"] and asked["status"] is None
+
+
+def test_a_bodys_decoding_says_how_much_was_undone():
+    """The zlib truncation audit (2026-10-24): a gzip or deflate body cut short was hashed as the entity, and one that
+    did not decode was hashed still encoded, with nothing said of either."""
+    import gzip
+    import zlib
+
+    text = b"the whole entity, " * 50
+
+    def said(body, coding="gzip"):
+        return pcap._entity({"body": body, "headers": {"content-encoding": coding}, "complete": True})
+
+    whole = said(gzip.compress(text))
+    assert whole["decoded"] == "whole" and whole["size"] == len(text)
+    assert said(zlib.compress(text), "deflate")["decoded"] == "whole"
+    assert said(zlib.compress(text)[2:-4], "deflate")["decoded"] == "whole"       # raw deflate, as some servers send
+    cut = said(gzip.compress(text)[:-8])                                          # its CRC-32 and size lost
+    assert cut["decoded"] == "in part: its stream is cut short"
+    assert said(b"not gzip at all")["decoded"].startswith("no: the size and sha256 are of the encoded bytes")
+    assert "decoded" not in pcap._entity({"body": text, "headers": {}, "complete": True})

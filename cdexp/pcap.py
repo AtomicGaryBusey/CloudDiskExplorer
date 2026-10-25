@@ -540,19 +540,27 @@ def _entity(message: dict) -> dict:
 
     body, headers = message["body"], message["headers"]
     coding = headers.get("content-encoding", "").lower()
+    decoded = None
     if body and coding in ("gzip", "x-gzip", "deflate"):
-        try:
-            unpack = zlib.decompressobj(16 + zlib.MAX_WBITS if "gzip" in coding else zlib.MAX_WBITS)
-            body = unpack.decompress(body, MAX_STREAM * 4)
-        except zlib.error:
+        # How much of it was undone, said with its hash (the zlib truncation audit, 2026-10-24): a stream cut short
+        # gives what it has without an error, and one that is not undone is hashed as it was sent
+        decoded = "no: the size and sha256 are of the encoded bytes"
+        for wbits in (16 + zlib.MAX_WBITS if "gzip" in coding else zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            unpack = zlib.decompressobj(wbits)
             try:
-                body = zlib.decompressobj(-zlib.MAX_WBITS).decompress(message["body"], MAX_STREAM * 4)
+                out = unpack.decompress(message["body"], MAX_STREAM * 4)
             except zlib.error:
-                pass
+                continue
+            body = out
+            decoded = ("whole" if unpack.eof else f"in part: the first {MAX_STREAM * 4} bytes"
+                       if unpack.unconsumed_tail else "in part: its stream is cut short")
+            break
     kind = headers.get("content-type", "").split(";")[0].strip().lower() or None
     said = {"size": len(body), "sha256": hashlib.sha256(body).hexdigest() if body else None, "type": kind}
     if coding:
         said["encoding"] = coding
+    if decoded:
+        said["decoded"] = decoded
     if not message["complete"]:
         said["complete"] = False
     if body and (kind is None and body[:PREVIEW].isascii() or kind and kind.startswith(TEXT_TYPES)):

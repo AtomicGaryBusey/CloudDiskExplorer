@@ -39,3 +39,5 @@ Assumption the fixes rest on, to confirm by test before relying on it: `eof` is 
   CreationDate of 14:00 for 14:32 and garbage titles). PDF XMP needs no change: `_xmp` reads only a packet with its
   closing `</x:xmpmeta>` that parses as XML, so a cut packet gives no values. Refusing every PDF stream without its
   Adler-32 was not done: writers omit it and readers accept that, so it would lose metadata from whole documents.
+- Labelled: `pcap.py` HTTP bodies carry `decoded` (`whole`, `in part`, or `no`: hashed as sent). Every site in the
+  table is now fixed, labelled or checked.

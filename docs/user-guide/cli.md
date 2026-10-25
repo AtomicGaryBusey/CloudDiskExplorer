@@ -2373,7 +2373,8 @@ request is listed once; a note counts them), reassembled from the conversation's
 in sequence order (a segment can arrive before the one it follows), each byte once, stopping at a gap. `http` is JSON:
 for the request and the response, the body's `size`, `sha256` (the entity: chunked encoding and gzip or deflate
 undone), `type`, and for text its first 300 characters (`preview`); `complete` false where the capture lacks part of
-it. Interim responses (100 Continue) are skipped. A note names every request that carries a body (host, method, path, size and type), so a
+it. A gzip or deflate body says how far it was undone in `decoded`: `whole`, `in part` (its stream cut short, or
+past the size limit: the hash is of what was undone), or `no` (the size and hash are of the encoded bytes). Interim responses (100 Continue) are skipped. A note names every request that carries a body (host, method, path, size and type), so a
 form POST is seen whatever columns are shown. On the CFReDS Hacking Case all 40 requests are paired, the Hotmail
 compose POST's body names the recipient, subject and text, and every body tshark exports whole is one of these, by
 SHA-256; for three responses tshark exported pieces of a segment each, where these are the whole body its
