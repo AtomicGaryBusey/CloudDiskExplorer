@@ -36,6 +36,6 @@ with data. Neither is marked compressed (`ls -lO` shows no `compressed` flag).
 
 Mac OS 27.0.1 reads them as an empty file and as "plain data\n", their data forks. libfshfs 20260922 raises on both:
 "unsupported non-empty data" for the one with data, and a size conversion error for the empty one. Mac OS goes by the
-`UF_COMPRESSED` flag (and `decmpfs`'s own check of it); libfshfs goes by the attribute alone.
+`UF_COMPRESSED` flag; libfshfs goes by the attribute alone.
 
 I can open it as a pull request on dfirlabs/hfs-specimens, together with the scenario for #16, if that suits you.
