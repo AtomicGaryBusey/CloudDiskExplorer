@@ -702,6 +702,9 @@ class ApfsFS:
         from . import applecompress
 
         applecompress.patch()   # LZVN and LZFSE through Apple's library (60x dissect.util's), where installed
+        from . import lzbitmapfix
+
+        lzbitmapfix.patch()   # dissect.util's LZBITMAP decoder: a bare StopIteration, and output past a chunk's end
         from . import apfsfast
 
         apfsfast.patch()   # B-tree lookups: cached nodes, struct instead of cstruct (a walk 4x faster)

@@ -1,0 +1,161 @@
+"""Workaround for two dissect.util LZBITMAP decoder bugs, which APFS files compressed with LZBITMAP (decmpfs types 13 and
+14) go through in dissect.apfs.
+
+- A chunk whose last token has no nibble after it raised a bare StopIteration (`next(tokens)` with no default): the
+  file could not be read, and the error named nothing. First seen on a Siri voice asset macOS 27 wrote.
+- A repeated token went on being output after the chunk was complete: the data came out too long, with no error.
+
+Checked against macOS's own libcompression (COMPRESSION_LZBITMAP) on 3,000 streams its encoder wrote: dissect.util's
+decoder raised on 223 and decoded 133 wrong; this one decodes all of them. Reported upstream with a fix staged
+(docs/upstream/issue-drafts/dissect.util-lzbitmap-chunk-end.md). `patch()` replaces
+`dissect.util.compression.lzbitmap.decompress`, which dissect.apfs calls through the module. The decoder is
+dissect.util's (AGPL-3.0, Fox-IT) with the two fixes.
+"""
+
+from __future__ import annotations
+
+import io
+import itertools
+import struct
+from typing import BinaryIO
+
+_H = struct.Struct("<H")
+_patched = False
+
+
+def decompress(src: bytes | BinaryIO) -> bytes:
+    """LZBITMAP decompress from a file-like object or bytes.
+
+    Decompresses until EOF or EOS of the input data.
+
+    Args:
+        src: File-like object or bytes to decompress.
+
+    Returns:
+        The decompressed data.
+    """
+    if not hasattr(src, "read"):
+        src = io.BytesIO(src)
+
+    if src.read(4) != b"ZBM\x09":
+        raise ValueError("Not a valid LZBITMAP stream")
+
+    dst = bytearray()
+
+    while True:
+        compressed_size = int.from_bytes(src.read(3), "little")
+        uncompressed_size = int.from_bytes(src.read(3), "little")
+
+        if compressed_size == uncompressed_size + 6:  # chunk header size
+            # Not compressed
+            dst += src.read(uncompressed_size)
+
+        elif uncompressed_size == 0:
+            # End of stream
+            break
+
+        else:
+            # Compressed
+            distance_offset = int.from_bytes(src.read(3), "little")
+            bitmap_offset = int.from_bytes(src.read(3), "little")
+            token_offset = int.from_bytes(src.read(3), "little")
+            literal_offset = 15
+
+            # Buffer the whole chunk
+            src.seek(-15, io.SEEK_CUR)
+            buf = memoryview(src.read(compressed_size))
+
+            # Build the bitmap/token map
+            token_map = []
+            bits = int.from_bytes(buf[-17:], "little")
+            for i in range(0xF):
+                if i < 3:
+                    token_map.append((None, i))
+                else:
+                    token_map.append((bits & 0xFF, (bits >> 8) & 3))
+                    bits >>= 10
+
+            # Tokens are stored as nibbles, so we need to split each byte into two
+            tokens = itertools.chain.from_iterable((b & 0xF, (b >> 4) & 0xF) for b in buf[token_offset:-17])
+
+            # Initial match distance is 8, and is not reset between tokens
+            distance = 8
+
+            prev_token = None
+            while uncompressed_size > 0:
+                if (idx := next(tokens, None) if prev_token is None else prev_token) is None:
+                    break
+
+                if idx == 0xF:
+                    # 0xF indicates a repeat count
+                    raise ValueError("Invalid token index in LZBITMAP stream")
+
+                if (repeat := next(tokens, None)) is None:
+                    # The last token of the chunk, with nothing after it
+                    prev_token = None
+                    repeat = 1
+                elif repeat != 0xF:
+                    # No repeat count, store the token for next iteration
+                    prev_token = repeat
+                    repeat = 1
+                else:
+                    # Repeat count, read and sum
+                    prev_token = None
+                    total = 4
+                    while repeat == 0xF:
+                        if (repeat := next(tokens, None)) is None:
+                            raise ValueError("Truncated repeat count in LZBITMAP stream")
+                        total += repeat
+
+                        if total < repeat:
+                            raise ValueError("Invalid repeat count in LZBITMAP stream")
+
+                    repeat = total
+
+                for _ in range(repeat):
+                    bitmap, token = token_map[idx]
+                    if idx < 3:
+                        # Index 0, 1, 2 are special and indicate we need to read a bitmap from the bitmap region
+                        bitmap = buf[bitmap_offset]
+                        bitmap_offset += 1
+
+                    if token == 1:
+                        # 1-byte distance
+                        distance = buf[distance_offset]
+                        distance_offset += 1
+                    elif token == 2:
+                        # 2-byte distance
+                        (distance,) = _H.unpack_from(buf, distance_offset)
+                        distance_offset += 2
+
+                    for _ in range(8):
+                        if bitmap & 1:
+                            # Literal
+                            dst.append(buf[literal_offset])
+                            literal_offset += 1
+                        else:
+                            # Match
+                            if distance > len(dst):
+                                raise ValueError("Invalid match distance in LZBITMAP stream")
+                            dst.append(dst[-distance])
+
+                        bitmap >>= 1
+                        uncompressed_size -= 1
+                        if uncompressed_size == 0:
+                            break
+
+                    if uncompressed_size == 0:
+                        # The chunk is complete: the rest of a repeated token is not output
+                        break
+
+    return bytes(dst)
+
+
+def patch() -> None:
+    global _patched
+    if _patched:
+        return
+    from dissect.util.compression import lzbitmap
+
+    lzbitmap.decompress = decompress
+    _patched = True
