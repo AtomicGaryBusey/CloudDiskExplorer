@@ -33,3 +33,4 @@ candidate rejected and why, and any follow-up.
 | 2026-10-25 | dissect.extfs | [`fix/extent-tree-bounds`](2026-10-25-dissect.extfs-fix-extent-tree-bounds.md) | not yet filed ([draft](../issue-drafts/dissect.extfs-extent-tree-bounds.md)) | No vulnerabilities found |
 | 2026-10-25 | dissect.xfs | [`fix/btree-walk-bounds`](2026-10-25-dissect.xfs-fix-btree-walk-bounds.md) | not yet filed ([draft](../issue-drafts/dissect.xfs-btree-walk-bounds.md)) | No vulnerabilities found |
 | 2026-10-25 | dissect.fat | [`fix/exfat-chain-loops`](2026-10-25-dissect.fat-fix-exfat-chain-loops.md) | not yet filed ([draft](../issue-drafts/dissect.fat-exfat-chain-loops.md)) | No vulnerabilities; error types aligned after the review |
+| 2026-10-25 | dissect.extfs | [`fix/block-map-holes`](2026-10-25-dissect.extfs-fix-block-map-holes.md) | not yet filed ([draft](../issue-drafts/dissect.extfs-block-map-holes.md)) | No vulnerabilities; two more old faults named |

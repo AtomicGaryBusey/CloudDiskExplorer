@@ -2,6 +2,8 @@ For a file mapped by block pointers (ext2, ext3, or ext4 without extents), `INod
 - **The last run kept block 0 as its start.** When a file ended in a hole, its final run was `(0, n)`, so the end of the file read the start of the volume: the superblock, on 4 KiB blocks. There was no error, and files end in a hole whenever they are extended without being written.
 - **One list item per block of the declared size,** holes included, so a sparse file of 1 TiB built a list of 268 million.
 - **An indirect block used twice in one map** was not noticed.
+- **Holes near block 1.** A hole followed by physical block 1 was merged with it into one run starting at block 0 (`[0, 1]` became `(0, 2)`).
+- **Holes in the double and triple indirect levels.** A 0 pointer there made `_parse_indirect` read block 0 (the boot block and superblock area) as a list of block pointers.
 
 `dataruns` now builds the runs while walking the map (`_block_map_runs`, replacing `_parse_indirect`):
 - the 12 direct pointers, then the single, double and triple indirect blocks;

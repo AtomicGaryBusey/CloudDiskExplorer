@@ -12,7 +12,9 @@ Files end in a hole whenever they are extended without writing (`truncate -s`, `
 applications, sparse writes): an ordinary case on ext2/3.
 
 The list also has one item per block of the declared size, holes included (`[0] * read_blocks`), so a sparse file
-of 1 TiB builds a list of 268 million items. And an indirect block used twice in one map is not noticed.
+of 1 TiB builds a list of 268 million items. A hole followed by physical block 1 is merged with it into one run from
+block 0 (`[0, 1]` gives `(0, 2)`); a 0 pointer at the double or triple indirect level makes `_parse_indirect` read
+block 0 as a list of block pointers. And an indirect block used twice in one map is not noticed.
 
 ## Reproduction
 
