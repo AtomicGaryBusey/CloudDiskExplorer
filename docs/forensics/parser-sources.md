@@ -103,6 +103,16 @@ dissect.evidence 3.13's `ad1` and `adcrypt` modules, judged as its EWF reader wa
 - **ADCRYPT.** Passphrase (PBKDF2 over a hash of it, the key's HMAC checked) or certificate (RSA PKCS#1 v1.5). Not
   checked against a real encrypted AD1.
 
+Checked 2026-10-24 against real FTK Imager 8.3.0.27 output (made by the owner in the Windows 11 VM: a folder of
+known files, encrypted with a password and split in 1 MB segments, and an AD1 of an empty folder):
+
+- ADCRYPT: the password unlocks it (AES-256, PBKDF2 with SHA-512, 4,000 rounds; the key's HMAC checked), and every
+  file read across the four segments has the source's SHA-256; the stored MD5s are FTK's CSV's.
+- **A bug:** an empty file cannot be read ("total struct size too long"): an upstream report to send.
+- Times: stored as text (`20261025T020714.509642`). The files were made at 19:07:14 on a clock 7 hours behind UTC,
+  so FTK Imager 8.3 writes UTC, as dissect assumes; other FTK versions not checked.
+- An alternate data stream on a file in the folder is not in the image (FTK's CSV does not list it either).
+
 So, as for EWF: a reader of our own (or dissect's, with fixes sent upstream) checked against real FTK Imager
 output, with dissect as a cross-check. Blocked on test files: FTK Imager's download needs the owner to fill in
 Exterro's registration form.

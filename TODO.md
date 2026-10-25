@@ -464,7 +464,11 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   file system metadata, deleted files or unallocated space, and cannot be converted to a sector image (E01); FTK
   Imager 2.x and newer read AD1, FTK 1.x only from 1.62.1. So AD1 is versioned by its writer: record the FTK Imager
   version with each fixture, and say in cdexp's output which AD1 version a file is (dissect.evidence reads v3 and v4
-  headers). Common because FTK Imager is free and widely used for file
+  headers). First real files 2026-10-24 (FTK Imager 8.3.0.27; kept in .cache/vm/ad1-out, not committed: their .txt
+  reports name the VM's computer): an empty folder's AD1, and an encrypted (password cdexp-test-only) set split in
+  four. dissect.evidence reads the encrypted set (every file's SHA-256 the source's) except the empty file (a bug to
+  report upstream); times are UTC in this FTK version (docs/forensics/parser-sources.md, "AD1"). Still wanted: an
+  unencrypted AD1 (plain), and a smaller random.bin so the fixtures stay small. Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
   the hashes it records. Needs: a reader or a format description. dissect.evidence (AGPL-3.0, a dev dependency since 2026-10-24) has
   one, `dissect.evidence.ad1`, and AD1 decryption, `dissect.evidence.adcrypt`: judge them as its EWF reader was
