@@ -959,7 +959,7 @@ class Library:
                                "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except Ad1Locked:               # an encrypted AD1: the same image password, or a certificate's key
-                raise ApiError(423, f"{name} is an encrypted AD1 (FTK Imager): enter its password, or give its "
+                raise ApiError(423, f"{name} is an image FTK Imager encrypted (AD encryption): enter its password, or give its "
                                     f"certificate's private key, to open it", "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except SystemExit as exc:

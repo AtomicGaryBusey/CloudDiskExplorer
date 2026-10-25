@@ -523,7 +523,14 @@ def _open_ad1(source: str, first, password=None, private_key: bytes | None = Non
             except KeyFileError as exc:
                 raise ad1.Ad1Locked(f"the key file: {exc}") from None
             key = ad1.unwrap_key(header, password, rsa)
-        number, count, _ = ad1.segment_header(ad1.first_segment_header(first, key))
+        inside = ad1.first_segment_header(first, key)
+        if key is not None and not inside.startswith(ad1.SEGMENT):
+            from . import ewf
+
+            if inside[:8] not in (ewf.MAGIC, ewf.LOGICAL) + ewf.EWF2:
+                raise ad1.Ad1Error("an AD-encrypted (ADCRYPT) file whose contents are neither an AD1 nor an E01")
+            return _open_ewf(source, ad1.AdCryptFile(first, key, 0), nested, key)    # FTK's encrypted E01 or SMART
+        number, count, _ = ad1.segment_header(inside)
         if number != 1:
             raise ad1.Ad1Error(f"segment {number} of {count}: open the set's first segment (X.ad1)")
         if count > 1:
@@ -551,10 +558,11 @@ def _open_ad1(source: str, first, password=None, private_key: bytes | None = Non
         raise SystemExit(f"AD1: {exc}")
 
 
-def _open_ewf(source: str, first, nested: bool = False):
+def _open_ewf(source: str, first, nested: bool = False, key: bytes | None = None):
     """The disk inside an EWF-E01 set whose first segment is open as `first`; the other segments are found beside
     it (X.E02, ...): files in the same folder, or, inside another source (`nested`: inner:), files in the same folder
-    of the same volume there."""
+    of the same volume there. With `key`, the set is FTK Imager's AD-encrypted (ADCRYPT) one: `first` is already
+    decrypted (ad1.AdCryptFile), and each other segment is decrypted by its place in the set."""
     from . import ewf
 
     reason = ewf.refusal(first)
@@ -564,8 +572,13 @@ def _open_ewf(source: str, first, nested: bool = False):
     names = [source] + (_inner_segments(source) if nested else ewf.discover(source, cache_dir=CACHE))
     segments = [first]
     try:
-        for name in names[1:]:
-            segments.append(_open_inner(name) if nested else open_source(name, cache_dir=CACHE))
+        for index, name in enumerate(names[1:], 1):
+            opened = _open_inner(name) if nested else open_source(name, cache_dir=CACHE)
+            if key is not None:
+                from .ad1 import AdCryptFile
+
+                opened = AdCryptFile(opened, key, index)
+            segments.append(opened)
         if len(segments) > 1:
             log(f"EnCase image: {len(segments)} segment files")
         if ewf.kind_of(first) == "ewf2":
@@ -3329,7 +3342,7 @@ def _unlock_image(args, source: str) -> None:
                          "LUKS qcow2 takes its password")
     if locked_qcow or locked_aff4 or locked_ad1:
         what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container" if locked_aff4 else \
-            "encrypted AD1"
+            "AD-encrypted image (FTK Imager)"
         problem = None
         if keyfile is not None:
             tries = [{"keyfile": keyfile}]

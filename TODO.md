@@ -472,7 +472,11 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   certificate (owner asked for both; FTK's options: password, or a certificate .pfx/.p12/.pem), all checked on FTK
   Imager 8.3's own files (tests/fixtures/ad1-sets.tar.xz), unlock -v image and the GUI; check-archive checks the
   recorded MD5 and SHA-1. Still: an "AD1 version 3" image (older FTK Imager), a "Custom Content Image([Multi])" of
-  several sources, deleted entries (type 2) seen in a real image, and the empty-file bug reported to dissect. Common because FTK Imager is free and widely used for file
+  several sources, deleted entries (type 2) seen in a real image, and the empty-file bug reported to dissect.
+  FTK Imager 3.1.1 is command-line only (no AD1). Its images (2026-10-24): SMART read (its tables have no footer: it
+  was refused), E01 and SMART with AD encryption decrypted (password, certificate, split sets), and its E01 header
+  times found to be UTC (EnCase's are local): labelled so for av ADI3. Still: other FTK versions' header times (4.x,
+  8.x E01s), and an AD1 version 3 (needs a GUI FTK Imager 3.2-3.4). Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
   the hashes it records. Needs: a reader or a format description. dissect.evidence (AGPL-3.0, a dev dependency since 2026-10-24) has
   one, `dissect.evidence.ad1`, and AD1 decryption, `dissect.evidence.adcrypt`: judge them as its EWF reader was

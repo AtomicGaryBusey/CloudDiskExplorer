@@ -148,24 +148,25 @@ def unwrap_key(header: CryptHeader, password: str | bytes | None = None, private
         from cryptography.hazmat.primitives.asymmetric import padding
 
         if len(header.salt) * 8 != private_key.key_size:
-            raise Ad1Locked(f"this AD1 was not encrypted to a {private_key.key_size}-bit key (its wrapped salt is "
+            raise Ad1Locked(f"this image was not encrypted to a {private_key.key_size}-bit key (its wrapped salt is "
                             f"{len(header.salt)} bytes)")
         try:
             salt = private_key.decrypt(header.salt, padding.PKCS1v15())
         except ValueError:
-            raise Ad1Locked("the private key does not unlock this encrypted AD1 (not the certificate it was "
-                            "encrypted to)") from None
+            raise Ad1Locked("the private key does not unlock this AD-encrypted image (not the certificate it "
+                            "was encrypted to)") from None
         hashed = b""
     else:
         if password is None:
-            raise Ad1Locked("an encrypted AD1: its password (or its certificate's private key) is needed (`cdexp "
-                            "unlock DISK -v image` asks for the password; --keyfile gives the key)")
+            raise Ad1Locked("an image FTK Imager encrypted (AD encryption, ADCRYPT: an AD1, E01 or SMART image): its "
+                            "password (or its certificate's private key) is needed (`cdexp unlock DISK -v image` asks "
+                            "for the password; --keyfile gives the key)")
         secret = password.encode("utf-8") if isinstance(password, str) else password
         hashed, salt = hashlib.new(header.digest, secret).digest(), header.salt
     derived = hashlib.pbkdf2_hmac("sha1", hashed, salt, header.rounds, header.key_bytes)
     if not hmac.compare_digest(hmac.digest(derived, header.wrapped, header.digest), header.check):
         raise Ad1Locked("the " + ("private key" if private_key is not None else "password") + " does not unlock this "
-                        "encrypted AD1 (its key check fails)")
+                        "AD-encrypted image (its key check fails)")
     stream = _keystream(derived, 0, -(-len(header.wrapped) // 16))
     return bytes(a ^ b for a, b in zip(header.wrapped, stream))
 
@@ -177,6 +178,55 @@ def first_segment_header(fh, key: bytes | None) -> bytes:
     if key is None:
         return raw
     return bytes(a ^ b for a, b in zip(raw, _keystream(key, 0, SEGMENT_HEADER // 16)))
+
+
+class AdCryptFile(io.RawIOBase):
+    """One file of a set FTK Imager encrypted with AD encryption (ADCRYPT), decrypted: an AD1 segment, or an E01 or
+    SMART segment (FTK Imager's command line encrypts those too). `index` is its place in the set, from 0: only the
+    first has the 512-byte ADCRYPT header, and each is AES-CTR with the index in the counter's high 64 bits."""
+
+    def __init__(self, fh, key: bytes, index: int):
+        self.fh, self.key, self.index = fh, key, index
+        self.skip = CRYPT_HEADER if index == 0 else 0
+        self.lock = threading.Lock()
+        fh.seek(0, io.SEEK_END)
+        self.size = max(0, fh.tell() - self.skip)
+        self.pos = 0
+        self.cache_path = getattr(fh, "cache_path", None)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
+                       else self.size + offset)
+        return self.pos
+
+    def readinto(self, buffer):
+        n = min(len(buffer), max(0, self.size - self.pos))
+        if not n:
+            return 0
+        start = self.pos - self.pos % 16
+        with self.lock:
+            self.fh.seek(self.skip + start)
+            data = self.fh.read(self.pos + n - start)
+        stream = _keystream(self.key, (self.index << 64) | (start // 16), -(-len(data) // 16))
+        plain = bytes(a ^ b for a, b in zip(data, stream))[self.pos - start:]
+        buffer[:len(plain)] = plain
+        self.pos += len(plain)
+        return len(plain)
+
+    def close(self):
+        try:
+            self.fh.close()
+        finally:
+            super().close()
 
 
 # -- the stream the segments hold -----------------------------------------------------------------------------

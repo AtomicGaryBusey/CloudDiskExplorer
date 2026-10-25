@@ -262,7 +262,10 @@ AD1, FTK Imager's logical image, opens as a volume of its files and folders (spl
 included), with their recorded times, and `check-archive` compares each file with the MD5 and SHA-1 the image
 records; an encrypted AD1 opens with its password or the private key of the certificate it was encrypted to (`cdexp
 unlock -v image`, `--keyfile` for the key: PEM, DER or an unprotected .pfx); checked against FTK Imager 8.3's own
-output: compressed and not, split, and encrypted with a password and to a certificate.
+output: compressed and not, split, and encrypted with a password and to a certificate. The same AD encryption on
+E01 and SMART images (FTK Imager's command line: `--outpass`, `--outcert`) is decrypted the same way, split sets
+included, and SMART images (EWF-S01, `.s01`) are read; checked against FTK Imager 3.1.1's own. An E01 header's times
+written by FTK Imager 3 are UTC, not local time as EnCase writes them, and are shown so (checked on 3.1.1).
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it

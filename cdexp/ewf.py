@@ -252,23 +252,34 @@ def parse_header(text: str) -> dict:
         return {}
     keys, values = lines[at + 1].split("\t"), lines[at + 2].split("\t")
     details = {}
+    writer = dict(zip((k.strip() for k in keys), (v.strip() for v in values))).get("av", "")
     for key, value in zip(keys, values):
         key, value = key.strip(), value.strip()
         if key not in HEADER_FIELDS or not value or (key == "p" and value == "0"):
             continue
         if key in ("m", "u"):
-            value = _header_time(value) or value
+            value = _header_time(value, writer) or value
         details[HEADER_FIELDS[key]] = value
     return details
 
 
-def _header_time(value: str) -> str | None:
+def _header_time(value: str, writer: str = "") -> str | None:
+    """A header time as text with its basis. "YYYY M D h m s" is the acquiring computer's local time as EnCase writes
+    it; FTK Imager 3.1.1 (av "ADI3") writes UTC there, checked 2026-10-24 on a machine at UTC-7 (its own report
+    19:52:28, the header 2 52 28); other FTK Imager versions (av "ADI...") are not checked, and say so."""
     try:
         if value.isdigit():
             return datetime.fromtimestamp(int(value), timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         parts = [int(p) for p in value.split()]
         if len(parts) == 6:
-            return datetime(*parts).strftime("%Y-%m-%d %H:%M:%S (acquiring computer's local time)")
+            when = datetime(*parts).strftime("%Y-%m-%d %H:%M:%S")
+            if writer == "ADI3":
+                return (f"{when} UTC (FTK Imager 3, av ADI3, writes UTC here, not local time: checked on 3.1.1, the "
+                        f"other 3.x versions taken to be the same)")
+            if writer.startswith("ADI"):
+                return (f"{when} (written by FTK Imager {writer}: local time as EnCase writes it, or UTC as FTK "
+                        f"Imager 3.1.1 does; this version not checked)")
+            return f"{when} (acquiring computer's local time)"
     except (ValueError, OverflowError, OSError):
         pass
     return None
@@ -345,6 +356,7 @@ class EwfDisk(io.RawIOBase):
         media, details, md5, sha1, errors, repairs = None, {}, None, None, [], 0
         chunks: list[Chunk] = []
         guid = None
+        smart = False               # SMART (EWF-S01): no table footers
         for index, fh in enumerate(segments):
             number = index + 1
             reason = refusal(fh)
@@ -373,7 +385,9 @@ class EwfDisk(io.RawIOBase):
                         text = text.decode("latin-1")
                     details = parse_header(text)
                 elif kind in ("volume", "disk", "data"):
-                    found = _media(_section_data(fh, section, 94, kind, 1052), kind)
+                    data = _section_data(fh, section, 94, kind, 1052)
+                    smart = smart or len(data) < 1052          # SMART's (EWF-S01) 94-byte form
+                    found = _media(data, kind)
                     if media is None:
                         media = found
                     elif found.guid and media.guid and found.guid != media.guid:
@@ -395,7 +409,7 @@ class EwfDisk(io.RawIOBase):
                         md5 = md5 or data[:16].hex()
             if media is None:
                 raise EwfError("no volume section: not a disk image this reader understands")
-            found, fixed = _tables(fh, pending, number, size, boundaries)
+            found, fixed = _tables(fh, pending, number, size, boundaries, smart)
             chunks.extend(found)
             repairs += fixed
             if sections[-1].kind == "done":
@@ -413,6 +427,7 @@ class EwfDisk(io.RawIOBase):
         if len(chunks) < needed:
             raise EwfError(f"the tables list {len(chunks)} chunks; the media needs {needed}")
         self.chunks = chunks[:needed]
+        self.smart = smart
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors,
                                  repairs)
         self._error_starts = [first for first, _ in errors]
@@ -430,7 +445,8 @@ class EwfDisk(io.RawIOBase):
 
     def describe(self) -> str:
         e = self.evidence
-        parts = [f"EnCase image (EWF-E01, {e.segments} segment file{'s' if e.segments > 1 else ''}",
+        kind = "SMART image (EWF-S01" if getattr(self, "smart", False) else "EnCase image (EWF-E01"
+        parts = [f"{kind}, {e.segments} segment file{'s' if e.segments > 1 else ''}",
                  MEDIA_TYPES.get(e.media.media_type, f"media type {e.media.media_type:#x}")]
         for key in ("case number", "evidence number", "examiner", "acquired"):
             if key in e.details:
@@ -561,8 +577,10 @@ def _error2(fh, section: Section) -> list[tuple[int, int]]:
     return [struct.unpack_from("<II", entries, 8 * n) for n in range(count)]
 
 
-def _table(fh, section: Section, number: int) -> tuple[int, list[int]] | str:
-    """(base offset, chunk offsets with the compressed bit) of a table or table2 section, or why it is unusable."""
+def _table(fh, section: Section, number: int, smart: bool = False) -> tuple[int, list[int]] | str:
+    """(base offset, chunk offsets with the compressed bit) of a table or table2 section, or why it is unusable.
+    SMART's (EWF-S01) tables have no footer: the chunks follow the entries in the same section (checked against FTK
+    Imager 3.1.1's --s01, whose four bytes there are zeros, then padding, then the first chunk)."""
     length = (section.size or (section.next - section.offset)) - DESCRIPTOR
     if length < 24:
         return f"too small ({length} bytes)"
@@ -574,24 +592,25 @@ def _table(fh, section: Section, number: int) -> tuple[int, list[int]] | str:
     if count * 4 > length - 24:
         return f"lists {count} chunks in {length} bytes"
     raw = _read(fh, section.data + 24, count * 4, f"{section.kind} entries")
-    if length - 24 >= count * 4 + 4:     # EnCase 1 had no footer; every later writer has one
+    if not smart and length - 24 >= count * 4 + 4:     # EnCase 1 had no footer; every later writer has one
         footer = _read(fh, section.data + 24 + count * 4, 4, f"{section.kind} footer")
         if _adler(raw) != struct.unpack_from("<I", footer)[0]:
             return "its entries fail their checksum"
     return base, list(struct.unpack_from(f"<{count}I", raw))
 
 
-def _tables(fh, pending: list, number: int, size: int, boundaries: list[int]) -> tuple[list[Chunk], int]:
+def _tables(fh, pending: list, number: int, size: int, boundaries: list[int],
+            smart: bool = False) -> tuple[list[Chunk], int]:
     """The chunks a segment's tables list: each table, or its table2 copy when the table is damaged."""
     chunks, repairs = [], 0
     i = 0
     while i < len(pending):
         kind, section = pending[i]
         copy = pending[i + 1][1] if i + 1 < len(pending) and pending[i + 1][0] == "table2" and kind == "table" else None
-        parsed = _table(fh, section, number)
+        parsed = _table(fh, section, number, smart)
         if isinstance(parsed, str):
             why = parsed
-            parsed = _table(fh, copy, number) if copy is not None else why
+            parsed = _table(fh, copy, number, smart) if copy is not None else why
             if isinstance(parsed, str):
                 raise EwfError(f"segment {number}: the {kind} section at {section.offset} {why}"
                                + (f", and so does its table2 copy ({parsed})" if copy is not None else ""))
