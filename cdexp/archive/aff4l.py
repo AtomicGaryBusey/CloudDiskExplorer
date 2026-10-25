@@ -14,7 +14,7 @@ import re
 from datetime import datetime, timezone
 
 from . import ArchiveFS, ArchiveError, Member
-from .. import aff4
+from .. import aff4, seeking
 
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?")
 
@@ -53,8 +53,7 @@ class _Data(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
-                       else self.size + offset)
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

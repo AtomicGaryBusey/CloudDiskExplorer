@@ -37,6 +37,8 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import seeking
+
 SEGMENT = b"ADSEGMENTEDFILE\x00"
 LOGICAL = b"ADLOGICALIMAGE\x00\x00"
 ADCRYPT = b"ADCRYPT\x00"
@@ -206,8 +208,7 @@ class AdCryptFile(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
-                       else self.size + offset)
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):
@@ -312,8 +313,7 @@ class Ad1Stream(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
-                       else self.size + offset)
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):
@@ -508,8 +508,7 @@ class Ad1File(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = max(0, offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR
-                       else self.size + offset)
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):
