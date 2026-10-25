@@ -169,7 +169,7 @@ def test_loops_and_damage_are_errors():
     entry = ad1.Ad1Image(io.BytesIO(bytes(meta_loop))).entries[0]
     meta_at = struct.unpack_from("<Q", meta_loop, entry.offset + 16)[0]
     struct.pack_into("<Q", meta_loop, meta_at, meta_at)                 # an item whose next is itself
-    with pytest.raises(ad1.Ad1Error, match="metadata loops"):
+    with pytest.raises(ad1.Ad1Error, match="reached twice: a loop, or shared"):
         ad1.Ad1Image(io.BytesIO(bytes(meta_loop)))
 
 
@@ -198,3 +198,37 @@ def test_kind_of_and_names():
         ad1.segment_names("/x/case.ad2", 3)
     with pytest.raises(ArchiveError):
         Ad1FS(io.BytesIO(b"not an image" * 10))
+
+
+
+# -- automated security review: what a small image could make cdexp read or hold -------------------------------
+
+def test_a_compressed_chunk_longer_than_zlib_makes_is_refused():
+    """A chunk table whose one chunk spans far more than zlib makes of a chunk was read whole into memory."""
+    image = ad1.Ad1Image(io.BytesIO(_image([{"name": "a", "size": 10, "pieces": [bytes(200_000)]}], chunk_size=1024)))
+    with pytest.raises(ad1.Ad1Error, match="a compressed chunk longer than"):
+        ad1.Ad1File(image, image.entries[0])
+
+
+def test_metadata_unused_is_not_kept_and_a_shared_chain_is_refused():
+    data = bytearray(_image([{"name": "a", "data": b"x", "next": 1}, {"name": "b", "data": b"y"}]))
+    image = ad1.Ad1Image(io.BytesIO(bytes(data)))
+    first, second = image.entries
+    shared = struct.unpack_from("<Q", data, first.offset + 16)[0]
+    struct.pack_into("<Q", data, second.offset + 16, shared)            # b's metadata is a's chain
+    with pytest.raises(ad1.Ad1Error, match="reached twice: a loop, or shared by two entries"):
+        ad1.Ad1Image(io.BytesIO(bytes(data)))
+    big = bytearray(_image([{"name": "a", "data": b"x"}]))
+    meta_at = struct.unpack_from("<Q", big, ad1.Ad1Image(io.BytesIO(bytes(big))).entries[0].offset + 16)[0]
+    item = struct.pack("<QIII", 0, 9, 0x7777, 500_000) + bytes(500_000)   # a type nothing uses, half a MiB
+    struct.pack_into("<Q", big, meta_at, len(big))
+    big += item
+    entry = ad1.Ad1Image(io.BytesIO(bytes(big))).entries[0]
+    assert 0x7777 not in entry.meta and entry.meta[3] == "1"
+
+
+def test_paths_past_their_cap_are_refused():
+    """Folders nested deep with long names made paths of megabytes, joined for every entry."""
+    entries = [{"name": "n" * 3000 + str(i), "kind": 5, "child": i + 1} for i in range(12)] + [{"name": "f"}]
+    with pytest.raises(ad1.Ad1Error, match="paths longer than 32768 characters"):
+        ad1.Ad1Image(io.BytesIO(_image(entries)))

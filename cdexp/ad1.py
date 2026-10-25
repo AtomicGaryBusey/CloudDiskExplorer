@@ -41,8 +41,10 @@ ADCRYPT = b"ADCRYPT\x00"
 SEGMENT_HEADER = 512
 CRYPT_HEADER = 512
 MAX_NAME = 32768                # an entry's name, in bytes
-MAX_META = 1 << 20              # one metadata item's value
+MAX_META = 4096                 # one kept metadata item's value (a time is 22 bytes, a SHA-1 40)
 MAX_META_ITEMS = 4096           # metadata items of one entry
+MAX_PATH = 32768                # characters of one entry's path, from the image's top
+MAX_PATHS = 64 << 20            # characters of all entries' paths together
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 4096
 MAX_CHUNK = 64 << 20            # the zlib chunk size an image may give
@@ -51,6 +53,7 @@ MAX_PBKDF2 = 10_000_000         # rounds a crafted header may ask for, per passw
 TYPES = {0: "file", 1: "file", 2: "deleted", 5: "dir"}
 TIMES = {0x7: "atime", 0x8: "btime", 0x9: "mtime", 0xA002: "ctime"}     # accessed, created, modified, MFT changed
 HASHES = {0x5001: "md5", 0x5002: "sha1"}
+KEPT = set(TIMES) | set(HASHES) | {0x2, 0x3}       # the metadata read: times, hashes, the class and the size
 CIPHERS = {1: 16, 2: 24, 3: 32}                     # AES-128, -192, -256: key bytes
 DIGESTS = {1: "sha256", 2: "sha512"}
 
@@ -342,25 +345,33 @@ class Ad1Image:
         return entry, following, child
 
     def _meta(self, offset: int) -> dict:
-        found, seen = {}, set()
+        """The kept metadata (KEPT) of one entry. An item is read once in the whole image: a chain that loops, or
+        one shared by two entries (each re-read for every entry, millions of times), is an error (automated
+        security review); so is an item kept whose value is longer than MAX_META."""
+        found, count = {}, 0
         while offset:
-            if offset in seen or len(seen) >= MAX_META_ITEMS:
-                raise Ad1Error(f"an entry's metadata loops or runs past {MAX_META_ITEMS} items")
-            seen.add(offset)
+            if offset in self._meta_seen:
+                raise Ad1Error(f"the metadata item at {offset} is reached twice: a loop, or shared by two entries")
+            count += 1
+            if count > MAX_META_ITEMS:
+                raise Ad1Error(f"an entry's metadata runs past {MAX_META_ITEMS} items")
+            self._meta_seen.add(offset)
             following, _category, kind, length = struct.unpack_from("<QIII", self._at(offset, 20))
-            if length > MAX_META:
-                raise Ad1Error(f"a metadata item at {offset} of {length} bytes")
-            found.setdefault(kind, self._at(offset + 20, length).decode("utf-8", "replace"))
+            if kind in KEPT and kind not in found:
+                if length > MAX_META:
+                    raise Ad1Error(f"a metadata item at {offset} of {length} bytes")
+                found[kind] = self._at(offset + 20, length).decode("utf-8", "replace")
             offset = following
         return found
 
     def _walk(self) -> list[Entry]:
         """Every entry, parents before children, siblings in the image's order; a loop, a repeated offset or a
         depth past MAX_DEPTH is an error, not followed."""
-        out, seen = [], set()
-        stack = [(self.first, [])]                  # (first sibling's offset, the path above)
+        out, seen, total = [], set(), 0
+        self._meta_seen: set = set()
+        stack = [(self.first, [], len(self.name))]  # (first sibling's offset, the path above, its length)
         while stack:
-            offset, path = stack.pop()
+            offset, path, above = stack.pop()
             siblings = []
             while offset:
                 if offset in seen:
@@ -369,15 +380,20 @@ class Ad1Image:
                     raise Ad1Error(f"more than {MAX_ENTRIES} entries")
                 seen.add(offset)
                 entry, following, child = self._entry(offset, path)
-                siblings.append((entry, child))
+                length = above + 1 + len(entry.name)
+                total += length
+                if length > MAX_PATH or total > MAX_PATHS:
+                    raise Ad1Error(f"paths longer than {MAX_PATH} characters, or {MAX_PATHS} in all (automated "
+                                   f"security review): {entry.name[:80]!r}")
+                siblings.append((entry, child, length))
                 offset = following
-            for entry, child in siblings:
+            for entry, _, _ in siblings:
                 out.append(entry)
-            for entry, child in reversed(siblings):
+            for entry, child, length in reversed(siblings):
                 if child:
                     if len(path) >= MAX_DEPTH:
                         raise Ad1Error(f"folders nested deeper than {MAX_DEPTH}")
-                    stack.append((child, path + [entry.name]))
+                    stack.append((child, path + [entry.name], length))
         return out
 
     def chunk_offsets(self, entry: Entry) -> list[int]:
@@ -393,6 +409,12 @@ class Ad1Image:
         offsets = list(struct.unpack(f"<{count + 1}Q", self._at(entry.chunks + 8, 8 * (count + 1))))
         if any(b <= a for a, b in zip(offsets, offsets[1:])) or offsets[-1] > self.size:
             raise Ad1Error(f"{entry.name}: its chunk offsets are out of order or past the image")
+        # zlib's worst case for a chunk is a little over its size; a longer one would be read whole into memory
+        # for a chunk_size's worth of data (automated security review)
+        longest = self.chunk_size + self.chunk_size // 8 + 1024
+        if any(b - a > longest for a, b in zip(offsets, offsets[1:])):
+            raise Ad1Error(f"{entry.name}: a compressed chunk longer than {longest} bytes, more than zlib makes of "
+                           f"{self.chunk_size}")
         return offsets
 
     def chunk(self, entry: Entry, offsets: list[int], number: int) -> bytes:
