@@ -229,12 +229,16 @@ class AffDisk(io.RawIOBase):
                     data = engine.decompress(raw, self.page_size)
                 except zlib.error as exc:
                     raise AffReadError(f"{where} does not decompress: {exc}") from None
+                if not engine.eof:   # the zlib truncation audit (2026-10-24): the stream ends, its Adler-32 checked
+                    raise AffReadError(f"{where} is cut short: its compressed stream does not end")
             elif arg & ALGORITHM == ALG_LZMA:
                 try:      # the stream's header sets the decoder's dictionary: held to the page size, and a margin
-                    data = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=self.page_size + (64 << 20)).decompress(
-                        raw, self.page_size)
+                    engine = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=self.page_size + (64 << 20))
+                    data = engine.decompress(raw, self.page_size)
                 except lzma.LZMAError as exc:
                     raise AffReadError(f"{where} does not decompress (LZMA): {exc}") from None
+                if not engine.eof:
+                    raise AffReadError(f"{where} is cut short: its LZMA stream does not end")
             else:
                 raise AffReadError(f"{where}: compression method {arg & ALGORITHM:#x} is not one AFF defines")
             if len(data) < want:

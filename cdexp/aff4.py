@@ -539,7 +539,10 @@ class _ImageStream:
                     except ErofsError as exc:
                         raise ValueError(str(exc)) from None
                 elif self.compression == "zlib":
-                    data = zlib.decompressobj().decompress(raw, self.chunk)
+                    engine = zlib.decompressobj()
+                    data = engine.decompress(raw, self.chunk)
+                    if not engine.eof:   # the zlib truncation audit (2026-10-24): it ends, its Adler-32 checked
+                        raise ValueError("cut short: its zlib stream does not end")
                 else:
                     data = zlib.decompressobj(-15).decompress(raw, self.chunk)
             except (ValueError, IndexError, EOFError, ZeroDivisionError, zlib.error, struct.error) as exc:

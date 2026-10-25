@@ -11,6 +11,7 @@ import os
 import struct
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,24 @@ def test_a_damaged_chunk_is_an_error_and_a_check_image_finding(sets):
         disk.read()
     result = ops.run_check_image(disk, None, lambda m: None)
     assert result.summary["damaged chunks"] == 1 and result.summary["verified"] is False
+
+
+def test_a_zlib_chunk_whose_stream_does_not_end_is_refused(sets):
+    """The zlib truncation audit (2026-10-24): a zlib chunk whose stream never ends (no final block, so no Adler-32)
+    gave its 4,096 bytes as the chunk, with nothing checked. zlib.aff4's chunk 0 (255 bytes) is replaced by the same
+    data sync-flushed, padded with empty stored blocks to the same length."""
+    stream = "aff4://51000000-0000-4000-8000-000000000000"
+
+    def unended(chunks: bytes) -> bytes:
+        engine = zlib.compressobj()
+        flushed = engine.compress(zlib.decompress(chunks[:255])) + engine.flush(zlib.Z_SYNC_FLUSH)
+        flushed += b"\x00\x00\x00\xff\xff" * ((255 - len(flushed)) // 5)       # empty stored blocks: no output
+        assert len(flushed) == 255
+        return flushed + chunks[255:]
+
+    disk = aff4.Aff4Disk(_rewritten(sets / "zlib.aff4", stream + "/00000000", unended), "unended")
+    with pytest.raises(aff4.Aff4ReadError, match="chunk 0 does not decompress \\(zlib\\): cut short"):
+        disk.read()
 
 
 def test_a_snappy_chunk_that_says_more_than_a_chunk_is_refused(sets):

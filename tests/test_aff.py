@@ -100,6 +100,17 @@ def test_a_page_that_does_not_decompress_is_an_error_not_other_bytes(tmp_path):
         disk.read()
 
 
+def test_a_zlib_page_without_its_adler32_is_an_error(tmp_path):
+    """The zlib truncation audit (2026-10-24): a page whose zlib stream lacks its Adler-32 gave all its bytes with
+    nothing checked."""
+    page = bytes(range(256)) * (PAGE // 256)
+    data = aff.MAGIC + _segment("pagesize", arg=PAGE) + _segment("imagesize", _quad(PAGE), 2)
+    data += _segment("page0", zlib.compress(page)[:-4], aff.COMPRESSED)
+    disk, _ = _open(tmp_path, data)
+    with pytest.raises(aff.AffReadError, match="page 0.*cut short"):
+        disk.read()
+
+
 def test_check_image_compares_the_stored_hashes(tmp_path):
     data, media = _image()
     disk, _ = _open(tmp_path, data)
