@@ -819,6 +819,7 @@ Other public datasets used:
 |---|---|---|
 | [Case #1: Webserver](https://archive.org/details/case1-webserver), OSDFCon 2019 Linux Forensics workshop | Ali Hadi | ext4 on LVM with a journal not yet replayed: `ext-deleted` and `ext-journal` bring back the names the attacker deleted (the overlayfs exploit, `.passwd.swp`) |
 | [AFF4 Canonical Reference Images](https://github.com/aff4/ReferenceImages) | the AFF4 project; made with **Evimetry** (Bradley Schatz) | A linear, an allocated-only, an all-hashes, a read-error, a striped and a 9-exabyte sparse image: the AFF4 reader matches pyaff4 on all of them, and the README's place for the sparse image's filesystem is not where its map puts it. Not copied here: the repository names no licence; the tests read them from a folder named in `CDEXP_AFF4_REFERENCE` |
+| [Prefetch test files](https://github.com/EricZimmerman/Prefetch/tree/master/Prefetch.Test/TestFiles) (MIT) | Eric Zimmerman | Windows 8 (version 26) Prefetch files, with his parser's expected values: the test for the dissect.target fix staged for version 26 (one file, credited in that test) |
 | [Africa DFIR CTF 2021, week 1](https://archive.org/details/africa-dfirctf-2021-WK01) (CC BY-NC-ND 4.0) | DFIR.Science | A Windows 10 desktop in a 15-segment E01 on the Internet Archive; the cdexp MCP server's agents test against it, and its timeouts showed a failed read taken for "not this format" |
 
 No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their
