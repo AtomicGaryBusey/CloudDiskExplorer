@@ -40,4 +40,4 @@ print(len(data[16384:]) - data[16384:].count(0))  # 88 non-zero bytes where Linu
 ## Suggested fix
 
 Build the runs while walking the map, adding a hole (a 0 pointer at any level) as one sparse run of the blocks it
-stands for, and refuse an indirect block met twice. A fix is ready as a pull request.
+stands for, and refuse an indirect block met twice. A fix is staged; I can open a pull request if that is welcome.

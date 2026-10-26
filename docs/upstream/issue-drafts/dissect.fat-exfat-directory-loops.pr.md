@@ -15,4 +15,4 @@ A warning, not an exception: one bad entry should not stop the rest of the volum
   - `test_exfat_directories_unchanged`: the unchanged image logs no warning.
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #47

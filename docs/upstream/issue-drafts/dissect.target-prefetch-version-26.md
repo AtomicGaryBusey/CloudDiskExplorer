@@ -25,4 +25,4 @@ Prefetch(open("CALC.EXE-77FDF17F.pf", "rb"))  # NotImplementedError
 
 Add `26: (c_prefetch.FILE_INFORMATION_26, c_prefetch.FILE_METRICS_ARRAY_ENTRY_23)`. With it the file reads with the
 run count (2), last run time (2016-01-16 21:10:26.0583417 UTC) and 37 file names that his parser's tests
-(`TestVersion26.cs`) give. A fix is ready as a pull request.
+(`TestVersion26.cs`) give. A fix is staged; I can open a pull request if that is welcome.

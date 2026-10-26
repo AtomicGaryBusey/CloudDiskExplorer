@@ -24,6 +24,6 @@ The walk reads only the pointers the declared size needs.
 - `test_block_map_indirect_block_reused` checks that a double indirect block naming one single indirect block twice raises.
 - `tox -e lint` and `tox -e py3` pass.
 
-The extent-tree pull request (#ISSUE-EXTENTS) changes the other branch of `dataruns`; the two do not overlap.
+The extent-tree pull request ([#54](https://github.com/fox-it/dissect.extfs/issues/54)) changes the other branch of `dataruns`; the two do not overlap.
 
-Fixes #ISSUE
+Fixes #55

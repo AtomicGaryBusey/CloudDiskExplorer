@@ -27,4 +27,4 @@ list(fat.FAT(table_fh, Fattype.FAT16).chain(2))  # does not return
 
 Detect the cycle while walking: Brent's algorithm keeps one saved cluster and finds a loop within a few times its
 length, in constant memory. Also stop a chain longer than the FAT has entries. Raise an error (a new
-`ClusterChainLoopError`, beside `BadClusterError` and `FreeClusterError`). A fix is ready as a pull request.
+`ClusterChainLoopError`, beside `BadClusterError` and `FreeClusterError`). A fix is staged; I can open a pull request if that is welcome.

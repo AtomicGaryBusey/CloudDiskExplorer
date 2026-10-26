@@ -14,4 +14,4 @@ The inode's B+tree root is checked the same way: its level is 1 to 16, and its r
 - `test_btree_file` uses a new image, `tests/_data/xfs_btree.bin.gz` (400 KB in Git LFS). It was made on Linux (Debian 12, `mkfs.xfs -b size=4096`) by writing every other 4 KiB block of a file, which gives 5,990 extents in a B+tree. The file reads with the SHA-256 Linux gives, on `main` and with this change. There was no test of a B+tree-format file before.
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #58

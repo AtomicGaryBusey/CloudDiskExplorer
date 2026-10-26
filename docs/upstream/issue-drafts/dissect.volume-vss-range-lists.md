@@ -11,7 +11,7 @@ their payloads, and then reads 24-byte `range_descriptor` entries across the joi
 - **In a list of more than one block,** every entry after the first block is read 8 bytes out of step: the first entry
   of the second block comes out as `(0, store_offset, relative_offset)`.
 - It also stops at the first all-zero entry, so entries after a gap are lost.
-- And, through `read_block`, a chain whose `next_offset` loops is read forever (see #ISSUE-VSS-CHAIN).
+- And, through `read_block`, a chain whose `next_offset` loops is read forever (see [#76](https://github.com/fox-it/dissect.volume/issues/76)).
 
 libvshadow (`libvshadow_store_descriptor_read_store_block_range_list`) reads each block on its own: entries from the
 header's end while a whole entry fits, skipping empty ones, then the next block.
@@ -44,4 +44,4 @@ print(entries[677])  # store_offset=0, relative_offset=1000, size=1001
 
 ## Suggested fix
 
-Read range lists block by block, as libvshadow does. A fix is ready as a pull request.
+Read range lists block by block, as libvshadow does. A fix is staged; I can open a pull request if that is welcome.

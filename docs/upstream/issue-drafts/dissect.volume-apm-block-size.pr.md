@@ -12,4 +12,4 @@ The changes:
 - `test_apm_invalid_block_size` checks that a block size of 1000 is refused.
 - The existing `apm.bin` test is unchanged. `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #73

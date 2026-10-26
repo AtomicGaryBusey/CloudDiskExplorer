@@ -21,4 +21,4 @@ copies never returns.
 ## Suggested fix
 
 Keep the offsets read (the first included) and raise `vss.Error` when the chain comes back to one, as
-`read_block_data` does for a block that is not a VSS block. A fix is ready as a pull request.
+`read_block_data` does for a block that is not a VSS block. A fix is staged; I can open a pull request if that is welcome.

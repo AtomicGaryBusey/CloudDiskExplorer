@@ -35,7 +35,7 @@ ExFAT(io.BytesIO(buf))  # RecursionError
 
 Keep the first clusters of the directories already parsed, and do not parse one again, nor one whose first cluster
 is outside the cluster heap: keep its entry, with no
-entries of its own, and log a warning. A fix is ready as a pull request.
+entries of its own, and log a warning. A fix is staged; I can open a pull request if that is welcome.
 
-This is separate from the cluster chain loop in `get_cluster_chain` (issue #ISSUE-EXFAT-CHAIN): there each chain ends,
+This is separate from the cluster chain loop in `get_cluster_chain` (issue [#46](https://github.com/fox-it/dissect.fat/issues/46)): there each chain ends,
 but the tree it describes does not.

@@ -37,5 +37,5 @@ exfat.get_cluster_chain(2)  # does not return
 ## Suggested fix
 
 Refuse a free or bad entry, a cluster outside the heap (2 to `cluster_count + 1`), and one already in the chain. A fix
-is ready as a pull request. (Separately, directory recursion has no cycle guard: a subdirectory entry pointing back at an
+is ready; I can open a pull request if welcome. (Separately, directory recursion has no cycle guard: a subdirectory entry pointing back at an
 ancestor's cluster loops too. Not part of this fix.)

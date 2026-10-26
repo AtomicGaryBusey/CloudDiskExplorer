@@ -14,4 +14,4 @@ Any other tree raises `Error`. The index entries of a node are read before its c
 
 ext2/3 block maps (`_parse_indirect`) have related problems: one list item per block of the declared size, holes included, and indirect blocks not checked for reuse. They are left for a separate change.
 
-Fixes #ISSUE
+Fixes #54

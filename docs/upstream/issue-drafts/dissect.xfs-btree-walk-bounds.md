@@ -37,4 +37,4 @@ list(xfs.walk_large_tree(5, 16, (c_xfs.XFS_BMAP_MAGIC,)))  # RecursionError
 ## Suggested fix
 
 Check each node before reading its children (its level, its record count, and a set of blocks visited, shared by the
-whole walk), and raise `Error` otherwise. A fix is ready as a pull request.
+whole walk), and raise `Error` otherwise. A fix is staged; I can open a pull request if that is welcome.

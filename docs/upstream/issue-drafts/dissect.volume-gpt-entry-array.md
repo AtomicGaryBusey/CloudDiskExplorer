@@ -27,4 +27,4 @@ GPT(io.BytesIO(bytes(data)))  # does not return
 ## Suggested fix
 
 Refuse an entry size that is not 128 x 2^n, and an entry array larger than a few MiB (the usual array is 16 KiB), with
-`DiskError`, before reading it. A fix is ready as a pull request.
+`DiskError`, before reading it. A fix is staged; I can open a pull request if that is welcome.

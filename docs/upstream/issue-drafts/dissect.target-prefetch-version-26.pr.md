@@ -10,4 +10,4 @@ This is separate from the version 17 and 30 offsets fixed for #1944; both touch 
 - Two more Windows 8 files from the same set (`CMD.EXE-4A81B364.pf`, `NOTEPAD.EXE-D8414F97.pf`; his tests have no values for these two) read with run count 2 and one earlier run each, the same as a separate parser written from libscca's offsets gives, run time by run time and name by name.
 - `tox -e lint` passes. `tox -e py3` (Python 3.14.9, macOS): 3,399 pass; 6 fail that fail the same on `main` here: the 5 in `tests/loaders/test_remote.py` (this Python's `ssl` has no `PROTOCOL_TLSv1_2`), and `test_lfs_tracking`, which reads `.gitattributes` from pytest's rootdir and passes when that is the repository (the run here was in a git worktree).
 
-Fixes #ISSUE
+Fixes #1950

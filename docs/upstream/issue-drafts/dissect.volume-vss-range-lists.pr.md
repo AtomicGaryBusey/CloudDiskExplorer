@@ -15,4 +15,4 @@ Block lists are not affected: their 32-byte descriptors fill the payload exactly
 - `test_vss_range_list_wrong_record_type`: a block of another type raises `Error`, as before.
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #77

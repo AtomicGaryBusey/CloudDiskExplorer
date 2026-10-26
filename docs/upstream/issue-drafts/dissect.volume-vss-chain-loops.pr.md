@@ -9,4 +9,4 @@
 
 The pull requests for #67/#69, #68 and #70 also add `tests/test_vss.py`; whichever are merged after the first need their tests moved into it.
 
-Fixes #ISSUE
+Fixes #76

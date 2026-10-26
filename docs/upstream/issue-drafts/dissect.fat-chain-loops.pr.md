@@ -9,4 +9,4 @@
 
 exFAT's `get_cluster_chain` (`exfat.py`) follows its FAT the same way, with no loop check; it is left for a separate change.
 
-Fixes #ISSUE
+Fixes #45

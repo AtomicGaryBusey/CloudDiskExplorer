@@ -35,4 +35,4 @@ list(_parse_extents(inode, io.BytesIO(root)))  # RecursionError
 ## Suggested fix
 
 Check each node as `ext4_ext_check` does, carrying the expected depth and a set of the blocks read down the walk, and
-raise `Error` otherwise. A fix is ready as a pull request.
+raise `Error` otherwise. A fix is staged; I can open a pull request if that is welcome.

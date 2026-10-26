@@ -9,4 +9,4 @@ This touches the same `encode` line as the lone surrogate fix (#173's pull reque
 - `test_wchar_be_array_surrogate_pair`: the same padding big-endian.
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #174

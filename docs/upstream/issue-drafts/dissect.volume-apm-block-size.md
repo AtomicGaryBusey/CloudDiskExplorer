@@ -42,4 +42,4 @@ print([(p.type, p.offset, p.size) for p in d.partitions])
 
 Parse the driver descriptor as its own struct, take `block_size` from it, read entry `i` at `block_size * (1 + i)` and
 place partitions in blocks of `block_size`. Without a descriptor, keep the current behaviour (the given sector size).
-A fix is ready as a pull request.
+A fix is staged; I can open a pull request if that is welcome.

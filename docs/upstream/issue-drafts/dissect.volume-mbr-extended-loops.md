@@ -46,4 +46,4 @@ The expected partitions are at sectors 1, 101 and 151.
 
 Skip an extended entry of no sectors, and keep a set of the extended MBRs read: stop following the chain at one read
 twice or past 256 (Linux reads at most 256 partitions of a disk), keeping the partitions already found, as Linux does.
-A fix is ready as a pull request.
+A fix is staged; I can open a pull request if that is welcome.

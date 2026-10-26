@@ -11,11 +11,11 @@ A chain that ends is read as before.
 
 Not changed here: directory recursion has no cycle guard of its own, so a subdirectory entry pointing back at an ancestor's cluster still loops. That is a separate change.
 
-This is the exFAT counterpart of the FAT cluster chain fix (`FAT.chain`, issue #ISSUE-FAT). Both pull requests add `ClusterChainLoopError` to `exceptions.py`, identically; whichever is merged second keeps one copy.
+This is the exFAT counterpart of the FAT cluster chain fix (`FAT.chain`, issue [#45](https://github.com/fox-it/dissect.fat/issues/45)). Both pull requests add `ClusterChainLoopError` to `exceptions.py`, identically; whichever is merged second keeps one copy.
 
 **Testing:**
 - `tests/test_exfat_chain.py::test_exfat_cluster_chain` checks that a chain ending in `0xFFFFFFFF` reads `[2, 3, 4]`, as before.
 - `test_exfat_cluster_chain_damaged` covers a chain looping to itself and to an earlier cluster, and chains reaching a free entry, a bad-cluster mark and a cluster past the heap. Each raises. On `main` the loops and the free entry never return, and the other two are followed.
 - The existing exFAT image tests pass. `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #46

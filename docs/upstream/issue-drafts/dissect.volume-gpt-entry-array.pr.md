@@ -18,4 +18,4 @@ A refused header is handled as a bad signature already is: with a 0xEE entry, `D
   - 2^20 entries of 128 bytes (on `main`, `EOFError`).
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #74

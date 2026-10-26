@@ -26,5 +26,4 @@ Likewise `wchar[1]` accepts the pair (one character) and writes 4 bytes, where `
 
 ## Suggested fix
 
-Encode first and count code units (`len(encoded) // 2`), padding with `b"\x00\x00"`. A fix is ready as a pull
-request.
+Encode first and count code units (`len(encoded) // 2`), padding with `b"\x00\x00"`. A fix is staged; I can open a pull request if that is welcome.

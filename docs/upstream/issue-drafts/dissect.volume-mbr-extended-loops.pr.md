@@ -16,4 +16,4 @@ The warnings go to a logger set up as the package's other ones (`DISSECT_LOG_MBR
 - `test_mbr_extended_chain_long` checks that a chain of 266 extended MBRs gives the partitions of the first 256, and warns.
 - `tox -e lint` and `tox -e py3` pass.
 
-Fixes #ISSUE
+Fixes #75
