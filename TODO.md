@@ -586,6 +586,7 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
 - Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (checked live
   2026-10-16).
+- **Encryption readability and key access**, the counterpart to Azure's `readability_warning` + `unlock --keyvault` (which pulls the ADE BEK/passphrase from Key Vault and unlocks end to end). AWS has no equivalent today: add a listing-time note that separates at-rest KMS encryption (read transparently once the snapshot is shared and `kms:Decrypt` is granted) from in-guest LUKS/BitLocker (download, then `cdexp unlock`); and, for a snapshot under a CMK this account cannot use, surface the existing `copy_snapshot(kms_key=...)` re-encrypt-to-a-usable-key path from the `aws open` flow rather than only as a helper. AWS has no Key-Vault-style escrow of in-guest keys, so there is no symmetric auto-fetch; a later nicety is reading a key the examiner placed in AWS Secrets Manager when pointed at it. No dissect work — cloud glue over the existing BitLocker/LUKS unlock.
 
 ## Google Cloud support
 
@@ -599,6 +600,7 @@ snapshot (`gcp-snapshot:PROJECT/ID`), so opening the same snapshot again reuses 
   its use first.
 - Browse Cloud Storage buckets for disk images, like `azure blobs`. A signed Cloud Storage URL opens as an HTTPS
   source (checked live 2026-10-16).
+- **Customer encryption keys (CSEK and CMEK)** — already flagged untested in [docs/design/gcp.md](docs/design/gcp.md). A CSEK-encrypted snapshot or disk needs the raw key supplied when the reader disk is created (`rawKey` or `rsaEncryptedKey`); a CMEK disk needs decrypt permission on the Cloud KMS key, which the reader VM (created with no service account) does not have, so CMEK needs a scoped service account or a different attach path. Add `--csek` key material and a listing-time readability note like Azure's. Until then a customer-key-encrypted GCP disk cannot be opened at all — where Azure ADE is decrypted end to end via Key Vault. (In-guest LUKS/BitLocker on a GCP disk already works through `cdexp unlock` once the disk is attached.)
 - Test resources: none kept. The disk `cdexp-test-multifs` and snapshot `cdexp-test-multifs-snap` were deleted
   on 2026-10-18 (the owner wants no recurring spend); make them again from the multi-filesystem fixture to test live.
 
