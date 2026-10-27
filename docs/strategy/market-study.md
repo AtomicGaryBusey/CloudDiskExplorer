@@ -75,7 +75,7 @@ progress on 2026-10-22.
 | APFS, HFS+ | ✓ | ~ HFS+ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | BitLocker / LUKS / FileVault | ✓ / ✓ / ✓ (with password; not Secure-Enclave-bound) | ~ BitLocker on Windows | ✓ / ✓ / ? | ✓ / ? / ✓ | ✓ / ? / ? | ? / ? / ✓ | ? | ✗ (detects only) | ? |
 | Storage Spaces, LVM, VSS | ✓ (simple and mirror) / ✓ / ✓ | ? / ? / ~ | ? / ✓ / ✓ | ? / ? / ✓ | ? | ? | ✗ / ✓ / ? | ? | ? |
-| Deleted files from metadata | ✓ (NTFS, ReFS, FAT, exFAT, UDF) | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
+| Deleted files from metadata | ✓ (NTFS, ReFS, FAT, exFAT, UDF, ext, ReiserFS) | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | Carving | ✗ (backlogged) | ✓ PhotoRec | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | Registry with log replay | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | Event logs (EVTX) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
