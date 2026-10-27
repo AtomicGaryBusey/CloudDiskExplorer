@@ -66,7 +66,7 @@ progress on 2026-10-22.
 | **Reads Azure, AWS and GCP disks in place, without a copy** | **✓** (GCP through a reader VM) | ✗ | ✗ | ✗ | ✗ | ✗ (export, then download) | ✗ | ✗ | ~ (native capture, then download) |
 | Preserves cloud evidence (server-side copy, verified) | ✓ | ✗ | ✗ | ✗ | ✗ | ~ | ✗ | ✗ | ✓ |
 | E01 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| AFF4 / Ex01 / L01 | ✗ (refused by name) | ? | ~ | ✓ | ~ | ✓ AFF4 | ~ | ✓ Ex01, L01 | ? |
+| AFF4 / Ex01 / L01 | ~ (AFF4 ✓, Ex01 ✓; L01/Lx01 refused) | ? | ~ | ✓ | ~ | ✓ AFF4 | ~ | ✓ Ex01, L01 | ? |
 | VHD/VHDX, VMDK | ✓ (VMDK sparse only) | ~ | ✓ | ? | ? | ✓ | ✓ | ✓ | ✓ |
 | NTFS, FAT, exFAT | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | ReFS | ✓ (1.x, 3.x, with deleted files) | ✗ | ? | ? | ? | ? | ? *(inferred: maybe newer versions)* | ? | ? |
@@ -79,18 +79,18 @@ progress on 2026-10-22.
 | Carving | ✗ (backlogged) | ✓ PhotoRec | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | Registry with log replay | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | Event logs (EVTX) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Prefetch, UserAssist, Shimcache, Amcache | building | ~ | ✓ | ✓ | ✓ | ✓ | ~ | ✓ / ? | ? |
+| Prefetch, UserAssist, Shimcache, Amcache | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ~ | ✓ / ? | ? |
 | LNK, jump lists, shellbags | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ? | ✓ / ? | ? |
-| Browser history | ✓ Chromium, Firefox, Safari (IE ✗) | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ? |
+| Browser history | ✓ Chromium, Firefox, Safari, IE/legacy Edge | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ? |
 | Email (PST/OST) | ✗ | ✓ | ? | ✓ | ✓ | ✓ | ? | ✓ | ? |
 | EXIF / GPS | ✓ | ✓ | ✗ | ? | ? | ✓ | ? | ? | ? |
-| USB device history | ✗ (planned) | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ? | ? |
+| USB device history | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ? | ? |
 | Linux logins and accounts | ✓ | ~ | ✓ | ? | ? | ? | ? | ? | ? |
 | Mobile (phones) | ✗ | ✓ Android/iOS | ~ | ✓ (add-on) | ✓ | ✓ | ✗ | ✓ | ✗ |
 | Memory | ✗ | ✗ | ✗ | ? | ✓ | ✓ | ~ | ✓ | ✓ |
 | Timeline | ✓ (bodyfile) | ✓ | ✓ (records) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Keyword search over all data | ✗ (names only; byte search on demand) | ✓ Solr | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Hash sets (NSRL, known-bad) | ✗ (backlogged) | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
+| Hash sets (NSRL, known-bad) | ✓ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | YARA | ✗ | ✓ | ✓ | ? | ? | ✓ | ? | ? | ? |
 | Cases, bookmarks, reports, multi-examiner | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Integrity checks (E01 chunks, metadata mirrors, tampering, timestomping) | ✓ (check-image, check-volume, check-times, check-disk) | ~ | ~ | ✓ | ✓ | ? | ✓ | ? | ? |
@@ -113,12 +113,15 @@ progress on 2026-10-22.
 ## 4. Gaps, grouped by how they relate to CDE's purpose
 
 **A. Close to the core: triage of a cloud or VM disk.** Most of these are planned in docs/forensics/parser-sources.md.
-- Execution evidence (prefetch, UserAssist, Shimcache, Amcache). Being built.
-- USB device history; IE/Edge WebCacheV01; SRUM; RecentDocs and RunMRU.
-- AFF4, Ex01 and L01 intake; VMDK flat and descriptor files; QCOW2 and VDI (KVM and VirtualBox disks in clouds).
+- Execution and usage artifacts: prefetch, UserAssist, Shimcache, Amcache, USB history and IE/legacy-Edge
+  WebCacheV01 are done; SRUM, BAM/DAM, ActivitiesCache (Windows Timeline), RecentDocs/RunMRU and Scheduled Tasks
+  remain (see the 2026-10-27 coverage-and-parity audit in TODO.md).
+- macOS artifact parsing: the files are collected, none are interpreted yet (TCC, KnowledgeC/Biome, quarantine,
+  unified logs, FSEvents, Spotlight, launchd/login items). The biggest OS-coverage asymmetry.
+- Intake: L01/Lx01 (AFF4 and Ex01 are done); VMDK flat and descriptor files (sparse is done); QCOW2 and VDI are done.
 - Btrfs (some Linux clouds); deleted ext4 inodes and the jbd2 journal.
 - Keyword search over file contents as a job, run where the disk lives.
-- Hash-set lookup (NSRL "known good" to cut noise; known-bad lists).
+- Hash-set lookup (NSRL known-good, known-bad) — done (`cdexp hashsets`).
 
 **B. Suite features: valuable, but what makes a "suite".**
 - Carving (unallocated space); mail stores (PST/OST through libpff); YARA.
