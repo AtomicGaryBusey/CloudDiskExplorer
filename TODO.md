@@ -430,6 +430,67 @@ Earlier versions of recalled ranges are read (`cat --before-recall`), and stream
 
 Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 
+## Filesystems to add
+
+A tiered roadmap of filesystems not yet read. **dissect ✓** means Fox-IT ships a reader, so it is integration
+work (the XFS/ext/APFS pattern: add the dependency and a planner); otherwise it is an own reader from scratch (like
+ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed entry). Added by the owner on
+2026-10-27.
+
+### Near-future
+
+- **Btrfs** — `dissect.btrfs` ✓. Default root on Fedora, openSUSE/SUSE and a growing share of Linux cloud
+  VMs; subvolumes and snapshots are forensically rich. The biggest real-world Linux gap. *Fixture:* on a Linux VM,
+  `truncate -s 2G btrfs.img && mkfs.btrfs btrfs.img`, loop-mount it, write known files, then
+  `btrfs subvolume create` and `btrfs subvolume snapshot`, unmount, read the image (mkfs needs no root; the mount to
+  populate it does).
+- **SquashFS** — `dissect.squashfs` ✓. Everywhere: every Ubuntu snap is a squashfs image (dozens per cloud
+  VM), plus appliances, live systems and container base layers; read-only, so no deleted-data angle. *Fixture:*
+  `mksquashfs <dir> test.sqsh -comp zstd` (no root), repeated with `-comp xz`, `gzip`, `lz4`; also copy a real
+  `/var/lib/snapd/snaps/*.snap` off an Ubuntu VM.
+- **VMFS** — `dissect.vmfs` ✓. VMware ESXi datastores that hold the VMDKs: host/virtualization forensics, not
+  just guest disks. A container-level reader (it sits under the VMDKs). *Fixture:* harder — needs an ESXi host or
+  a nested-ESXi VM to make a small VMFS5 and VMFS6 datastore image; no Linux mkfs for it.
+- **UFS/FFS (UFS1/UFS2)** — `dissect.ffs` ✓. FreeBSD appliances (pfSense, TrueNAS CORE boot), Solaris and
+  older Unix images. *Fixture:* easiest on a FreeBSD/Parallels VM — `newfs` a file-backed `md` device, mount,
+  write files, dump the image (UFS1 and UFS2, little- and big-endian if cheap).
+- **Volume-layer verification pass** — no new reader; confirm what `dissect.volume` (`md`, `lvm`, `ldm`, `ddf`,
+  `raid`, `dm`, `vinum`) plus cdexp's mirror/stripe/LVM/Storage-Spaces planners actually assemble, and write down the
+  gaps. Cover: non-linear LVM (striped, mirrored, thin/thin-pool, cache), Linux MD RAID (0/1/5/6/10; 1.0/1.1/1.2
+  superblocks), Windows LDM (dynamic disks) and Storage Spaces (simple/mirror/parity, incl. on ReFS). A multi-disk
+  cloud/NAS volume that cannot be assembled hides an otherwise-supported filesystem, so this is near-future.
+  *Fixtures:* Linux VM `mdadm --create` and `lvm` on loop files; Windows VM `New-StoragePool`/`New-VirtualDisk` over a
+  few VHDs. Deliverable: a handled-vs-not matrix with a fixture per gap.
+
+### Medium-future
+
+- **bcachefs** — no dissect package (from scratch). Mainlined in Linux 6.7 (2024), CoW with snapshots, but still
+  rare in the wild; revisit as adoption grows. *Fixture:* `mkfs.bcachefs` on a loop file once its tooling settles.
+- **JFFS2 / YAFFS2 / UBIFS** — `dissect.jffs` ✓ (JFFS2), `dissect.yaffs` ✓, `dissect.ubifs` ✓.
+  Embedded/IoT flash. Cheap to wire given the readers, but off the cloud-disk mission — add if casework turns
+  toward device/firmware images. *Fixture:* `mkfs.jffs2`, and `mkfs.ubifs` + `ubinize` (mtd-utils); YAFFS2 via its
+  `mkyaffs2image` tool; or carve images out of a firmware dump.
+- **QNX4 / QNX6 (Power-Safe)** — `dissect.qnxfs` ✓. Automotive/embedded/industrial; cheap to wire, niche hit
+  rate. *Fixture:* images from a QNX SDK/BSP or a device dump (no common Linux mkfs).
+
+### Stretch goals (only if bored, with time + tokens to spare)
+
+Mostly from-scratch and near-zero cloud/forensic hit rate; one-liners, no fixtures until picked up.
+
+- **CramFS** — `dissect.cramfs` ✓. The one easy pickup here (old embedded read-only images); `mkcramfs` makes
+  a fixture in seconds if it ever matters.
+- **JFS** — IBM; old AIX and Linux. From scratch.
+- **VxFS (Veritas)** — proprietary, enterprise Unix (HP-UX/Solaris/AIX); format only partly public. From scratch.
+- **GPFS / IBM Spectrum Scale** — HPC cluster filesystem, proprietary and complex; likely impractical.
+- **OCFS2** — Oracle cluster filesystem. From scratch.
+- **HPFS** — OS/2; historic. From scratch.
+- **BeFS** — BeOS/Haiku; historic/hobbyist. From scratch.
+- **Amiga AFFS (OFS/FFS)** — Amiga; historic. From scratch.
+- **Minix FS (v1/v2/v3)** — teaching and very old Linux; small, simple format. From scratch.
+- **Novell NSS / NWFS** — NetWare; proprietary, enterprise-legacy. From scratch.
+- **Classic HFS / MFS** — pre-2000 Mac media. `libfshfs` (already a dependency) covers HFS+/HFSX; classic HFS
+  would need checking or an own reader, and MFS is museum-grade.
+
 ## ReFS
 
 See [docs/design/refs-plan.md](docs/design/refs-plan.md) and [findings](docs/findings/refs-1x-2x-prior-work.md).
