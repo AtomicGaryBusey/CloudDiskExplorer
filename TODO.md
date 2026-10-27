@@ -491,6 +491,62 @@ Mostly from-scratch and near-zero cloud/forensic hit rate; one-liners, no fixtur
 - **Classic HFS / MFS** — pre-2000 Mac media. `libfshfs` (already a dependency) covers HFS+/HFSX; classic HFS
   would need checking or an own reader, and MFS is museum-grade.
 
+## Coverage and parity gaps (audit 2026-10-27)
+
+Found by a cross-surface audit (OS artifacts, intake formats, search, interfaces) against
+docs/strategy/market-study.md and the code. Items the market study marks missing but that are in fact **done** were
+excluded after checking the code, and the matrix is stale on these cells: USB history (`cdexp/usb.py`), execution
+evidence — UserAssist, Shimcache, Amcache (`cdexp/execution.py`), Ex01/EWF2 intake (`cdexp/ewf2.py`), hash sets
+(`run_hashset`), and IE / legacy-Edge browser history — WebCacheV01 and index.dat (`cdexp/browsers.py`). Added by
+the owner on 2026-10-27.
+
+### Near the core (triage of a cloud or VM disk)
+
+- **macOS artifact parsing.** cdexp can *collect* macOS artifacts (the `collect` "macOS triage" target set in
+  `cdexp/targets.py`: unified logs, FSEvents, TCC, KnowledgeC/Biome, quarantine, launchd/login items) but parses or
+  interprets none of them — unlike Windows (registry, EVTX, prefetch, execution, USB, LNK, jump lists, shellbags,
+  recycle bin) and Linux (logins, packages, text logs, journal). The biggest OS-coverage asymmetry: we read the Mac
+  filesystems and decrypt FileVault, then stop at the files. Add analyzers, roughly in value order: TCC.db (privacy
+  grants), KnowledgeC.db + Biome (app/usage activity), quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
+  downloads and their source URLs), unified logs (`.tracev3`), FSEvents (`/.fseventsd`), Spotlight store (`store.db`),
+  launchd/login-items persistence, plist recent items and install history, `.DS_Store` (folder listings, including
+  deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
+  the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
+- **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
+  Missing and high-value: **SRUM** (`SRUDB.dat` — per-app network bytes and resource use, often the only on-disk
+  record of how much data left a host; an ESE database, and `dissect.database` already reads ESE), **BAM/DAM** (last
+  run per user, SYSTEM hive), **ActivitiesCache.db** (Windows Timeline), **RecentDocs / RunMRU / typed paths**
+  (NTUSER), and **Scheduled Tasks** (`\Windows\System32\Tasks` XML plus the registry mirror). *Fixture:* the
+  existing Windows 11 (Personal) VM.
+- **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
+  a disk) are recognized and refused by name (`cdexp/ewf.py`). Examiners are handed L01s by other tools. *Fixture:*
+  make an L01 with FTK Imager or EnCase from a folder of known files.
+- **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
+  free-space byte scan. There is no indexed full-text search over file *contents*, run where the disk lives (the
+  same download-cost problem the carving item has). Even a batched regex/keyword pass over text-bearing files, run on
+  the reader VM or in-region, would close most of it.
+
+### Suite features (valuable, but what makes a "suite" — recorded, low urgency)
+
+- **YARA scanning** over files (and optionally free space or carved output): the standard malware-triage layer; every
+  suite except dissect.target-as-a-library has it.
+- **Case management:** cases, bookmarks, tags, bundled/narrative reports, multi-examiner review. cdexp exports
+  CSV/JSON per analysis but has no case layer. The biggest "not a suite yet" gap; may be deliberately out of scope —
+  flagged, not committed.
+
+### Filesystem feature parity
+
+- **XFS deleted-file recovery.** Deleted entries are recovered on NTFS, ReFS, FAT, exFAT, UDF, ext and ReiserFS; XFS
+  has none (APFS is explicitly not planned; XFS was simply never added). XFS removal clears much of the inode, so
+  recovery is partial at best (orphaned inodes, the log) — the gap and its difficulty recorded together.
+
+### Verification passes (find the gaps, do not assume them)
+
+- **Interface parity (CLI ↔ REST/GUI ↔ MCP).** The MCP server is built on the GUI's REST API; audit that every
+  analysis and option reachable from the CLI is also reachable from the REST API and the MCP tools, and the reverse,
+  and record the mismatches. Analogous to the volume-layer verification pass above.
+
+
 ## ReFS
 
 See [docs/design/refs-plan.md](docs/design/refs-plan.md) and [findings](docs/findings/refs-1x-2x-prior-work.md).
