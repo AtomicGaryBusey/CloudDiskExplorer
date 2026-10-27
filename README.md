@@ -44,6 +44,8 @@ optical and Apple images sit inside a container that is read the same way: raw C
 CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
 only when a read needs them.
 
+ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
+
 Measured against real Azure disk snapshots with a cold cache, from a home connection (about
 7 MB/s) and from a VM in the same Azure region ([full results](docs/benchmarks.md)):
 
