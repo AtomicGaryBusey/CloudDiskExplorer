@@ -459,11 +459,11 @@ the volume (see `cdexp/fvefix.py`).
   without one), so `mlog` is 3.x only; on 1.2 it says so and points to `journal`.
 - **Windows Storage Spaces** (simple, mirror, and parity) are reassembled from their member disks, VHDs or VHDXs:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk` reports
-  where its copies differ. Parity spaces read in their rotating layout (single parity and dual parity up to 10
-  columns share one round-robin law), reverse-engineered from Windows Server images and cross-checked against the
-  woffko RE project and Microsoft's docs
+  where its copies differ. Parity spaces read in their rotating layout — single parity, dual parity, and dual parity
+  with Local Reconstruction Codes (11+ columns) all share one round-robin law — reverse-engineered from Windows
+  Server images and cross-checked against the woffko RE project and Microsoft's docs
   ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)); all member disks must be
-  present. Dual-parity spaces with 11+ columns use Local Reconstruction Codes and are recognized but not read yet.
+  present.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through

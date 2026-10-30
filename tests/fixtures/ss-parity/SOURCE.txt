@@ -13,3 +13,10 @@ read correctly. Dynamic VHDs, mostly zero, so they gzip to tens of KiB.
 
 No host, user or machine identifiers are embedded (only the standard GPT/disk names and the pool/space names
 "cdexpSSs"/"sspS"). The Azure VM and storage were deleted after extraction.
+
+lrc12-spacedb.bin.gz
+--------------------
+The first 1 MiB (the SPACEDB pool metadata) of one member of a 12-column dual-parity space with Local
+Reconstruction Codes (NumberOfGroups=2), built first-party on a throwaway Windows Server 2022 Azure VM. Used to
+test that the LRC group count is read from the metadata (tests/test_spaces_parity.py). Only standard names and the
+pool name "cdexpLRC" are embedded; no host or user identifiers. The VM was deleted after extraction.

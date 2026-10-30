@@ -75,6 +75,7 @@ class Space:
     object_id: int | None = None                 # the named record's object id: the data slabs carry it
     resiliency: int | None = None                # 1 simple?, 2 mirror, 3 parity (from the named record)
     redundancy: int | None = None                # parity columns per row (PhysicalDiskRedundancy): 1 single, 2 dual
+    groups: int | None = None                    # NumberOfGroups: LRC local groups of dual parity (1 = no LRC)
     slabs: list = field(default_factory=list)    # Slab
 
     def data_slabs(self) -> list:
@@ -160,7 +161,7 @@ def parse_member(fh) -> Member:
             if len(sizes) == 2:
                 space.size, space.slab_size = sizes
                 # Observed on Server 2022 (mirror, parity): 00 01 01 00 00, the resiliency (2 mirror, 3 parity),
-                # four length-prefixed integers (redundancy, copies, ?, columns), then log2(interleave).
+                # four length-prefixed integers (redundancy, copies, groups, columns), then log2(interleave).
                 if data[i : i + 5] == b"\x00\x01\x01\x00\x00" and i + 5 < len(data):
                     space.resiliency = data[i + 5]
                     end, tail = i + 6, []
@@ -168,7 +169,8 @@ def parse_member(fh) -> Member:
                         tail.append(int.from_bytes(data[end + 1 : end + 1 + data[end]], "big"))
                         end += 1 + data[end]
                     if len(tail) == 4:
-                        space.redundancy = tail[0]   # PhysicalDiskRedundancy: parity columns per row (1 or 2)
+                        space.redundancy = tail[0]   # PhysicalDiskRedundancy: 1 single parity, 2 dual
+                        space.groups = tail[2]       # NumberOfGroups: >1 means dual parity with LRC
                         if end < len(data) and 9 <= data[end] <= 28:
                             space.interleave_log2 = data[end]
         elif kind == 4:
@@ -227,25 +229,34 @@ class VirtualDisk(io.RawIOBase):
 
     def _init_parity(self, reference, slabs):
         """Set up a parity space (resiliency 3). Data is striped round-robin across all `columns` columns
-        (column = unit mod columns); each physical stripe row holds (columns - redundancy) data units and
-        `redundancy` rotating parity units, so the next row begins (columns - redundancy) units later. Reading with
-        every member present just takes the data units from their columns, so the parity is never needed. This one
-        law covers single parity (redundancy 1) and non-LRC dual parity (redundancy 2) alike. Confirmed three ways:
-        decoded from Windows Server 2022 images (position pattern), identical to the formula documented by the
-        independent woffko/ms-storage-spaces-linux-project RE project, and consistent with Microsoft's rotating
-        Reed-Solomon description. See docs/forensics/storage-spaces-parity.md."""
+        (column = unit mod columns); each physical stripe row holds `data_columns` data units and the rest are
+        rotating parity units, so the next row begins `data_columns` units later. Reading with every member present
+        just takes the data units from their columns, so the parity is never needed.
+
+        Only the parity-unit count differs: single parity has 1, plain dual parity 2 (rotating Reed-Solomon), and
+        dual parity with Local Reconstruction Codes (NumberOfGroups g > 1, Windows' default from 11 columns) has
+        g + 1 — one XOR parity per local group of data plus one global parity. Confirmed on Windows Server 2022
+        images (position patterns; for 12-column LRC, row = unit // 9 matched every sampled block and unit // 10
+        did not), identical to the layout documented by the independent woffko/ms-storage-spaces-linux-project RE
+        project, and consistent with Microsoft's docs. See docs/forensics/storage-spaces-parity.md."""
         space = self.space
         self.redundancy = space.redundancy or 1
-        self.data_columns = self.columns - self.redundancy
+        self.groups = space.groups or 1
+        if self.groups > 1:
+            if self.redundancy != 2 or self.groups > self.columns // 2:
+                raise SpacesError(f"parity space {space.name!r}: {self.groups} LRC groups with redundancy "
+                                  f"{self.redundancy} over {self.columns} columns is not a layout Windows makes "
+                                  "(corrupt or crafted metadata)")
+            self.data_columns = self.columns - self.groups - 1
+        else:
+            if self.redundancy >= 2 and self.columns >= 11 and space.groups is None:
+                # Windows uses LRC by default from 11 columns; without the group count the layout is unknown.
+                raise SpacesError(f"{space.name or space.id} is a {self.columns}-column dual-parity space whose LRC "
+                                  "group count could not be read from its metadata: not read")
+            self.data_columns = self.columns - self.redundancy
         if self.data_columns < 1:
             raise SpacesError(f"parity space {space.name!r}: {self.columns} columns with redundancy "
                               f"{self.redundancy} leaves no data columns")
-        if self.redundancy >= 2 and self.columns >= 11:
-            # Dual parity with 11+ columns uses Local Reconstruction Codes (LRC): data is split into local groups,
-            # so the plain round-robin column law does not hold. Refuse rather than misread. (7-10 columns is plain
-            # rotating Reed-Solomon and is handled.) See docs/forensics/storage-spaces-parity.md.
-            raise SpacesError(f"{space.name or space.id} is a {self.columns}-column dual-parity (LRC) space: not "
-                              "supported yet (dual parity up to 10 columns, single parity, simple and mirror are)")
         # column -> (member, physical byte offset of its slab). One slab per column (one slab group) for now.
         self.columns_map = {}
         for sl in slabs:
@@ -285,9 +296,12 @@ class VirtualDisk(io.RawIOBase):
 
     def describe(self) -> str:
         if getattr(self, "parity", False):
-            kind = "single-parity" if self.redundancy == 1 else f"{self.redundancy}-redundancy parity"
+            kind = {1: "single-parity", 2: "dual-parity"}.get(self.redundancy, f"{self.redundancy}-redundancy parity")
+            if self.groups > 1:
+                kind += f" (LRC, {self.groups} groups)"
             return (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} columns "
-                    f"({self.data_columns} data + {self.redundancy} parity), {self.interleave >> 10} KiB interleave")
+                    f"({self.data_columns} data + {self.columns - self.data_columns} parity), "
+                    f"{self.interleave >> 10} KiB interleave")
         kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
         text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
                 f"{'s' if self.columns > 1 else ''}, {self.interleave >> 10} KiB interleave")

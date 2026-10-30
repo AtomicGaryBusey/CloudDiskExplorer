@@ -61,12 +61,12 @@ def test_parity_reader_seeks_mid_stripe(tmp_path):
     assert struct.unpack_from("<q", disk.read(16), 8)[0] == 6
 
 
-def _crafted(columns_slabs, size, redundancy=1):
+def _crafted(columns_slabs, size, redundancy=1, groups=None):
     """A minimal parity pool from crafted metadata: one member per disk, slabs at (column, disk=column)."""
     guids = {c: bytes([c + 1]) * 16 for c, _ in columns_slabs}
     disks = {c: guids[c] for c, _ in columns_slabs}
     sp = Space(id=1, name="x", size=size, slab_size=UNIT, interleave_log2=18, object_id=10,
-               resiliency=3, redundancy=redundancy)
+               resiliency=3, redundancy=redundancy, groups=groups)
     sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c, _ in columns_slabs]
     return [Member(io.BytesIO(b""), guids[c], disks, {1: sp}) for c, _ in columns_slabs]
 
@@ -104,9 +104,38 @@ def test_dual_parity_maps_each_unit_to_round_robin_column():
         assert phys == base + (u // 5) * I + 7, f"unit {u}: wrong physical offset"
 
 
-def test_dual_parity_lrc_space_is_refused():
-    # 11+ columns of dual parity use Local Reconstruction Codes (grouped data placement), which the round-robin
-    # law does not describe, so cdexp refuses it rather than misreading.
+def test_lrc_dual_parity_maps_each_unit_with_groups_plus_one_parity_units():
+    # 12-column dual parity with LRC, 2 groups: 2 local + 1 global parity per row, so 9 data units per row. Data unit
+    # u is on column u % 12 at physical row u // 9 -- the law confirmed on a real Server 2022 12-column LRC space
+    # (every sampled block matched at u // 9; the plain dual-parity u // 10 matched 9 of 667).
+    members = _crafted([(c, None) for c in range(12)], size=100 * UNIT, redundancy=2, groups=2)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    assert vd.data_columns == 9 and "LRC, 2 groups" in vd.describe() and "(9 data + 3 parity)" in vd.describe()
+    I = vd.interleave
+    for u in range(80):
+        member, phys, _ = vd._locate_parity(u * I + 5)
+        exp_member, base = vd.columns_map[u % 12]
+        assert member is exp_member and phys == base + (u // 9) * I + 5, f"unit {u}"
+
+
+def test_lrc_group_count_is_read_from_real_metadata():
+    # the 1 MiB SPACEDB of a member of a real 12-column dual-parity space (Windows Server 2022, NumberOfGroups=2):
+    # the group count is the third integer after the resiliency marker
+    meta = gzip.decompress((FIX / "lrc12-spacedb.bin.gz").read_bytes())
+    member = spaces.parse_member(io.BytesIO(meta))
+    lrc = next(s for s in member.spaces.values() if s.name == "lrc")
+    assert (lrc.resiliency, lrc.redundancy, lrc.groups, lrc.columns, lrc.interleave_log2) == (3, 2, 2, 12, 18)
+
+
+def test_wide_dual_parity_without_a_group_count_is_refused():
+    # Windows uses LRC by default from 11 columns; if the group count cannot be read, the layout is unknown
     members = _crafted([(c, None) for c in range(12)], size=100 * UNIT, redundancy=2)
-    with pytest.raises(SpacesError, match="LRC"):
+    with pytest.raises(SpacesError, match="LRC group count"):
+        VirtualDisk(members, 1, 1 << 18)
+
+
+def test_lrc_groups_on_single_parity_are_refused():
+    # LRC groups only exist for dual parity; crafted metadata claiming them otherwise must not change the mapping
+    members = _crafted([(c, None) for c in range(12)], size=100 * UNIT, redundancy=1, groups=2)
+    with pytest.raises(SpacesError, match="not a layout Windows makes"):
         VirtualDisk(members, 1, 1 << 18)

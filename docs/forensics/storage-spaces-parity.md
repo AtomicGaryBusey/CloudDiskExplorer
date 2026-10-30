@@ -62,11 +62,35 @@ This was not obvious and took a forced-destage experiment plus the literature to
   row `s = u/(C-r)`. It also matches Microsoft's description of parity as rotating, `C-r` data + `r` parity per
   stripe, Reed-Solomon for dual.
 
-**LRC (11+ columns) is NOT this law and is refused.** Microsoft's docs are explicit that dual parity "employs local
-reconstruction codes **at larger scales**": LRC kicks in at **11+ columns** (local groups of 4 data symbols on HDD,
-6 on SSD), which splits the data placement into groups and breaks the plain round-robin. So cdexp handles dual
-parity for 7–10 columns (plain rotating RS) and refuses 11+ columns (LRC) rather than misread. Working out the LRC
-grouping is a future task; woffko's doc describes it (`g=2` for 11–15 columns, `g=3` for 16–17) as a starting point.
+## Dual parity with LRC, 11+ columns — supported
+
+Microsoft's docs say dual parity "employs local reconstruction codes **at larger scales**". In a standalone pool
+that is `NumberOfGroups` g > 1 — Windows' default from 11 columns (g = 2 for 11–15, 3 for 16–17). With LRC the data
+units of a row are split into g consecutive groups, each with one local XOR parity, plus one global parity: **g + 1
+parity units, `columns - g - 1` data units** per row. The grouping only decides *which parity covers which data* —
+the data units still sit contiguously after the rotating parity block, so **the read law is unchanged**:
+
+- data unit `u` → column `u mod columns`, physical row `u // (columns - g - 1)`.
+
+For a 12-column space with 2 groups that is 9 data + 2 local + 1 global parity per row. Confirmed on a real Windows
+Server 2022 12-column dual-parity space (`NumberOfGroups=2`) written with a position pattern in **throttled**
+chunks (write 256 MiB, pause 40 s, repeat, with the members marked SSD so the write-back cache is 1 GiB) — the
+throttling is what lets the cache destage instead of saturating, which a continuous fill does:
+
+- `column = unit mod 12` held for all 48 sampled units (a clean residue → disk permutation);
+- reading the stamp at `row = unit // 9` matched **667 of 667** units on the two members examined, while the plain
+  dual-parity `unit // 10` matched only 9 — so the group count genuinely changes the row, and 9 is right.
+
+**`NumberOfGroups` is read from the metadata:** it is the third of the four integers after the resiliency marker
+(`redundancy, copies, groups, columns` — `2, 1, 2, 12` for that space; `1, 1, 1, 3` for a single-parity space).
+cdexp uses it, so a non-default group count is honoured. If an 11+-column dual-parity space's group count cannot be
+read, cdexp refuses it rather than guess, and it rejects group counts Windows would not make (groups on single
+parity, or more than `columns / 2`).
+
+The same layout is documented by the woffko project (`layout.rs`: `data_columns = columns - groups - 1`, data unit
+`i` of stripe `s` in `(parity_column(s) + parity_units + i) % columns`, which reduces to `u mod columns`). Microsoft's
+fault-tolerance page counts *fault domains* rather than columns — its "12 fault domains, two groups of four,
+72.7%" example is the 11-fragment LRC(8, 2, 1), which is the 11-column standalone layout (8 data, groups 4+4).
 
 ## Reading a missing member
 

@@ -513,12 +513,15 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     pattern; column=`u mod 7` confirmed on 48 units), then found to be algebraically identical to the formula the
     woffko/ms-storage-spaces-linux-project RE project documents and consistent with Microsoft's docs
     (docs/forensics/storage-spaces-parity.md cites all sources). All members required.
-  - **Storage Spaces dual parity, 11+ columns (LRC)** — still refused. At 11+ columns dual parity uses Local
-    Reconstruction Codes (local groups of 4 data symbols on HDD / 6 on SSD, per MS docs), which regroup the data
-    placement so `u mod C` no longer holds. Decoding the LRC grouping is the remaining work; woffko's doc (g=2 for
-    11–15 columns, g=3 for 16–17) is a starting point. Capturing a fully-destaged zero-free image also needs a
-    faster/bigger pool than a small Azure B-series (sustained writes saturate the WBC: "could not be written to any
-    of the copies").
+  - **Storage Spaces dual parity with LRC, 11+ columns — done 2026-10-30** (`cdexp/spaces.py` `_init_parity`;
+    `tests/test_spaces_parity.py`). LRC (NumberOfGroups g > 1) changes only the parity-unit count — g local XOR
+    parities + 1 global per row, so `columns - g - 1` data units — and the read law stays `column = u mod C`,
+    `row = u // data_columns`. `NumberOfGroups` is the third metadata tail integer and is read, not assumed.
+    Confirmed on a real 12-column Server 2022 space: throttled writes (256 MiB, 40 s pause, members marked SSD for a
+    1 GiB write-back cache) let it destage; `u mod 12` held on 48 units and row `u // 9` matched 667/667 while
+    `u // 10` matched 9. A 1 MiB real SPACEDB fixture tests the group-count parse. Still open for parity: rebuilding
+    a missing member from parity (P/Q/LRC math — woffko documents GF(16) x^4+x+1 with per-group coefficients), and
+    16–17-column (3-group) spaces checked only by the same law, not on a real image.
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future
