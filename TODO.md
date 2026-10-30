@@ -473,13 +473,22 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   ownership), with the same crafted-image hardening as the other readers. Fixtures are built offline from a
   directory tree by NetBSD's `makefs` (which Debian packages) — no mount, no FreeBSD VM needed. Still open: no
   prefetch planner (per-block reads over a ranged remote disk).
-- **Volume-layer verification pass** — no new reader; confirm what `dissect.volume` (`md`, `lvm`, `ldm`, `ddf`,
-  `raid`, `dm`, `vinum`) plus cdexp's mirror/stripe/LVM/Storage-Spaces planners actually assemble, and write down the
-  gaps. Cover: non-linear LVM (striped, mirrored, thin/thin-pool, cache), Linux MD RAID (0/1/5/6/10; 1.0/1.1/1.2
-  superblocks), Windows LDM (dynamic disks) and Storage Spaces (simple/mirror/parity, incl. on ReFS). A multi-disk
-  cloud/NAS volume that cannot be assembled hides an otherwise-supported filesystem, so this is near-future.
-  *Fixtures:* Linux VM `mdadm --create` and `lvm` on loop files; Windows VM `New-StoragePool`/`New-VirtualDisk` over a
-  few VHDs. Deliverable: a handled-vs-not matrix with a fixture per gap.
+- **Volume-layer verification pass** — **done 2026-10-29**: the handled-vs-not matrix is
+  [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md). cdexp assembles MBR/GPT/APM/BSD
+  partitions, single-PV LVM (linear, striped, mirrored), Storage Spaces simple/mirror, and VSS; it does **not**
+  assemble the gaps below. Fixed in the pass: a thin-pool LV used to abort all LVM expansion for its PV (the
+  `RuntimeError` from `lv.open()` hit the caller's blanket `except`); `_lvm_volumes` now skips an unopenable LV and
+  keeps the rest (`tests/test_lvm_volume.py`, on dissect.volume's reused LVM images). The gaps it found, each a
+  "wire an existing `dissect.volume` parser" job (fixtures in dissect.volume's suite, or QEMU/Windows-VM built):
+  - **Linux MD RAID (0/1/5/6/10)** — `dissect.volume.md` exists, not wired. A multi-disk NAS/cloud array is not
+    assembled, hiding its filesystem. Highest-value gap.
+  - **Windows LDM / dynamic disks** — `dissect.volume.ldm` exists, not wired (spanned/striped/mirror/RAID-5).
+  - **LVM thin pools** — read a thin LV through `open_pool()`/the `dm` parser instead of skipping it
+    (`tests/fixtures/lvm-thin.bin.gz` present).
+  - **LVM spanning multiple PVs** — gather every PV of a VG across partitions/disks and feed them to `LVM2`
+    together, not one PV per partition.
+  - **Storage Spaces parity** — `cdexp/spaces.py` does simple and mirror; add single/dual parity.
+  - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future
 

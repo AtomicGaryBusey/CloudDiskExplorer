@@ -343,7 +343,12 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     sector = 512
     pvs = vg.physical_volumes
     for name, lv in vg.logical_volumes.items():
-        fh = lv.open()
+        try:
+            fh = lv.open()
+        except Exception:
+            # One LV we cannot open (a thin-pool, which dissect opens only through open_pool(); an LV whose extents
+            # are on another PV not fed here) must not drop the rest of the volume group.
+            continue
         size = getattr(fh, "size", 0) or 0
         offset = None
         if len(lv.segments) == 1 and len(pvs) == 1:

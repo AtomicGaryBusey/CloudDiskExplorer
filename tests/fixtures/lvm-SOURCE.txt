@@ -1,0 +1,12 @@
+LVM test images (lvm.bin.gz, lvm-thin.bin.gz)
+=============================================
+
+Device-mapper does not work in Docker Desktop's kernel, so a populated LVM image cannot be built offline here (it
+needs a real Linux kernel; the QEMU route make-erofs.sh uses would do it). These are Fox-IT's own test images from
+dissect.volume, reused to verify cdexp's LVM assembly (cdexp/disk.py _lvm_volumes):
+
+  https://github.com/fox-it/dissect.volume  (AGPL-3.0, (c) Fox-IT and contributors)
+  tests/_data/lvm/lvm.bin.gz       a single-PV volume group with one linear LV
+  tests/_data/lvm/lvm-thin.bin.gz  a volume group with a thin pool
+
+Credited in the README. A first-party LVM/MD fixture (QEMU-built) is a follow-up; see docs/forensics/volume-layer-coverage.md.
