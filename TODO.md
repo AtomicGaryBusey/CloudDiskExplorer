@@ -458,9 +458,16 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   optional backends (Zstandard wants a `backports`/3.14 `compression.zstd` module not present on 3.13), so a volume
   using one is reported recognised-but-not-read; and there is no prefetch planner yet (reads are per-block, which is
   slower over a ranged remote disk), unlike the ext/XFS/NTFS planners.
-- **VMFS** — `dissect.vmfs` ✓. VMware ESXi datastores that hold the VMDKs: host/virtualization forensics, not
-  just guest disks. A container-level reader (it sits under the VMDKs). *Fixture:* harder — needs an ESXi host or
-  a nested-ESXi VM to make a small VMFS5 and VMFS6 datastore image; no Linux mkfs for it.
+- **VMFS** — **VMFS5 and VMFS6 done 2026-10-29** (`cdexp/vmfs.py`, through `dissect.vmfs`; `tests/test_vmfs.py`).
+  Opens VMware's LVM then the datastore, lists its files (VMDKs included) and reads their bytes, with the same
+  crafted-image hardening as the other readers. The fixtures are Fox-IT's own dissect.vmfs test images (VMFS has no
+  open mkfs; owner OK'd the reuse, credited in the README) — a first-party fixture from a real ESXi datastore is a
+  follow-up. Still open:
+  - **A VMDK inside a datastore is listed and its bytes read, but not auto-opened as a nested disk.** Reading
+    `*-flat.vmdk` + its descriptor as a disk (the natural two-layer payoff) is the next step.
+  - **Single-device datastores only.** A datastore spanned across several devices/extents (`LVM(fhs)` with more than
+    one) needs cdexp to gather the spanning members; deferred.
+  - No prefetch planner (per-block reads over a ranged remote disk).
 - **UFS/FFS (UFS1/UFS2)** — `dissect.ffs` ✓. FreeBSD appliances (pfSense, TrueNAS CORE boot), Solaris and
   older Unix images. *Fixture:* easiest on a FreeBSD/Parallels VM — `newfs` a file-backed `md` device, mount,
   write files, dump the image (UFS1 and UFS2, little- and big-endian if cheap).

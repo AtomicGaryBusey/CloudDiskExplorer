@@ -1,0 +1,162 @@
+"""VMFS (cdexp/vmfs.py, read through dissect.vmfs), on the VMFS5 and VMFS6 test images from Fox-IT's dissect.vmfs
+project (AGPL; see tests/fixtures/vmfs-SOURCE.txt). VMFS cannot be built without an ESXi host, so these are reused
+to test cdexp's integration. Each datastore holds known files (small, big), a symlink, a directory and VMDKs.
+
+The images are ~2.1 GiB logical (mostly zeros), so they are gunzipped once to a file per module and opened from a
+file handle — dissect.vmfs reads only the metadata, not the whole volume."""
+
+import functools
+import gzip
+import hashlib
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+from cdexp.disk import volumes
+from cdexp.vmfs import Entry, VmfsError, VmfsFS, is_vmfs
+
+FIXTURES = Path(__file__).parent / "fixtures"
+BIG = b"Kusjes van SRT<3" * (1024 * 64) + b"\n"
+
+
+@functools.cache
+def _image_path(comp: str, _dir: str) -> str:
+    out = Path(_dir) / f"{comp}.img"
+    with gzip.open(FIXTURES / f"{comp}.bin.gz", "rb") as src, open(out, "wb") as dst:
+        shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+    return str(out)
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("vmfs")
+    paths = {c: _image_path(c, str(d)) for c in ("vmfs5", "vmfs6")}
+    yield paths
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+@pytest.mark.parametrize("comp", ["vmfs5", "vmfs6"])
+def test_images_read_back(comp, images):
+    with open(images[comp], "rb") as fh:
+        assert is_vmfs(fh)
+        fs = VmfsFS(fh)
+        assert fs.describe().startswith("VMFS6" if comp == "vmfs6" else "VMFS5")
+        got = {e.path: e for e in fs.entries()}
+        assert not fs.problems
+        assert got["/small"].kind == "file" and got["/small"].size == 5
+        assert fs.open(fs.entry(got["/small"].ref)).read() == b"tiny\n"
+        big = got["/big"]
+        assert big.size == len(BIG) and fs.open(fs.entry(big.ref)).read() == BIG
+        assert got["/directory"].kind == "dir"
+        assert got["/symlink"].kind == "symlink" and got["/symlink"].link.endswith("/small")
+        # a datastore holds VMDKs: the descriptor and its flat data file are both listed
+        assert got["/normal.vmdk"].kind == "file"
+        assert got["/normal-flat.vmdk"].kind == "file" and got["/normal-flat.vmdk"].size > 0
+        assert got["/small"].mtime and got["/small"].ctime
+
+
+def test_through_the_index_and_the_commands(images, env, capsys):
+    vol, = volumes(cli.open_any(images["vmfs5"]))
+    assert vol.fs_type == "vmfs" and vol.fs.describe().startswith("VMFS5")
+    cli.main(["cat", images["vmfs5"], "/small"])
+    assert capsys.readouterr().out == "tiny\n"
+
+
+def test_a_bad_header_is_named_not_read(env):
+    # the VMware LVM magic is present (so it is recognised) but there is no real volume behind it
+    data = bytearray(0x200000)
+    data[0x100000:0x100004] = (0xC001D00D).to_bytes(4, "little")
+    path = env / "bad.img"
+    path.write_bytes(bytes(data))
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type is None and "VMFS, recognised by its VMware LVM header but not read" in vol.description
+
+
+# -- hardening for untrusted/crafted images (same guards as the SquashFS/Btrfs readers) --------------------------
+
+class _FakeFd:
+    def __init__(self, address, kind="file", children=None, data=b""):
+        self.address, self._kind, self._children, self._data, self.mode = address, kind, children or {}, data, 0o644
+        self.mtime = self.ctime = self.atime = 0
+        self.link = None
+
+    def is_dir(self):
+        return self._kind == "dir"
+
+    def is_symlink(self):
+        return self._kind == "symlink"
+
+    def is_file(self):
+        return self._kind == "file"
+
+    @property
+    def size(self):
+        return len(self._data)
+
+    def listdir(self):
+        out = {".": _DirEnt(self), "..": _DirEnt(self)}
+        out.update(self._children)
+        return out
+
+    def open(self):
+        import io
+        return io.BytesIO(self._data)
+
+
+class _DirEnt:
+    def __init__(self, fd):
+        self.fd = fd
+
+
+def _fs_over(root):
+    fs = VmfsFS.__new__(VmfsFS)
+    fs.problems, fs.unreadable = [], {}
+    fs._root_fd = root
+    fs.root_entry = Entry("/", "", "dir", 0, root.address)
+    fs._by_ref = {root.address: fs.root_entry}
+    fs._fds = {root.address: root}
+    fs._entries = None
+    return fs
+
+
+def test_directory_cycle_is_listed_once_not_followed():
+    child = _FakeFd(300, kind="dir")
+    root = _FakeFd(256, kind="dir", children={"loop": _DirEnt(child)})
+    child._children = {"back": _DirEnt(root)}
+    fs = _fs_over(root)
+    fs.entries()
+    assert any("cycle in the image" in p for p in fs.problems)
+    assert len(fs._entries) < 10
+
+
+def test_contents_not_swapped_across_descriptors():
+    a = _FakeFd(500, data=b"contents of A")
+    b = _FakeFd(600, data=b"contents of B")
+    root = _FakeFd(256, kind="dir", children={"a": _DirEnt(a), "b": _DirEnt(b)})
+    fs = _fs_over(root)
+    got = {e.path: e for e in fs.entries()}
+    assert got["/a"].ref == 500 and got["/b"].ref == 600
+    assert fs.open(fs.entry(500)).read() == b"contents of A"
+    assert fs.open(fs.entry(600)).read() == b"contents of B"
+
+
+def test_depth_cap_stops_a_very_deep_chain():
+    from cdexp.vmfs import MAX_DEPTH
+
+    root = _FakeFd(256, kind="dir")
+    node = root
+    for i in range(MAX_DEPTH + 50):
+        child = _FakeFd(1000 + i, kind="dir")
+        node._children = {"d": _DirEnt(child)}
+        node = child
+    fs = _fs_over(root)
+    fs.entries()
+    assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)

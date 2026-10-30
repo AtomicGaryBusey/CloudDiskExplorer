@@ -281,6 +281,14 @@ def detect_filesystem(fh, tree: str | None = None):
         except (BtrfsError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"Btrfs, recognised by its superblock but not read: {exc}"
             return None, None
+    from .vmfs import VmfsError, VmfsFS, is_vmfs
+
+    if is_vmfs(fh):
+        try:
+            return "vmfs", VmfsFS(fh)
+        except (VmfsError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"VMFS, recognised by its VMware LVM header but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known

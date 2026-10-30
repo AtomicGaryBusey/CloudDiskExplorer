@@ -24,6 +24,7 @@ dependencies = [
     "requests>=2.31",
     "dissect-squashfs>=1",
     "dissect-btrfs>=1",
+    "dissect-vmfs>=3",
 ]
 
 [project.optional-dependencies]

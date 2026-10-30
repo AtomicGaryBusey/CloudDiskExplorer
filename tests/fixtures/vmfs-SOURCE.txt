@@ -1,0 +1,14 @@
+VMFS test images (vmfs5.bin.gz, vmfs6.bin.gz)
+=============================================
+
+VMFS is proprietary: there is no open tool to create a datastore (it needs an ESXi host), so unlike the other
+file-system fixtures these are not built by a make-*.sh script. They are the test images from Fox-IT's
+dissect.vmfs project, reused here to test cdexp's integration of that reader:
+
+  https://github.com/fox-it/dissect.vmfs  (AGPL-3.0, (c) Fox-IT / Joachim Metz and contributors)
+  tests/_data/vmfs/vmfs5.bin.gz  sha256 0adf9733e5dd29984334bb91000d01093343880e0c959b8af4dec0af3630a831
+  tests/_data/vmfs/vmfs6.bin.gz
+
+Each is a small, sparse VMFS5/VMFS6 datastore (about 2.1 GiB logical, a few MiB of real data) holding a few known
+files (small, big, bigger), a symlink, a directory and some VMDKs. Credited in the README. A first-party fixture
+from a real ESXi datastore is a follow-up (see TODO.md).

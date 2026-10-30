@@ -44,7 +44,8 @@ optical and Apple images sit inside a container that is read the same way: raw C
 CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
 only when a read needs them.
 
-Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume) and the read-only Linux file
+Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume), VMFS 5 and 6 (VMware
+datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), and the read-only Linux file
 systems SquashFS (through `dissect.squashfs`; gzip and XZ compression), EROFS, F2FS and ReiserFS.
 
 ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
@@ -515,7 +516,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS and Btrfs parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS, Btrfs and VMFS parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
 | Lifted from [dissect.target](https://github.com/fox-it/dissect.target) by Fox-IT (`cdexp/shellitems.py`, the BagMRU walk and the customDestinations reader in `cdexp/shortcuts.py`, and ported into `cdexp/prefetch.py` and `cdexp/execution.py`; the commit is recorded in each) | Shell items (also those of `explorer`'s Open and Save dialog lists), shellbags, jump lists, Prefetch, Shimcache | AGPL-3.0 |
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |
@@ -852,7 +853,12 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   and [attr](https://savannah.nongnu.org/projects/attr). The FAT floppy and Atari ST fixtures were made with
   [dosfstools](https://github.com/dosfstools/dosfstools) and [mtools](https://www.gnu.org/software/mtools/)
   (both GPL-3.0-or-later; Debian and Ubuntu containers), used only to make fixtures. The scripts are next to
-  the images.
+  the images. The Btrfs image is made offline by `mkfs.btrfs --rootdir` (btrfs-progs; **Chris Mason** and others)
+  in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0).
+- The VMFS test images (`tests/fixtures/vmfs5.bin.gz`, `vmfs6.bin.gz`) are Fox-IT's own, from
+  [dissect.vmfs](https://github.com/fox-it/dissect.vmfs) (AGPL-3.0): VMFS is proprietary and cannot be made without
+  an ESXi host, so these small datastores are reused to test cdexp's integration of that reader, with thanks. See
+  `tests/fixtures/vmfs-SOURCE.txt`.
 - Real-disk tests and benchmarks used Azure VMs from the Windows Server 2016, 2019, 2022 and 2025, Ubuntu
   20.04 and 22.04, and Red Hat Enterprise Linux 9 marketplace images, and a Windows Server 2012 R2 guest
   under Hyper-V on an Azure VM (no 2012 R2 cloud image remains). Windows' own tools (`compact`, `fsutil`,

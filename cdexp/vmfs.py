@@ -1,0 +1,227 @@
+"""VMFS (VMware's VMFS5 and VMFS6, the datastore file system an ESXi host puts its virtual machines on), read
+through ``dissect.vmfs``: the files and folders of the datastore, their times, mode and contents. A datastore holds
+the VM files, so the forensically interesting contents are the VMDKs (``*-flat.vmdk`` and their descriptors), which
+this lists and whose bytes it reads; opening a VMDK found here as a nested disk is a separate step (and a follow-up
+to do it automatically).
+
+VMFS sits on VMware's own logical-volume manager; ``dissect.vmfs.lvm`` parses that first, then ``dissect.vmfs.VMFS``
+the file system on the volume it exposes. v1 reads a single-device datastore (``LVM(fh).volumes[0]``); a datastore
+spanned across several devices is a follow-up (see TODO.md). cdexp adapts dissect.vmfs to the reader interface
+``index._build_optical`` and ``files.open_entry`` share (``entries()``, ``entry(ref)``, ``open(entry)``). ``ref`` is
+the descriptor's on-disk address, which dissect.vmfs derives, so it is unique per descriptor and a read never
+returns another file's bytes.
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import lzma
+import struct
+import zlib
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from dissect.vmfs import lvm, vmfs
+from dissect.vmfs.exception import Error as _DissectVmfsError
+
+from .names import escape_component
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+LVM_HEADER_OFFSET = 0x100000     # VMware's LVM device header sits 1 MiB into the volume
+MAGIC = 0xC001D00D               # its little-endian magic there
+MAX_ENTRIES = 10_000_000
+MAX_DEPTH = 256
+
+_READ_ERRORS = (_DissectVmfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
+                KeyError, zlib.error, lzma.LZMAError)
+
+
+class VmfsError(Exception):
+    pass
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink | other
+    size: int
+    ref: int = 0                  # the descriptor's on-disk address
+    runs: list = field(default_factory=list)
+    btime: int | None = None
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None  # the POSIX mode
+    uid: int | None = None
+    gid: int | None = None
+
+
+def is_vmfs(fh: BinaryIO) -> bool:
+    """True if VMware's LVM magic is at 1 MiB into the volume (the start of both VMFS5 and VMFS6 datastores)."""
+    try:
+        fh.seek(LVM_HEADER_OFFSET)
+        return int.from_bytes(fh.read(4), "little") == MAGIC
+    except (OSError, ValueError):
+        return False
+
+
+def _ns(when) -> int | None:
+    if isinstance(when, datetime.datetime):
+        return int(when.timestamp() * 1_000_000_000)
+    if isinstance(when, (int, float)):
+        return int(when) * 1_000_000_000
+    return None
+
+
+class VmfsFS:
+    def __init__(self, fh: BinaryIO):
+        self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}
+        try:
+            fh.seek(0)
+            volumes = lvm.LVM(fh).volumes
+            if not volumes:
+                raise VmfsError("no VMFS volume in the VMware LVM")
+            if len(volumes) > 1:
+                self.problems.append(f"the VMware LVM has {len(volumes)} volumes; only the first is read")
+            self.fs = vmfs.VMFS(volumes[0].open())
+            root = self.fs.get("/")
+            self.root_entry = Entry("/", "", "dir", 0, root.address, mtime=_ns(root.mtime), ctime=_ns(root.ctime),
+                                    atime=_ns(root.atime), attributes=root.mode)
+        except _READ_ERRORS as exc:
+            raise VmfsError(str(exc)) from exc
+        self._root_fd = root
+        self._by_ref: dict[int, Entry] = {root.address: self.root_entry}
+        self._fds: dict[int, object] = {root.address: root}
+        self._entries: list[Entry] | None = None
+
+    def describe(self) -> str:
+        version = "VMFS6" if self.fs.is_vmfs6 else "VMFS5"
+        label = getattr(self.fs, "label", None)
+        return f"{version} file system" + (f" (datastore {label!r})" if label else "")
+
+    @staticmethod
+    def _kind(fd) -> str:
+        if fd.is_dir():
+            return "dir"
+        if fd.is_symlink():
+            return "symlink"
+        if fd.is_file():
+            return "file"
+        return "other"
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        out: list[Entry] = []
+        walked: set[int] = {self._root_fd.address}
+        stack: list[tuple[str, object, int]] = [("", self._root_fd, 0)]
+        count = 0
+        while stack:
+            parent_path, fd, depth = stack.pop()
+            try:
+                listing = fd.listdir()
+            except _READ_ERRORS as exc:
+                self.unreadable[parent_path or "/"] = str(exc)
+                self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
+                continue
+            for name, dirent in listing.items():
+                if name in (".", ".."):
+                    continue
+                text = escape_component(name)
+                path = f"{parent_path}/{text}"
+                try:
+                    child = dirent.fd
+                    kind = self._kind(child)
+                    ref = child.address
+                    entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
+                                  mtime=_ns(child.mtime), ctime=_ns(child.ctime), atime=_ns(child.atime),
+                                  link=child.link if kind == "symlink" else None, attributes=child.mode)
+                except _READ_ERRORS as exc:
+                    self.problems.append(f"{path}: not read ({exc})")
+                    out.append(Entry(path, text, "other", 0, len(out)))
+                    continue
+                out.append(entry)
+                self._by_ref.setdefault(entry.ref, entry)
+                self._fds.setdefault(entry.ref, child)
+                count += 1
+                if count > MAX_ENTRIES:
+                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                    self._entries = out
+                    return out
+                if kind == "dir":
+                    if ref in walked:
+                        self.problems.append(f"{path}: a directory already walked at this address; listed but not "
+                                             f"descended (a cycle in the image)")
+                    elif depth >= MAX_DEPTH:
+                        self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
+                    else:
+                        walked.add(ref)
+                        stack.append((path, child, depth + 1))
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        if self._entries is None:
+            self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise VmfsError(f"no descriptor {ref} in the VMFS tree")
+        return found
+
+    def open(self, entry: Entry):
+        if entry.kind == "dir":
+            return io.BytesIO(b"")
+        if entry.kind == "symlink":
+            return io.BytesIO((entry.link or "").encode("utf-8", "surrogateescape"))
+        if self._entries is None:
+            self.entries()
+        fd = self._fds.get(entry.ref)
+        if fd is None:
+            raise VmfsError(f"no descriptor {entry.ref} in the VMFS tree")
+        try:
+            return _Reader(fd.open())
+        except _READ_ERRORS as exc:
+            raise VmfsError(str(exc)) from exc
+
+
+class _Reader(io.RawIOBase):
+    """Wraps dissect.vmfs's file stream so a read error on a damaged descriptor surfaces as VmfsError (the reader
+    family's contract), caught by callers as ContentsUnavailable, not a raw error."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._inner.tell()
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        try:
+            return self._inner.seek(offset, whence)
+        except _READ_ERRORS as exc:
+            raise VmfsError(str(exc)) from exc
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._inner.read(size)
+        except _READ_ERRORS as exc:
+            raise VmfsError(str(exc)) from exc
+
+    def readinto(self, buffer) -> int:
+        try:
+            data = self._inner.read(len(buffer))
+        except _READ_ERRORS as exc:
+            raise VmfsError(str(exc)) from exc
+        buffer[: len(data)] = data
+        return len(data)
