@@ -337,19 +337,21 @@ _LVM_BACKING_SUFFIX = {
 }
 
 
-def _lvm_lv_note(name: str, visible: bool, claimed_roles: list) -> str | None:
+def _lvm_lv_note(name: str, visible: bool, claims: list) -> str | None:
     """The listing note for one LVM logical volume (for `_lvm_volumes`).
 
-    `claimed_roles` is every pool-backing role a thin-pool/cache-pool segment asserted for this LV. A genuine
-    backing LV is non-visible, claimed exactly once, and named by LVM's convention (`_tmeta`/`_tdata`/`_cmeta`/
-    `_cdata`); anything else is surfaced as "claimed ... (unverified)" so tampered metadata cannot pass a real
-    volume off as housekeeping. The hidden-flag note is kept even when a role applies, so a role label never masks
-    that an LV is not marked VISIBLE — both facts reach the examiner.
+    `claims` is every pool-backing claim on this LV, each a ``(role, pool_lv_name)`` pair from a thin-pool/
+    cache-pool segment that named it. A genuine backing LV is non-visible, claimed exactly once, and named exactly
+    as LVM names it — ``f"{pool_lv_name}{suffix}"`` for that role (`_tmeta`/`_tdata`/`_cmeta`/`_cdata`); anything
+    else is surfaced as "claimed ... (unverified)" so tampered metadata cannot pass a real volume off as
+    housekeeping. The hidden-flag note is kept even when a role applies, so a role label never masks that an LV is
+    not marked VISIBLE — both facts reach the examiner.
     """
     parts = []
-    if claimed_roles:
-        role = sorted(set(claimed_roles))[0]
-        verified = visible is False and len(claimed_roles) == 1 and name.endswith(_LVM_BACKING_SUFFIX.get(role, "\0"))
+    if claims:
+        role, pool_name = sorted(claims)[0]
+        expected = f"{pool_name}{_LVM_BACKING_SUFFIX[role]}" if role in _LVM_BACKING_SUFFIX else None
+        verified = visible is False and len(claims) == 1 and name == expected
         parts.append(role if verified else f"claimed {role} (unverified)")
     if not visible:
         parts.append("hidden (not marked VISIBLE in LVM metadata)")
@@ -375,11 +377,12 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     vg = LVM2([pv_fh]).volume_group
     sector = 512
     pvs = vg.physical_volumes
-    # Pool-backing role claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
-    # `pool`/`data` field on an ordinary segment). Collected as a list per LV so _lvm_lv_note can see a double
-    # claim. Used to LABEL LVs in the listing, never to hide them — a forged reference can only mislabel.
+    # Pool-backing claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
+    # `pool`/`data` field on an ordinary segment). Each is (role, pool_lv_name) so _lvm_lv_note can check the LV is
+    # named exactly as that pool names its backing, and can see a double claim. Used to LABEL LVs, never to hide
+    # them — a forged reference can only mislabel.
     claims = {}
-    for lv in vg.logical_volumes.values():
+    for pool_name, lv in vg.logical_volumes.items():
         for segment in lv.segments:
             kind = getattr(segment, "type", None)
             if kind == "thin-pool":
@@ -391,7 +394,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
             for attr, role in pairs:
                 ref = getattr(segment, attr, None)
                 if isinstance(ref, str):
-                    claims.setdefault(ref, []).append(role)
+                    claims.setdefault(ref, []).append((role, pool_name))
     for name, lv in vg.logical_volumes.items():
         visible = getattr(lv, "is_visible", True)
         note = _lvm_lv_note(name, visible, claims.get(name, []))

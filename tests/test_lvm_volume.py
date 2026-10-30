@@ -52,15 +52,17 @@ def test_no_lv_is_dropped_and_each_is_labelled():
 
 
 def test_lv_note_flags_tampered_backing_claims():
-    # a genuine backing LV: hidden, one claim, conventional name -> trusted label, plus the hidden note
-    assert _lvm_lv_note("pool_tdata", False, ["thin-pool data backing"]) == \
+    # a genuine backing LV: hidden, one claim, named exactly <pool>_tdata -> trusted label, plus the hidden note
+    assert _lvm_lv_note("pool_tdata", False, [("thin-pool data backing", "pool")]) == \
         "thin-pool data backing; hidden (not marked VISIBLE in LVM metadata)"
     # a VISIBLE LV claimed as backing is suspicious -> unverified (a real volume could be mislabelled housekeeping)
-    assert _lvm_lv_note("victim", True, ["thin-pool data backing"]) == "claimed thin-pool data backing (unverified)"
+    assert _lvm_lv_note("victim", True, [("thin-pool data backing", "pool")]) == \
+        "claimed thin-pool data backing (unverified)"
     # claimed by more than one pool segment -> unverified
-    assert "unverified" in _lvm_lv_note("x_tdata", False, ["thin-pool data backing", "thin-pool metadata backing"])
-    # a name that breaks LVM's backing convention -> unverified
-    assert "unverified" in _lvm_lv_note("notconventional", False, ["thin-pool data backing"])
+    assert "unverified" in _lvm_lv_note(
+        "x_tdata", False, [("thin-pool data backing", "x"), ("thin-pool metadata backing", "y")])
+    # the name does not match the claiming pool's own backing name (<pool>_tdata) -> unverified
+    assert "unverified" in _lvm_lv_note("other_tdata", False, [("thin-pool data backing", "pool")])
     # ordinary volumes: visible user LV has no note; a hidden LV with no claim is flagged hidden
     assert _lvm_lv_note("lv-1", True, []) is None
     assert _lvm_lv_note("lvol0_pmspare", False, []) == "hidden (not marked VISIBLE in LVM metadata)"
