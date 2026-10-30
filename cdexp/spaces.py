@@ -124,11 +124,56 @@ class Member:
     disk_guid: bytes
     disks: dict               # disk id -> GUID
     spaces: dict              # space id -> Space
+    sequence: int = -1        # the update sequence of its configuration copy (-1: it holds none)
 
 
 def is_member(fh) -> bool:
     fh.seek(0)
     return fh.read(8) == b"SPACEDB "
+
+
+_PREFIXES = (b"\x01\x01\x00\x00", b"\x01\x00\x01\x00\x00")   # record versions 16 and 17, before the resiliency
+
+
+def _parent(data: bytes):
+    """(object id, parent object id) of a space (type 3) or child space (type 6) record, read field by field as woffko
+    lays it out: id, sequence, GUID, name, description, three bytes (0, internal, role), on type 3 size and number,
+    provisioning, allocation unit, a byte, the version's prefix, resiliency, redundancy, copies, groups, columns,
+    log2(interleave); then on type 3 the cache size, three integers, a security descriptor (length byte), an integer
+    and the parent, on type 6 an integer and the parent. None where the record does not parse so."""
+    kind = data[0]
+    head, i = _varint_run(data, 8, 2)
+    if len(head) < 2 or i + 18 > len(data):
+        return None
+    i += 16                                                   # GUID
+    for _ in range(2):                                        # name, description: u16 count + UTF-16BE
+        if i + 2 > len(data):
+            return None
+        i += 2 + 2 * struct.unpack_from(">H", data, i)[0]
+    i += 3
+    if kind == 3:
+        v, i = _varint_run(data, i, 2)
+        if len(v) < 2:
+            return None
+    i += 1                                                    # provisioning
+    v, i = _varint_run(data, i, 1)
+    i += 1
+    prefix = next((p for p in _PREFIXES if data[i:i + len(p)] == p), None)
+    if not v or prefix is None:
+        return None
+    v, i = _varint_run(data, i + len(prefix) + 1, 4)
+    if len(v) < 4 or i >= len(data):
+        return None
+    i += 1                                                    # log2(interleave)
+    if kind == 3:
+        v, i = _varint_run(data, i, 4)
+        if len(v) < 4 or i >= len(data):
+            return None
+        i += 1 + data[i]                                      # security descriptor
+        v, i = _varint_run(data, i, 2)
+    else:
+        v, i = _varint_run(data, i, 2)
+    return (head[0], v[1]) if len(v) == 2 else None
 
 
 def parse_member(fh) -> Member:
@@ -149,34 +194,39 @@ def parse_member(fh) -> Member:
         if parts and part < parts <= MAX_PARTS:   # a larger claim would allocate parts slots for each record
             entries.setdefault(first, [None] * parts)[part] = record[16:]
         offset += 64
-    disks, spaces, extents = {}, {}, []
+    disks, spaces, extents, parents = {}, {}, [], {}
     for parts in entries.values():
         if any(p is None for p in parts):
             continue
         data = b"".join(parts)
         kind = data[0]
+        if kind in (3, 6):
+            link = _parent(data)
+            if link is not None and link[1]:
+                parents[link[0]] = link[1]
         if kind == 2 and len(data) >= 28:
             disk_id = _varints(data, 8, 1)
             if disk_id:
                 disks[disk_id[0]] = data[12:28]
         elif kind == 3 and len(data) >= 30:
-            object_id = _varints(data, 8, 1)
-            space_id = _varints(data, 10, 1)
-            if not space_id:
+            # object id and sequence (length-prefixed: an id above 255 takes two bytes), GUID, name
+            head, at = _varint_run(data, 8, 2)
+            if len(head) < 2 or at + 18 > len(data):
                 continue
-            length = struct.unpack(">H", data[28:30])[0]
-            name = data[30 : 30 + 2 * length].decode("utf-16-be", "replace").rstrip("\x00")
+            object_id, space_id = head
+            length = struct.unpack(">H", data[at + 16:at + 18])[0]
+            name = data[at + 18:at + 18 + 2 * length].decode("utf-16-be", "replace").rstrip("\x00")
             if not name:
-                spaces.setdefault(space_id[0], Space(space_id[0], ""))   # another object of the space
+                spaces.setdefault(space_id, Space(space_id, ""))   # another object of the space
                 continue
-            space = spaces.setdefault(space_id[0], Space(space_id[0], ""))
+            space = spaces.setdefault(space_id, Space(space_id, ""))
             space.name = name
-            space.object_id = object_id[0] if object_id else None
-            space.guid = bytes(data[12:28])
+            space.object_id = object_id
+            space.guid = bytes(data[at:at + 16])
             # After the name: the space size and the slab size, each a length-prefixed integer that
             # is a whole number of 256 MiB units (other fields in between vary by version).
             sizes = []
-            i = 30 + 2 * length
+            i = at + 18 + 2 * length
             while i < len(data) - 1 and len(sizes) < 2:
                 n = data[i]
                 if 4 <= n <= 8 and i + 1 + n <= len(data):
@@ -211,17 +261,27 @@ def parse_member(fh) -> Member:
             extent = _extent(data)
             if extent is not None:
                 extents.append(extent)
-    # An extent belongs to the object that owns it. Records written in one database update share a sequence number,
-    # which groups a new space's records; extents written later (a thin space's rows as they are first written)
-    # carry a later one, so each extent goes to the space that holds its owner: the named space whose object it is,
-    # else the space whose other extents that owner has, else the group of its own sequence.
-    owners = {sp.object_id: sid for sid, sp in spaces.items() if sp.object_id is not None}
+    # An extent belongs to the object that owns it: a space's own data, or a hidden object under it (its write-back
+    # cache, a cache container's child, a parity journal), which names its parent object. So each extent goes to the
+    # space whose object its owner is or descends from. Records written in one database update share a sequence
+    # number, but a space's extents are not all written in one: a thin space's rows as they are first written, a
+    # cache copy moved by a repair. An owner whose descent is unknown stays with the group of its own sequence.
+    named = {sp.object_id: sid for sid, sp in spaces.items() if sp.object_id is not None}
+
+    def space_of(owner):
+        for _ in range(16):
+            if owner in named:
+                return named[owner]
+            owner = parents.get(owner)
+            if owner is None:
+                return None
+        return None
+
     for sequence, slab in extents:
-        owners.setdefault(slab.owner, sequence)
-    for sequence, slab in extents:
-        sid = owners.get(slab.owner, sequence)
+        sid = space_of(slab.owner)
+        sid = sequence if sid is None else sid
         spaces.setdefault(sid, Space(sid, "")).slabs.append(slab)
-    return Member(fh, meta[0x30:0x40], disks, spaces)
+    return Member(fh, meta[0x30:0x40], disks, spaces, struct.unpack_from(">Q", meta, 4096 + 0x40)[0])
 
 
 @dataclass
@@ -660,6 +720,17 @@ class VirtualDisk(io.RawIOBase):
     def __init__(self, members: list[Member], space_id: int, interleave: int):
         self.members = {m.disk_guid: m for m in members}
         reference = members[0]
+        self.pool_notes = []
+        listed = set(reference.disks.values())
+        for m in members[1:]:
+            if m.disk_guid not in listed:
+                self.pool_notes.append(f"member disk {m.disk_guid.hex()} is not in this pool's current disk list "
+                                       "(removed from the pool?): nothing is read from it")
+            elif m.spaces and m.sequence < reference.sequence:
+                self.pool_notes.append(f"member disk {m.disk_guid.hex()} holds an older copy of the pool "
+                                       f"configuration (update {m.sequence}; current {reference.sequence}): a disk "
+                                       "the pool lost or retired; it is read only where the current configuration "
+                                       "places data on it")
         space = reference.spaces.get(space_id)
         if space is None or not space.slabs:
             raise SpacesError(f"space {space_id} has no slab allocations")
@@ -888,6 +959,9 @@ class VirtualDisk(io.RawIOBase):
         return member, base + cell, run
 
     def describe(self) -> str:
+        return "; ".join([self._describe_layout(), *getattr(self, "pool_notes", ())])
+
+    def _describe_layout(self) -> str:
         if getattr(self, "parity", False):
             kind = {1: "single-parity", 2: "dual-parity"}.get(self.redundancy, f"{self.redundancy}-redundancy parity")
             if self.groups > 1:
@@ -1133,7 +1207,9 @@ def assemble(members: list[Member], space_name: str | None = None) -> VirtualDis
     configured = [m for m in members if m.spaces]
     if not configured:
         raise SpacesError("none of the member disks given holds a copy of the pool configuration")
-    members = configured[:1] + [m for m in members if m is not configured[0]]   # the configuration's reference
+    # the copy with the highest update sequence is current: a disk the pool lost keeps the copy it had then
+    newest = max(configured, key=lambda m: m.sequence)
+    members = [newest] + [m for m in members if m is not newest]       # the configuration's reference
     candidates = {}
     for space in members[0].spaces.values():
         if space.slabs and space.name and (space_name is None or space.name == space_name):

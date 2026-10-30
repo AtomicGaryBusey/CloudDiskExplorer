@@ -7,6 +7,7 @@ reader without Azure: it stripes a known disk image across two sparse "member" f
 
 import gzip
 import hashlib
+import io
 import struct
 from pathlib import Path
 
@@ -393,6 +394,81 @@ def test_a_thin_row_allocated_later_belongs_to_its_space(runs_pool):
     assert "thin, 2 of 16 rows" in disk.describe()
     disk.seek(6 * 2 * spaces.UNIT)
     assert b"RSTR" in disk.read(4 << 20)
+
+
+# tests/fixtures/spaces-moved.tar.xz, from tests/fixtures/make-spaces-moved-windows.ps1 on Windows 11 build 26300: a
+# pool of a fixed parity space "Par" and a thin one "ParThin", both NTFS, whose member m1 was pulled while they were
+# online; more files were written degraded, m4 was added, m1 retired and both spaces repaired onto m4. Two runs of the
+# script, two stages: "repaired" (the lost disk still listed) and "removed" (Remove-PhysicalDisk). Members are named
+# <stage>-m<n>.vhdx; m1 is the pulled disk as it was pulled, with the pool configuration of that moment.
+
+
+@pytest.fixture(scope="module")
+def moved_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-moved")
+
+
+def _moved(d, stage, name, members):
+    from cdexp import cli
+
+    return cli.open_any("spaces:" + "+".join(str(d / f"{stage}-m{i}.vhdx") for i in members) + f"#{name}")
+
+
+@pytest.mark.parametrize("stage", ["repaired", "removed"])
+@pytest.mark.parametrize("name", ["Par", "ParThin"])
+def test_columns_moved_by_a_repair_read_as_windows_wrote_them(moved_pool, stage, name):
+    # Each moved column is copy 1 on m4, and the write-back cache's copies moved too (their new extents written in a
+    # later update, under the cache object, not the space). Read from the current members, with any one of them
+    # missing, and with the pulled disk given as well (first, so a reader that takes the first configuration copy
+    # gets the one from before the failure): every file as Windows hashed it, those written degraded included.
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(moved_pool / f"manifest-{stage}-{name}.csv")}
+    for members in ((2, 3, 4), (1, 2, 3, 4), (3, 4), (2, 4), (2, 3)):
+        disk = _moved(moved_pool, stage, name, members)
+        assert "SPCACHE" in disk.describe() or len(members) < 3, members
+        assert _files(disk) == want, f"{stage} {name} m{members}"
+
+
+def test_the_newest_configuration_copy_is_used_and_an_older_one_named(moved_pool):
+    text = _moved(moved_pool, "repaired", "Par", (1, 2, 3, 4)).describe()
+    assert "holds an older copy of the pool configuration (update 4; current 20)" in text
+    text = _moved(moved_pool, "removed", "Par", (1, 2, 3, 4)).describe()
+    assert "is not in this pool's current disk list" in text
+    assert "older copy" not in _moved(moved_pool, "removed", "Par", (2, 3, 4)).describe()
+
+
+def test_a_space_record_with_a_two_byte_object_id_is_read_in_order():
+    # ids above 255 take two bytes: read at fixed offsets, the GUID and the name shifted (a pool of 270 objects
+    # showed a space named in garbage, and lost a real space's cache)
+    name = "Big".encode("utf-16-be")
+    body = (b"\x02\x01\x06" + b"\x01\x05" + bytes(range(16)) + struct.pack(">H", 3) + name + b"\x00\x00"
+            + b"\x00\x00\x02" + b"\x04\x80\x00\x00\x00" + b"\x00" + b"\x02" + b"\x04\x40\x00\x00\x00" + b"\x00"
+            + b"\x01\x00\x01\x00\x00" + b"\x03" + b"\x01\x01" * 3 + b"\x01\x03" + b"\x12"
+            + b"\x00" * 4 + b"\x00" + b"\x01\x01" + b"\x00")
+    record = bytes([3, 0x11, 0, 0]) + struct.pack(">I", len(body)) + body
+    db = bytearray(1 << 20)
+    db[:8], db[4096:4100] = b"SPACEDB ", b"SDBC"
+    for k in range(0, len(record), 48):
+        part = record[k:k + 48].ljust(48, b"\0")
+        n = k // 48
+        db[4608 + 64 * n:4608 + 64 * (n + 1)] = (b"SDBB" + struct.pack(">IIHH", 8 + n, 8, n, -(-len(record) // 48))
+                                                  + part)
+    space = spaces.parse_member(io.BytesIO(bytes(db))).spaces[5]
+    assert (space.name, space.object_id, space.guid, space.resiliency, space.interleave_log2) == \
+        ("Big", 262, bytes(range(16)), 3, 18)
+    assert spaces._parent(record) == (262, 0)
+
+
+def test_a_cache_object_names_its_parent():
+    # records of pool version 29 (Windows 11 build 26300): a cache container (type 3, object 31) under the space
+    # (object 6), and the cache space (type 6, object 32) under the container
+    container = bytes.fromhex(
+        "03 11 00 00 00 00 00 49 01 1f 01 02 f6 e4 22 1e 8d 3f 46 3e 99 26 7d d9 08 48 e9 e9 00 00 00 00 00 01 0b 04"
+        " 40 00 00 00 01 01 02 04 10 00 00 00 02 01 00 01 00 00 02 01 01 01 02 01 01 01 01 12 04 40 00 00 00 00 00 00"
+        " 00 01 01 01 06 00 00 00 00")
+    child = bytes.fromhex(
+        "06 05 00 00 00 00 00 48 01 20 01 02 d8 53 4f a6 23 b1 4e 7a b6 13 ff 97 5c 67 6c 46 00 00 00 00 00 00 07 02"
+        " 04 10 00 00 00 02 01 00 01 00 00 02 01 01 01 02 01 01 01 01 12 00 01 1f 00 00 00 01")
+    assert spaces._parent(container) == (31, 6) and spaces._parent(child) == (32, 31)
 
 
 def test_lost_mirror_slabs_are_refused(mirror_pool):

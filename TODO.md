@@ -3,7 +3,7 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
-## Storage Spaces: what is left (both caches and extent runs read 2026-10-30)
+## Storage Spaces: what is left (both caches, extent runs and moved columns read 2026-10-30)
 
 Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
 (Windows 11 24H2 and later, `SpCache`, after woffko's `docs/storage-spaces-format.md`). Not done:
@@ -17,11 +17,9 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - **The second log** in a SPACELOG cache object (from 1 GiB; presumably the parity log of US9507733B2), and the
   parity journal (`SPVDT`) of newer pools: not read. They may say which stripes' parity is out of date, which would
   turn "RECONSTRUCTED, correct only where the parity was up to date" into a per-row answer.
-- **Stale extent copies**: an extent record's stale marker (0xffffffff on a current copy) is not checked, so a
-  mirror could read a copy Windows knows to be out of date (woffko's `stale3` pool). Needs a fixture before changing.
-- **Moved columns**: a parity column Windows rebuilt on another disk becomes copy 1 of the same rows (woffko's
-  `replacedpar`, `replacedrun`); cdexp refuses two extents for one column's rows instead of taking the current one.
-  Needs a replaced-disk image (Repair-VirtualDisk after a disk swap).
+- **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff, while a
+  disk is away and the space is written): after a completed repair neither is left, and cdexp reads neither
+  specially. A pool caught mid-repair, or written while a disk was away and then imaged, would show them.
 - **Extent runs of mirror and simple spaces**: they are mapped by row already, but a thin mirror and a fragmented one
   have not been checked against a real image.
 

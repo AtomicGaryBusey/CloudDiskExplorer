@@ -128,6 +128,33 @@ thin space below, that row held NTFS's `$LogFile`.
 - `Raw` (thin, no file system): the same writes into rows Windows never allocated stay in the write-back cache only
   (32 chunks) and read back from it.
 
+## A failed disk, a repair, and the pool configuration
+
+When a member fails and a space is repaired onto another disk, Windows rebuilds the columns that lay on the failed
+disk there. In the pool database the moved column becomes **copy 1** on the new disk, written in a later update, and
+the failed disk's extents are deleted (at the repair already, not only when the disk is removed from the pool). The
+write-back cache's copies on the failed disk move the same way. cdexp reads a column from whichever extent holds it.
+
+Three things cdexp got wrong here, all found on one Windows 11 pool (below) and fixed:
+- **The configuration copy.** Every member carries a copy of the pool database, and a disk the pool lost keeps the
+  copy it had then. cdexp took the first member's copy, so with the pulled disk given first it read the space by the
+  old layout and returned old data for everything written since, without a word. The copy with the **highest update
+  sequence** (database header, offset 0x40) is current (woffko). cdexp uses it, and the space's description names a
+  member that holds an older copy (a disk the pool lost or retired) or that is not in the pool's disk list (removed).
+- **Hidden objects of a space.** Its write-back cache and parity journal are objects of their own, under a container
+  that names the space as its **parent**; the cache's moved extents were written in a later update and so attached to
+  no space, and the cache went unread. Each extent now goes to the space its owner descends from, through the parent
+  each space and child-space record names (the last integer of the record's tail, in woffko's field order).
+- **Object ids above 255** take two bytes. The space record's GUID and name were read at fixed offsets, so on a pool
+  of more than about 255 objects a record decoded as a space with a garbage name, and a real space lost its cache.
+  The fields are now read in order.
+
+**Validated** on `tests/fixtures/spaces-moved.tar.xz` (built by `tests/fixtures/make-spaces-moved-windows.ps1`,
+Windows 11 build 26300): a fixed and a thin parity space, NTFS; one member pulled while they were online, more files
+written degraded, a fourth disk added, the lost one retired and both spaces repaired; two stages, the lost disk still
+listed and removed. Every file matches the SHA-256 Windows computed (those written degraded included), from the
+current members, with any one of them missing, and with the pulled disk given too, first or last.
+
 ## The write-back cache (SPACELOG)
 
 Every parity space Windows Server 2022 makes has a write-back cache: a hidden object of the space (owner id other
