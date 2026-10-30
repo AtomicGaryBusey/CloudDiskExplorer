@@ -238,12 +238,13 @@ def test_mirror_copies_compared_and_chosen(mirror_pool, capsys):
     assert "mirror copies: 1 range(s) differ, 65536 bytes" in out and "! " in out and "mirror copies differ" in out
 
 
-def test_parity_and_lost_slabs_are_refused(mirror_pool):
+def test_single_parity_assembles_and_lost_slabs_are_refused(mirror_pool):
     from cdexp import cli
 
     d, _ = mirror_pool
-    with pytest.raises(SystemExit, match="Parity3 is a parity space: not supported yet"):
-        cli.open_any(_spec(d, "Parity3"))
+    disk = cli.open_any(_spec(d, "Parity3"))   # single parity is now read (RAID-5 left-symmetric)
+    assert "single-parity" in disk.describe() and disk.size > 0
+    assert disk.read(512) == bytes(512)        # this Parity3 space was never written, so it reads as zeros
     two = f"spaces:{d / 'm1.vhdx'}+{d / 'm4.vhdx'}#Mirror1"   # m2 and m3 hold both copies of a slab
     with pytest.raises(SystemExit, match="no other copy holds"):
         cli.open_any(two)

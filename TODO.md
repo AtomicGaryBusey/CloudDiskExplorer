@@ -501,7 +501,15 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     one with `LVM2`, and returns the selected LV's stream (mirrors `md:`; `vg:` avoids the existing `lvm:vg/lv`
     label namespace). A per-partition listing now points an unreadable spanning LV at the `vg:` source. Verified on
     dissect's two-PV `lvm-mirror` images. Optional follow-up: a first-party linear-LV-spanning-two-PVs fixture.
-  - **Storage Spaces parity** — `cdexp/spaces.py` does simple and mirror; add single/dual parity.
+  - **Storage Spaces single parity — done 2026-10-29** (`cdexp/spaces.py` `_locate_parity`;
+    `tests/test_spaces_parity.py`): RAID-5 left-symmetric, reverse-engineered from first-party Windows Server 2022
+    images (the Windows 11 *client* never destages parity to disk — it keeps raw writes as mirror-journal copies —
+    so Server is required), validated by reading a position pattern back. All member disks required (no
+    reconstruction from a missing disk). See docs/forensics/storage-spaces-parity.md.
+  - **Storage Spaces dual parity (LRC)** — still refused. Blocked on two things: (1) even Server did not destage a
+    dual-parity space to disk within a 10-minute idle (its members stayed ~1.27x the data size = journal copies),
+    so clean on-disk dual-parity data must be forced out first; (2) the layout is Microsoft's Local Reconstruction
+    Codes, a bigger decode than single parity's rotation.
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future

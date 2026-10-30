@@ -457,9 +457,11 @@ the volume (see `cdexp/fvefix.py`).
   against a volume Server 2012 R2 made; deleted files (node slack and `--old-pages`), the change journal
   and `check-volume` work on 1.2 too. ReFS 1.x has no metadata log (every block of a 1.2 volume is accounted for
   without one), so `mlog` is 3.x only; on 1.2 it says so and points to `journal`.
-- **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
-  `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
-  reports where its copies differ. Parity spaces are recognized, not read yet.
+- **Windows Storage Spaces** (simple, mirror, and single parity) are reassembled from their member disks, VHDs or
+  VHDXs: `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
+  reports where its copies differ. Single-parity spaces read in their RAID-5 left-symmetric layout, reverse-engineered
+  from Windows Server images ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md));
+  all member disks must be present. Dual-parity (LRC) spaces are recognized, not read yet.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through

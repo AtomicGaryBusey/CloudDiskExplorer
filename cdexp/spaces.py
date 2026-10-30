@@ -74,6 +74,7 @@ class Space:
     interleave_log2: int | None = None
     object_id: int | None = None                 # the named record's object id: the data slabs carry it
     resiliency: int | None = None                # 1 simple?, 2 mirror, 3 parity (from the named record)
+    redundancy: int | None = None                # parity columns per row (PhysicalDiskRedundancy): 1 single, 2 dual
     slabs: list = field(default_factory=list)    # Slab
 
     def data_slabs(self) -> list:
@@ -166,8 +167,10 @@ def parse_member(fh) -> Member:
                     while len(tail) < 4 and end < len(data) and data[end] <= 8:
                         tail.append(int.from_bytes(data[end + 1 : end + 1 + data[end]], "big"))
                         end += 1 + data[end]
-                    if len(tail) == 4 and end < len(data) and 9 <= data[end] <= 28:
-                        space.interleave_log2 = data[end]
+                    if len(tail) == 4:
+                        space.redundancy = tail[0]   # PhysicalDiskRedundancy: parity columns per row (1 or 2)
+                        if end < len(data) and 9 <= data[end] <= 28:
+                            space.interleave_log2 = data[end]
         elif kind == 4:
             v = _varints(data, 1, 16)
             if len(v) >= 13:
@@ -186,9 +189,6 @@ class VirtualDisk(io.RawIOBase):
         space = reference.spaces.get(space_id)
         if space is None or not space.slabs:
             raise SpacesError(f"space {space_id} has no slab allocations")
-        if space.resiliency == 3:
-            raise SpacesError(f"{space.name or space_id} is a parity space: not supported yet (simple and mirror "
-                              "spaces are)")
         slabs = space.data_slabs()
         self.space, self.interleave = space, interleave
         self.columns, self.copies = space.columns, space.copies
@@ -197,9 +197,15 @@ class VirtualDisk(io.RawIOBase):
             raise SpacesError(f"slabs of different sizes ({sorted(lengths)} x 256 MiB) in one space: not supported")
         self.slab_size = lengths.pop() * UNIT if lengths else (space.slab_size or UNIT)
         self.size = space.size or 0
+        self.missing = {}   # pool disk id -> GUID of members not given
+        self.prefer_copy = None
+        self.parity = space.resiliency == 3
+        if self.parity:
+            self._init_parity(reference, slabs)
+            self._pos = 0
+            return
         self.row_size = self.columns * self.slab_size
         self.map = {}       # (row, column) -> [(copy, member, physical byte offset of the slab)], by copy
-        self.missing = {}   # pool disk id -> GUID of members not given
         needed = set()
         for sl in slabs:
             row = sl.virtual * UNIT // self.row_size
@@ -217,10 +223,54 @@ class VirtualDisk(io.RawIOBase):
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
             raise SpacesError(f"member disk(s) {names} of the pool are missing, and no other copy holds "
                               f"{len(lost)} slab(s) of the space")
-        self.prefer_copy = None
         self._pos = 0
 
+    def _init_parity(self, reference, slabs):
+        """Set up a parity space (resiliency 3). Each physical stripe row holds (columns - redundancy) data units
+        and `redundancy` rotating parity units; reading with every member present just reads the data units in
+        their rotated columns, so the parity is never needed. Single parity (redundancy 1) is RAID-5 left-symmetric,
+        worked out from Server 2022 images (see docs/forensics/storage-spaces-parity.md)."""
+        space = self.space
+        self.redundancy = space.redundancy or 1
+        self.data_columns = self.columns - self.redundancy
+        if self.data_columns < 1:
+            raise SpacesError(f"parity space {space.name!r}: {self.columns} columns with redundancy "
+                              f"{self.redundancy} leaves no data columns")
+        if self.redundancy != 1:
+            raise SpacesError(f"{space.name or space.id} is a dual-parity (LRC) space: not supported yet "
+                              "(single-parity, simple and mirror spaces are)")
+        # column -> (member, physical byte offset of its slab). One slab per column (one slab group) for now.
+        self.columns_map = {}
+        for sl in slabs:
+            if sl.column in self.columns_map:
+                raise SpacesError("parity space with more than one slab per column: not supported yet")
+            guid = reference.disks.get(sl.disk)
+            member = self.members.get(guid)
+            if member is None:
+                self.missing[sl.disk] = guid
+                continue
+            self.columns_map[sl.column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
+        if self.missing or len(self.columns_map) != self.columns:
+            names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items()) or "some"
+            raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; reconstructing a "
+                              "missing disk from parity is not supported yet (all member disks are required)")
+        self.row_size = self.data_columns * self.slab_size   # virtual bytes in the single slab group
+
+    def _locate_parity(self, offset: int):
+        """Map a virtual byte offset to (member, physical byte offset, run) for a single-parity (RAID-5
+        left-symmetric) space. Row r = unit // data_columns; the k-th data unit of the row sits in column
+        (columns - (r mod columns) + k) mod columns (parity column is (columns-1) - (r mod columns))."""
+        unit, within = divmod(offset, self.interleave)
+        r, k = divmod(unit, self.data_columns)
+        column = (self.columns - (r % self.columns) + k) % self.columns
+        member, base = self.columns_map[column]
+        return member, base + r * self.interleave + within, self.interleave - within
+
     def describe(self) -> str:
+        if getattr(self, "parity", False):
+            kind = "single-parity" if self.redundancy == 1 else f"{self.redundancy}-redundancy parity"
+            return (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} columns "
+                    f"({self.data_columns} data + {self.redundancy} parity), {self.interleave >> 10} KiB interleave")
         kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
         text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
                 f"{'s' if self.columns > 1 else ''}, {self.interleave >> 10} KiB interleave")
@@ -288,6 +338,8 @@ class VirtualDisk(io.RawIOBase):
         super().close()
 
     def _locate(self, offset: int) -> tuple[Member | None, int, int]:
+        if getattr(self, "parity", False):
+            return self._locate_parity(offset)
         row, within = divmod(offset, self.row_size)
         unit, unit_offset = divmod(within, self.interleave)
         column = unit % self.columns
@@ -423,6 +475,11 @@ def assemble(members: list[Member], space_name: str | None = None) -> VirtualDis
         raise SpacesError("the pool has several spaces; choose one by name: "
                           + ", ".join(s.name for s in candidates.values()))
     space = next(iter(candidates.values()))
+    if space.resiliency == 3:   # parity: the interleave is recorded in the metadata, so no search is needed
+        interleave = 1 << (space.interleave_log2 or 18)
+        vdisk = VirtualDisk(members, space.id, interleave)
+        vdisk.interleave_verified = True
+        return vdisk
     if space.columns == 1:   # one column: every interleave maps alike; take the recorded one, verify the volume
         interleave = 1 << (space.interleave_log2 or 16)
         vdisk = VirtualDisk(members, space.id, interleave)
