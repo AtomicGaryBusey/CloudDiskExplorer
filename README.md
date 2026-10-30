@@ -466,8 +466,9 @@ the volume (see `cdexp/fvefix.py`).
   space stay in its hidden write-back cache, often across a clean shutdown, and are on no member's data extent.
   cdexp reads that cache's log (the `SPACELOG` format of Windows Server 2022 pools, worked out here; no public
   description exists) and lays it over the members. Checked against files Windows hashed, and on a 17-column image
-  whose 194 MiB of cached data would otherwise read as zeros. A cache in the newer `SPCACHE` format (Windows 11
-  24H2, Server 2025) is not read yet, and the space's description says so. A parity space of any kind reads with one
+  whose 194 MiB of cached data would otherwise read as zeros. The newer `SPCACHE` format of Windows 11 24H2 and later
+  is read too, following woffko's description; checked against files Windows 11 hashed, whose volume is not even
+  found without the cache. A parity space of any kind reads with one
   member missing: that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since parity that is
   out of date gives wrong bytes there. Two missing members are refused. Pools that keep their configuration on only
   some disks open from any member that has a copy.
@@ -707,7 +708,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   project ([docs/findings/storage-spaces.md](docs/findings/storage-spaces.md),
   [docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)). The parity layout was
   cross-checked against **woffko**'s [ms-storage-spaces-linux-project](https://github.com/woffko/ms-storage-spaces-linux-project)
-  format notes (GPL-2.0-or-later; documentation only, no code used). The write-back cache's log matches the model of
+  format notes (GPL-2.0-or-later; documentation only, no code used), and the reader of the newer write-back cache
+  (`SPCACHE`) follows their description of it. The Server 2022 write-back cache's log matches the model of
   Microsoft's patent [US 9,507,733 B2](https://patents.google.com/patent/US9507733B2) (G. Lyakhovitskiy, K. Mehra,
   "Cache destaging for virtual storage devices"); its byte layout is this project's own work.
 

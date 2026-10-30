@@ -3,20 +3,28 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
-## Storage Spaces write-back cache: what is left (SPACELOG read 2026-10-30)
+## Storage Spaces: what is left (SPACELOG and SPCACHE caches read 2026-10-30)
 
-The Server 2022 `SPACELOG` cache of parity spaces is read (`WriteCache`, docs/forensics/storage-spaces-parity.md).
-Not done:
-- **SPCACHE**, the newer cache of Windows 11 24H2 / Server 2025 pools (documented and verified by
-  woffko/ms-storage-spaces-linux-project, `docs/storage-spaces-format.md`, "Write-back cache (SPCACHE, LE)"). cdexp
-  names it and does not read it. A ground-truth image can be built on the Parallels Windows 11 VM (build 26200,
-  Hyper-V on): a parity space over VHDX members, NTFS with hashed files, detached cleanly.
+Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
+(Windows 11 24H2 and later, `SpCache`, after woffko's `docs/storage-spaces-format.md`). Not done:
+- **Parity spaces of more than one extent per column** are refused ("more than one slab per column"): thin spaces,
+  and fixed spaces Windows allocates in several runs. woffko: a stripe's rotation counts from the first row of the
+  extent run that holds it. Needs a real image of each kind (a thin parity space on the Parallels VM).
+- **SPCACHE not yet seen on a real image:** a log that wrapped (checkpoints, destaging), a space of 4 KiB logical
+  sectors, and a cache spanning more than one column (refused). Writing well over 1 GiB into a parity space on the
+  Parallels VM would give the first.
+- **Write-back caches of simple and mirror spaces** (woffko: Insider build 26340 gives simple spaces a 1 GiB cache by
+  default; `-WriteCacheSize` anywhere): only parity spaces look for one. A mirror's cached writes would read as older data, with nothing said.
 - **A wrapped SPACELOG log**: read only to its end and flagged. Needs an image whose log wrapped (write well over
   the 1 GiB cache, then a little more) to learn where reading continues and how the tag's low bits change per lap.
-- **The second log** in the cache object (from 1 GiB; presumably the parity log of US9507733B2). Not read. It may
-  say which stripes' parity is out of date, which would turn "RECONSTRUCTED, correct only where the parity was up
-  to date" into a per-row answer.
-- **Write-back caches on simple and mirror spaces** (possible with an SSD tier or `-WriteCacheSize`): not looked for.
+- **The second log** in a SPACELOG cache object (from 1 GiB; presumably the parity log of US9507733B2), and the
+  parity journal (`SPVDT`) of newer pools: not read. They may say which stripes' parity is out of date, which would
+  turn "RECONSTRUCTED, correct only where the parity was up to date" into a per-row answer.
+- **Stale extent copies**: an extent record's stale marker (0xffffffff on a current copy) is not checked, so a
+  mirror could read a copy Windows knows to be out of date (woffko's `stale3` pool). Needs a fixture before changing.
+- **Grouping records by space**: cdexp groups extents with their space by the third integer of the record, which
+  woffko reads as the database sequence that wrote the record. It matched on every pool seen; a space resized or
+  repaired later may get records of another sequence. Check on a resized space.
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 

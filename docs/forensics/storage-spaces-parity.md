@@ -123,8 +123,8 @@ the layout below was worked out from three Server 2022 images. **Observed fields
 cdexp (`WriteCache` in `cdexp/spaces.py`) reads the log from the first LSN while records follow on (magic, GUID,
 LSN equal to the position, consistent tags) and lays the cached ranges over the members' data, the newest record
 winning. It stops at a torn record. A record of another shape is counted and not read. A log that reached its end
-(and would wrap) is read only to its end. A cache in the newer `SPCACHE` format (Windows 11 24H2, Server 2025;
-documented by the woffko project) is not read yet. Each of these is said in the space's description.
+(and would wrap) is read only to its end. Each of these is said in the space's description. Newer Windows uses
+another format, `SPCACHE` (next section).
 
 **The cache's copies can differ.** Parity3's two copies hold 295 and 292 records with the pool cleanly detached.
 cdexp reads every copy given and uses the one whose log runs furthest, as a replay would. It says so when they
@@ -143,6 +143,46 @@ The model matches Microsoft's patent US9507733B2, "Cache destaging for virtual s
 Mehra; filed 2013): "the cache is maintained as a log", rows aggregated "into rows of a particular size (e.g.,
 256 kb)", each assigned an incrementing LSN, destaged lowest LSN first, a persisted "log start" LSN, and a separate
 parity log. The patent gives no byte layout.
+
+## The write-back cache of newer Windows (SPCACHE)
+
+Windows 11 24H2 and later (pool versions 28 and 29) keep the cache in a different format, which the woffko project
+documented and verified ("Write-back cache (SPCACHE, LE)" in its `docs/storage-spaces-format.md`). cdexp reads it
+from that description (`SpCache` in `cdexp/spaces.py`); no code was copied. In short:
+
+- The cache is a **hidden two-way mirror** of its own (a type 6 child of a cache container), 1 GiB by default. Its
+  header (`SPCACHE\0`, the owner space's GUID in mixed-endian order, a CRC-32) names a **slot area** (1024 slots of
+  4 KiB, `SPSLOT`), two **checkpoint areas** (`SPCHECK`) and a **data area** of chunks.
+- **A chunk is one full data stripe of the space** (data columns × interleave: 512 KiB for 3-column single parity
+  with 256 KiB interleave) and is addressed by its **offset in the space**, not by column. So the cache is read
+  before the space's layout is applied, and a missing member does not matter for what the cache holds.
+- Each slot holds mapping entries: owner offset, cache block, state (3 = the whole chunk valid, 2 = runs of valid
+  and not-valid sectors, 0 = nothing valid) and the runs. Block `0xffffffff` means the chunk was destaged. Bit 63
+  of the offset marks a provisional entry, which counts only once a later entry commits it.
+- **Replay**, as Windows does it: the newest valid checkpoint, then the slots from the one it names (slot 0 without
+  one) while their sequence numbers keep rising. A chunk's newest entry counts, and only while its block was not
+  handed to another chunk later.
+- cdexp reads the slot areas of all copies given and uses the newest valid slot at each position. It says in the
+  space's description how many chunks came from the cache, and names copies that differ, entries of a shape not
+  seen, provisional entries never committed and cached chunks on members not given.
+
+Two things in the pool database differ on these pools, and both kept cdexp from even taking the space for parity:
+
+- **Space records of version 17** (byte 1 = 0x11; pool version 29, Windows 11 build 26300) have the prefix
+  `01 00 01 00 00` before the resiliency, where version 16 (Server 2022) has `01 01 00 00`.
+- **Extent records have a flags byte**, 0x04 on the extents of a cache or journal object, where cdexp read a
+  length-prefixed integer. On Server 2022 the flags happened to be 0, which reads the same either way.
+
+**Validated** on two first-party images from Windows 11 build 26300 (Parallels VM, pool version 29), each a 3-column
+single-parity space with the default 1 GiB cache and NTFS:
+- random-content files (40): 118 chunks in the cache. Every file matches the SHA-256 Windows computed, with all
+  members and with each one missing;
+- stamped files (35; `tests/fixtures/spaces-spcache.tar.xz`, built by `tests/fixtures/make-spcache-windows.ps1`): 46
+  chunks in the cache, the same results.
+Without the cache neither volume is found: NTFS's own structures are in it. Both copies of each cache were equal
+after the clean detach. The crafted caches of `tests/test_spaces_cache.py` cover the replay rules these images do not
+reach (checkpoints, destaging, reused blocks, provisional entries, copies that differ). Not seen on a real image yet:
+a cache whose log wrapped (checkpoints in use), a 4 KiB-sector space, and caches of simple and mirror spaces.
 
 ## Reading a missing member
 
@@ -175,7 +215,8 @@ fact, independently arrived at here and documented by the woffko project below; 
   with Microsoft, verified against Windows 10/11 pools). An independent reverse-engineering project whose documented
   column formulas (single: left-symmetric RAID-5 `parity=C-1-(s%C)`, data `(parity+1+i)%C`; dual: `parity=(C-2-2s)%C`,
   data `(P+2+i)%C`; LRC groups for 11+ columns) match what cdexp derived. https://github.com/woffko/ms-storage-spaces-linux-project
-  Used as an independent cross-check of the layout only; cdexp's implementation is its own.
+  Used as an independent cross-check of the layout, and as the description the SPCACHE reader follows (its header,
+  slots, checkpoints and replay rules); cdexp's implementation is its own.
 - **G. Lyakhovitskiy, K. Mehra (Microsoft), "Cache destaging for virtual storage devices,"** US patent 9,507,733 B2
   (filed 2013-06-21). The write-back cache as an LSN-ordered log of 256 KiB rows, destaged lowest LSN first, with
   a persisted log start and a separate parity log. Behaviour only; no byte layout.

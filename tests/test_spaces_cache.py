@@ -135,3 +135,169 @@ def test_an_unreadable_log_header_is_refused():
     log[0x1FE] ^= 0xFF
     with pytest.raises(spaces.SpacesError, match="log header"):
         WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
+
+
+# -- SPCACHE (Windows 11 24H2 and later) --------------------------------------------------------------------------
+# Real data: tests/fixtures/spaces-spcache.tar.xz (test_spaces.py), 46 cached chunks of a 3-column parity space.
+# The crafted caches here pin the replay rules that image does not reach: newest entry, destaging, a block handed to
+# another chunk, provisional entries, checkpoints, the end of the log, copies that differ, and refused shapes.
+
+SP_GUID = bytes(range(16))
+CHUNK = 0x2000                  # 2 data columns x 4 KiB interleave
+SLOTS, SLOT = 8, 0x1000
+SLOT_AT, CHECK_AT, CHECK, DATA_AT, BLOCKS = 0x2000, 0xA000, 0x2000, 0x10000, 16
+
+
+def _crc(buf: bytearray, at: int = 0x24) -> bytes:
+    import zlib
+
+    buf[at:at + 4] = bytes(4)
+    struct.pack_into("<I", buf, at, zlib.crc32(buf))
+    return bytes(buf)
+
+
+def _sp_header(guid=SP_GUID, chunk=CHUNK, data_at=DATA_AT):
+    h = bytearray(0x60)
+    h[:8] = spaces.SPCACHE_MAGIC
+    h[8:24] = guid
+    struct.pack_into("<II", h, 0x18, 1, 0x60)
+    struct.pack_into("<QQIIQIIQII", h, 0x28, 1, SLOT_AT, SLOT, SLOTS, CHECK_AT, CHECK, 2, data_at, chunk, BLOCKS)
+    return _crc(h)
+
+
+def _entry(offset, block, state=3, sectors=None):
+    """sectors: [(count, valid)] for a state 2 entry."""
+    words = b"".join(struct.pack("<H", n | (0x8000 if v else 0)) for n, v in sectors or ())
+    return (struct.pack("<QIHH", offset, block, state, len(words)) + words).ljust((0x10 + len(words) + 7) & ~7, b"\0")
+
+
+def _sp_slot(sequence, entries, kind=0):
+    s = bytearray(SLOT)
+    s[:8] = b"SPSLOT\0\0"
+    s[8:24] = SP_GUID
+    struct.pack_into("<IIIIQI", s, 0x18, 1, SLOT, kind, 0, sequence, len(entries))
+    body = b"".join(entries)
+    s[0x38:0x38 + len(body)] = body
+    return _crc(s)
+
+
+def _sp_checkpoint(sequence, next_slot, entries):
+    c = bytearray(CHECK)
+    body = b"".join(entries)
+    c[:8] = b"SPCHECK\0"
+    c[8:24] = SP_GUID
+    struct.pack_into("<IIII", c, 0x18, 1, 0x50, 1, 0)
+    import zlib
+
+    struct.pack_into("<QIII", c, 0x28, sequence, zlib.crc32(body), 0x200 + len(body), next_slot)
+    struct.pack_into("<IIII", c, 0x40, 0x200, 0, len(body), len(entries))
+    c[0x200:0x200 + len(body)] = body
+    c[:0x50] = _crc(bytearray(c[:0x50]))
+    return bytes(c)
+
+
+def _sp_cache(slots: dict, checkpoint=None, header=None, other: dict | None = None):
+    """A SpCache over one or two copies: slots {position: slot bytes}; `other` the second copy's slots."""
+    copies = []
+    for slot_map in [slots] + ([other] if other is not None else []):
+        buf = bytearray(DATA_AT + CHUNK * BLOCKS)
+        buf[:0x60] = header or _sp_header()
+        for k, raw in slot_map.items():
+            buf[SLOT_AT + k * SLOT:SLOT_AT + (k + 1) * SLOT] = raw
+        if checkpoint is not None:
+            buf[CHECK_AT:CHECK_AT + CHECK] = checkpoint
+        for b in range(BLOCKS):
+            buf[DATA_AT + b * CHUNK:DATA_AT + (b + 1) * CHUNK] = bytes([b + 1]) * CHUNK
+        copies.append((spaces.Member(io.BytesIO(bytes(buf)), b"", {}, {}), 0))
+    return spaces.SpCache(spaces._SideSpace({0: copies}), CHUNK, SP_GUID, 1 << 20)
+
+
+def _block(cache, offset):
+    """The cache block `offset` of the space is read from, or None."""
+    member, physical, _ = cache.lookup(offset, 1)
+    return None if member is None else (physical - DATA_AT) // CHUNK
+
+
+def test_spcache_maps_whole_and_partly_valid_chunks():
+    cache = _sp_cache({0: _sp_slot(1, [_entry(8, 1)], kind=1),          # the set-up slot: no mappings
+                       1: _sp_slot(2, [_entry(0, 2), _entry(CHUNK, 3, 2, [(4, True), (12, False)])])})
+    assert cache.chunks == 2 and not cache.unknown
+    member, physical, run = cache.lookup(100, 1 << 20)
+    assert physical == DATA_AT + 2 * CHUNK + 100 and run == CHUNK - 100
+    member.fh.seek(physical)
+    assert member.fh.read(1) == b"\x03"
+    assert _block(cache, CHUNK + 2047) == 3 and cache.lookup(CHUNK, 1 << 20)[2] == 2048
+    assert cache.lookup(CHUNK + 2048, 1 << 20) == (None, 0, CHUNK - 2048)    # not valid: the members hold it
+    assert cache.lookup(2 * CHUNK, 4096) == (None, 0, 4096)
+
+
+def test_spcache_newest_entry_wins_destaged_and_reused_blocks_drop_out():
+    cache = _sp_cache({0: _sp_slot(2, [_entry(0, 1), _entry(CHUNK, 2), _entry(2 * CHUNK, 3)]),
+                       1: _sp_slot(3, [_entry(0, 4),                        # chunk 0 moved to block 4
+                                       _entry(CHUNK, 0xFFFFFFFF, 0),        # chunk 1 destaged
+                                       _entry(3 * CHUNK, 3)])})             # block 3 handed to chunk 3
+    assert (_block(cache, 0), _block(cache, CHUNK), _block(cache, 2 * CHUNK), _block(cache, 3 * CHUNK)) == \
+        (4, None, None, 3)
+    assert cache.unknown == 0           # a destaging entry is understood, not counted as a shape not seen
+
+
+def test_spcache_provisional_entries_count_only_once_committed():
+    p = 1 << 63
+    cache = _sp_cache({0: _sp_slot(2, [_entry(0 | p, 1), _entry(CHUNK | p, 2)]),
+                       1: _sp_slot(3, [_entry(0, 1)])})
+    assert _block(cache, 0) == 1 and _block(cache, CHUNK) is None and cache.provisional == 1
+
+
+def test_spcache_replay_stops_where_the_sequence_stops_rising_or_a_slot_is_torn():
+    torn = bytearray(_sp_slot(5, [_entry(3 * CHUNK, 4)]))
+    torn[0x40] ^= 1
+    cache = _sp_cache({0: _sp_slot(2, [_entry(0, 1)]), 1: _sp_slot(3, [_entry(CHUNK, 2)]),
+                       2: _sp_slot(1, [_entry(2 * CHUNK, 3)]),             # an older lap's slot: the end
+                       3: _sp_slot(9, [_entry(3 * CHUNK, 4)])})
+    assert [_block(cache, k * CHUNK) for k in range(4)] == [1, 2, None, None]
+    cache = _sp_cache({0: _sp_slot(2, [_entry(0, 1)]), 1: bytes(torn), 2: _sp_slot(6, [_entry(CHUNK, 2)])})
+    assert [_block(cache, k * CHUNK) for k in range(2)] == [1, None]
+
+
+def test_spcache_a_checkpoint_carries_the_map_and_names_where_the_log_goes_on():
+    # the log wrapped: slots 6 and 7 follow the checkpoint, then slot 0; slots 1-5 are older than it
+    checkpoint = _sp_checkpoint(20, 6, [_entry(0, 1), _entry(CHUNK, 2)])
+    slots = {k: _sp_slot(10 + k, [_entry(5 * CHUNK, 9)]) for k in range(1, 6)}
+    slots.update({6: _sp_slot(21, [_entry(2 * CHUNK, 3)]), 7: _sp_slot(22, [_entry(CHUNK, 0xFFFFFFFF, 0)]),
+                  0: _sp_slot(23, [_entry(3 * CHUNK, 4)])})
+    cache = _sp_cache(slots, checkpoint)
+    assert [_block(cache, k * CHUNK) for k in range(6)] == [1, None, 3, 4, None, None]
+
+
+def test_spcache_copies_that_differ_are_read_newest_slot_first_and_said():
+    first = {0: _sp_slot(2, [_entry(0, 1)])}
+    cache = _sp_cache(first, other={**first, 1: _sp_slot(3, [_entry(CHUNK, 2)])})
+    assert _block(cache, CHUNK) == 2 and cache.differs == 1
+    assert _sp_cache(first, other=first).differs == 0
+
+
+def test_spcache_entries_of_unknown_shape_are_counted_not_read():
+    cache = _sp_cache({0: _sp_slot(2, [_entry(0, 1, 5),                           # a state not seen
+                                       _entry(CHUNK, 2, 2, [(4, True), (5, False)]),  # runs short of the chunk
+                                       _entry(2 * CHUNK + 512, 3),                 # not on a chunk boundary
+                                       _entry(3 * CHUNK, BLOCKS)])})               # past the data area
+    assert cache.chunks == 0 and cache.unknown == 4
+
+
+@pytest.mark.parametrize("header, match", [
+    (_sp_header(guid=bytes(16)), "another space"),
+    (_sp_header(chunk=CHUNK * 2), "shape not seen"),
+    (_sp_header(data_at=CHECK_AT), "overlap"),
+    (bytes(0x60), "not readable"),
+])
+def test_spcache_headers_that_do_not_fit_the_space_are_refused(header, match):
+    with pytest.raises(spaces.SpacesError, match=match):
+        _sp_cache({}, header=header)
+
+
+def test_an_extent_flagged_as_a_cache_extent_is_parsed():
+    # 0x04 is a flags byte, not an integer's length: read as one it swallowed the next four fields
+    raw = bytes.fromhex("04 06 00 00 00 00 00 15 00 01 02 00 04 01 01 01 20 01 03 00 01 01 04 ff ff ff ff 01 02 01 02")
+    sequence, slab = spaces._extent(raw)
+    assert (sequence, slab.length, slab.owner, slab.virtual, slab.column, slab.copy, slab.disk, slab.physical) == \
+        (2, 1, 32, 3, 0, 1, 2, 2)

@@ -258,6 +258,64 @@ def test_parity_files_come_from_the_write_back_cache_as_windows_wrote_them(mirro
         assert _files(cli.open_any(_spec(d, "Parity3", skip=skip))) == want, f"m{skip} missing"
 
 
+# tests/fixtures/spaces-spcache.tar.xz, from tests/fixtures/make-spcache-windows.ps1 on Windows 11 build 26300 (pool
+# version 29): three dynamic VHDX members of a 3-column parity space "Parity3" with the default 1 GiB write-back
+# cache in the SPCACHE format, NTFS and 35 files; manifest.csv holds their SHA-256 values as Windows computed them.
+
+
+@pytest.fixture(scope="module")
+def spcache_pool(tmp_path_factory):
+    import csv
+    import tarfile
+
+    d = tmp_path_factory.mktemp("spaces-spcache")
+    with tarfile.open(FIX / "spaces-spcache.tar.xz") as tar:
+        for member in tar:
+            assert member.isfile() and "/" not in member.name
+            src = tar.extractfile(member)
+            with open(d / member.name, "wb") as dst:
+                zero = bytes(1 << 20)
+                mark_sparse(dst)
+                while block := src.read(1 << 20):
+                    if block == zero[:len(block)]:
+                        dst.seek(len(block), 1)
+                    else:
+                        dst.write(block)
+                dst.truncate()
+    with open(d / "manifest.csv", encoding="utf-8-sig", newline="") as f:
+        return d, {"/" + row["path"]: row["sha256"] for row in csv.DictReader(f)}
+
+
+def _spcache_spec(d, skip=None):
+    return "spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in (1, 2, 3) if i != skip) + "#Parity3"
+
+
+def test_parity_files_come_from_the_spcache_write_back_cache_as_windows_wrote_them(spcache_pool):
+    # A version 17 space record (01 00 01 00 00 before the resiliency) and cache extents flagged 0x04: before both
+    # were read the space was not even taken for parity. 46 chunks of the space are in the cache only, NTFS's own
+    # among them, so the files match Windows' hashes with every member present and with each one missing.
+    from cdexp import cli
+
+    d, want = spcache_pool
+    disk = cli.open_any(_spcache_spec(d))
+    text = disk.describe()
+    assert "single-parity" in text and "46 chunk(s) of 512 KiB read from its write-back cache (SPCACHE)" in text
+    assert "NOT read" not in text and "differ" not in text
+    assert _files(disk) == want
+    for skip in (1, 2, 3):
+        assert _files(cli.open_any(_spcache_spec(d, skip))) == want, f"m{skip} missing"
+
+
+def test_without_its_spcache_the_space_holds_no_volume(spcache_pool, monkeypatch):
+    # what the cache changes: the members alone hold no NTFS boot sector where the partition starts
+    from cdexp import cli
+    from cdexp.disk import volumes
+
+    d, _ = spcache_pool
+    monkeypatch.setattr(spaces.VirtualDisk, "_open_spcache", lambda self, *a: None)
+    assert not [v for v in volumes(cli.open_any(_spcache_spec(d))) if v.fs_type == "ntfs"]
+
+
 def test_lost_mirror_slabs_are_refused(mirror_pool):
     from cdexp import cli
 

@@ -18,8 +18,9 @@ Entry data starts with a type byte; values are length-prefixed big-endian intege
 - type 2, physical disk: id at offset 8 (length-prefixed), disk GUID at 12..28
 - type 3, storage space: id at offset 10, GUID at 12..28, name (u16 length + UTF-16BE) at 28,
   then the size and the slab size as length-prefixed integers, and log2(interleave)
-- type 4, slab allocation: [_, _, space id, _, _, _, _, virtual offset (256 MiB units), column,
-  _, _, disk id, physical offset (256 MiB units)]
+- type 4, slab allocation: four integers (the third groups the records of a space), a flags byte (0x04 on a
+  cache or journal object's extents), then slab count, owner object, virtual slab (256 MiB units), column, copy,
+  stale marker, disk id, physical slab (256 MiB units)
 
 Physical data starts 512 MiB into the member's pool partition (offset = (slab + 2) * 256 MiB).
 """
@@ -29,6 +30,7 @@ from __future__ import annotations
 import errno
 import io
 import struct
+import zlib
 from dataclasses import dataclass, field
 
 from . import seeking
@@ -43,16 +45,35 @@ class SpacesError(Exception):
     pass
 
 
-def _varints(data: bytes, start: int, limit: int = 32) -> list[int]:
+def _varint_run(data: bytes, start: int, limit: int = 32) -> tuple[list[int], int]:
+    """Up to `limit` length-prefixed big-endian integers from `start`, and where they end."""
     out, i = [], start
     while i < len(data) and len(out) < limit:
         n = data[i]
-        i += 1
-        if n > 8 or i + n > len(data):
+        if n > 8 or i + 1 + n > len(data):
             break
-        out.append(int.from_bytes(data[i : i + n], "big"))
-        i += n
-    return out
+        out.append(int.from_bytes(data[i + 1 : i + 1 + n], "big"))
+        i += 1 + n
+    return out, i
+
+
+def _varints(data: bytes, start: int, limit: int = 32) -> list[int]:
+    return _varint_run(data, start, limit)[0]
+
+
+def _extent(data: bytes):
+    """(sequence, Slab) of an extent record (type 4): four integers, a flags byte (0x04 on the extents of a cache or
+    journal object, 0x01 on a copy being regenerated), then slab count, owner object, virtual slab, column, copy,
+    stale marker, disk and physical slab. None for a record cut short."""
+    head, i = _varint_run(data, 1, 4)
+    if len(head) < 4 or i >= len(data):
+        return None
+    v, _ = _varint_run(data, i + 1, 8)
+    if len(v) < 8:
+        return None
+    count, owner, virtual, column, copy, _stale, disk, physical = v
+    return head[2], Slab(virtual=virtual, column=column, disk=disk, physical=physical, copy=copy, length=count,
+                         owner=owner)
 
 
 @dataclass
@@ -77,6 +98,7 @@ class Space:
     resiliency: int | None = None                # 1 simple?, 2 mirror, 3 parity (from the named record)
     redundancy: int | None = None                # parity columns per row (PhysicalDiskRedundancy): 1 single, 2 dual
     groups: int | None = None                    # NumberOfGroups: LRC local groups of dual parity (1 = no LRC)
+    guid: bytes = b""                            # as the named record stores it
     slabs: list = field(default_factory=list)    # Slab
 
     def data_slabs(self) -> list:
@@ -148,6 +170,7 @@ def parse_member(fh) -> Member:
             space = spaces.setdefault(space_id[0], Space(space_id[0], ""))
             space.name = name
             space.object_id = object_id[0] if object_id else None
+            space.guid = bytes(data[12:28])
             # After the name: the space size and the slab size, each a length-prefixed integer that
             # is a whole number of 256 MiB units (other fields in between vary by version).
             sizes = []
@@ -163,11 +186,15 @@ def parse_member(fh) -> Member:
                 i += 1
             if len(sizes) == 2:
                 space.size, space.slab_size = sizes
-                # Observed on Server 2022 (mirror, parity): 00 01 01 00 00, the resiliency (2 mirror, 3 parity),
-                # four length-prefixed integers (redundancy, copies, groups, columns), then log2(interleave).
-                if data[i : i + 5] == b"\x00\x01\x01\x00\x00" and i + 5 < len(data):
-                    space.resiliency = data[i + 5]
-                    end, tail = i + 6, []
+                # A byte, then a prefix that depends on the record version (byte 1): 01 01 00 00 in version 16
+                # (Server 2022, Windows 11 24H2), 01 00 01 00 00 in version 17 (pool version 29, Windows 11 build
+                # 26300). Then the resiliency (2 mirror, 3 parity), four length-prefixed integers (redundancy,
+                # copies, groups, columns) and log2(interleave).
+                prefix = next((p for p in (b"\x00\x01\x01\x00\x00", b"\x00\x01\x00\x01\x00\x00")
+                               if data[i : i + len(p)] == p), None)
+                if prefix is not None and i + len(prefix) < len(data):
+                    space.resiliency = data[i + len(prefix)]
+                    end, tail = i + len(prefix) + 1, []
                     while len(tail) < 4 and end < len(data) and data[end] <= 8:
                         tail.append(int.from_bytes(data[end + 1 : end + 1 + data[end]], "big"))
                         end += 1 + data[end]
@@ -177,10 +204,9 @@ def parse_member(fh) -> Member:
                         if end < len(data) and 9 <= data[end] <= 28:
                             space.interleave_log2 = data[end]
         elif kind == 4:
-            v = _varints(data, 1, 16)
-            if len(v) >= 13:
-                spaces.setdefault(v[2], Space(v[2], "")).slabs.append(
-                    Slab(virtual=v[7], column=v[8], disk=v[11], physical=v[12], copy=v[9], length=v[5], owner=v[6]))
+            extent = _extent(data)
+            if extent is not None:
+                spaces.setdefault(extent[0], Space(extent[0], "")).slabs.append(extent[1])
     return Member(fh, meta[0x30:0x40], disks, spaces)
 
 
@@ -374,6 +400,230 @@ class WriteCache:
         return record, offset - cells[best][0], run
 
 
+SPCACHE_MAGIC = b"SPCACHE\0"
+_NO_BLOCK = 0xFFFFFFFF
+_PROVISIONAL = 1 << 63
+
+
+def _crc_ok(buf, at: int = 0x24) -> bool:
+    """The zlib CRC-32 of `buf` with its own field at `at` zeroed equals that field."""
+    zeroed = bytearray(buf)
+    zeroed[at:at + 4] = bytes(4)
+    return zlib.crc32(zeroed) == struct.unpack_from("<I", buf, at)[0]
+
+
+def _cache_entries(buf, at: int, count: int):
+    """`count` mapping entries from `at`: (owner offset, cache block, state, run words). Each is u64 offset, u32
+    block, u16 state, u16 length of the run words that follow, the next one 8-byte aligned. None if they run past
+    `buf`."""
+    out = []
+    for _ in range(count):
+        if at + 0x10 > len(buf):
+            return None
+        offset, block, state, length = struct.unpack_from("<QIHH", buf, at)
+        if at + 0x10 + length > len(buf):
+            return None
+        out.append((offset, block, state, bytes(buf[at + 0x10:at + 0x10 + length])))
+        at += (0x10 + length + 7) & ~7
+    return out
+
+
+class _SideSpace:
+    """A hidden one-column object of a space, such as its write-back cache: 256 MiB slabs by virtual slab number,
+    each with the copies present as (member, physical byte offset), in copy order."""
+
+    def __init__(self, slabs: dict):
+        self.slabs = slabs
+        self.size = (max(slabs) + 1) * UNIT if slabs else 0
+        self.copies = max((len(c) for c in slabs.values()), default=0)
+
+    def where(self, offset: int, copy: int = 0):
+        """(member, physical offset, bytes left in the slab) of `offset` in copy `copy` (the first copy present when
+        that one is not); (None, 0, left) where no copy is."""
+        slab, within = divmod(offset, UNIT)
+        copies = self.slabs.get(slab, ())
+        if not copies:
+            return None, 0, UNIT - within
+        member, base = copies[copy] if copy < len(copies) else copies[0]
+        return member, base + within, UNIT - within
+
+    def read(self, offset: int, n: int, copy: int = 0) -> bytes | None:
+        out = bytearray()
+        while n > 0:
+            member, physical, left = self.where(offset, copy)
+            if member is None:
+                return None
+            take = min(n, left)
+            member.fh.seek(physical)
+            data = member.fh.read(take)
+            if len(data) != take:
+                return None
+            out += data
+            offset += take
+            n -= take
+        return bytes(out)
+
+
+class SpCache:
+    """The write-back cache of a space as Windows 11 24H2 and later keep it ("SPCACHE", woffko's
+    ms-storage-spaces-linux-project, docs/storage-spaces-format.md): a hidden two-way mirror whose data area holds
+    chunks of one full data stripe of the space, addressed by their offset in the space, and a log of 4 KiB slots
+    ("SPSLOT") that maps them, with checkpoints ("SPCHECK") of the whole map once the log has wrapped. Windows reads
+    a chunk from the cache while the log maps it, so the members hold older data there (or none).
+
+    The map is rebuilt as Windows replays it: the newest valid checkpoint, then the slots from the one it names (from
+    slot 0 without one) while their sequence numbers keep rising. Entries in order; a chunk's newest entry counts,
+    and only while its cache block was not handed to another chunk later; block 0xffffffff removes the chunk (it was
+    destaged); provisional entries (bit 63 of the offset) count only once a later entry commits them. Entries are of
+    state 3 (the whole chunk valid), 2 (runs of valid and not valid sectors) or 0 (nothing valid). The slot area is
+    read from every copy and the newest valid slot at each position is used; the copies may differ after an unclean
+    stop, and that is said."""
+
+    def __init__(self, side: _SideSpace, chunk_size: int, guid_le: bytes, space_size: int):
+        self.side = side
+        self.chunks = self.provisional = self.unknown = self.unreadable = self.differs = 0
+        head = next((h for h in (side.read(0, 0x60, c) for c in range(side.copies))
+                     if h and h[:8] == SPCACHE_MAGIC and _crc_ok(h)), None)
+        if head is None:
+            raise SpacesError("the write-back cache's SPCACHE header is not readable")
+        guid = head[8:24]
+        (version, struct_size, _seq, slot_at, slot_size, slots, check_at, check_size, checks, data_at, chunk,
+         blocks) = struct.unpack_from("<II8xQQIIQIIQII", head, 0x18)
+        if guid != guid_le:
+            raise SpacesError("the write-back cache names another space as its owner")
+        if (version, struct_size, chunk) != (1, 0x60, chunk_size):
+            raise SpacesError(f"a write-back cache of a shape not seen yet (version {version}, chunk {chunk} bytes "
+                              f"for a data stripe of {chunk_size})")
+        if not (0x60 <= slot_at and 0x38 + 0x10 <= slot_size <= 1 << 20 and 0 < slots <= 1 << 16
+                and slot_at + slot_size * slots <= check_at and check_size <= 64 << 20 and checks <= 8
+                and check_at + check_size * checks <= data_at and data_at + chunk * blocks <= side.size):
+            raise SpacesError("the write-back cache's regions overlap or lie outside it (corrupt or crafted)")
+        self.chunk, self.data_at, self.blocks = chunk, data_at, blocks
+        # the slot area of each copy; the newest valid slot at each position
+        areas = [side.read(slot_at, slot_size * slots, c) for c in range(side.copies)]
+        merged = []
+        for k in range(slots):
+            found = [self._slot(a[k * slot_size:(k + 1) * slot_size], guid, slot_size) if a else None for a in areas]
+            if len({f[0] if f else None for f in found}) > 1:
+                self.differs += 1
+            merged.append(max((f for f in found if f), key=lambda f: f[0], default=None))
+        checkpoint = None
+        for k in range(checks):
+            for c in range(side.copies):
+                found = self._checkpoint(side.read(check_at + k * check_size, check_size, c), guid, slots)
+                if found and (checkpoint is None or found[0] > checkpoint[0]):
+                    checkpoint = found
+        last, start, events = 0, 0, []
+        if checkpoint is not None:
+            last, start, events = checkpoint
+            events = list(events)
+        for i in range(slots):
+            slot = merged[(start + i) % slots]
+            if slot is None or slot[0] <= last:
+                break
+            last = slot[0]
+            if slot[1] == 0:
+                events += slot[2]
+            elif slot[1] != 1:          # 1: the slot written when the cache is set up, no mappings
+                self.unknown += 1
+        self.map = self._replay(events, space_size)
+
+    @staticmethod
+    def _slot(buf, guid, slot_size):
+        """(sequence, type, entries) of a valid slot, else None."""
+        if (len(buf) < slot_size or buf[:8] != b"SPSLOT\0\0" or buf[8:24] != guid
+                or struct.unpack_from("<II", buf, 0x18) != (1, slot_size) or not _crc_ok(buf)):
+            return None
+        kind, _crc, sequence, count = struct.unpack_from("<IIQI", buf, 0x20)
+        entries = _cache_entries(buf, 0x38, count)
+        return None if entries is None else (sequence, kind, entries)
+
+    @staticmethod
+    def _checkpoint(buf, guid, slots):
+        """(sequence, slot the log continues at, entries) of a valid checkpoint, else None."""
+        if not buf or len(buf) < 0x50 or buf[:8] != b"SPCHECK\0" or buf[8:24] != guid or not _crc_ok(buf[:0x50]):
+            return None
+        sequence, entries_crc, _used, next_slot = struct.unpack_from("<QIII", buf, 0x28)
+        at, size, count = struct.unpack_from("<I4xII", buf, 0x40)
+        if next_slot >= slots or at < 0x50 or at + size > len(buf) or zlib.crc32(buf[at:at + size]) != entries_crc:
+            return None
+        entries = _cache_entries(buf[:at + size], at, count)
+        return None if entries is None else (sequence, next_slot, entries)
+
+    def _replay(self, events, space_size):
+        chunks, holder, pending = {}, {}, set()
+        for offset, block, state, words in events:
+            if offset & _PROVISIONAL:
+                pending.add(offset & ~_PROVISIONAL)
+                continue
+            pending.discard(offset)
+            if offset % self.chunk or offset >= space_size:
+                self.unknown += 1
+                continue
+            old = chunks.pop(offset, None)
+            if old is not None and holder.get(old[0]) == offset:
+                del holder[old[0]]
+            if block == _NO_BLOCK:
+                continue                # destaged: the members hold it
+            if block >= self.blocks:
+                self.unknown += 1
+                continue
+            if holder.get(block) is not None:
+                chunks.pop(holder[block], None)     # the block went to this chunk: the older mapping is gone
+            holder[block] = offset
+            chunks[offset] = (block, state, words)
+        self.provisional = len(pending)
+        sector, out = None, {}
+        for offset, (block, state, words) in chunks.items():
+            if state == 3:
+                runs = None
+            elif state == 2:
+                lengths = []
+                for (word,) in struct.iter_unpack("<H", words[:len(words) & ~1]):
+                    if not word:
+                        break
+                    lengths.append((word & 0x7FFF, bool(word & 0x8000)))
+                total = sum(n for n, _ in lengths)
+                unit = self.chunk // total if total and self.chunk % total == 0 else 0
+                if unit not in (512, 4096) or sector not in (None, unit):
+                    self.unknown += 1   # runs that do not cover the chunk in one sector size: not guessed at
+                    continue
+                sector, runs, at = unit, [], 0
+                for n, valid in lengths:
+                    runs.append((at, at + n * unit, valid))
+                    at += n * unit
+            elif state == 0:
+                continue                # a block handed out, nothing in it valid yet
+            else:
+                self.unknown += 1
+                continue
+            start = self.data_at + block * self.chunk          # a chunk spans at most two slabs
+            if self.side.where(start)[0] is None or self.side.where(start + self.chunk - 1)[0] is None:
+                self.unreadable += 1    # its block is on member disks not given
+                continue
+            out[offset // self.chunk] = (block, runs)
+            self.chunks += 1
+        return out
+
+    def lookup(self, offset: int, run: int):
+        """(member, physical offset, run) of `offset` of the space where the cache holds it, else (None, 0, run),
+        with the run cut where that changes."""
+        index, within = divmod(offset, self.chunk)
+        run = min(run, self.chunk - within)
+        mapped = self.map.get(index)
+        if mapped is None:
+            return None, 0, run
+        block, runs = mapped
+        for start, end, valid in runs or ():
+            if start <= within < end:
+                run = min(run, end - within)
+                if not valid:
+                    return None, 0, run
+                break
+        member, physical, left = self.side.where(self.data_at + block * self.chunk + within)
+        return member, physical, min(run, left)
+
+
 class VirtualDisk(io.RawIOBase):
     """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
     disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
@@ -487,7 +737,7 @@ class VirtualDisk(io.RawIOBase):
     def _open_cache(self, reference, data_slabs):
         """Find the space's write-back cache among its other objects and read its log (WriteCache). Anything that
         keeps it from being read is said in describe(): its data would read as zeros or as older data."""
-        self.cache, self.cache_note, self.cache_copies = None, None, None
+        self.cache, self.spcache, self.cache_note, self.cache_copies = None, None, None, None
         side = {}
         for sl in self.space.slabs:
             if sl not in data_slabs:
@@ -498,20 +748,22 @@ class VirtualDisk(io.RawIOBase):
                 member = self.members.get(reference.disks.get(sl.disk))
                 if member is not None:
                     present.append((sl, member))
-            if not present:
-                self.cache_note = (f"its write-back cache (object {owner}) is on member disks not given: data "
-                                   "written last may read as zeros or older data")
+            if not any(sl.virtual == 0 for sl, _ in present):   # an object's header is at its start
+                self.cache_note = (f"the start of its write-back cache (object {owner}) is on member disks not "
+                                   "given: data written last may read as zeros or older data")
+                continue
+            first, member = next(p for p in present if p[0].virtual == 0)
+            member.fh.seek((first.physical + DATA_START_UNITS) * UNIT)
+            if member.fh.read(8) == SPCACHE_MAGIC:
+                self._open_spcache(owner, slabs, present)
                 continue
             logs, errors = [], []
             for sl, member in present:
+                if sl.virtual != 0:
+                    continue
                 base = (sl.physical + DATA_START_UNITS) * UNIT
                 member.fh.seek(base)
                 magic = member.fh.read(8)
-                if magic == b"SPCACHE\0":
-                    self.cache_note = ("its write-back cache is in the newer SPCACHE format (Windows 11 24H2, Server "
-                                       "2025), which is not read yet: data written last may read as zeros or older "
-                                       "data")
-                    break
                 if magic != LOG_MAGIC:
                     break       # another kind of object (a mirror's dirty region table, SPACEDRT)
                 try:
@@ -530,6 +782,26 @@ class VirtualDisk(io.RawIOBase):
             elif errors:
                 self.cache_note = "; ".join(errors) + ": data written last may read as zeros or older data"
 
+    def _open_spcache(self, owner, slabs, present):
+        """Read the SPCACHE write-back cache (SpCache) held by object `owner`, a one-column mirror."""
+        import uuid
+
+        if any(sl.column for sl in slabs):
+            self.cache_note = ("its write-back cache spans several columns, a layout not read yet: data written last "
+                               "may read as zeros or older data")
+            return
+        by_virtual = {}
+        for sl, member in present:
+            base = (sl.physical + DATA_START_UNITS) * UNIT
+            for j in range(sl.length or 1):
+                by_virtual.setdefault(sl.virtual + j, []).append((member, base + j * UNIT))
+        try:
+            self.spcache = SpCache(_SideSpace(by_virtual), self.data_columns * self.interleave,
+                                   uuid.UUID(bytes=self.space.guid).bytes_le if len(self.space.guid) == 16 else b"",
+                                   self.size)
+        except SpacesError as exc:
+            self.cache_note = f"{exc}: data written last may read as zeros or older data"
+
     def _locate_parity(self, offset: int):
         """Map a virtual byte offset to (member, physical byte offset, run). Data unit `unit` is on column
         `unit mod columns` at physical row `unit // data_columns` of that column's slab (data_columns = columns -
@@ -540,6 +812,10 @@ class VirtualDisk(io.RawIOBase):
             return None, 0, self.interleave - within
         column = unit % self.columns
         run = self.interleave - within
+        if self.spcache is not None:        # chunks of the space that its write-back cache holds
+            member, physical, run = self.spcache.lookup(offset, run)
+            if member is not None:
+                return member, physical, run
         if self.cache is not None:          # the write-back cache holds newer data than the member does
             record, at, run = self.cache.lookup(column, row * self.interleave + within, run)
             if record is not None:
@@ -566,6 +842,21 @@ class VirtualDisk(io.RawIOBase):
             if self.cache is not None and self.cache.unknown:
                 text += (f"; {self.cache.unknown} write-back cache record(s) of a shape not seen yet were NOT read: "
                          "data written last may read as zeros or older data")
+            sp = self.spcache
+            if sp is not None and sp.chunks:
+                text += f"; {sp.chunks} chunk(s) of {sp.chunk >> 10} KiB read from its write-back cache (SPCACHE)"
+            if sp is not None and sp.unknown:
+                text += (f"; {sp.unknown} write-back cache entries of a shape not seen yet were NOT read: data "
+                         "written last may read as zeros or older data")
+            if sp is not None and sp.unreadable:
+                text += (f"; {sp.unreadable} chunk(s) of its write-back cache are on member disks not given: they "
+                         "read from the members, which may hold older data")
+            if sp is not None and sp.provisional:
+                text += (f"; {sp.provisional} write-back cache entries logged before their data and never "
+                         "committed were ignored, as Windows does")
+            if sp is not None and sp.differs:
+                text += (f"; its write-back cache copies differ in {sp.differs} log slot(s) (an unclean stop?): the "
+                         "newest slot at each position was read, and Windows may have kept the older one")
             if self.cache_copies:
                 text += "; " + self.cache_copies
             if self.cache_note:
