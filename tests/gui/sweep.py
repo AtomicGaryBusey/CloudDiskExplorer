@@ -60,7 +60,8 @@ def _exfat_offsets(image: Path, name: str, offsets: bytes) -> None:
     sets = [bytes(data[ref + 32 * i:ref + 32 * (i + 1)]) for i in range(count + 1)]
     struct.pack_into("<H", data, ref + 2, exfat.set_checksum(sets[0], sets[1:]))
     image.write_bytes(bytes(data))
-CDEXP = REPO / ".venv" / "bin" / "cdexp"
+# the cdexp entry point beside the interpreter running this: .venv/bin/cdexp, or .venv\Scripts\cdexp.exe on Windows
+CDEXP = Path(sys.executable).parent / ("cdexp.exe" if os.name == "nt" else "cdexp")
 LUKS_PASSPHRASE = "azvhd-test-passphrase"     # tests/fixtures/make-luks.sh: the fixture's test-only passphrase
 ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypted-names.7z's test password
 
@@ -123,11 +124,11 @@ class Sweep:
             shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
             shutil.copyfileobj(src, dst)
-        self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text())["password"]
+        self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text(encoding="utf-8"))["password"]
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
-        (img / "url.txt").write_text("https://example.invalid/disk.vhd\n")
-        self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text())["password"]
+        (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
+        self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text(encoding="utf-8"))["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
         return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
                 "luks": str(img / "luks2.img"), "sealed-7z": str(img / "encrypted-names.7z"),
@@ -143,8 +144,10 @@ class Sweep:
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
     def start_gui(self):
+        # cdexp writes redirected output in UTF-8 on every platform (cli._utf8_redirected_output)
         self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                    encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
         deadline = time.time() + 60
         while time.time() < deadline:
             line = self.gui.stdout.readline()
@@ -1159,7 +1162,7 @@ def main() -> int:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
     sweep.sheets()
-    (args.out / "report.json").write_text(json.dumps(sweep.results, indent=2))
+    (args.out / "report.json").write_text(json.dumps(sweep.results, indent=2), encoding="utf-8")
     failed = [r for r in sweep.results if not r["ok"]]
     print(f"\n{len(sweep.results) - len(failed)} of {len(sweep.results)} checks passed; sheets in {args.out / 'sheets'}")
     return 1 if failed else 0

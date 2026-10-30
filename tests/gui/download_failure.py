@@ -124,7 +124,7 @@ def main() -> int:
     finally:
         httpd.shutdown()
         httpd.server_close()
-    (out / "report.json").write_text(json.dumps(report, indent=2))
+    (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"report: {out / 'report.json'}")
     return 1 if failed else 0
 
