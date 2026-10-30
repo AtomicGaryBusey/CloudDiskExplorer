@@ -250,11 +250,19 @@ class VirtualDisk(io.RawIOBase):
                 self.missing[sl.disk] = guid
                 continue
             self.columns_map[sl.column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
-        if self.missing or len(self.columns_map) != self.columns:
+        if self.missing:
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items()) or "some"
             raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; reconstructing a "
                               "missing disk from parity is not supported yet (all member disks are required)")
-        self.row_size = self.data_columns * self.slab_size   # virtual bytes in the single slab group
+        # crafted metadata must not map a virtual offset to the wrong physical place: require the data columns to
+        # be exactly 0..columns-1, and never let the readable size exceed what the one slab group holds.
+        if set(self.columns_map) != set(range(self.columns)):
+            raise SpacesError(f"parity space {space.name!r}: columns {sorted(self.columns_map)} are not the "
+                              f"expected 0..{self.columns - 1} (corrupt or crafted metadata)")
+        self._rows = self.slab_size // self.interleave        # physical stripe rows per column
+        self.row_size = self.data_columns * self.slab_size    # virtual bytes in the single slab group
+        if self.size > self.row_size:
+            self.size = self.row_size                         # clamp a metadata size larger than the slabs hold
 
     def _locate_parity(self, offset: int):
         """Map a virtual byte offset to (member, physical byte offset, run) for a single-parity (RAID-5
@@ -262,6 +270,8 @@ class VirtualDisk(io.RawIOBase):
         (columns - (r mod columns) + k) mod columns (parity column is (columns-1) - (r mod columns))."""
         unit, within = divmod(offset, self.interleave)
         r, k = divmod(unit, self.data_columns)
+        if r >= self._rows:                                   # past the slab (only on malformed metadata): zeros
+            return None, 0, self.interleave - within
         column = (self.columns - (r % self.columns) + k) % self.columns
         member, base = self.columns_map[column]
         return member, base + r * self.interleave + within, self.interleave - within
@@ -527,6 +537,8 @@ def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
     if not members:
         raise SpacesError("no member disks given")
     vdisk = assemble(members, space_name or None)
+    if copy and getattr(vdisk, "parity", False):
+        raise SpacesError("copy= selects a mirror copy; a parity space has no copies")
     if copy:
         wanted = int(copy)
         if any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):

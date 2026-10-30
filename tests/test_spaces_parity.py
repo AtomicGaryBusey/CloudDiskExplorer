@@ -5,12 +5,16 @@ a position-encoding pattern (every 4096-byte block stamped with its own virtual 
 reassembled virtual disk must return each block's own index."""
 
 import gzip
+import io
 import shutil
 import struct
 from pathlib import Path
 
+import pytest
+
 from cdexp import cli, spaces
 from cdexp.disk import volumes
+from cdexp.spaces import UNIT, Member, Slab, Space, SpacesError, VirtualDisk
 
 FIX = Path(__file__).parent / "fixtures" / "ss-parity"
 
@@ -55,3 +59,30 @@ def test_parity_reader_seeks_mid_stripe(tmp_path):
     # block 5's stamp is 100 bytes back; read block 6 cleanly here
     disk.seek(6 * 4096)
     assert struct.unpack_from("<q", disk.read(16), 8)[0] == 6
+
+
+def _crafted(columns_slabs, size, redundancy=1):
+    """A minimal parity pool from crafted metadata: one member per disk, slabs at (column, disk=column)."""
+    guids = {c: bytes([c + 1]) * 16 for c, _ in columns_slabs}
+    disks = {c: guids[c] for c, _ in columns_slabs}
+    sp = Space(id=1, name="x", size=size, slab_size=UNIT, interleave_log2=18, object_id=10,
+               resiliency=3, redundancy=redundancy)
+    sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c, _ in columns_slabs]
+    return [Member(io.BytesIO(b""), guids[c], disks, {1: sp}) for c, _ in columns_slabs]
+
+
+def test_parity_rejects_non_contiguous_columns():
+    # crafted metadata with columns {0,1,3} for a 3-column space must not map offsets to the wrong column
+    members = _crafted([(0, None), (1, None), (3, None)], size=2 * UNIT)
+    with pytest.raises(SpacesError, match="not the expected 0"):
+        VirtualDisk(members, 1, 1 << 18)
+
+
+def test_parity_clamps_oversized_metadata_size():
+    # a declared size larger than the one slab group holds is clamped, so reads never run past the slabs
+    members = _crafted([(0, None), (1, None), (2, None)], size=999 * UNIT)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    assert vd.size == 2 * UNIT                     # clamped to data_columns (2) * slab_size (1 unit)
+    # the per-row bound matches: the last readable unit maps to a row within the slab
+    member, phys, _ = vd._locate_parity(vd.size - vd.interleave)
+    assert phys < (3 * UNIT)                        # base (2 units) + at most slab_size (1 unit)
