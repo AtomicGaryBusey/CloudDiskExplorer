@@ -13,6 +13,7 @@ import struct
 import pytest
 
 from cdexp import cli, files
+from cdexp.sparse import mark_sparse
 from cdexp.disk import SubFile, get_volume, volumes
 from cdexp.refs.fs import ROOT
 from cdexp.refs.v1 import Refs1FS
@@ -29,6 +30,7 @@ def image(tmp_path_factory):
     out = tmp_path_factory.mktemp("refs1x") / "refs-2012r2.vhd"
     zero = bytes(1 << 20)
     with lzma.open(FIXTURES / "refs-2012r2.vhd.xz") as src, open(out, "wb") as dst:
+        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
         while block := src.read(1 << 20):
             if block == zero[:len(block)]:
                 dst.seek(len(block), 1)

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import index
+from cdexp.sparse import mark_sparse
 from cdexp.blob import RemoteDisk
 from cdexp.disk import volumes
 
@@ -28,6 +29,7 @@ def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("xfs-btree") / "xfs-btree-dirs.img"
     zero = bytes(1 << 20)
     with lzma.open(FIX / "xfs-btree-dirs.img.xz") as src, open(path, "wb") as dst:
+        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
         while block := src.read(1 << 20):   # 2 GiB, nearly all zeros: written sparse
             if block == zero[:len(block)]:
                 dst.seek(len(block), 1)

@@ -30,7 +30,16 @@ Useful variants:
 
 pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS, with the `[dev]` extra
 installed (it includes boto3, lzfse, libfshfs, dissect.apfs, zstandard and indexed_gzip), the suite collects
-632 tests and reports `627 passed, 5 skipped` (as of 2026-10-14).
+632 tests and reports `627 passed, 5 skipped` (as of 2026-10-14). By 2026-10-30 the suite had grown to 2,650 tests
+(`2629 passed, 20 skipped` plus one failure fixed that day), taking 16½ minutes on an M3 MacBook Air.
+
+**Disk and memory.** A full run unpacks its fixtures under pytest's temporary directory: on macOS that peaked at
+**70 GB** (2026-10-30), so check free space first and pass `--basetemp` on a volume with room, or split the run by
+test file (the heavy ones — `test_dedup.py`, `test_refs_*.py`, `test_vhdx.py`, `test_history.py`, `test_spaces*.py`
+— alone). The fixtures are mostly zeros and are written with holes; on Windows that needs the destination marked
+sparse (`cdexp/sparse.py`, used by the unpackers since 2026-10-30) — before that, NTFS allocated every hole and a run
+reached 93 GB at 65%. A Windows 11 run on a 31 GB machine was also stopped at 79% for low memory (2026-10-30, cause
+not yet pinned to a test); run file by file there and watch memory.
 
 ### Platform notes
 

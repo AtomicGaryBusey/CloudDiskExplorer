@@ -139,8 +139,12 @@ def build(volume, index, log=lambda message: None) -> Path:
     key = _source_key(index)
     if path.exists():
         try:
-            with sqlite3.connect(path) as db:
+            # closed explicitly: sqlite3's context manager only commits, and Windows cannot delete an open file
+            db = sqlite3.connect(path)
+            try:
                 found = dict(db.execute("SELECT key, value FROM meta"))
+            finally:
+                db.close()
             if found.get("source") == key and found.get("complete") == "1":
                 return path
         except sqlite3.Error:
@@ -191,7 +195,7 @@ def build(volume, index, log=lambda message: None) -> Path:
                    [("source", key), ("unknown", str(unknown)), ("fs_type", volume.fs_type or ""), ("complete", "1")])
     db.commit()
     db.close()
-    partial.rename(path)
+    partial.replace(path)   # not rename: on Windows that fails if another build (GUI and CLI) got there first
     return path
 
 

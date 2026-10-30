@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import spaces
+from cdexp.sparse import mark_sparse
 from cdexp.disk import SubFile
 
 from test_gui import env, server  # noqa: F401 (fixtures)
@@ -148,6 +149,7 @@ def mirror_pool(tmp_path_factory):
             src = tar.extractfile(member)
             with open(d / member.name, "wb") as dst:
                 zero = bytes(1 << 20)
+                mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
                 while block := src.read(1 << 20):
                     if block == zero[:len(block)]:
                         dst.seek(len(block), 1)

@@ -34,7 +34,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, unquote
 import requests
 from defusedxml import ElementTree
 
-from . import seeking
+from . import seeking, sparse
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -149,6 +149,9 @@ class PageStore:
         self.lock = threading.Lock()
         fd = os.open(self.data_path, os.O_RDWR | os.O_CREAT, 0o600)
         self.data = os.fdopen(fd, "r+b", buffering=0)
+        # pages are written at their disk offsets: without this, NTFS allocates the whole remote disk (a 1 TiB disk's
+        # backup GPT, read by `info`, would allocate 1 TiB)
+        sparse.mark_sparse(self.data)
         if self.bitmap_path.exists():
             self.bitmap = bytearray(self.bitmap_path.read_bytes())
         else:

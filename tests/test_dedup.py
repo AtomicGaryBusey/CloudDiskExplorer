@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, dedup, files
+from cdexp.sparse import mark_sparse
 from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
@@ -32,6 +33,7 @@ MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="ut
 def _unpack(name: str, out):
     zero = bytes(1 << 20)
     with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
+        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
         while block := src.read(1 << 20):
             if block == zero[:len(block)]:
                 dst.seek(len(block), 1)

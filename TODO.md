@@ -3,6 +3,32 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
+## Correctness: Storage Spaces write-back cache (found 2026-10-30) — NEXT
+
+- **Parity spaces keep recent writes in a hidden write-back cache (SPCACHE) that cdexp does not read**, so that data
+  reads as zeros (or older data) — silently. Every parity space has one (1 GiB by default); writes stay in it across
+  a clean detach and are destaged only when its log wraps, not on idle or disconnect. Found on a real 17-column Server
+  2022 image: 43,136 of 114,688 written blocks (whole chunks, one full stripe each) lived only in the cache's three
+  mirrored copies. The format is documented and verified by woffko/ms-storage-spaces-linux-project
+  (`docs/storage-spaces-format.md`, "Write-back cache (SPCACHE, LE)": header, SPSLOT log with checkpoints and replay
+  order, provisional and removal entries, partly valid chunks in logical sectors, copies that differ after an unclean
+  shutdown). To do: read the cache child space and overlay its current chunks on every read of the space (simple and
+  mirror spaces can have a cache too); validate against the 17-column image (`.cache/lrc17`, full read-back should
+  become 100%). Until then a parity space should carry a warning. Also correct storage-spaces-parity.md: the "client
+  never destages", "partial destage" and odd-count-XOR explanations were wrong in mechanism — it is this cache.
+
+## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
+
+- Manifest rename reasons: an export output renamed for a case collision, a reserved name (CON) or illegal
+  characters should say so in `cdexp-manifest.csv`'s notes ("renamed: case collision with /case/a.txt"), not only show
+  the new name in `output`. Provenance.
+- Two escapers disagree on case: a lone surrogate is `\uD83D` in ls output and the manifest but `\ud83d` from
+  `_printable` (cli.py). Unify.
+- `add` says the saved URL is "stored with 0600 permissions"; on Windows the file inherits the profile's ACL (user,
+  SYSTEM, Administrators). Say what each platform does.
+- Windows full-suite memory: a run on a 31 GB machine was stopped at 79% for low memory; find the test that drives it
+  (a read_bytes() of a multi-GiB fixture would be the first suspect).
+
 ## Upstream reports to consider
 
 | Project | What | Evidence | Status |

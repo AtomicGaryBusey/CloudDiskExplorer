@@ -1215,7 +1215,7 @@ class Session:
             rows = self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive)
         if not rows:
             gap = unread_note(self.index, _unescape(path))
-            raise SystemExit(f"not found: {_printable(path)}" + (f" ({_printable(gap)})" if gap else ""))
+            raise SystemExit(f"not found: {_printable(path)}" + (f" ({_printable(gap)})" if gap else "") + _slash_hint(path))
         if len(rows) > 1:
             others = ", ".join(f"@{r['ref']}{' (deleted)' if r['deleted'] else ''}" for r in rows[1:])
             getattr(self, "note", log)(f"note: {len(rows)} entries share this path; using @{rows[0]['ref']}"
@@ -1265,7 +1265,7 @@ class Session:
                     return row, stream, None
                 raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
                                  + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
-        raise SystemExit(f"not found: {_printable(path)}")
+        raise SystemExit(f"not found: {_printable(path)}{_slash_hint(path)}")
 
     def zone(self):
         """The volume's zone of record (zoneofrecord.resolve), or None: the examiner's, its system's, or that of
@@ -5333,7 +5333,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("hashset", cmd_hashset, "the volume's files hashed (MD5, SHA-1, SHA-256) and looked up in hash "
-                                             "sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged")
+                                             "sets: known-good ones (such as the NSRL) set aside, known-bad ones flagged")
     p.add_argument("path", nargs="*", help="files or folders to hash (default: every file of the volume)")
     p.add_argument("--set", dest="sets", action="append", metavar="NAME",
                    help="a registered hash set (`cdexp hashsets list`); repeatable")
@@ -5844,7 +5844,32 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     return parser
 
 
+def _slash_hint(path: str) -> str:
+    """For a path typed the Windows way: image paths use '/'. Backslash is a legal name character on ext, XFS and
+    others (and in names ntfs-3g made), so it is not translated, only pointed out."""
+    if "\\" in path and "/" not in path:
+        return f"; image paths use '/': try {_printable(path.replace(chr(92), '/'))}"
+    return ""
+
+
+def _utf8_redirected_output():
+    """On Windows a redirected or piped stdout/stderr is written in the ANSI code page (cp1252, strict), which cannot
+    encode most file names, so `cdexp ls x > list.txt` failed mid-listing. Write UTF-8 there, with LF line ends, as
+    `-o` files are (`timeline > f` and `timeline -o f` give the same bytes). A console is left alone: Python writes it
+    with WriteConsoleW, which takes any name."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is None or stream.isatty():
+                continue
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+        except (AttributeError, ValueError, OSError):
+            pass   # not a TextIOWrapper (a test's capture, an embedding host's stream): leave it
+
+
 def main(argv=None, prog: str = "cdexp"):
+    _utf8_redirected_output()
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
     os.umask(0o077)
     _route_library_output()

@@ -159,7 +159,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
   { group: "Any volume", kind: "doc-meta", label: "Document metadata…", icon: <DocumentSearch16Regular />, hint: "cdexp doc-meta: who wrote an Office document or PDF and when, as the document says" },
   { group: "Any volume", kind: "exif", label: "Photo EXIF…", icon: <DocumentSearch16Regular />, hint: "cdexp exif: cameras, times and GPS positions from photos" },
-  { group: "Any volume", kind: "hashset", label: "Hash sets…", icon: <DocumentSearch16Regular />, hint: "cdexp hashset: files hashed (MD5, SHA-1, SHA-256) and looked up in registered hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged (reads every file it hashes)" },
+  { group: "Any volume", kind: "hashset", label: "Hash sets…", icon: <DocumentSearch16Regular />, hint: "cdexp hashset: files hashed (MD5, SHA-1, SHA-256) and looked up in registered hash sets: known-good ones (such as the NSRL) set aside, known-bad ones flagged (reads every file it hashes)" },
   { group: "Any volume", kind: "zipscan", label: "ZIP records…", icon: <DocumentSearch16Regular />, hint: "cdexp zipscan: every ZIP record in a file or a byte range, intact or not" },
 ];
 

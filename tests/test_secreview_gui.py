@@ -301,7 +301,7 @@ def test_the_same_lvm_name_on_two_partitions_gets_two_labels_and_two_indexes(mon
         struct.pack_into("<B3sB3sII", image, 446 + 16 * slot, 0, b"\0\0\0", 0x8E, b"\0\0\0", start, count)
     image[510:512] = b"\x55\xaa"
     monkeypatch.setattr(diskmod, "_lvm_volumes",
-                        lambda fh, offset: iter([("lvm:vg0/root", offset, 1 << 20, io.BytesIO(bytes(1 << 20)))]))
+                        lambda fh, offset: iter([("lvm:vg0/root", offset, 1 << 20, io.BytesIO(bytes(1 << 20)), None)]))
     blob = io.BytesIO(bytes(image))
     blob.size = len(image)
     labels = [v.label for v in diskmod.volumes(blob, detect=False)]

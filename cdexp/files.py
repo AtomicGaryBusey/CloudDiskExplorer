@@ -8,13 +8,14 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
-from . import rawread, seeking
+from . import rawread, seeking, sparse
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -841,6 +842,7 @@ DATA_ATTRIBUTE = 0x80
 
 
 HOLE_MIN = 64 << 10      # a zero chunk at least this long is left as a hole in an exported file
+_ZEROS = bytes(HOLE_MIN)
 
 
 def _seekable(out) -> bool:
@@ -860,7 +862,12 @@ def _free_space(out) -> int | None:
     try:
         stats = os.fstatvfs(out.fileno())
         return stats.f_bavail * stats.f_frsize
-    except (AttributeError, OSError, ValueError, io.UnsupportedOperation):
+    except AttributeError:      # Windows has no fstatvfs: ask for the folder the file is in
+        try:
+            return shutil.disk_usage(os.path.dirname(os.path.abspath(out.name))).free
+        except (AttributeError, TypeError, ValueError, OSError):
+            return None
+    except (OSError, ValueError, io.UnsupportedOperation):
         return None
 
 
@@ -873,35 +880,48 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
     holes = _seekable(out)
+    marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary
     hole_at_end = False
     written_since_check = SPACE_CHECK     # check before the first write too
 
     def copy(chunks, keep: int = 0) -> bytes:
         """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes.
         A chunk of zeros is skipped with a seek where the output allows it, so a sparse or mostly empty file (a
-        2 GB dedup index, a preallocated database) is not written out byte by byte; the bytes read back the same."""
-        nonlocal total, hole_at_end, written_since_check
+        2 GB dedup index, a preallocated database) is not written out byte by byte; the bytes read back the same.
+        Where the volume cannot hold a hole (NTFS without the sparse flag, FAT, exFAT) the zeros are written, so the
+        free-space check counts them."""
+        nonlocal total, hole_at_end, written_since_check, holes, marked
         head = bytearray()
-        for data in chunks:
-            if holes and len(data) >= HOLE_MIN and not data.strip(b"\0"):
-                out.seek(len(data), 1)
-                hole_at_end = True
-            else:
-                if written_since_check >= SPACE_CHECK:
-                    free = _free_space(out)
-                    if free is not None and free < FREE_RESERVE + len(data):
-                        raise OSError(errno.ENOSPC, f"stopped after {total} bytes: only {free} bytes are free where the "
-                                                    f"copy is written, and {FREE_RESERVE} are kept free")
-                    written_since_check = 0
-                out.write(data)
-                written_since_check += len(data)
-                hole_at_end = False
-            md5.update(data)
-            sha1.update(data)
-            sha256.update(data)
-            total += len(data)
-            if len(head) < keep:
-                head += data[:keep - len(head)]
+        for chunk in chunks:
+            # zeros are looked for in HOLE_MIN pieces: a reader may hand over a whole file (an archive member) as one
+            # chunk, and a chunk with a little data in it would otherwise be written out zeros and all
+            view = memoryview(chunk)
+            step = HOLE_MIN if holes and len(view) > HOLE_MIN else max(len(view), 1)
+            for at in range(0, len(view), step):
+                data = view[at:at + step]
+                hole = holes and len(data) >= HOLE_MIN and data == _ZEROS[:len(data)]
+                if hole and not marked:
+                    marked = True
+                    holes = hole = sparse.mark_sparse(out)
+                if hole:
+                    out.seek(len(data), 1)
+                    hole_at_end = True
+                else:
+                    if written_since_check >= SPACE_CHECK:
+                        free = _free_space(out)
+                        if free is not None and free < FREE_RESERVE + len(data):
+                            raise OSError(errno.ENOSPC, f"stopped after {total} bytes: only {free} bytes are free "
+                                                        f"where the copy is written, and {FREE_RESERVE} are kept free")
+                        written_since_check = 0
+                    out.write(data)
+                    written_since_check += len(data)
+                    hole_at_end = False
+                md5.update(data)
+                sha1.update(data)
+                sha256.update(data)
+                total += len(data)
+                if len(head) < keep:
+                    head += data[:keep - len(head)]
         if hole_at_end:
             out.truncate()      # a file that ends in zeros: set its size, since nothing was written there
             hole_at_end = False

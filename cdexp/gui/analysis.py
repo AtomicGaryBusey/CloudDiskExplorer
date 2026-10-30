@@ -764,17 +764,38 @@ class Analyses:
         self.forget(list(self.results))
 
 
+def _pid_alive(pid: int) -> bool:
+    """Whether a process with this id exists. Not os.kill(pid, 0) on Windows: there signal 0 is CTRL_C_EVENT, so it
+    sends Ctrl+C to every process on that console (the server itself included) and fails for a missing process with
+    a generic OSError rather than ProcessLookupError."""
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5                  # ERROR_ACCESS_DENIED: it exists (another user's)
+        try:
+            code = ctypes.c_ulong()
+            ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return not ok or code.value == 259                   # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:                                              # it exists (perhaps another user's)
+        return True
+    return True
+
+
 def clean_stale_results() -> None:
     """Remove result files left by servers that did not exit cleanly."""
     directory = cli.CONFIG / "gui" / "results"
     if directory.is_dir():
         for path in directory.glob("*.jsonl"):
             pid = path.name.split("-", 1)[0]
-            if pid.isdigit() and int(pid) != os.getpid():
-                try:
-                    os.kill(int(pid), 0)
-                except ProcessLookupError:  # that server is gone
-                    path.unlink(missing_ok=True)
-                except OSError:  # it exists (perhaps another user's): leave its file alone
-                    pass
+            if pid.isdigit() and int(pid) != os.getpid() and not _pid_alive(int(pid)):
+                path.unlink(missing_ok=True)     # that server is gone
 
