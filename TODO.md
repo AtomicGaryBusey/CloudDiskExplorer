@@ -484,7 +484,10 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     `md:DISK1+DISK2+...` assembles linear/RAID0/1/4/5/6/10 from named members (a RAID1 from a single member), and a
     member disk is detected and described in the listing. Still open: auto-assembling a single-member array without
     the `md:` prefix, and a first-party fixture with a file system on the array (QEMU-built).
-  - **Windows LDM / dynamic disks** — `dissect.volume.ldm` exists, not wired (spanned/striped/mirror/RAID-5).
+  - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
+    stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
+    parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
+    streams). Legacy (superseded by Storage Spaces). No fixtures ship; need a Windows VM to make dynamic disks.
   - **LVM thin pools** — read a thin LV through `open_pool()`/the `dm` parser instead of skipping it
     (`tests/fixtures/lvm-thin.bin.gz` present).
   - **LVM spanning multiple PVs** — gather every PV of a VG across partitions/disks and feed them to `LVM2`

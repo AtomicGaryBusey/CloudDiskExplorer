@@ -23,7 +23,7 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 | Windows Storage Spaces — mirror (2/3-way) | **yes** | `cdexp/spaces.py`; `tests/test_spaces.py` (`spaces-mirror`) | `compare_copies` checks the copies agree |
 | Windows Storage Spaces — **parity** | **no** | — | `spaces.py` raises "parity space: not supported yet". Gap. |
 | Linux **MD RAID** (linear/0/1/4/5/6/10) | **yes** | `cdexp/mdraid.py`, `md:DISK1+DISK2...`; `tests/test_mdraid.py` | members named like `spaces:`; a RAID1 assembles from one member; a member disk is detected and described in the listing |
-| Windows **LDM** (dynamic disks: spanned/striped/mirror/RAID-5) | **no** | — | `dissect.volume.ldm` exists, not wired. Gap. |
+| Windows **LDM** (dynamic disks: spanned/striped/mirror/RAID-5) | **no** | — | `dissect.volume.ldm` is a **WIP stub** (3.18 and upstream `main`): cstruct struct definitions only, no reader/assembler and nothing consumes them. This is *build a parser*, not a wiring job. Gap. |
 | **DDF** on-disk RAID metadata | **no** | — | `dissect.volume.ddf` exists, not wired; niche. Gap. |
 | Volume Shadow Copies (VSS) | **yes** | `cdexp/vss.py`; `tests/test_vssfix.py` | each shadow copy is its own volume |
 | BitLocker / LUKS (encryption layer) | **yes** | `dissect.fve` / LUKS; `cdexp unlock` | with the key; covered elsewhere |
@@ -34,8 +34,11 @@ Each is in TODO.md. All but Storage Spaces parity are "wire an existing `dissect
 are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` already are), or built via the QEMU route
 (`make-erofs.sh`) for LVM/MD, or on a Windows VM for LDM and Storage Spaces parity.
 
-1. **Windows LDM / dynamic disks** — wire `dissect.volume.ldm`. Fixtures: dissect.volume's `ldm/*`, or a Windows VM
-   converting a disk to dynamic and making spanned/striped/mirror volumes.
+1. **Windows LDM / dynamic disks** — **build a parser** (not a wiring job): `dissect.volume.ldm` in 3.18 and
+   upstream `main` is a WIP stub, cstruct struct definitions (`PRIVHEAD`, `VMDB`, `VBLK_*`) with no reader,
+   assembler or consumer. Needs: read the LDM private region, walk the VMDB database, reassemble disk-group →
+   component → volume → partition, and build spanned/striped/mirror/RAID-5 streams. Legacy (superseded by Storage
+   Spaces). Fixtures: a Windows VM converting a disk to dynamic and making the volume types (dissect ships none).
 2. **LVM thin pools** — read a thin LV through `dissect.volume`'s `open_pool()` / the `dm` thin parser, instead of
    skipping it. Fixture: `tests/fixtures/lvm-thin.bin.gz` (already present).
 3. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
