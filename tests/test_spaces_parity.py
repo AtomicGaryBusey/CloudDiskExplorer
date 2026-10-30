@@ -387,3 +387,15 @@ def test_dual_parity_names_the_member_whose_cell_does_not_fit(columns, groups, w
         assert {(column, guid) for _what, column, guid in found.culprits} == {(altered, guids[altered])}, altered
         kinds |= {what for what, _c, _g in found.culprits}
     assert kinds == {"data", "local parity", "global parity"}      # the cell rotates: every kind is named somewhere
+
+
+def test_the_sector_size_is_sampled_without_listing_every_stripe():
+    # an extent claiming 2**40 rows: sampling 64 stripes must not build a list of all of them
+    import time
+
+    members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    vd.runs[0].rows = 1 << 40
+    started = time.monotonic()
+    assert vd._rs_sector((9, 1, 8, 2, 11), [5], 4096) is None      # empty members: nothing settles it
+    assert time.monotonic() - started < 5

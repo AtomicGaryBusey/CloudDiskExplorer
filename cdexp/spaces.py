@@ -1196,8 +1196,15 @@ class VirtualDisk(io.RawIOBase):
         c, d = self.columns, self.data_columns
         r, il = c - d, self.interleave
         score = {512: 0, 4096: 0}
-        stripes = [(run, s) for run in self.runs for s in range(run.rows * UNIT // il)]
-        for run, s in stripes[::max(1, len(stripes) // 64)][:64]:
+        # up to 64 stripes spread over the space, found by number: the runs' lengths come from the metadata, so the
+        # stripes are never listed
+        total = sum(run.rows * UNIT // il for run in self.runs)
+        for n in range(0, total, max(1, total // 64)):
+            for run in self.runs:
+                if n < run.rows * UNIT // il:
+                    s = n
+                    break
+                n -= run.rows * UNIT // il
             if run.row * self.row_bytes + s * d * il >= self.size:
                 continue
             cells = {}
