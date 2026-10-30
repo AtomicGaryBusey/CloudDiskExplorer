@@ -506,14 +506,19 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     images (the Windows 11 *client* never destages parity to disk — it keeps raw writes as mirror-journal copies —
     so Server is required), validated by reading a position pattern back. All member disks required (no
     reconstruction from a missing disk). See docs/forensics/storage-spaces-parity.md.
-  - **Storage Spaces dual parity (LRC)** — still refused; a forced-destage + decode attempt (2026-10-29) hit real
-    walls, recorded in docs/forensics/storage-spaces-parity.md. Overflowing the write-back cache (~2 GiB write on
-    Server) DOES force a partial destage and real LRC parity forms on disk, but: (1) the position-pattern map is
-    confounded by LRC's local-parity groups (a local parity over a group with one non-zero data column equals that
-    data = a zero-XOR duplicate stamp), so the rotation is ambiguous wherever the space has zeros; (2) the fix —
-    fill the whole space so there are no zeros — FAILS because sustained writes saturate the mirrored WBC faster
-    than LRC destages ("could not be written to any of the copies"). Next attempt needs a fully-destaged zero-free
-    image (faster/bigger pool or a different flush trigger) or to solve the LRC(k,l,r) construction analytically.
+  - **Storage Spaces dual parity, 7–10 columns — done 2026-10-29** (`cdexp/spaces.py` `_locate_parity`;
+    `tests/test_spaces_parity.py`): it follows the SAME round-robin law as single parity (data unit u on column
+    `u mod C`, physical row `u // (C-2)`) — plain rotating Reed-Solomon, not LRC at this scale. Decoded from real
+    Server 2022 images (overflow the ~1 GiB write-back cache with a ~2 GiB write to force a destage, then a position
+    pattern; column=`u mod 7` confirmed on 48 units), then found to be algebraically identical to the formula the
+    woffko/ms-storage-spaces-linux-project RE project documents and consistent with Microsoft's docs
+    (docs/forensics/storage-spaces-parity.md cites all sources). All members required.
+  - **Storage Spaces dual parity, 11+ columns (LRC)** — still refused. At 11+ columns dual parity uses Local
+    Reconstruction Codes (local groups of 4 data symbols on HDD / 6 on SSD, per MS docs), which regroup the data
+    placement so `u mod C` no longer holds. Decoding the LRC grouping is the remaining work; woffko's doc (g=2 for
+    11–15 columns, g=3 for 16–17) is a starting point. Capturing a fully-destaged zero-free image also needs a
+    faster/bigger pool than a small Azure B-series (sustained writes saturate the WBC: "could not be written to any
+    of the copies").
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future

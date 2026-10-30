@@ -226,19 +226,26 @@ class VirtualDisk(io.RawIOBase):
         self._pos = 0
 
     def _init_parity(self, reference, slabs):
-        """Set up a parity space (resiliency 3). Each physical stripe row holds (columns - redundancy) data units
-        and `redundancy` rotating parity units; reading with every member present just reads the data units in
-        their rotated columns, so the parity is never needed. Single parity (redundancy 1) is RAID-5 left-symmetric,
-        worked out from Server 2022 images (see docs/forensics/storage-spaces-parity.md)."""
+        """Set up a parity space (resiliency 3). Data is striped round-robin across all `columns` columns
+        (column = unit mod columns); each physical stripe row holds (columns - redundancy) data units and
+        `redundancy` rotating parity units, so the next row begins (columns - redundancy) units later. Reading with
+        every member present just takes the data units from their columns, so the parity is never needed. This one
+        law covers single parity (redundancy 1) and non-LRC dual parity (redundancy 2) alike. Confirmed three ways:
+        decoded from Windows Server 2022 images (position pattern), identical to the formula documented by the
+        independent woffko/ms-storage-spaces-linux-project RE project, and consistent with Microsoft's rotating
+        Reed-Solomon description. See docs/forensics/storage-spaces-parity.md."""
         space = self.space
         self.redundancy = space.redundancy or 1
         self.data_columns = self.columns - self.redundancy
         if self.data_columns < 1:
             raise SpacesError(f"parity space {space.name!r}: {self.columns} columns with redundancy "
                               f"{self.redundancy} leaves no data columns")
-        if self.redundancy != 1:
-            raise SpacesError(f"{space.name or space.id} is a dual-parity (LRC) space: not supported yet "
-                              "(single-parity, simple and mirror spaces are)")
+        if self.redundancy >= 2 and self.columns >= 11:
+            # Dual parity with 11+ columns uses Local Reconstruction Codes (LRC): data is split into local groups,
+            # so the plain round-robin column law does not hold. Refuse rather than misread. (7-10 columns is plain
+            # rotating Reed-Solomon and is handled.) See docs/forensics/storage-spaces-parity.md.
+            raise SpacesError(f"{space.name or space.id} is a {self.columns}-column dual-parity (LRC) space: not "
+                              "supported yet (dual parity up to 10 columns, single parity, simple and mirror are)")
         # column -> (member, physical byte offset of its slab). One slab per column (one slab group) for now.
         self.columns_map = {}
         for sl in slabs:
@@ -265,16 +272,16 @@ class VirtualDisk(io.RawIOBase):
             self.size = self.row_size                         # clamp a metadata size larger than the slabs hold
 
     def _locate_parity(self, offset: int):
-        """Map a virtual byte offset to (member, physical byte offset, run) for a single-parity (RAID-5
-        left-symmetric) space. Row r = unit // data_columns; the k-th data unit of the row sits in column
-        (columns - (r mod columns) + k) mod columns (parity column is (columns-1) - (r mod columns))."""
+        """Map a virtual byte offset to (member, physical byte offset, run). Data unit `unit` is on column
+        `unit mod columns` at physical row `unit // data_columns` of that column's slab (data_columns = columns -
+        redundancy data units per physical row); the parity cells of each row are elsewhere and never read here."""
         unit, within = divmod(offset, self.interleave)
-        r, k = divmod(unit, self.data_columns)
-        if r >= self._rows:                                   # past the slab (only on malformed metadata): zeros
+        row = unit // self.data_columns
+        if row >= self._rows:                                 # past the slab (only on malformed metadata): zeros
             return None, 0, self.interleave - within
-        column = (self.columns - (r % self.columns) + k) % self.columns
+        column = unit % self.columns
         member, base = self.columns_map[column]
-        return member, base + r * self.interleave + within, self.interleave - within
+        return member, base + row * self.interleave + within, self.interleave - within
 
     def describe(self) -> str:
         if getattr(self, "parity", False):

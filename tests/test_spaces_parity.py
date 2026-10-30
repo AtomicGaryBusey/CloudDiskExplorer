@@ -86,3 +86,27 @@ def test_parity_clamps_oversized_metadata_size():
     # the per-row bound matches: the last readable unit maps to a row within the slab
     member, phys, _ = vd._locate_parity(vd.size - vd.interleave)
     assert phys < (3 * UNIT)                        # base (2 units) + at most slab_size (1 unit)
+
+
+def test_dual_parity_maps_each_unit_to_round_robin_column():
+    # 7-column non-LRC dual parity: data unit u is on column (u mod 7) at physical row (u // 5). This is the law
+    # confirmed from real Server images, matching woffko/ms-storage-spaces-linux-project and Microsoft's docs
+    # (docs/forensics/storage-spaces-parity.md). The single-parity test validates the full byte read path on real
+    # data via the same code; this checks the dual column/row mapping.
+    members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    assert vd.redundancy == 2 and vd.data_columns == 5
+    I = vd.interleave
+    for u in range(60):
+        member, phys, _ = vd._locate_parity(u * I + 7)
+        exp_member, base = vd.columns_map[u % 7]
+        assert member is exp_member, f"unit {u}: wrong column"
+        assert phys == base + (u // 5) * I + 7, f"unit {u}: wrong physical offset"
+
+
+def test_dual_parity_lrc_space_is_refused():
+    # 11+ columns of dual parity use Local Reconstruction Codes (grouped data placement), which the round-robin
+    # law does not describe, so cdexp refuses it rather than misreading.
+    members = _crafted([(c, None) for c in range(12)], size=100 * UNIT, redundancy=2)
+    with pytest.raises(SpacesError, match="LRC"):
+        VirtualDisk(members, 1, 1 << 18)

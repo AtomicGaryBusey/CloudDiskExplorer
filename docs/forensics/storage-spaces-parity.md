@@ -38,45 +38,65 @@ parity is not implemented — all member disks are required.
 `PhysicalDiskRedundancy` is parsed from the space's metadata record (the byte after the `00 01 01 00 00` marker
 is the resiliency, then four length-prefixed integers `redundancy, copies, ?, columns`).
 
-## Dual parity (LRC) — not read yet
+## Dual parity, up to 10 columns (rotating Reed-Solomon) — supported
 
-Dual parity (`PhysicalDiskRedundancy=2`, 7+ columns) is **refused** with a clear message. Two obstacles, both real:
+Dual parity (`PhysicalDiskRedundancy=2`, 7+ columns) follows the **same round-robin data law** as single parity —
+data unit `u` is on column `u mod columns` at physical row `u // (columns - 2)` — because each physical row holds
+`columns - 2` data cells and two rotating parity cells (a P parity and a Reed-Solomon Q parity). Reading with every
+member present just reads the data cells, so the parity math is never needed. cdexp reads these.
 
-1. **No clean on-disk data to reverse-engineer.** Single parity destaged to real parity stripes on Server 2022,
-   but the dual-parity space did **not** — after the same writes and a 10-minute idle its members still held the
-   data as journal copies (the pattern scan stayed at ~1.27× the data size, not 1×). Dual-parity destage is slower
-   / differently triggered, so capturing a cleanly destaged dual-parity image needs more than an idle wait (likely
-   a sustained write workload or forced journal flush).
-2. **The layout is Local Reconstruction Codes (LRC), not RAID-6.** Even with clean data, the data/parity column
-   placement is Microsoft's own erasure code, a larger reverse-engineering job than single parity's rotation.
+This was not obvious and took a forced-destage experiment plus the literature to pin down:
 
-cdexp detects a dual-parity space and says it is not supported yet, rather than reading it wrong.
+- **Capturing destaged data.** Storage Spaces parity buffers writes in a mirrored **write-back cache** and destages
+  to parity lazily (default WBC 1 GiB, or 32 MiB when the pool has no journal/SSD disk — Microsoft's `New-VirtualDisk`
+  reference, below). A 100 MiB write stays entirely in the WBC and never hits parity; **overflowing** the cache with
+  a ~2 GiB write on Server 2022 forces a partial destage (≈175k real parity blocks appear, ~4/5 of the data stored
+  once). The Windows 11 *client* does not destage parity to disk at all (it keeps mirror-journal copies).
+- **Decoding it.** From the destaged region, a position pattern (every block stamped with its virtual index)
+  decoded to: **data column = `unit mod 7`**, confirmed across all 48 sampled units. (Partially-written regions are
+  confounded by a *zero-XOR artifact* — a parity cell whose group is all-but-one zero equals that one data cell and
+  carries a duplicate stamp — so only the fully-written/destaged region decodes cleanly.)
+- **Cross-checked.** That law is **algebraically identical** to the formula documented by the independent
+  woffko/ms-storage-spaces-linux-project RE project (single: "left-symmetric RAID-5", `parity = C-1-(s%C)`, data
+  `(parity+1+i)%C`; dual: `parity = (C-2-2s)%C`, data `(P+2+i)%C`) — both reduce to `column = u mod C`, physical
+  row `s = u/(C-r)`. It also matches Microsoft's description of parity as rotating, `C-r` data + `r` parity per
+  stripe, Reed-Solomon for dual.
 
-**What a forced-destage + decode attempt found (2026-10-29), so the next one starts here:**
-
-- On Server 2022, writing ~2 GiB to a 7-column dual-parity space (to overflow the ~1 GiB mirrored write-back cache)
-  *does* force a partial destage: real LRC parity blocks appear on disk (≈175k non-data blocks for a 2 GiB write)
-  and roughly 4/5 of the written data ends up stored once. So the parity is formed and reachable in principle.
-- But the per-virtual-unit "which disk holds it" map is **not cleanly readable** from a position pattern. LRC uses
-  **local** parity groups as well as a global parity, and a local parity over a group where only one data column is
-  non-zero equals that data block — so it carries a duplicate copy of the stamp (a zero-XOR artifact). Wherever the
-  space has zero (unwritten) regions, many units show on two disks and the rotation is ambiguous.
-- The obvious fix — fill the **entire** space so there are no zero regions — **fails**: sustained writes saturate
-  the mirrored write-back cache faster than LRC can destage, and the write aborts with *"The specified data could
-  not be written to any of the copies."* So a fully-destaged, zero-free dual-parity image could not be captured
-  this way on this setup (small/slow pool).
-
-Net: single parity is a clean rotation that decodes from a position pattern; dual parity is Microsoft's LRC with
-local+global groups, and both the destage behaviour and the zero-XOR artifact make it a much larger reverse-
-engineering job. A future attempt needs either a way to fully destage a zero-free image (faster/larger pool, or a
-different flush trigger than cache overflow) or to work the LRC(k, l, r) construction out analytically and confirm
-it against the partial data.
-
-Picking this up means first getting a fully-destaged, fully-written dual-parity image on a Server pool, then
-decoding the LRC data placement the same way single parity was done.
+**LRC (11+ columns) is NOT this law and is refused.** Microsoft's docs are explicit that dual parity "employs local
+reconstruction codes **at larger scales**": LRC kicks in at **11+ columns** (local groups of 4 data symbols on HDD,
+6 on SSD), which splits the data placement into groups and breaks the plain round-robin. So cdexp handles dual
+parity for 7–10 columns (plain rotating RS) and refuses 11+ columns (LRC) rather than misread. Working out the LRC
+grouping is a future task; woffko's doc describes it (`g=2` for 11–15 columns, `g=3` for 16–17) as a starting point.
 
 ## Reading a missing member
 
 Not supported for any parity level. Reading uses the data units directly, so every member disk must be present; a
 pool with a failed disk would need parity reconstruction, which is not implemented. cdexp says so rather than
 returning zeros for the missing column.
+
+## Sources
+
+Storage Spaces' on-disk parity layout is not formally published by Microsoft; the reader here was derived from
+first-party Windows Server 2022 images and cross-checked against the following. The data-placement *formula* is a
+fact, independently arrived at here and documented by the woffko project below; no third-party code was copied.
+
+- **woffko/ms-storage-spaces-linux-project** — `docs/storage-spaces-format.md` (GPL-2.0-or-later; not affiliated
+  with Microsoft, verified against Windows 10/11 pools). An independent reverse-engineering project whose documented
+  column formulas (single: left-symmetric RAID-5 `parity=C-1-(s%C)`, data `(parity+1+i)%C`; dual: `parity=(C-2-2s)%C`,
+  data `(P+2+i)%C`; LRC groups for 11+ columns) match what cdexp derived. https://github.com/woffko/ms-storage-spaces-linux-project
+  Used as an independent cross-check of the layout only; cdexp's implementation is its own.
+- **Microsoft Learn — "Fault tolerance and storage efficiency"** (Storage Spaces): single parity ≈ RAID-5, dual
+  parity = Reed-Solomon ≈ RAID-6 and "employs local reconstruction codes (LRC) at larger scales" (HDD group size 4,
+  SSD 6). https://learn.microsoft.com/windows-server/storage/storage-spaces/fault-tolerance
+- **Microsoft Learn — `New-VirtualDisk` / `New-StorageTier`**: `ResiliencySettingName`, `PhysicalDiskRedundancy`
+  (1 single / 2 dual), `Interleave` × `NumberOfColumns` = stripe size, `NumberOfGroups` (LRC), `ParityLayout`
+  (rotated), write-back-cache defaults (1 GiB, or 32 MiB without a journal disk), dual parity min 7 / max 17 columns.
+  https://learn.microsoft.com/powershell/module/storage/new-virtualdisk and …/new-storagetier
+- **C. Huang, H. Simitci, Y. Xu, A. Ogus, B. Calder, P. Gopalan, J. Li, S. Yekhanin, "Erasure Coding in Windows
+  Azure Storage,"** USENIX ATC 2012, pp. 15–26 (Best Paper). The LRC(k, l, r) construction behind dual parity at
+  scale. https://www.usenix.org/system/files/conference/atc12/atc12-final181_0.pdf
+- **J. Kim, S. Lee, D. Jeong, "Digital forensic investigation methodology for Storage Space,"** Journal of Forensic
+  Sciences 67(3):989–1001, 2022. DOI https://doi.org/10.1111/1556-4029.14992 (reverse-engineers the structure and
+  builds a reconstruction tool; full text paywalled).
+- **Kyle Song, "Windows Storage Spaces Forensics (aka. SPACEDB)"** blog series (SPACEDB metadata, slabs, recovery).
+  https://kyl3song.github.io/
