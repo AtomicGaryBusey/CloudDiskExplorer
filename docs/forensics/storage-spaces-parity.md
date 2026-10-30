@@ -175,6 +175,28 @@ wrong, without a warning. What does show it is the parity: those stripes (17) do
   are checked too, and match (54 such on the Server 2022 fixture, none flagged).
 - With a member missing, the check cannot run: a column rebuilt from parity matches by construction.
 
+**Which member: dual parity and LRC can say.** Single parity cannot: any one cell of a stripe, rebuilt from the
+others, makes it consistent. Dual parity and LRC have a second, independent check, the global (Reed-Solomon) parity
+unit, so one wrong cell leaves syndromes that point at it: with an error E in data cell k of a group, the group's XOR
+syndrome is E and the global syndrome is c_k·E (c_k its coefficient, over GF(16)); a wrong local parity cell leaves
+only the first, a wrong global parity cell only the second. `compare_parity` decodes this per stripe and
+`check-disk` names the member disk whose cell does not fit, and in how many stripes.
+
+- **The global parity code** (woffko): each logical sector of a cell is four packets of a quarter of it, packet j
+  holding bit j of 4-bit symbols; c times a cell XORs input packet j into output packet i where bit i of c·x^j
+  (GF(16), x^4 + x + 1) is set. LRC weights the data units of each group 1, 2, 3, ... (restarting per group).
+  **Verified here**: recomputed from the data, it matches the global parity Windows wrote in every stripe of the
+  17-column Server 2022 space (64 sampled, then all 4,096 by the check).
+- The sector size the packets come from is not in the metadata read here: stripes sampled over the space settle it
+  (512 or 4096), and every stripe is tried with both, so stale cells in the sample cannot turn the check off.
+- **Plain dual parity** (7 to 10 columns) weights its data units by a table that depends on their number (woffko:
+  5 units 9, 1, 8, 2, 11; 6 to 8 the first of 13, 9, 4, 1, 12, 8, 5, 2). **Not verified on an image here.**
+- Tested: on the real 17-column space, one member's bytes altered in memory in 20 consecutive stripes of its column
+  (members 0, 3, 7 and 16 in turn): exactly those 20 stripes flagged, and the altered member named in every one,
+  whether its cell held data, a local parity or the global parity there. Crafted 7- and 12-column spaces (the global
+  parity encoded in the test independently, 512- and 4096-byte sectors): every column altered in turn is named.
+- Not yet seen: a real dual-parity or LRC member that missed writes (the stale image is single parity).
+
 When the member came back, Windows brought it up to date at once (`returned-*`): every member set reads every file
 right, and every stripe matches. No clean pool of the fixtures, Server 2022 or Windows 11, fixed, thin, split,
 repaired or LRC, has a stripe that does not match.

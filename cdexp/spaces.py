@@ -715,6 +715,90 @@ class SpCache:
         return member, physical, min(run, left)
 
 
+def _gf16(a: int, b: int) -> int:
+    """a times b in GF(16), modulo x^4 + x + 1."""
+    out = 0
+    for bit in range(4):
+        if b >> bit & 1:
+            out ^= a << bit
+    for bit in (6, 5, 4):
+        if out >> bit & 1:
+            out ^= 0b10011 << (bit - 4)
+    return out
+
+
+# The global parity of plain dual parity (no LRC) weights data unit i by these, by the number of data units D (woffko's
+# measurements of impulse pools; not seen on an image here). LRC weights the units of each group 1, 2, 3, ... instead
+# (verified on a 17-column Server 2022 space: every stripe recomputed matched).
+_DUAL_COEFFICIENTS = {5: (9, 1, 8, 2, 11), 6: (13, 9, 4, 1, 12, 8), 7: (13, 9, 4, 1, 12, 8, 5),
+                      8: (13, 9, 4, 1, 12, 8, 5, 2)}
+
+
+def _rs_packets(cell: bytes, sector: int) -> list[int]:
+    """The four packets of a cell for the GF(16) bit-matrix code: packet j joins quarter j of every sector (bit j of
+    each 4-bit symbol), as one integer."""
+    q = sector // 4
+    return [int.from_bytes(b"".join(cell[at + j * q:at + (j + 1) * q] for at in range(0, len(cell), sector)), "little")
+            for j in range(4)]
+
+
+def _rs_times(coefficient: int, packets: list[int]) -> list[int]:
+    """coefficient times a cell in packet form: output packet i takes input packet j where bit i of c * x^j is set."""
+    out = [0, 0, 0, 0]
+    for j in range(4):
+        product = _gf16(coefficient, 1 << j)
+        for i in range(4):
+            if product >> i & 1:
+                out[i] ^= packets[j]
+    return out
+
+
+def _stripe_verdict(cell, first: int, c: int, d: int, r: int, sizes, coefficients, sector):
+    """None if a stripe agrees with its parity, else (what, column): the one cell whose being wrong explains every
+    syndrome ("data", "local parity", "global parity"; column None and "several cells" where none does, "not located"
+    without a global parity). `cell(column)` gives the stripe's bytes in that column; data unit i is in column
+    (first + i) % c, parity unit j in (first - r + j) % c."""
+    wrong, start = [], 0
+    for group, size in enumerate(sizes):
+        acc = int.from_bytes(cell((first - r + group) % c), "little")
+        for i in range(start, start + size):
+            acc ^= int.from_bytes(cell((first + i) % c), "little")
+        if acc:
+            wrong.append((group, start, size, acc))
+        start += size
+    syndrome = None
+    if coefficients is not None:
+        q = _rs_packets(cell((first - r + len(sizes)) % c), sector)
+        for i in range(d):
+            q = [a ^ b for a, b in zip(q, _rs_times(coefficients[i], _rs_packets(cell((first + i) % c), sector)))]
+        syndrome = q if any(q) else None
+    if not wrong and syndrome is None:
+        return None
+    if coefficients is None:
+        return ("not located", None)
+    if not wrong:
+        return ("global parity", (first - r + len(sizes)) % c)
+    if len(wrong) > 1:
+        return ("several cells", None)
+    group, start, size, acc = wrong[0]
+    if syndrome is None:
+        return ("local parity", (first - r + group) % c)
+    error = _rs_packets(acc.to_bytes(len(cell(first % c)), "little"), sector)
+    for i in range(start, start + size):
+        if _rs_times(coefficients[i], error) == syndrome:
+            return ("data", (first + i) % c)
+    return ("several cells", None)
+
+
+@dataclass
+class ParityCheck:
+    """What VirtualDisk.compare_parity found."""
+    ranges: list            # (virtual offset, length) of each stripe that does not match its parity
+    checked: int            # stripes checked
+    culprits: list          # for each range: (what, column, member disk GUID), column/GUID None if not located
+    global_parity: str | None   # how the Reed-Solomon global parity was checked (None: single parity has none)
+
+
 class VirtualDisk(io.RawIOBase):
     """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
     disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
@@ -1022,13 +1106,18 @@ class VirtualDisk(io.RawIOBase):
             text += f"; {len(self.missing)} member disk(s) missing, read from the other copies"
         return text
 
-    def compare_parity(self, chunk: int = 1 << 20, progress=None):
-        """Check every stripe of a parity space against its parity on the members: the data cells of each local group
-        and the group's XOR parity XOR to zero (single parity: the whole row; the Reed-Solomon / global parity is not
-        checked). Returns (ranges, checked): the virtual (offset, length) of each stripe that does not match, and the
-        number of stripes checked. The members are checked alone: a write still in the write-back cache has not
-        touched them, so their data and parity still agree there (older than what the cache holds). None when a
-        column is rebuilt from parity: a rebuilt column matches by construction, so nothing could be found.
+    def compare_parity(self, chunk: int = 1 << 20, progress=None) -> ParityCheck | None:
+        """Check every stripe of a parity space against its parity on the members, and where one does not match,
+        name the cell (and so the member) that does not fit. Each local group's data cells and its XOR parity XOR to
+        zero; with dual parity or LRC the data cells times their coefficients over GF(16) (_rs_times) also give the
+        global (Reed-Solomon) parity unit. One wrong cell leaves syndromes that point at it: only a group's XOR
+        syndrome, its local parity cell; only the global one, the global parity cell; both, the data cell k of that
+        group whose coefficient times the XOR syndrome gives the global syndrome. Single parity cannot point: any
+        one cell, rebuilt, makes the stripe consistent.
+
+        The members are checked alone: a write still in the write-back cache has not touched them, so their data and
+        parity still agree there (older than what the cache holds). None when a column is rebuilt from parity: a
+        rebuilt column matches by construction, so nothing could be found.
 
         A mismatch means a member holds data older than the others (written while it was away: Windows records
         nothing on disk that says so) or a write cut off between data and parity. In such a stripe what a read
@@ -1037,46 +1126,94 @@ class VirtualDisk(io.RawIOBase):
             return None
         il, c, d, g = self.interleave, self.columns, self.data_columns, self.groups
         r = c - d
+        sizes = [d // g + (k < d % g) for k in range(g)]
+        coefficients = None
+        if r > g:                       # a global parity unit after the local ones
+            coefficients = ([k + 1 for size in sizes for k in range(size)] if g > 1 else _DUAL_COEFFICIENTS.get(d))
         # never more than `chunk` bytes of a column at once: several stripes when cells are small, a cell in slices
         # when it is larger (the interleave comes from the metadata: up to 256 MiB)
         rows, piece = max(1, chunk // il), min(il, chunk)
-        out, checked = [], 0
+        result = ParityCheck([], 0, [], None if r == 1 else "not checked: coefficients not known for this layout")
+        order = ()
+        if coefficients is not None:
+            # The code's packets are quarters of a logical sector (512 or 4096 bytes), which the metadata read here
+            # does not give: stripes sampled over the space settle which comes first, and each stripe is tried with
+            # both, so stale cells in the sample cannot turn the check off. A stripe that fits either is consistent.
+            sector = self._rs_sector(coefficients, sizes, min(piece, 64 << 10))
+            order = tuple(size for size in ((sector or 512), 4096 if sector != 4096 else 512) if piece % size == 0)
+            result.global_parity = (f"checked (GF(16) code over {sector}-byte sectors)" if sector else
+                                    "checked (the sampled stripes did not settle its sector size: each stripe is "
+                                    "tried with 512 and 4096 bytes)")
+            if not order:
+                coefficients, result.global_parity = None, "not checked: cells smaller than a sector"
+
+        def verdict(cell, first):
+            if coefficients is None:
+                return _stripe_verdict(cell, first, c, d, r, sizes, None, None)
+            found = []
+            for size in order:
+                one = _stripe_verdict(cell, first, c, d, r, sizes, coefficients, size)
+                if one is None:
+                    return None
+                found.append(one)
+            return next((one for one in found if one[1] is not None), found[0])
         for run in self.runs:
             stripes = run.rows * UNIT // il
             for s0 in range(0, stripes, rows):
                 if run.row * self.row_bytes + s0 * d * il >= self.size:
                     break
                 n = min(rows, stripes - s0)
-                bad = set()
+                verdicts = {}
                 for sub in range(0, il, piece):
                     cells = {}
                     for column, (member, base) in run.columns.items():
                         member.fh.seek(base + s0 * il + sub)
                         cells[column] = member.fh.read(n * il if n > 1 else piece)
                     for k in range(n):
-                        if k in bad:
-                            continue
                         lo, hi = (k * il, (k + 1) * il) if n > 1 else (0, piece)
-                        first, start = ((s0 + k) * d) % c, 0
-                        for group in range(g):
-                            size = d // g + (group < d % g)
-                            acc = int.from_bytes(cells[(first - r + group) % c][lo:hi], "little")
-                            for i in range(start, start + size):
-                                acc ^= int.from_bytes(cells[(first + i) % c][lo:hi], "little")
-                            if acc:
-                                bad.add(k)
-                                break
-                            start += size
+                        found = verdict(lambda col: cells[col][lo:hi], ((s0 + k) * d) % c)
+                        if found is not None:
+                            # every slice of a stripe must point at the same cell, or none is named
+                            verdicts[k] = found if verdicts.get(k, found) == found else ("several cells", None)
                 for k in range(n):
                     virtual = run.row * self.row_bytes + (s0 + k) * d * il
                     if virtual >= self.size:
                         break
-                    checked += 1
-                    if k in bad:
-                        out.append((virtual, d * il))
+                    result.checked += 1
+                    if k in verdicts:
+                        cell, column = verdicts[k]
+                        member = run.columns[column][0] if column is not None else None
+                        result.ranges.append((virtual, d * il))
+                        result.culprits.append((cell, column, member.disk_guid if member is not None else None))
                 if progress:
                     progress(run.row, s0)
-        return out, checked
+        return result
+
+    def _rs_sector(self, coefficients, sizes, length: int):
+        """The sector size the global parity is coded over (its four packets are quarters of a logical sector: 512
+        or 4096 bytes), from up to 64 stripes spread over the space whose local parity agrees: the size that makes
+        the most of them consistent, or None if neither does."""
+        c, d = self.columns, self.data_columns
+        r, il = c - d, self.interleave
+        score = {512: 0, 4096: 0}
+        stripes = [(run, s) for run in self.runs for s in range(run.rows * UNIT // il)]
+        for run, s in stripes[::max(1, len(stripes) // 64)][:64]:
+            if run.row * self.row_bytes + s * d * il >= self.size:
+                continue
+            cells = {}
+            for column, (member, base) in run.columns.items():
+                member.fh.seek(base + s * il)
+                cells[column] = member.fh.read(length)
+            if not any(any(v) for v in cells.values()):
+                continue        # zeros fit any sector size
+            if _stripe_verdict(lambda col: cells[col], (s * d) % c, c, d, r, sizes, None, None) is not None:
+                continue        # its local parity does not agree: no help
+            for size in score:
+                if length % size == 0 and _stripe_verdict(lambda col: cells[col], (s * d) % c, c, d, r, sizes,
+                                                           coefficients, size) is None:
+                    score[size] += 1
+        best = max(score, key=lambda size: (score[size], -size))      # a tie: 512, the usual logical sector
+        return best if score[best] else None
 
     def compare_copies(self, chunk: int = 1 << 20, progress=None) -> list[tuple[int, int]]:
         """Virtual (offset, length) ranges, in interleave units, where the copies of a mirror differ."""

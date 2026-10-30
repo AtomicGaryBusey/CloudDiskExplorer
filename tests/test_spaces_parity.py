@@ -305,5 +305,85 @@ def test_the_parity_check_reads_a_wide_cell_in_slices_and_still_finds_a_mismatch
     members = [Member(Counting(2 * UNIT, bytes(cells[c])), guids[c], dict(guids), {1: sp}) for c in range(3)]
     vd = VirtualDisk(members, 1, il)
     Counting.biggest = 0
-    bad, checked = vd.compare_parity(chunk=64 << 10)
-    assert bad == [(2 * il, 2 * il)] and checked == 2 and Counting.biggest <= 64 << 10
+    found = vd.compare_parity(chunk=64 << 10)
+    assert found.ranges == [(2 * il, 2 * il)] and found.checked == 2 and Counting.biggest <= 64 << 10
+
+
+def _encode_global(data_cells, weights, sector=512):
+    """The global parity of a stripe, written here from woffko's description independently of cdexp: each sector
+    of a cell is four packets of a quarter of it, packet j holding bit j of 4-bit symbols, and weight w times a cell
+    XORs input packet j into output packet i where bit i of w * x^j (GF(16), x^4 + x + 1) is set."""
+    def gf(a, b):
+        out = 0
+        for bit in range(4):
+            if b >> bit & 1:
+                out ^= a << bit
+        for bit in (6, 5, 4):
+            if out >> bit & 1:
+                out ^= 0b10011 << (bit - 4)
+        return out
+
+    q = sector // 4
+    out = bytearray(len(data_cells[0]))
+    for cell, w in zip(data_cells, weights):
+        for at in range(0, len(cell), sector):
+            for j in range(4):
+                product = gf(w, 1 << j)
+                for i in range(4):
+                    if product >> i & 1:
+                        dst = at + i * q
+                        out[dst:dst + q] = bytes(a ^ b for a, b in zip(out[dst:dst + q], cell[at + j * q:at + (j + 1) * q]))
+    return bytes(out)
+
+
+@pytest.mark.parametrize("columns,groups,weights,sector", [
+    (7, None, (9, 1, 8, 2, 11), 512),               # plain dual parity, 5 data units (woffko's table)
+    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 512),      # LRC: 5 + 4, each group weighted 1, 2, 3, ...
+    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 4096),     # a space of 4 KiB logical sectors: packets of 1 KiB
+])
+def test_dual_parity_names_the_member_whose_cell_does_not_fit(columns, groups, weights, sector):
+    import random
+
+    rng = random.Random(columns)
+    il, rows = 8192, 8
+    g = groups or 1
+    d = columns - g - 1
+    cells = {c: bytearray(rows * il) for c in range(columns)}
+    for s in range(rows):
+        first = (s * d) % columns
+        data = [rng.randbytes(il) for _ in range(d)]
+        for k, cell in enumerate(data):
+            cells[(first + k) % columns][s * il:(s + 1) * il] = cell
+        start = 0
+        for group in range(g):
+            size = d // g + (group < d % g)
+            acc = 0
+            for cell in data[start:start + size]:
+                acc ^= int.from_bytes(cell, "little")
+            cells[(first + d + group) % columns][s * il:(s + 1) * il] = acc.to_bytes(il, "little")
+            start += size
+        cells[(first + d + g) % columns][s * il:(s + 1) * il] = _encode_global(data, weights, sector)
+    guids = {c: bytes([c + 1]) * 16 for c in range(columns)}
+    sp = Space(id=1, name="x", size=rows * d * il, slab_size=UNIT, interleave_log2=13, object_id=10,
+               resiliency=3, redundancy=2, groups=groups)
+    sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c in range(columns)]
+
+    def check(altered=None):
+        members = []
+        for c in range(columns):
+            data = bytearray(cells[c])
+            if c == altered:
+                for s in range(rows):           # part of every cell of the column: data, local and global parity
+                    data[s * il + 100] ^= 0x41
+            members.append(Member(_At(2 * UNIT, bytes(data)), guids[c], dict(guids), {1: sp}))
+        return VirtualDisk(members, 1, il).compare_parity()
+
+    clean = check()
+    assert not clean.ranges and clean.global_parity == f"checked (GF(16) code over {sector}-byte sectors)"
+    kinds = set()
+    for altered in range(columns):
+        found = check(altered)
+        assert len(found.ranges) == rows, altered
+        assert {(column, guid) for _what, column, guid in found.culprits} == {(altered, guids[altered])}, altered
+        kinds |= {what for what, _c, _g in found.culprits}
+    assert kinds == {"data", "local parity", "global parity"}      # the cell rotates: every kind is named somewhere

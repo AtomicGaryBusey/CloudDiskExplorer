@@ -528,15 +528,16 @@ def test_a_member_that_missed_writes_is_found_by_its_parity(stale_pool):
     got = _files(all_three)
     assert sorted(p for p in want if got[p] != want[p]) == \
         ["/away/f054_1048576.bin", "/away/f055_3000000.bin", "/away/f056_6291456.bin"]
-    bad, checked = all_three.compare_parity()
-    assert len(bad) == 17 and checked == 4096
+    found = all_three.compare_parity()
+    assert len(found.ranges) == 17 and found.checked == 4096
+    assert set(found.culprits) == {("not located", None, None)}         # single parity cannot say which member
     assert _stale(stale_pool, "away", (2, 3)).compare_parity() is None    # a rebuilt column matches by construction
 
 
 def test_a_member_taken_back_is_brought_up_to_date(stale_pool):
     want = {"/" + row["path"]: row["sha256"] for row in _csv(stale_pool / "manifest-returned.csv")}
     disk = _stale(stale_pool, "returned", (1, 2, 3))
-    assert _files(disk) == want and not disk.compare_parity()[0]
+    assert _files(disk) == want and not disk.compare_parity().ranges
 
 
 def test_check_disk_names_the_stripes_that_do_not_match_their_parity(stale_pool):
@@ -546,7 +547,8 @@ def test_check_disk_names_the_stripes_that_do_not_match_their_parity(stale_pool)
 
     result = ops.run_check_disk(_stale(stale_pool, "away", (1, 2, 3)),
                                 types.SimpleNamespace(extract=None, extract_all=False), lambda *_: None)
-    assert result.summary["parity"].startswith("17 of ")
+    assert result.summary["parity"].startswith("17 of ") and "single parity cannot say which member" in \
+        result.summary["parity"]
     assert sum(1 for r in result.rows if r["what"].startswith("stripe does not match its parity")) == 17
 
 
@@ -556,8 +558,8 @@ def test_every_stripe_of_a_clean_parity_space_matches_its_parity(mirror_pool):
     from cdexp import cli
 
     d, _ = mirror_pool
-    bad, checked = cli.open_any(_spec(d, "Parity3")).compare_parity()
-    assert not bad and checked == 16384
+    found = cli.open_any(_spec(d, "Parity3")).compare_parity()
+    assert not found.ranges and found.checked == 16384 and found.global_parity is None
 
 
 def test_lost_mirror_slabs_are_refused(mirror_pool):

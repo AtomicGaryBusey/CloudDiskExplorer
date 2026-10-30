@@ -6424,11 +6424,14 @@ def run_check_disk(disk, opts, log) -> Result:
         # A Storage Spaces parity space: every stripe on the members against its parity.
         log("checking every stripe of the parity space against its parity")
         parity = disk.compare_parity()
-        for offset, length in (parity[0] if parity else ()):
+        for (offset, length), (cell, column, guid) in zip(parity.ranges if parity else (),
+                                                           parity.culprits if parity else ()):
+            who = (f"; the cell that does not fit: member disk {guid.hex()}, column {column} ({cell})"
+                   if guid is not None else f"; {cell}")
             rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
                          "what": "stripe does not match its parity (Storage Spaces: a member holds older data than "
                                  "the others, or a write was cut off; what reads return there depends on which "
-                                 "members are given)", "finding": True})
+                                 "members are given)" + who, "finding": True})
     chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or diskcheck.unexplained_kind(r.kind))]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
@@ -6442,11 +6445,29 @@ def run_check_disk(disk, opts, log) -> Result:
         summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
                                     else f"all {disk.copies} copies agree")
     if parity is not None:
-        bad, checked = parity
-        summary["parity"] = (f"{len(bad)} of {checked} stripe(s) do not match their parity: a member may hold data "
-                             "older than the others (Windows records nothing on disk that says which); read without "
-                             "a member to see what the others hold" if bad else
-                             f"all {checked} stripe(s) match their parity")
+        if parity.ranges:
+            named = {}
+            for _cell, _column, guid in parity.culprits:
+                if guid is not None:
+                    named[guid] = named.get(guid, 0) + 1
+            text = (f"{len(parity.ranges)} of {parity.checked} stripe(s) do not match their parity: a member may hold "
+                    "data older than the others (Windows records nothing on disk that says which)")
+            if named:
+                text += "; the cell that does not fit is on " + ", ".join(
+                    f"member disk {guid.hex()} in {n}" for guid, n in sorted(named.items(), key=lambda kv: -kv[1]))
+                if sum(named.values()) < len(parity.ranges):
+                    text += f", and on no one member in {len(parity.ranges) - sum(named.values())}"
+                text += "; read without that member to see what the others hold"
+            elif parity.global_parity is None:
+                text += ("; single parity cannot say which member (any one, rebuilt from the others, fits): read "
+                         "without each in turn to compare")
+            else:
+                text += "; no one member's cell explains them"
+        else:
+            text = f"all {parity.checked} stripe(s) match their parity"
+        if parity.global_parity is not None:
+            text += f"; global (Reed-Solomon) parity {parity.global_parity}"
+        summary["parity"] = text
     elif getattr(disk, "parity", False):
         summary["parity"] = ("not checked: a member is missing and its column is rebuilt from parity, so every stripe "
                              "matches by construction")
