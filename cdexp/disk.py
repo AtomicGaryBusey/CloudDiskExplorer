@@ -329,6 +329,33 @@ def recognize_unread(fh) -> str | None:
     return None
 
 
+_LVM_BACKING_SUFFIX = {
+    "thin-pool metadata backing": "_tmeta",
+    "thin-pool data backing": "_tdata",
+    "cache-pool metadata backing": "_cmeta",
+    "cache-pool data backing": "_cdata",
+}
+
+
+def _lvm_lv_note(name: str, visible: bool, claimed_roles: list) -> str | None:
+    """The listing note for one LVM logical volume (for `_lvm_volumes`).
+
+    `claimed_roles` is every pool-backing role a thin-pool/cache-pool segment asserted for this LV. A genuine
+    backing LV is non-visible, claimed exactly once, and named by LVM's convention (`_tmeta`/`_tdata`/`_cmeta`/
+    `_cdata`); anything else is surfaced as "claimed ... (unverified)" so tampered metadata cannot pass a real
+    volume off as housekeeping. The hidden-flag note is kept even when a role applies, so a role label never masks
+    that an LV is not marked VISIBLE — both facts reach the examiner.
+    """
+    parts = []
+    if claimed_roles:
+        role = sorted(set(claimed_roles))[0]
+        verified = visible is False and len(claimed_roles) == 1 and name.endswith(_LVM_BACKING_SUFFIX.get(role, "\0"))
+        parts.append(role if verified else f"claimed {role} (unverified)")
+    if not visible:
+        parts.append("hidden (not marked VISIBLE in LVM metadata)")
+    return "; ".join(parts) or None
+
+
 def _lvm_volumes(pv_fh, pv_offset: int):
     """Yield (label, absolute offset or None, size, file object or None, note) for EVERY logical volume.
 
@@ -348,9 +375,10 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     vg = LVM2([pv_fh]).volume_group
     sector = 512
     pvs = vg.physical_volumes
-    # Role labels for a pool's own backing LVs, taken ONLY from a thin-pool/cache-pool segment that names them. Used
-    # to LABEL these LVs in the listing, never to hide them — so a forged reference cannot make a volume disappear.
-    roles = {}
+    # Pool-backing role claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
+    # `pool`/`data` field on an ordinary segment). Collected as a list per LV so _lvm_lv_note can see a double
+    # claim. Used to LABEL LVs in the listing, never to hide them — a forged reference can only mislabel.
+    claims = {}
     for lv in vg.logical_volumes.values():
         for segment in lv.segments:
             kind = getattr(segment, "type", None)
@@ -363,10 +391,10 @@ def _lvm_volumes(pv_fh, pv_offset: int):
             for attr, role in pairs:
                 ref = getattr(segment, attr, None)
                 if isinstance(ref, str):
-                    roles.setdefault(ref, role)
+                    claims.setdefault(ref, []).append(role)
     for name, lv in vg.logical_volumes.items():
         visible = getattr(lv, "is_visible", True)
-        note = roles.get(name) or (None if visible else "hidden LV (not marked VISIBLE in LVM metadata)")
+        note = _lvm_lv_note(name, visible, claims.get(name, []))
         try:
             fh = lv.open()
         except Exception as exc:

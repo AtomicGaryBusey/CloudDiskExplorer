@@ -7,7 +7,7 @@ import gzip
 import io
 from pathlib import Path
 
-from cdexp.disk import _lvm_volumes
+from cdexp.disk import _lvm_lv_note, _lvm_volumes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -43,8 +43,24 @@ def test_no_lv_is_dropped_and_each_is_labelled():
     vols = {label: (fh, note) for label, _, _, fh, note in _lvm_volumes(io.BytesIO(_image("lvm-thin")), 0)}
     assert set(vols) == {f"lvm:lvm-thin/{n}" for n in
                          ("data", "lv-1", "lv-2", "data_tmeta", "data_tdata", "lvol0_pmspare")}
-    assert "thin-pool metadata backing" in vols["lvm:lvm-thin/data_tmeta"][1]
-    assert "thin-pool data backing" in vols["lvm:lvm-thin/data_tdata"][1]
-    assert "hidden LV" in vols["lvm:lvm-thin/lvol0_pmspare"][1]
+    # a verified backing LV carries BOTH its role label and the hidden note — the role never masks the hidden flag
+    assert vols["lvm:lvm-thin/data_tmeta"][1] == "thin-pool metadata backing; hidden (not marked VISIBLE in LVM metadata)"
+    assert vols["lvm:lvm-thin/data_tdata"][1] == "thin-pool data backing; hidden (not marked VISIBLE in LVM metadata)"
+    assert "hidden" in vols["lvm:lvm-thin/lvol0_pmspare"][1]
     container_fh, container_note = vols["lvm:lvm-thin/data"]
     assert container_fh is None and "not independently readable" in container_note
+
+
+def test_lv_note_flags_tampered_backing_claims():
+    # a genuine backing LV: hidden, one claim, conventional name -> trusted label, plus the hidden note
+    assert _lvm_lv_note("pool_tdata", False, ["thin-pool data backing"]) == \
+        "thin-pool data backing; hidden (not marked VISIBLE in LVM metadata)"
+    # a VISIBLE LV claimed as backing is suspicious -> unverified (a real volume could be mislabelled housekeeping)
+    assert _lvm_lv_note("victim", True, ["thin-pool data backing"]) == "claimed thin-pool data backing (unverified)"
+    # claimed by more than one pool segment -> unverified
+    assert "unverified" in _lvm_lv_note("x_tdata", False, ["thin-pool data backing", "thin-pool metadata backing"])
+    # a name that breaks LVM's backing convention -> unverified
+    assert "unverified" in _lvm_lv_note("notconventional", False, ["thin-pool data backing"])
+    # ordinary volumes: visible user LV has no note; a hidden LV with no claim is flagged hidden
+    assert _lvm_lv_note("lv-1", True, []) is None
+    assert _lvm_lv_note("lvol0_pmspare", False, []) == "hidden (not marked VISIBLE in LVM metadata)"
