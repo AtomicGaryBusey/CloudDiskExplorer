@@ -25,8 +25,20 @@ def test_single_pv_linear_lv_is_assembled():
     assert off == 1048576 and fh.read(16) is not None
 
 
-def test_a_thin_pool_does_not_drop_the_rest_of_the_volume_group():
-    # a thin-pool LV cannot be opened by dissect (needs open_pool()); it must be skipped, not abort the whole VG
-    names = [label for label, *_ in _lvm_volumes(io.BytesIO(_image("lvm-thin")), 0)]
-    assert names                                  # the openable LVs are still yielded
-    assert "lvm:lvm-thin/lv-1" in names and "lvm:lvm-thin/lv-2" in names
+def test_thin_volumes_are_read_and_internal_lvs_are_hidden():
+    # The two thin volumes read through the pool (ThinSegment.open -> open_pool); the thin-pool container and the
+    # hidden internal LVs (data_tdata, data_tmeta, lvol0_pmspare) are not presented as volumes.
+    vols = list(_lvm_volumes(io.BytesIO(_image("lvm-thin")), 0))
+    names = {label for label, *_ in vols}
+    assert names == {"lvm:lvm-thin/lv-1", "lvm:lvm-thin/lv-2"}
+    assert not any(n.endswith(("_tdata", "_tmeta", "_pmspare")) or n.endswith("/data") for n in names)
+    by_name = {label: fh for label, _, _, fh in vols}
+    fh = by_name["lvm:lvm-thin/lv-1"]
+    fh.seek(0)
+    assert len(fh.read(4096)) == 4096             # a thin volume's data is actually readable, mapped via the pool
+
+
+def test_thin_volumes_read_without_a_prefetch_offset():
+    # a thin volume is mapped through the pool, not contiguous on disk, so it has no absolute offset
+    offs = {label: off for label, off, _, _ in _lvm_volumes(io.BytesIO(_image("lvm-thin")), 0)}
+    assert offs == {"lvm:lvm-thin/lv-1": None, "lvm:lvm-thin/lv-2": None}

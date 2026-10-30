@@ -17,7 +17,7 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 | BSD disklabel | **yes** | `dissect.volume.disk` | |
 | LVM2, single PV, one linear segment | **yes** | `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py` | gets an absolute offset, so the prefetch planners run on it |
 | LVM2, single PV, striped / mirrored / multi-segment | **yes** | `_lvm_volumes` (via dissect's LV stream); `tests/test_lvm_volume.py` | read without the prefetch-offset optimisation |
-| LVM2 **thin pools** | **no** | — | dissect opens a thin LV only through `open_pool()`; `lv.open()` raises. cdexp now **skips** a thin LV (it no longer aborts the whole volume group — fixed in this pass) but does not read it. Gap. |
+| LVM2 **thin pools** | **yes** | `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py` | the thin volumes are read (dissect's `ThinSegment.open` maps them through the pool); the pool container and hidden internal LVs (`_tdata`/`_tmeta`/`pmspare`) are not presented as volumes (`is_visible`) |
 | LVM2 **spanning multiple PVs** | **no** | — | `_lvm_volumes` is called per partition with one PV (`LVM2([pv_fh])`), so a VG whose extents span several disks/partitions is incomplete. Gap. |
 | Windows Storage Spaces — simple (striped) | **yes** | `cdexp/spaces.py`, `spaces:A+B#SPACE`; `tests/test_spaces.py` | a member disk is detected and the user is told to open with `spaces:` |
 | Windows Storage Spaces — mirror (2/3-way) | **yes** | `cdexp/spaces.py`; `tests/test_spaces.py` (`spaces-mirror`) | `compare_copies` checks the copies agree |
@@ -39,13 +39,13 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
    assembler or consumer. Needs: read the LDM private region, walk the VMDB database, reassemble disk-group →
    component → volume → partition, and build spanned/striped/mirror/RAID-5 streams. Legacy (superseded by Storage
    Spaces). Fixtures: a Windows VM converting a disk to dynamic and making the volume types (dissect ships none).
-2. **LVM thin pools** — read a thin LV through `dissect.volume`'s `open_pool()` / the `dm` thin parser, instead of
-   skipping it. Fixture: `tests/fixtures/lvm-thin.bin.gz` (already present).
-3. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
+2. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
    rather than one PV per partition.
-4. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
+3. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
    Fixture: a parity space made on a Windows VM.
-5. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
+4. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
+5. **Deleted thin volumes** — a thin pool's `_tdata` backing can hold data from thin LVs no longer in the metadata;
+   recovering them (reading the pool's `_tmeta` btree for orphaned mappings) is a forensic carving angle, not done.
 
 ## Verified in this pass
 
@@ -56,3 +56,4 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
   openable LVs. (Fixed 2026-10-29.)
 - Storage Spaces simple/mirror and VSS remain covered by their existing tests.
 - **MD RAID wired 2026-10-29** (`cdexp/mdraid.py`): `md:` source assembles linear/0/1/4/5/6/10 from named members, a RAID1 from a single member, and a member disk is described in the listing. Still open: auto-assembling a single-member array without naming it, and MD RAID on top of partitions vs whole disk.
+- **LVM thin pools confirmed read 2026-10-29**: the thin volumes were already read once the pool-skip fix stopped aborting the VG; this pass verified that (`tests/test_lvm_volume.py` reads `lv-1`'s data through the pool) and stopped `_lvm_volumes` presenting LVM's hidden internal LVs (`_tdata`/`_tmeta`/`pmspare`) as volumes, using `is_visible`. The task was not "wire `open_pool()`" — dissect's `ThinSegment.open` already calls it.

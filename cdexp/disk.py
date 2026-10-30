@@ -343,11 +343,17 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     sector = 512
     pvs = vg.physical_volumes
     for name, lv in vg.logical_volumes.items():
+        if not getattr(lv, "is_visible", True):
+            # LVM's hidden internal LVs — a thin pool's _tdata (raw backing) and _tmeta (btree metadata), a
+            # pmspare — are housekeeping, not user volumes (lvs hides them without -a). The user's thin volumes are
+            # visible and read below (their ThinSegment.open() maps them through the pool).
+            continue
         try:
             fh = lv.open()
         except Exception:
-            # One LV we cannot open (a thin-pool, which dissect opens only through open_pool(); an LV whose extents
-            # are on another PV not fed here) must not drop the rest of the volume group.
+            # The thin-pool container itself is visible but cannot be opened for reading (dissect raises; its thin
+            # volumes are the real ones, handled above). An LV whose extents are on another PV not fed here also
+            # lands here. Either way, skip it without dropping the rest of the volume group.
             continue
         size = getattr(fh, "size", 0) or 0
         offset = None
