@@ -464,6 +464,10 @@ the volume (see `cdexp/fvefix.py`).
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through
   `dissect.volume.md`. See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
+- **LVM volume groups spanning several disks.** A single-PV VG on a partition is read automatically; one whose
+  extents span physical volumes on different disks is assembled by naming them: `cdexp add db
+  'vg:DISK1+DISK2#vgname/lvname'` (`#vg/lv` picks the logical volume; the one obvious volume is picked without it).
+  A per-partition listing points an LV it cannot read alone at the `vg:` source. Read through `dissect.volume.lvm`.
 
 See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
 

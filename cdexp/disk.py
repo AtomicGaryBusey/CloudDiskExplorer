@@ -406,6 +406,9 @@ def _lvm_volumes(pv_fh, pv_offset: int):
             # nothing is silently dropped, with the reason and no readable file.
             reason = (str(exc).split(",", 1)[0] or type(exc).__name__)[:80]
             detail = f"not independently readable ({reason})"
+            if "Physical volume not found" in str(exc):
+                # the LV spans PVs on disks not fed here; point at the multi-PV source that gathers them
+                detail += f"; part of a multi-PV volume group — open with vg:DISK1+DISK2#{vg.name}/{name}"
             yield f"lvm:{vg.name}/{name}", None, 0, None, f"{note}; {detail}" if note else detail
             continue
         size = getattr(fh, "size", 0) or 0

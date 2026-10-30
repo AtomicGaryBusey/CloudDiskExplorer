@@ -10,3 +10,10 @@ dissect.volume, reused to verify cdexp's LVM assembly (cdexp/disk.py _lvm_volume
   tests/_data/lvm/lvm-thin.bin.gz  a volume group with a thin pool
 
 Credited in the README. A first-party LVM/MD fixture (QEMU-built) is a follow-up; see docs/forensics/volume-layer-coverage.md.
+
+lvm-mirror-1.bin.gz, lvm-mirror-2.bin.gz
+----------------------------------------
+Two PVs (pv0, pv1) of one volume group "lvm-mirror" holding a mirror LV, from the same dissect.volume suite
+(tests/_data/lvm/). Used to test cdexp's multi-PV assembly (the vg: source, cdexp/lvmvg.py): the mirror leg on pv1
+reads only when both PVs are fed. Reused with credit; a first-party linear-LV-spanning-two-PVs fixture (built on a
+Linux VM with pvcreate/vgcreate/lvcreate) is an optional follow-up.

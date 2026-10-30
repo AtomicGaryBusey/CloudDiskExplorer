@@ -18,7 +18,7 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 | LVM2, single PV, one linear segment | **yes** | `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py` | gets an absolute offset, so the prefetch planners run on it |
 | LVM2, single PV, striped / mirrored / multi-segment | **yes** | `_lvm_volumes` (via dissect's LV stream); `tests/test_lvm_volume.py` | read without the prefetch-offset optimisation |
 | LVM2 **thin pools** | **yes** | `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py` | thin volumes are read (dissect's `ThinSegment.open` maps them through the pool); **every** LV is surfaced and labelled, none dropped — a pool's backing (`_tdata`/`_tmeta`) labelled from the pool segment, other non-visible LVs flagged "hidden", the un-openable pool container listed with its reason; nothing is hidden on the editable `VISIBLE` flag |
-| LVM2 **spanning multiple PVs** | **no** | — | `_lvm_volumes` is called per partition with one PV (`LVM2([pv_fh])`), so a VG whose extents span several disks/partitions is incomplete. Gap. |
+| LVM2 **spanning multiple PVs** | **yes** | `cdexp/lvmvg.py`, `vg:DISK1+DISK2#vg/lv`; `tests/test_lvmvg.py` | auto-detection is per-partition (one PV); a VG whose extents span PVs on several disks/partitions is assembled by naming them, like `md:` — a single LV is returned, and a per-partition listing points an unreadable spanning LV at `vg:` |
 | Windows Storage Spaces — simple (striped) | **yes** | `cdexp/spaces.py`, `spaces:A+B#SPACE`; `tests/test_spaces.py` | a member disk is detected and the user is told to open with `spaces:` |
 | Windows Storage Spaces — mirror (2/3-way) | **yes** | `cdexp/spaces.py`; `tests/test_spaces.py` (`spaces-mirror`) | `compare_copies` checks the copies agree |
 | Windows Storage Spaces — **parity** | **no** | — | `spaces.py` raises "parity space: not supported yet". Gap. |
@@ -39,12 +39,10 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
    assembler or consumer. Needs: read the LDM private region, walk the VMDB database, reassemble disk-group →
    component → volume → partition, and build spanned/striped/mirror/RAID-5 streams. Legacy (superseded by Storage
    Spaces). Fixtures: a Windows VM converting a disk to dynamic and making the volume types (dissect ships none).
-2. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
-   rather than one PV per partition.
-3. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
+2. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
    Fixture: a parity space made on a Windows VM.
-4. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
-5. **Deleted thin volumes** — a thin pool's `_tdata` backing can hold data from thin LVs no longer in the metadata;
+3. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
+4. **Deleted thin volumes** — a thin pool's `_tdata` backing can hold data from thin LVs no longer in the metadata;
    recovering them (reading the pool's `_tmeta` btree for orphaned mappings) is a forensic carving angle, not done.
 
 ## Verified in this pass
@@ -55,5 +53,6 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
   **every** LV on that PV. `_lvm_volumes` now skips an unopenable LV and keeps the rest; a thin image yields its
   openable LVs. (Fixed 2026-10-29.)
 - Storage Spaces simple/mirror and VSS remain covered by their existing tests.
+- **Multi-PV LVM wired 2026-10-29** (`cdexp/lvmvg.py`): a `vg:DISK1+DISK2#vg/lv` source gathers every PV found across the named disks/partitions, groups them by volume group, assembles the chosen one with `LVM2`, and returns the selected LV's stream (mirrors `md:`). Verified on dissect's two-PV `lvm-mirror` images: the mirror leg on the second PV reads only when both PVs are named, and a per-partition listing now points an unreadable spanning LV at `vg:` (`tests/test_lvmvg.py`, `tests/test_lvm_volume.py`).
 - **MD RAID wired 2026-10-29** (`cdexp/mdraid.py`): `md:` source assembles linear/0/1/4/5/6/10 from named members, a RAID1 from a single member, and a member disk is described in the listing. Still open: auto-assembling a single-member array without naming it, and MD RAID on top of partitions vs whole disk.
 - **LVM thin pools confirmed read 2026-10-29**: the thin volumes were already read once the pool-skip fix stopped aborting the VG; this pass verified that (`tests/test_lvm_volume.py` reads `lv-1`'s data through the pool). The task was not "wire `open_pool()`" — dissect's `ThinSegment.open` already calls it. After three rounds of background security review of this spot, `_lvm_volumes` now **drops nothing**: every LV is surfaced and labelled in `note`. The `VISIBLE` flag is plaintext LVM metadata an adversary with disk-write access can edit, so no LV is ever hidden on it; a pool's `_tdata`/`_tmeta` backing is only *labelled* (from a thin-pool/cache-pool segment naming it — not a stray `pool`/`data` field on an ordinary segment), and a backing claim that is inconsistent (a VISIBLE LV, a double claim, or a name that is not the claiming pool's own `<pool>_tmeta`/`_tdata`) is labelled "claimed … (unverified)" so tampered metadata cannot pass a real volume off as housekeeping; the role label is kept alongside the "hidden" note, never masking it; other non-visible LVs are flagged "hidden", and the un-openable thin-pool container is listed with fh `None` and the reason.

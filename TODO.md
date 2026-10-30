@@ -496,8 +496,11 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     pool segment; other non-visible LVs flagged "hidden"; the un-openable pool container listed with its reason).
     Nothing is hidden on the editable `VISIBLE` flag — a forensic tool must not inherit suppression from
     attacker-editable metadata. Still open: recovering deleted thin LVs from the pool's `_tdata` backing (carving).
-  - **LVM spanning multiple PVs** — gather every PV of a VG across partitions/disks and feed them to `LVM2`
-    together, not one PV per partition.
+  - **LVM spanning multiple PVs — done 2026-10-29** (`cdexp/lvmvg.py`, the `vg:` source; `tests/test_lvmvg.py`):
+    `vg:DISK1+DISK2#vg/lv` gathers every PV across the named disks/partitions, groups by VG, assembles the chosen
+    one with `LVM2`, and returns the selected LV's stream (mirrors `md:`; `vg:` avoids the existing `lvm:vg/lv`
+    label namespace). A per-partition listing now points an unreadable spanning LV at the `vg:` source. Verified on
+    dissect's two-PV `lvm-mirror` images. Optional follow-up: a first-party linear-LV-spanning-two-PVs fixture.
   - **Storage Spaces parity** — `cdexp/spaces.py` does simple and mirror; add single/dual parity.
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 

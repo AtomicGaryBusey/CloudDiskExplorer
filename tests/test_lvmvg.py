@@ -1,0 +1,69 @@
+"""Multi-PV LVM volume-group assembly (cdexp/lvmvg.py, the vg: source), on Fox-IT's dissect.volume lvm-mirror
+images (AGPL; see tests/fixtures/lvm-SOURCE.txt) — two PVs of one VG. LVM cannot be built offline here. See
+docs/forensics/volume-layer-coverage.md."""
+
+import gzip
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+from cdexp.lvmvg import is_pv
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _pvs(tmp_path, *names) -> str:
+    """Gunzip the named PV images to raw files and return a `vg:` spec over them."""
+    paths = []
+    for name in names:
+        out = tmp_path / f"{name}.img"
+        with gzip.open(FIXTURES / f"{name}.bin.gz", "rb") as src, open(out, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        paths.append(str(out))
+    return "vg:" + "+".join(paths)
+
+
+def test_the_vg_assembles_and_its_user_volume_is_auto_selected(env):
+    disk = cli.open_any(_pvs(env, "lvm-mirror-1", "lvm-mirror-2"))
+    assert disk.name == "lvm-mirror/mirrormirror"     # the one visible LV, chosen without a selector
+    assert disk.size == 4194304 and len(disk.read(4096)) == 4096
+
+
+def test_a_leg_on_the_second_pv_reads_only_when_both_pvs_are_given(env):
+    # mirrormirror_mimage_1 lives on pv1: it reads when both PVs are fed, and fails with only the first
+    disk = cli.open_any(_pvs(env, "lvm-mirror-1", "lvm-mirror-2") + "#lvm-mirror/mirrormirror_mimage_1")
+    disk.seek(0)
+    assert len(disk.read(4096)) == 4096
+    with pytest.raises(SystemExit, match="Physical volume not found"):
+        cli.open_any(_pvs(env, "lvm-mirror-1") + "#lvm-mirror/mirrormirror_mimage_1")
+
+
+def test_unknown_logical_volume_is_an_error(env):
+    with pytest.raises(SystemExit, match="no logical volume 'nope'"):
+        cli.open_any(_pvs(env, "lvm-mirror-1", "lvm-mirror-2") + "#lvm-mirror/nope")
+
+
+def test_no_pv_in_the_given_disks_is_an_error(env):
+    import io
+    assert not is_pv(io.BytesIO(b"\x00" * 100000))    # a non-PV volume is not mistaken for one
+    blank = env / "blank.img"
+    blank.write_bytes(b"\x00" * (1 << 20))
+    with pytest.raises(SystemExit, match="no LVM physical volume"):
+        cli.open_any(f"vg:{blank}")
+
+
+def test_a_pv_is_recognised(env):
+    out = env / "pv.img"
+    with gzip.open(FIXTURES / "lvm-mirror-1.bin.gz", "rb") as src, open(out, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with open(out, "rb") as fh:
+        assert is_pv(fh)

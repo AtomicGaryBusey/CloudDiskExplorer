@@ -51,6 +51,14 @@ def test_no_lv_is_dropped_and_each_is_labelled():
     assert container_fh is None and "not independently readable" in container_note
 
 
+def test_a_pv_only_lv_points_at_the_multi_pv_source():
+    # fed only one PV of the two-PV lvm-mirror VG, the leg on the other PV is unreadable and the note says how to
+    # assemble the whole VG with the vg: source
+    notes = {label: note for label, _, _, _, note in _lvm_volumes(io.BytesIO(_image("lvm-mirror-1")), 0)}
+    leg = notes["lvm:lvm-mirror/mirrormirror_mimage_1"]
+    assert "not independently readable" in leg and "vg:DISK1+DISK2#lvm-mirror/mirrormirror_mimage_1" in leg
+
+
 def test_lv_note_flags_tampered_backing_claims():
     # a genuine backing LV: hidden, one claim, named exactly <pool>_tdata -> trusted label, plus the hidden note
     assert _lvm_lv_note("pool_tdata", False, [("thin-pool data backing", "pool")]) == \
