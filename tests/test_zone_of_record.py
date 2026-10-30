@@ -350,3 +350,26 @@ def test_timeline_fractions_and_the_deleted_marker(env, fat16, tmp_path):
     assert all(int(float(t)) == int(p.split("|")[10]) for t, p in zip(crtimes, plain))
     assert any(line.split("|")[1].endswith(" (deleted)") for line in plain)
     assert {line.split("|")[3] for line in plain} <= {"r/rrwxr-xr-x", "d/drwxr-xr-x", "l/lrwxrwxrwx"}
+
+
+def test_a_missing_tz_database_is_named_as_such(monkeypatch):
+    # Windows has no system tz database; without the tzdata package every named zone fails. Say that, rather than
+    # calling a real zone name unknown (found on a Windows 11 x86-64 run, 2026-10-30).
+    import zoneinfo
+
+    def no_zone(name):
+        raise zoneinfo.ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", no_zone)
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: set())
+    with pytest.raises(z.ZoneError, match="no tz database .*tzdata"):
+        z.parse("America/Chicago", "test")
+    assert z.parse("UTC-05:00", "test").name == "-05:00"        # fixed offsets need no database
+
+
+def test_tzdata_is_a_dependency():
+    # the fallback database zoneinfo uses where the system has none (Windows, slim Linux images)
+    import tomllib
+
+    deps = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert any(d.split(">")[0].split(";")[0].strip() == "tzdata" for d in deps)

@@ -1,4 +1,4 @@
-"""check-volume on FAT12, FAT16 and FAT32: what chkdsk looks at, reported and never repaired.
+r"""check-volume on FAT12, FAT16 and FAT32: what chkdsk looks at, reported and never repaired.
 
 Written from Microsoft's FAT specification (FAT: General Overview of On-Disk Format, 1.03), reading the boot sector,
 the FATs and the directories from the volume's bytes here rather than through the parser the volume is browsed with,

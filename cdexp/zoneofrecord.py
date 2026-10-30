@@ -83,11 +83,14 @@ def parse(text: str, source: str) -> Zone:
         return Zone("UTC", source, timezone.utc)
     if not ZONE_NAME.fullmatch(text) or ".." in text:
         raise ZoneError(f"{text!r} is not a zone: name a tz database zone (America/Chicago) or an offset (UTC-05:00)")
-    try:
-        from zoneinfo import ZoneInfo
+    import zoneinfo
 
-        return Zone(text, source, ZoneInfo(text))
+    try:
+        return Zone(text, source, zoneinfo.ZoneInfo(text))
     except Exception:
+        if not zoneinfo.available_timezones():
+            raise ZoneError(f"{text!r}: this computer has no tz database (install the tzdata package, which "
+                            "Cloud Disk Explorer depends on)") from None
         raise ZoneError(f"{text!r} is not a zone in this computer's tz database") from None
 
 
