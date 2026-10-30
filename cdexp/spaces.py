@@ -26,6 +26,7 @@ Physical data starts 512 MiB into the member's pool partition (offset = (slab + 
 
 from __future__ import annotations
 
+import errno
 import io
 import struct
 from dataclasses import dataclass, field
@@ -193,6 +194,8 @@ class _ParityRebuild:
         self._pos = 0
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence != io.SEEK_SET or offset < 0:   # only VirtualDisk.read seeks here, always absolute
+            raise OSError(errno.EINVAL, "invalid seek on a column rebuilt from parity")
         self._pos = offset
         return offset
 
