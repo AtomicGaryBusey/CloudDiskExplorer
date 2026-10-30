@@ -38,6 +38,7 @@ SB_OFFSET = 0x10000
 MAGIC = b"_BHRfS_M"           # at offset 0x40 of the superblock (0x10040 on the volume)
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
+MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
 # some metadata are compressed) and NotImplementedError for a feature it does not support; a partial failure lists
@@ -117,6 +118,13 @@ class BtrfsFS:
             return "file"
         return "other"
 
+    def _link(self, inode: INode, path: str) -> str | None:
+        """A symlink's target, read only if within MAX_LINK (so a crafted huge target is not read into memory)."""
+        if (inode.size or 0) > MAX_LINK:
+            self.problems.append(f"{path}: symlink target is {inode.size} bytes (over {MAX_LINK}); not read")
+            return None
+        return inode.link
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
@@ -142,7 +150,7 @@ class BtrfsFS:
                 try:
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_ns(child.otime), mtime=_ns(child.mtime), ctime=_ns(child.ctime),
-                                  atime=_ns(child.atime), link=child.link if kind == "symlink" else None,
+                                  atime=_ns(child.atime), link=self._link(child, path) if kind == "symlink" else None,
                                   attributes=child.mode, uid=child.uid, gid=child.gid)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")

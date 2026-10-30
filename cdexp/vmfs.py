@@ -34,6 +34,7 @@ LVM_HEADER_OFFSET = 0x100000     # VMware's LVM device header sits 1 MiB into th
 MAGIC = 0xC001D00D               # its little-endian magic there
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
+MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 _READ_ERRORS = (_DissectVmfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
                 KeyError, zlib.error, lzma.LZMAError)
@@ -115,6 +116,13 @@ class VmfsFS:
             return "file"
         return "other"
 
+    def _link(self, fd, path: str) -> str | None:
+        """A symlink's target, read only if its length is within MAX_LINK (so a crafted huge target is not read)."""
+        if (fd.size or 0) > MAX_LINK:
+            self.problems.append(f"{path}: symlink target is {fd.size} bytes (over {MAX_LINK}); not read")
+            return None
+        return fd.link
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
@@ -141,10 +149,15 @@ class VmfsFS:
                     ref = child.address
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   mtime=_ns(child.mtime), ctime=_ns(child.ctime), atime=_ns(child.atime),
-                                  link=child.link if kind == "symlink" else None, attributes=child.mode)
+                                  link=self._link(child, path) if kind == "symlink" else None, attributes=child.mode)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    out.append(Entry(path, text, "other", 0, len(out)))
+                    # a reference that cannot clash with a real descriptor address, registered with no descriptor so
+                    # open() raises rather than returning some other file's bytes
+                    stand_ref = -(len(out) + 1)
+                    stand = Entry(path, text, "other", 0, stand_ref)
+                    out.append(stand)
+                    self._by_ref[stand_ref] = stand
                     continue
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)

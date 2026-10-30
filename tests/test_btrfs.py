@@ -202,3 +202,20 @@ def test_depth_cap_stops_a_very_deep_chain():
     fs = _fs_over(root)
     fs.entries()
     assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)
+
+
+def test_symlink_target_is_capped():
+    fs = BtrfsFS.__new__(BtrfsFS)
+    fs.problems = []
+
+    class Big:
+        size = 50_000
+        link = "x" * 50_000
+
+    class Small:
+        size = 9
+        link = "target.txt"
+
+    assert fs._link(Big(), "/s") is None
+    assert any("symlink target is 50000 bytes" in p for p in fs.problems)
+    assert fs._link(Small(), "/s2") == "target.txt"

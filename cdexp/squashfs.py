@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 MAGIC = b"hsqs"
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256               # directories deeper than this are listed but not descended (a safety cap)
+MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 
 def _loc(inode: INode) -> int:
@@ -125,6 +126,13 @@ class SquashFsFS:
             return "file"
         return "other"
 
+    def _link(self, inode: INode, path: str) -> str | None:
+        """A symlink's target, read only if within MAX_LINK (so a crafted huge target is not read into memory)."""
+        if (inode.size or 0) > MAX_LINK:
+            self.problems.append(f"{path}: symlink target is {inode.size} bytes (over {MAX_LINK}); not read")
+            return None
+        return inode.link
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
@@ -155,7 +163,7 @@ class SquashFsFS:
                     # a shared ref (a hard link) is not a misattribution. inode_number is a label the image chooses.
                     ref = _loc(child)
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
-                                  mtime=_ns(child.mtime), link=child.link if kind == "symlink" else None,
+                                  mtime=_ns(child.mtime), link=self._link(child, path) if kind == "symlink" else None,
                                   attributes=child.mode, uid=child.uid, gid=child.gid)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")

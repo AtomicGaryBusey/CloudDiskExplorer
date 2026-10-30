@@ -160,3 +160,41 @@ def test_depth_cap_stops_a_very_deep_chain():
     fs = _fs_over(root)
     fs.entries()
     assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)
+
+
+# -- commit security review 2026-10-29 -------------------------------------------------------------------------
+
+def test_symlink_target_is_capped():
+    fs = VmfsFS.__new__(VmfsFS)
+    fs.problems = []
+
+    class Big:
+        size = 50_000
+        link = "x" * 50_000
+
+    class Small:
+        size = 11
+        link = "/vmfs/volumes/x"
+
+    assert fs._link(Big(), "/s") is None
+    assert any("symlink target is 50000 bytes" in p for p in fs.problems)
+    assert fs._link(Small(), "/s2") == "/vmfs/volumes/x"
+
+
+class _BadDirEnt:
+    @property
+    def fd(self):
+        raise ValueError("corrupt descriptor")
+
+
+def test_unreadable_entry_gets_a_safe_ref_not_another_files_bytes():
+    good = _FakeFd(1, data=b"the good file")      # a real, small descriptor address
+    root = _FakeFd(256, kind="dir", children={"good": _DirEnt(good), "bad": _BadDirEnt()})
+    fs = _fs_over(root)
+    got = {e.path: e for e in fs.entries()}
+    assert got["/bad"].ref < 0                     # negative: cannot collide with a real address
+    assert got["/good"].ref == 1
+    assert fs.open(fs.entry(got["/good"].ref)).read() == b"the good file"
+    with pytest.raises(VmfsError):                 # the stand-in has no descriptor, so open refuses
+        fs.open(fs.entry(got["/bad"].ref))
+    assert any("not read" in p for p in fs.problems)
