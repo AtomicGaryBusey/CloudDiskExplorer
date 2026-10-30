@@ -615,6 +615,18 @@ def test_a_dual_parity_space_after_the_member_came_back_matches_everywhere(dual_
         assert _files(_dual(d, "returned", [i for i in range(1, n + 1) if i != skip])) == want, f"m{skip} missing"
 
 
+def test_two_missing_members_of_a_real_dual_parity_space_are_rebuilt(dual_stale):
+    # every file as Windows hashed it with two members gone (all 21 pairs of 7 columns and 55 of 11 read so when this
+    # was written; these include (2, 3), (3, 4) and (4, 5), which once read wrong when the code's sector size was
+    # probed in the middle of a read and moved the read position)
+    d, n, _ = dual_stale
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest-returned.csv")}
+    for pair in ((1, 2), (2, 3), (3, 4), (4, 5), (1, n)):
+        disk = _dual(d, "returned", [i for i in range(1, n + 1) if i not in pair])
+        assert "Reed-Solomon global parity" in disk.describe(), pair
+        assert _files(disk) == want, pair
+
+
 def test_lost_mirror_slabs_are_refused(mirror_pool):
     from cdexp import cli
 

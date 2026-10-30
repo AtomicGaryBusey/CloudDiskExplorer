@@ -470,7 +470,8 @@ the volume (see `cdexp/fvefix.py`).
   is read too, following woffko's description; checked against files Windows 11 hashed, whose volume is not even
   found without the cache. A parity space of any kind reads with one
   member missing: that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since parity that is
-  out of date gives wrong bytes there. Two missing members are refused. Thin parity spaces, and fixed ones Windows
+  out of date gives wrong bytes there. Dual-parity and LRC spaces also read with two members missing, solved with
+  their Reed-Solomon parity; three are refused. Thin parity spaces, and fixed ones Windows
   split over several extents, read too (the parity rotation restarts in each extent run), as do spaces whose columns
   a repair moved to another disk. Pools that keep their configuration on only some disks open from any member that
   has a copy; the newest copy is used, so a failed disk given with the others does not bring back the old layout.

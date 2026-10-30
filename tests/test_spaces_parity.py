@@ -232,13 +232,6 @@ def test_one_missing_member_of_dual_parity_or_lrc_is_rebuilt_from_its_groups_par
         assert vd.read(len(virtual)) == bytes(virtual), f"column {dropped}"
 
 
-def test_two_missing_members_of_a_dual_parity_space_are_refused():
-    # two lost columns need the Reed-Solomon global parity, which is not implemented
-    members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
-    with pytest.raises(SpacesError, match="one missing disk only"):
-        VirtualDisk(members[:-2], 1, 1 << 18)
-
-
 def test_a_member_without_a_configuration_copy_is_accepted(tmp_path):
     # Windows keeps the pool configuration on some members only (5 of 17 in a 17-column pool): a member without
     # one holds data, and must not stop the pool from opening when it is given first
@@ -336,22 +329,23 @@ def _encode_global(data_cells, weights, sector=512):
     return bytes(out)
 
 
-@pytest.mark.parametrize("columns,groups,weights,sector", [
-    (7, None, (9, 1, 8, 2, 11), 512),               # plain dual parity, 5 data units (woffko's table)
-    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 512),      # LRC: 5 + 4, each group weighted 1, 2, 3, ...
-    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 4096),     # a space of 4 KiB logical sectors: packets of 1 KiB
-])
-def test_dual_parity_names_the_member_whose_cell_does_not_fit(columns, groups, weights, sector):
+def _dual_space(columns, groups, weights, sector, gpt=False, rows=8, il=8192):
+    """A dual-parity or LRC space built from the layout law, its global parity encoded here (_encode_global): the
+    members' cells by column, the virtual bytes, and the Space. gpt=True puts a GPT signature in sector 1, where
+    a reader looks for the logical sector size."""
     import random
 
-    rng = random.Random(columns)
-    il, rows = 8192, 8
+    rng = random.Random(columns * sector)
     g = groups or 1
     d = columns - g - 1
     cells = {c: bytearray(rows * il) for c in range(columns)}
+    virtual = bytearray()
     for s in range(rows):
         first = (s * d) % columns
-        data = [rng.randbytes(il) for _ in range(d)]
+        data = [bytearray(rng.randbytes(il)) for _ in range(d)]
+        if gpt and s == 0:
+            data[0][sector:sector + 8] = b"EFI PART"
+        virtual += b"".join(data)
         for k, cell in enumerate(data):
             cells[(first + k) % columns][s * il:(s + 1) * il] = cell
         start = 0
@@ -363,30 +357,81 @@ def test_dual_parity_names_the_member_whose_cell_does_not_fit(columns, groups, w
             cells[(first + d + group) % columns][s * il:(s + 1) * il] = acc.to_bytes(il, "little")
             start += size
         cells[(first + d + g) % columns][s * il:(s + 1) * il] = _encode_global(data, weights, sector)
-    guids = {c: bytes([c + 1]) * 16 for c in range(columns)}
-    sp = Space(id=1, name="x", size=rows * d * il, slab_size=UNIT, interleave_log2=13, object_id=10,
+    sp = Space(id=1, name="x", size=rows * d * il, slab_size=UNIT, interleave_log2=il.bit_length() - 1, object_id=10,
                resiliency=3, redundancy=2, groups=groups)
     sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c in range(columns)]
+    return cells, bytes(virtual), sp
+
+
+def _dual_members(cells, sp, altered=None, dropped=()):
+    guids = {c: bytes([c + 1]) * 16 for c in cells}
+    members = []
+    for c, column in cells.items():
+        if c in dropped:
+            continue
+        data = bytearray(column)
+        if c == altered:
+            for at in range(100, len(data), 8192):     # part of every cell of the column
+                data[at] ^= 0x41
+        members.append(Member(_At(2 * UNIT, bytes(data)), guids[c], dict(guids), {1: sp}))
+    return members, guids
+
+
+DUAL_LAYOUTS = [
+    (7, None, (9, 1, 8, 2, 11), 512),               # plain dual parity, 5 data units (woffko's table)
+    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 512),      # LRC: 5 + 4, each group weighted 1, 2, 3, ...
+    (12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 4096),     # a space of 4 KiB logical sectors: packets of 1 KiB
+]
+
+
+@pytest.mark.parametrize("columns,groups,weights,sector", DUAL_LAYOUTS)
+def test_dual_parity_names_the_member_whose_cell_does_not_fit(columns, groups, weights, sector):
+    cells, _, sp = _dual_space(columns, groups, weights, sector)
 
     def check(altered=None):
-        members = []
-        for c in range(columns):
-            data = bytearray(cells[c])
-            if c == altered:
-                for s in range(rows):           # part of every cell of the column: data, local and global parity
-                    data[s * il + 100] ^= 0x41
-            members.append(Member(_At(2 * UNIT, bytes(data)), guids[c], dict(guids), {1: sp}))
-        return VirtualDisk(members, 1, il).compare_parity()
+        members, guids = _dual_members(cells, sp, altered)
+        return VirtualDisk(members, 1, 8192).compare_parity(), guids
 
-    clean = check()
+    clean, _ = check()
     assert not clean.ranges and clean.global_parity == f"checked (GF(16) code over {sector}-byte sectors)"
     kinds = set()
     for altered in range(columns):
-        found = check(altered)
-        assert len(found.ranges) == rows, altered
+        found, guids = check(altered)
+        assert len(found.ranges) == 8, altered
         assert {(column, guid) for _what, column, guid in found.culprits} == {(altered, guids[altered])}, altered
         kinds |= {what for what, _c, _g in found.culprits}
     assert kinds == {"data", "local parity", "global parity"}      # the cell rotates: every kind is named somewhere
+
+
+@pytest.mark.parametrize("columns,groups,weights,sector", DUAL_LAYOUTS)
+def test_any_two_missing_members_of_dual_parity_or_lrc_are_rebuilt(columns, groups, weights, sector):
+    # Every pair dropped: a data cell comes back from its group's XOR where the other missing cell is not in it, and
+    # from the global parity where it is (the group's local parity, or a second data cell of the group). The code's
+    # sector size is found from the GPT signature in sector 1.
+    import itertools
+
+    cells, virtual, sp = _dual_space(columns, groups, weights, sector, gpt=True)
+    for pair in itertools.combinations(range(columns), 2):
+        members, _ = _dual_members(cells, sp, dropped=pair)
+        vd = VirtualDisk(members, 1, 8192)
+        vd._sector = None       # as if nothing had settled the sector size: the first read that needs it does
+        vd.seek(0)              # (the probe reads the space: this read must go on where it was)
+        assert vd.read(len(virtual)) == virtual, pair
+        vd.seek(sector + 100)                       # a read inside a sector, not on its bounds
+        assert vd.read(1000) == virtual[sector + 100:sector + 1100], pair
+        assert vd.rebuilt and vd.two_missing and f"over {sector}-byte sectors" in vd.describe(), pair
+
+
+def test_three_missing_members_are_refused_and_two_need_the_weights():
+    cells, _, sp = _dual_space(12, 2, (1, 2, 3, 4, 5, 1, 2, 3, 4), 512)
+    with pytest.raises(SpacesError, match="up to two missing disks"):
+        VirtualDisk(_dual_members(cells, sp, dropped=(0, 1, 2))[0], 1, 8192)
+    cells, _, sp = _dual_space(6, None, (1,) * 4, 512)   # dual parity of 4 data units: no weights known
+    with pytest.raises(SpacesError, match="weights, not known"):
+        VirtualDisk(_dual_members(cells, sp, dropped=(0, 1))[0], 1, 8192)
+    members = _crafted([(c, None) for c in range(3)], size=2 * UNIT)   # single parity: one missing disk only
+    with pytest.raises(SpacesError, match="one missing disk only"):
+        VirtualDisk(members[:1], 1, 1 << 18)
 
 
 def test_the_sector_size_is_sampled_without_listing_every_stripe():

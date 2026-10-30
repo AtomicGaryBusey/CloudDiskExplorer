@@ -557,12 +557,10 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     `u // 10` matched 9. A 1 MiB real SPACEDB fixture tests the group-count parse. One missing member of a
     SINGLE-parity space is now rebuilt from parity (XOR of the row's other cells, `_ParityRebuild`, done
     2026-10-30; tested by dropping each member of the real single-parity fixture) and the space is labelled
-    RECONSTRUCTED, because stale parity (writes left in the write-back cache) would give wrong bytes there. Still
-    open for parity: one missing member of dual parity / LRC (plain XOR of P or the group's local parity — needs a
-    real member set to test; in progress on a 17-column Azure image), 16–17-column (3-group) spaces checked on a
-    real image (same session), two missing members (Reed-Solomon over GF(16), woffko documents x^4+x+1 with
-    per-group coefficients — deferred), and telling stale-parity rows apart (needs the write-back cache's on-disk
-    format).
+    RECONSTRUCTED, because stale parity (writes left in the write-back cache) would give wrong bytes there. Since
+    done (2026-10-30): one missing member of dual parity / LRC, the 17-column (3-group) space on a real image, both
+    write-back cache formats, and two missing members of dual parity / LRC (Reed-Solomon over GF(16), every pair of
+    real 7- and 11-column Server 2025 spaces). Still open: telling stale-parity rows apart (the parity journal).
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future

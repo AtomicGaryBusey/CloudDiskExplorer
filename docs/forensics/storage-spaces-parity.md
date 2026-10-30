@@ -328,8 +328,30 @@ right. But a pool that stopped abruptly can have rows whose parity is out of dat
 bytes for those rows are silently wrong. So the space's description says the column is RECONSTRUCTED from parity
 and correct only where the parity was up to date. Treat files that touch it accordingly.
 
-**Not rebuilt (refused):** two missing disks of anything. That needs the Reed-Solomon global parity over GF(16),
-which is not implemented.
+**Two missing disks: rebuilt for dual parity and LRC** (`_DualRebuild`). Only data cells are ever read, so only a
+missing data cell is solved, x of group G, with y the other missing cell of the stripe:
+- y is not in G's XOR equation (a data cell or local parity of another group, or the global parity): G's XOR, as
+  for one missing disk;
+- y is G's local parity (P, for plain dual parity): the global parity, D_x = c_x⁻¹ · (Q ⊕ Σ c_k·D_k over the other
+  data cells);
+- y is a second data cell of G: both equations, D_x = (c_x ⊕ c_y)⁻¹ · (S_Q ⊕ c_y·S_P), where S_P is G's local parity
+  ⊕ its other data cells and S_Q is Q ⊕ Σ c_k·D_k over every other data cell. All over GF(16); ⊕ is XOR.
+
+The global parity's code is over logical sectors (512 or 4096 bytes), and with two disks gone plain dual parity has
+no spare equation to tell which: cdexp reads it from where the GPT header is (sector 1), before any read needs it,
+and says in the space's description which it took and why (512 is assumed, and said, where there is no GPT).
+Tested: the real Server 2025 7-column dual-parity and 11-column LRC spaces with every pair of members missing (21 and
+55 pairs), every file as Windows hashed it; the real 17-column Server 2022 LRC space with three pairs missing, all
+131,072 stamped blocks right; crafted 7- and 12-column spaces (512- and 4096-byte sectors) with every pair dropped,
+byte for byte. The same caution applies: it is only as good as the parity.
+
+**Refused:** two missing disks of single parity (one equation), three of anything, and two of plain dual parity
+whose global parity's weights are not known (fewer than 5 or more than 8 data units).
+
+A fault found on the way: the first read that needed the sector size probed the GPT through the space itself, which
+moved the read position of the read that asked for it; the rest of that read then came from the wrong place (4 of 21
+pairs of the 7-column space read a file wrong). The size is now settled when the space is opened, and the probe
+keeps the position.
 
 ## Sources
 

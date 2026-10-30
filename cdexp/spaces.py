@@ -357,6 +357,91 @@ class _ParityRebuild:
         return acc.to_bytes(n, "little")
 
 
+class _DualRebuild:
+    """Stands in for one of two missing members of a dual-parity or LRC space and rebuilds its DATA cells. In stripe
+    s data index i is in column (first + i) % C, first = (s * d) % C, local parity j in (first - r + j) % C and the
+    global parity in (first - r + g) % C. With x this column's data index (group G) and y the other missing column:
+    - y not in G's XOR equation (a data unit of another group, or a parity unit other than G's local one): G's XOR;
+    - y is G's local parity: the global parity, D_x = c_x^-1 (Q + sum of c_k D_k over the other data units);
+    - y is a data unit of G: both equations, D_x = (c_x + c_y)^-1 (S_Q + c_y S_P), with S_P = G's local parity plus
+      its other data units and S_Q = Q plus c_k D_k over every other data unit (all over GF(16), + is XOR).
+    The global parity's code works on whole logical sectors, so a read is widened to sector bounds. Only as good as
+    the parity: a write still in the write-back cache when the pool stopped is not in it."""
+
+    def __init__(self, column: int, other: int, columns_map: dict, vdisk, weights: list):
+        self.column, self.other, self.columns_map, self.vdisk, self.weights = column, other, columns_map, vdisk, weights
+        self.c, self.d, self.g, self.il = vdisk.columns, vdisk.data_columns, vdisk.groups, vdisk.interleave
+        self.r = self.c - self.d
+        self.sizes = [self.d // self.g + (k < self.d % self.g) for k in range(self.g)]
+        self.fh = self              # read() treats a column's member as `member.fh`
+        self._pos = 0
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence != io.SEEK_SET or offset < 0:   # only VirtualDisk.read seeks here, always absolute
+            raise OSError(errno.EINVAL, "invalid seek on a column rebuilt from parity")
+        self._pos = offset
+        return offset
+
+    def _cell(self, column: int, at: int, n: int) -> int:
+        member, base = self.columns_map[column]
+        member.fh.seek(base + at)
+        data = member.fh.read(n)
+        if len(data) != n:
+            raise SpacesError("short read from a member disk while rebuilding from parity")
+        return int.from_bytes(data, "little")
+
+    def read(self, n: int) -> bytes:
+        stripe, within = divmod(self._pos, self.il)
+        if within + n > self.il:
+            raise SpacesError("a read across a stripe unit of a column rebuilt from parity")
+        c, d, r, g = self.c, self.d, self.r, self.g
+        first = (stripe * d) % c
+        x = (self.column - first) % c
+        if x >= d:
+            raise SpacesError("a parity cell of a missing member was asked for: only data cells are read")
+        group, start = 0, 0
+        while not start <= x < start + self.sizes[group]:
+            start += self.sizes[group]
+            group += 1
+        members = range(start, start + self.sizes[group])
+        local = (first - r + group) % c
+        y = (self.other - first) % c                  # the other missing column's place in this stripe
+        cell = stripe * self.il
+        if self.other != local and not (y < d and y in members):
+            acc = self._cell(local, cell + within, n)  # G's XOR has every other term
+            for i in members:
+                if i != x:
+                    acc ^= self._cell((first + i) % c, cell + within, n)
+            self._pos += n
+            return acc.to_bytes(n, "little")
+        sector = self.vdisk._code_sector()
+        lo, hi = within // sector * sector, -(-(within + n) // sector) * sector
+        length = hi - lo
+
+        def packets(column):
+            return _rs_packets(self._cell(column, cell + lo, length).to_bytes(length, "little"), sector)
+
+        def plus(a, b):
+            return [p ^ q for p, q in zip(a, b)]
+
+        sq = packets((first - r + g) % c)              # S_Q: Q plus c_k D_k over the data units known
+        for i in range(d):
+            if i != x and not (y < d and i == y):
+                sq = plus(sq, _rs_times(self.weights[i], packets((first + i) % c)))
+        if self.other == local:
+            out = _rs_times(_gf16_inverse(self.weights[x]), sq)
+        else:
+            sp = packets(local)                        # S_P: G's local parity plus its other known data units
+            for i in members:
+                if i not in (x, y):
+                    sp = plus(sp, packets((first + i) % c))
+            cy = self.weights[y]
+            out = _rs_times(_gf16_inverse(self.weights[x] ^ cy), plus(sq, _rs_times(cy, sp)))
+        data = _rs_unpackets(out, length, sector)[within - lo:within - lo + n]
+        self._pos += n
+        return data
+
+
 LOG_MAGIC = b"SPACELOG"
 SECTOR = 512
 _TAIL = SECTOR - 2              # each sector of a log record ends in a u16 tag; the bytes it replaced are kept
@@ -771,6 +856,18 @@ def _rs_times(coefficient: int, packets: list[int]) -> list[int]:
     return out
 
 
+def _gf16_inverse(a: int) -> int:
+    """The b with a times b = 1 in GF(16); a is not 0."""
+    return next(b for b in range(1, 16) if _gf16(a, b) == 1)
+
+
+def _rs_unpackets(packets: list[int], length: int, sector: int) -> bytes:
+    """The bytes of a cell from its four packets (_rs_packets undone)."""
+    q, sectors = sector // 4, length // sector
+    parts = [p.to_bytes(q * sectors, "little") for p in packets]
+    return b"".join(parts[j][k * q:(k + 1) * q] for k in range(sectors) for j in range(4))
+
+
 def _stripe_verdict(cell, first: int, c: int, d: int, r: int, sizes, coefficients, sector):
     """None if a stripe agrees with its parity, else (what, column): the one cell whose being wrong explains every
     syndrome ("data", "local parity", "global parity"; column None and "several cells" where none does, "not located"
@@ -921,6 +1018,7 @@ class VirtualDisk(io.RawIOBase):
                                   "rows (a moved column?): not read")
             cells[sl.column] = sl
         self.runs, self.rebuilt, end = [], [], 0
+        self.two_missing = False
         for (row, rows), cells in sorted(found.items()):
             # crafted metadata must not map a virtual offset to the wrong physical place: each run holds exactly
             # the columns 0..columns-1, and runs do not overlap (columns whose runs differ are not read)
@@ -941,14 +1039,25 @@ class VirtualDisk(io.RawIOBase):
                     missing_columns.append(column)
                     continue
                 columns[column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
-            if len(missing_columns) > 1:
+            coefficients = self._weights()
+            if len(missing_columns) > 2 or (len(missing_columns) == 2 and coefficients is None):
                 names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
                 raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; rebuilding from "
-                                  "parity is supported for one missing disk only (two need Reed-Solomon, not done)")
-            if missing_columns:         # its data cells: the XOR of their group's other cells and parity
+                                  + ("parity is supported for one missing disk only (single parity)"
+                                     if self.columns - self.data_columns == 1 else
+                                     "parity is supported for up to two missing disks" if len(missing_columns) > 2 else
+                                     "two missing disks needs the global parity's weights, not known for "
+                                     f"{self.data_columns} data columns"))
+            if len(missing_columns) == 1:   # its data cells: the XOR of their group's other cells and parity
                 column = missing_columns[0]
                 columns[column] = (_ParityRebuild(column, columns, self.columns, self.data_columns, self.groups,
                                                   self.interleave), 0)
+            elif missing_columns:           # two: solved with the global (Reed-Solomon) parity where they need it
+                self.two_missing = True
+                x, y = missing_columns
+                columns[x] = (_DualRebuild(x, y, columns, self, coefficients), 0)
+                columns[y] = (_DualRebuild(y, x, columns, self, coefficients), 0)
+            for column in missing_columns:
                 if column not in self.rebuilt:
                     self.rebuilt.append(column)
             self.runs.append(_Run(row, rows, columns))
@@ -962,6 +1071,9 @@ class VirtualDisk(io.RawIOBase):
         self.unallocated = total - sum(max(0, min(r.row + r.rows, total) - r.row) for r in self.runs)
         self.slab_size = end * UNIT                           # a column's length, rows 0 to the last run's end
         self._open_cache(reference, slabs)
+        self._pos = 0
+        if self.two_missing:
+            self._code_sector()         # settled before any read needs it
 
     def _open_cache(self, reference, data_slabs):
         """Find the space's write-back cache among its other objects and read its log (WriteCache). Anything that
@@ -1088,9 +1200,14 @@ class VirtualDisk(io.RawIOBase):
                 text += f"; {len(self.runs)} extent runs"
             if self.rebuilt:
                 held = (f"column {self.rebuilt[0]} is" if len(self.rebuilt) == 1 else
-                        f"columns {', '.join(map(str, self.rebuilt))} (by extent run) are")
-                text += (f"; member disk missing: {held} RECONSTRUCTED from parity (XOR of the "
-                         "other columns), correct only where the parity was up to date when the pool stopped")
+                        f"columns {', '.join(map(str, self.rebuilt))} are")
+                how = "XOR of the other columns"
+                if self.two_missing:
+                    sector = self._code_sector()
+                    how = ("its group's XOR, and where two cells of a stripe are missing the Reed-Solomon global "
+                           f"parity, its code taken over {sector}-byte sectors ({self._sector_basis})")
+                text += (f"; member disk(s) missing: {held} RECONSTRUCTED from parity ({how}), correct only where "
+                         "the parity was up to date when the pool stopped")
             if self.cache is not None and self.cache.records:
                 text += f"; {self.cache.records} write(s) read from its write-back cache"
             if self.cache is not None and self.cache.wrapped:
@@ -1210,6 +1327,38 @@ class VirtualDisk(io.RawIOBase):
                 if progress:
                     progress(run.row, s0)
         return result
+
+    def _weights(self):
+        """The global parity's weight of each data unit (in data-unit order), or None: single parity has no global
+        parity, and plain dual parity's are known for 5 to 8 data units."""
+        d, g = self.data_columns, self.groups
+        if self.columns - d <= g:
+            return None
+        if g > 1:
+            return [k + 1 for group in range(g) for k in range(d // g + (group < d % g))]
+        found = _DUAL_COEFFICIENTS.get(d)
+        return list(found) if found else None
+
+    def _code_sector(self) -> int:
+        """The space's logical sector size for the global parity's code when two members are rebuilt with it: where
+        its GPT header is ("EFI PART" in sector 1: offset 512 or 4096), else 512, the usual one."""
+        if getattr(self, "_sector", None) is None:
+            self._sector, self._sector_basis = 512, "assumed: no GPT header found to tell"
+            position = self._pos        # probed through the space itself: a read in progress must not move
+            for size in (512, 4096):
+                self._sector = size            # read with this size: the header itself may need the code
+                self.seek(size)
+                try:
+                    found = self.read(8) == b"EFI PART"
+                except SpacesError:
+                    found = False
+                if found:
+                    self._sector_basis = "from where the GPT header is"
+                    break
+            else:
+                self._sector = 512
+            self._pos = position
+        return self._sector
 
     def _rs_sector(self, coefficients, sizes, length: int):
         """The sector size the global parity is coded over (its four packets are quarters of a logical sector: 512
