@@ -23,6 +23,7 @@ dependencies = [
     "pycdlib>=1.14",
     "requests>=2.31",
     "dissect-squashfs>=1",
+    "dissect-btrfs>=1",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,204 @@
+"""Btrfs (cdexp/btrfs.py, read through dissect.btrfs), on an image mkfs.btrfs (btrfs-progs 6.2) populated offline
+with `--rootdir` from one tree (tests/fixtures/make-btrfs.sh): a small text file, a 1 MiB file over several blocks,
+an empty file, nested folders and a symlink. v1 reads the default subvolume; snapshots and compressed extents are a
+follow-up."""
+
+import functools
+import gzip
+import hashlib
+import io
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+from cdexp.btrfs import BtrfsError, BtrfsFS, Entry, is_btrfs
+from cdexp.disk import volumes
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@functools.cache
+def _image() -> bytes:
+    return gzip.open(FIXTURES / "btrfs-plain.img.gz").read()
+
+
+def _manifest() -> dict:
+    want = {}
+    for line in (FIXTURES / "btrfs-files.txt").read_text().splitlines():
+        if line.startswith("#"):
+            continue
+        if " -> " in line:
+            want[line.split(" -> ")[0]] = ("symlink", line.split(" -> ")[1].split(" ")[0])
+        else:
+            path, size, digest = (p.strip() for p in line.split("|"))
+            want[path] = ("file", int(size), digest)
+    return want
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def test_image_reads_back():
+    fs = BtrfsFS(io.BytesIO(_image()))
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems
+    assert got["/dir"].kind == "dir" and got["/dir/sub"].kind == "dir"
+    assert got["/link"].kind == "symlink" and got["/link"].link == "hello.txt"
+    want = _manifest()
+    files = {p: v for p, v in want.items() if v[0] == "file"}
+    assert {p for p, e in got.items() if e.kind == "file"} == set(files)
+    for path, (_, size, digest) in files.items():
+        entry = got[path]
+        assert entry.kind == "file" and entry.size == size
+        assert hashlib.sha256(fs.open(entry).read()).hexdigest() == digest, path
+    # times come through as nanoseconds; mtime is set (an offline --rootdir image leaves the birth time at epoch 0,
+    # so btime is 0 here, but the field is populated, not dropped)
+    assert got["/hello.txt"].mtime and got["/hello.txt"].btime is not None
+    assert fs.open(got["/link"]).read() == b"hello.txt"
+
+
+def test_reading_the_big_file_in_pieces():
+    fs = BtrfsFS(io.BytesIO(_image()))
+    big = fs.entry(next(e.ref for e in fs.entries() if e.path == "/big.bin"))
+    whole = fs.open(big).read()
+    assert len(whole) == 1048576
+    stream = fs.open(big)
+    stream.seek(600_001)
+    assert stream.read(5000) == whole[600_001:605_001]
+
+
+def test_through_the_index_and_the_commands(env, capsys):
+    path = env / "btrfs.img"
+    path.write_bytes(_image())
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type == "btrfs" and vol.fs.describe().startswith("Btrfs file system")
+    cli.main(["ls", str(path), "/dir"])
+    assert sorted(capsys.readouterr().out.split()) == ["nested.txt", "sub/"]
+    cli.main(["cat", str(path), "/hello.txt"])
+    assert capsys.readouterr().out == "hello btrfs\n"
+
+
+def test_detect_and_unread_promotion():
+    assert is_btrfs(io.BytesIO(_image()))
+    from cdexp.disk import UNREAD_FILESYSTEMS
+
+    assert all(b"BHRfS" not in magic for _, magic, _ in UNREAD_FILESYSTEMS)
+
+
+def test_a_bad_superblock_is_named_not_read(env):
+    data = bytearray(_image())
+    # keep the magic (so it is recognised) but corrupt a superblock field dissect.btrfs validates
+    data[0x10000 + 0x50] = data[0x10000 + 0x50] ^ 0xFF   # within the superblock, before the magic region's checksum use
+    for i in range(0x10000, 0x10000 + 0x1000):           # wreck the rest of the superblock
+        if not (0x40 <= i - 0x10000 < 0x48):
+            data[i] = 0
+    path = env / "bad.img"
+    path.write_bytes(bytes(data))
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type is None and "Btrfs, recognised by its superblock but not read" in vol.description
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_damaged_images_do_not_crash(seed, env):
+    import random
+
+    rnd = random.Random(seed)
+    data = bytearray(_image())
+    for _ in range(rnd.randrange(1, 60)):
+        data[rnd.randrange(0x10048, len(data))] = rnd.randrange(256)   # past the magic, so it is still recognised
+    path = env / "fuzz.img"
+    path.write_bytes(bytes(data))
+    vol, = volumes(cli.open_any(str(path)))        # must not raise
+    if vol.fs_type == "btrfs":
+        try:
+            for e in vol.fs.entries():
+                if e.kind == "file":
+                    vol.fs.open(e).read(4096)
+        except BtrfsError:
+            pass
+
+
+# -- hardening for untrusted/crafted images (same guards as the SquashFS reader) ---------------------------------
+
+class _FakeNode:
+    """A stand-in dissect.btrfs inode whose iterdir yields (name, inode) tuples, so the walk's cycle/depth guards
+    can be exercised without a crafted btrfs image."""
+
+    def __init__(self, inum, kind="file", children=None, data=b"", mode=0o644):
+        self.inum, self._kind, self._children, self._data, self.mode = inum, kind, children or [], data, mode
+        self.uid = self.gid = 0
+
+    def is_dir(self):
+        return self._kind == "dir"
+
+    def is_symlink(self):
+        return self._kind == "symlink"
+
+    def is_file(self):
+        return self._kind == "file"
+
+    @property
+    def size(self):
+        return len(self._data)
+
+    otime = mtime = ctime = atime = 0
+
+    def iterdir(self):
+        yield ".", self
+        yield "..", self
+        yield from self._children
+
+    def open(self):
+        return io.BytesIO(self._data)
+
+
+def _fs_over(root):
+    fs = BtrfsFS.__new__(BtrfsFS)
+    fs.problems, fs.unreadable = [], {}
+    fs._root_inode = root
+    fs.root_entry = Entry("/", "", "dir", 0, 0)
+    fs._by_ref = {0: fs.root_entry}
+    fs._inodes = {0: root}
+    fs._entries = None
+    return fs
+
+
+def test_directory_cycle_is_listed_once_not_followed():
+    child = _FakeNode(300, kind="dir")
+    root = _FakeNode(256, kind="dir", children=[("loop", child)])
+    child._children = [("back", root)]           # loop -> back -> loop -> ...
+    fs = _fs_over(root)
+    entries = fs.entries()
+    assert any("cycle in the image" in p for p in fs.problems)
+    assert len(entries) < 10                      # finite, no MAX_ENTRIES blow-up
+
+
+def test_contents_not_swapped_by_a_repeated_inode_number():
+    # two files sharing a crafted inode number must still read their own bytes (ref is reader-assigned, not the inum)
+    a = _FakeNode(42, data=b"contents of A")
+    b = _FakeNode(42, data=b"contents of B")
+    root = _FakeNode(256, kind="dir", children=[("a.txt", a), ("b.txt", b)])
+    fs = _fs_over(root)
+    got = {e.path: e for e in fs.entries()}
+    assert got["/a.txt"].ref != got["/b.txt"].ref
+    assert fs.open(fs.entry(got["/a.txt"].ref)).read() == b"contents of A"
+    assert fs.open(fs.entry(got["/b.txt"].ref)).read() == b"contents of B"
+
+
+def test_depth_cap_stops_a_very_deep_chain():
+    from cdexp.btrfs import MAX_DEPTH
+
+    root = _FakeNode(256, kind="dir")
+    node = root
+    for i in range(MAX_DEPTH + 50):
+        child = _FakeNode(1000 + i, kind="dir")
+        node._children = [("d", child)]
+        node = child
+    fs = _fs_over(root)
+    fs.entries()
+    assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)

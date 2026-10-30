@@ -71,7 +71,7 @@ progress on 2026-10-22.
 | NTFS, FAT, exFAT | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | ReFS | ✓ (1.x, 3.x, with deleted files) | ✗ | ? | ? | ? | ? | ? *(inferred: maybe newer versions)* | ? | ? |
 | ext4, XFS | ✓ | ✓ ext, ✗ XFS | ✓ | ? | ? | ✓ ext | ✓ | ✓ | ? |
-| Btrfs | ✗ | ✗ | ✓ | ? | ? | ? | ✓ | ✓ | ? |
+| Btrfs | ~ (default subvolume; snapshots and compressed extents pending) | ✗ | ✓ | ? | ? | ? | ✓ | ✓ | ? |
 | APFS, HFS+ | ✓ | ~ HFS+ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? |
 | BitLocker / LUKS / FileVault | ✓ / ✓ / ✓ (with password; not Secure-Enclave-bound) | ~ BitLocker on Windows | ✓ / ✓ / ? | ✓ / ? / ✓ | ✓ / ? / ? | ? / ? / ✓ | ? | ✗ (detects only) | ? |
 | Storage Spaces, LVM, VSS | ✓ (simple and mirror) / ✓ / ✓ | ? / ? / ~ | ? / ✓ / ✓ | ? / ? / ✓ | ? | ? | ✗ / ✓ / ? | ? | ? |
@@ -119,7 +119,7 @@ progress on 2026-10-22.
 - macOS artifact parsing: the files are collected, none are interpreted yet (TCC, KnowledgeC/Biome, quarantine,
   unified logs, FSEvents, Spotlight, launchd/login items). The biggest OS-coverage asymmetry.
 - Intake: L01/Lx01 (AFF4 and Ex01 are done); VMDK flat and descriptor files (sparse is done); QCOW2 and VDI are done.
-- Btrfs (some Linux clouds); deleted ext4 inodes and the jbd2 journal.
+- Btrfs is read (default subvolume); its snapshots/other subvolumes and compressed extents are the follow-up. Deleted ext4 inodes and the jbd2 journal.
 - Keyword search over file contents as a job, run where the disk lives.
 - Hash-set lookup (NSRL known-good, known-bad) — done (`cdexp hashsets`).
 

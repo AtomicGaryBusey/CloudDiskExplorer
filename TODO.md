@@ -439,11 +439,19 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
 
 ### Near-future
 
-- **Btrfs** — `dissect.btrfs` ✓. Default root on Fedora, openSUSE/SUSE and a growing share of Linux cloud
-  VMs; subvolumes and snapshots are forensically rich. The biggest real-world Linux gap. *Fixture:* on a Linux VM,
-  `truncate -s 2G btrfs.img && mkfs.btrfs btrfs.img`, loop-mount it, write known files, then
-  `btrfs subvolume create` and `btrfs subvolume snapshot`, unmount, read the image (mkfs needs no root; the mount to
-  populate it does).
+- **Btrfs** — **default subvolume done 2026-10-29** (`cdexp/btrfs.py`, through `dissect.btrfs`;
+  `tests/test_btrfs.py`, `tests/fixtures/make-btrfs.sh`). Adapts dissect.btrfs's default subvolume (FS_TREE) to the
+  `_build_optical` reader interface, with the same crafted-image hardening as the SquashFS reader (reader-assigned
+  refs, a directory-cycle guard, a depth cap). Still open, the forensically valuable parts:
+  - **Other subvolumes and snapshots.** dissect.btrfs's `subvolumes` yields only the FS_TREE, so snapshots (prior
+    states, deleted data) are not enumerated. Walking the Btrfs ROOT_TREE to list every subvolume and present each as
+    its own volume (the APFS-container pattern, `btrfs:ID` trees) is the next step.
+  - **Compressed extents** (zlib, LZO, Zstandard): decoded by dissect.btrfs when its backend is present, but untested
+    here — the `--rootdir` fixture is uncompressed because Docker Desktop's kernel has no btrfs to mount. A compressed
+    (and multi-subvolume/snapshot) fixture needs a btrfs-capable kernel, e.g. the QEMU-in-Docker route `make-erofs.sh`
+    uses. Zstandard also needs dissect.btrfs's optional backend (the same `backports`/3.14 module absent on 3.13).
+  - No prefetch planner yet (per-block reads over a ranged remote disk); and deleted-file recovery (old CoW trees) is
+    a separate effort.
 - **SquashFS** — **done 2026-10-29** (`cdexp/squashfs.py`, through `dissect.squashfs`; `tests/test_squashfs.py`,
   `tests/fixtures/make-squashfs.sh`). Adapts dissect.squashfs to the `_build_optical` reader interface; gzip and XZ
   read with Python's built-in `zlib`/`lzma`. Still open: LZO, LZ4 and Zstandard compression need dissect.squashfs's
