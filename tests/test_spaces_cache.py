@@ -156,12 +156,12 @@ def _crc(buf: bytearray, at: int = 0x24) -> bytes:
     return bytes(buf)
 
 
-def _sp_header(guid=SP_GUID, chunk=CHUNK, data_at=DATA_AT):
+def _sp_header(guid=SP_GUID, chunk=CHUNK, data_at=DATA_AT, slots=SLOTS, check_at=CHECK_AT):
     h = bytearray(0x60)
     h[:8] = spaces.SPCACHE_MAGIC
     h[8:24] = guid
     struct.pack_into("<II", h, 0x18, 1, 0x60)
-    struct.pack_into("<QQIIQIIQII", h, 0x28, 1, SLOT_AT, SLOT, SLOTS, CHECK_AT, CHECK, 2, data_at, chunk, BLOCKS)
+    struct.pack_into("<QQIIQIIQII", h, 0x28, 1, SLOT_AT, SLOT, slots, check_at, CHECK, 2, data_at, chunk, BLOCKS)
     return _crc(h)
 
 
@@ -301,3 +301,28 @@ def test_an_extent_flagged_as_a_cache_extent_is_parsed():
     sequence, slab = spaces._extent(raw)
     assert (sequence, slab.length, slab.owner, slab.virtual, slab.column, slab.copy, slab.disk, slab.physical) == \
         (2, 1, 32, 3, 0, 1, 2, 2)
+
+
+def test_a_cache_object_claiming_more_than_windows_makes_is_not_read():
+    # an extent's slab count comes from the metadata: 2**40 slabs must not become a loop or a map of that size
+    import types
+
+    vdisk = types.SimpleNamespace(cache_note=None, spcache=None)
+    huge = spaces.Slab(virtual=0, column=0, disk=1, physical=0, length=1 << 40, owner=32)
+    spaces.VirtualDisk._open_spcache(vdisk, 32, [huge], [(huge, None)])
+    assert vdisk.spcache is None and "more than a cache Windows makes" in vdisk.cache_note
+
+
+def test_a_cache_object_is_only_as_large_as_its_slabs_from_the_start():
+    member = (spaces.Member(io.BytesIO(), b"", {}, {}), 0)
+    side = spaces._SideSpace({0: [member], 1: [member], 5: [member] * 9})
+    assert side.size == 2 * spaces.UNIT and side.copies == 3
+
+
+def test_a_slot_area_larger_than_windows_makes_is_refused_before_it_is_read():
+    # 256 MiB of slots that fit a cache of two slabs: well-formed, but never read whole into memory
+    area = SLOT * 0x10000
+    head = _sp_header(slots=0x10000, check_at=SLOT_AT + area, data_at=SLOT_AT + area + 2 * CHECK)
+    member = (spaces.Member(io.BytesIO(head), b"", {}, {}), 0)
+    with pytest.raises(spaces.SpacesError, match="outside it"):
+        spaces.SpCache(spaces._SideSpace({0: [member], 1: [member]}), CHUNK, SP_GUID, 1 << 20)

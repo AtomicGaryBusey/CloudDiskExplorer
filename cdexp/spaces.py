@@ -403,6 +403,9 @@ class WriteCache:
 SPCACHE_MAGIC = b"SPCACHE\0"
 _NO_BLOCK = 0xFFFFFFFF
 _PROVISIONAL = 1 << 63
+_MAX_SIDE_SLABS = 64            # 16 GiB: a cache Windows makes is 512 MiB to a few GiB
+_MAX_SIDE_COPIES = 3            # a cache is a two- or three-way mirror
+_MAX_LOG_AREA = 16 << 20        # slot area (4 MiB from Windows) and each checkpoint area (under 1 MiB)
 
 
 def _crc_ok(buf, at: int = 0x24) -> bool:
@@ -434,8 +437,11 @@ class _SideSpace:
 
     def __init__(self, slabs: dict):
         self.slabs = slabs
-        self.size = (max(slabs) + 1) * UNIT if slabs else 0
-        self.copies = max((len(c) for c in slabs.values()), default=0)
+        contiguous = 0
+        while contiguous in slabs:
+            contiguous += 1
+        self.size = contiguous * UNIT   # what the header may name: the slabs present from the start, no gap
+        self.copies = min(max((len(c) for c in slabs.values()), default=0), _MAX_SIDE_COPIES)
 
     def where(self, offset: int, copy: int = 0):
         """(member, physical offset, bytes left in the slab) of `offset` in copy `copy` (the first copy present when
@@ -494,8 +500,8 @@ class SpCache:
         if (version, struct_size, chunk) != (1, 0x60, chunk_size):
             raise SpacesError(f"a write-back cache of a shape not seen yet (version {version}, chunk {chunk} bytes "
                               f"for a data stripe of {chunk_size})")
-        if not (0x60 <= slot_at and 0x38 + 0x10 <= slot_size <= 1 << 20 and 0 < slots <= 1 << 16
-                and slot_at + slot_size * slots <= check_at and check_size <= 64 << 20 and checks <= 8
+        if not (0x60 <= slot_at and 0x38 + 0x10 <= slot_size and 0 < slots and slot_size * slots <= _MAX_LOG_AREA
+                and slot_at + slot_size * slots <= check_at and check_size <= _MAX_LOG_AREA and checks <= 4
                 and check_at + check_size * checks <= data_at and data_at + chunk * blocks <= side.size):
             raise SpacesError("the write-back cache's regions overlap or lie outside it (corrupt or crafted)")
         self.chunk, self.data_at, self.blocks = chunk, data_at, blocks
@@ -789,6 +795,11 @@ class VirtualDisk(io.RawIOBase):
         if any(sl.column for sl in slabs):
             self.cache_note = ("its write-back cache spans several columns, a layout not read yet: data written last "
                                "may read as zeros or older data")
+            return
+        if sum(sl.length or 1 for sl in slabs) > _MAX_SIDE_SLABS * _MAX_SIDE_COPIES or \
+                any(sl.virtual + (sl.length or 1) > _MAX_SIDE_SLABS for sl in slabs):
+            self.cache_note = ("its write-back cache's extents claim more than a cache Windows makes (corrupt or "
+                               "crafted metadata): not read; data written last may read as zeros or older data")
             return
         by_virtual = {}
         for sl, member in present:
