@@ -330,11 +330,17 @@ def recognize_unread(fh) -> str | None:
 
 
 def _lvm_volumes(pv_fh, pv_offset: int):
-    """Yield (label, absolute offset or None, size, file object) for each LVM logical volume.
+    """Yield (label, absolute offset or None, size, file object or None, note) for EVERY logical volume.
 
-    A linear LV in one segment on this PV is contiguous on disk, so it gets an absolute offset and
-    the prefetch planners can work on it. Anything else (striped, multi-segment, multi-PV) is
-    read through dissect's LV stream only.
+    Nothing is dropped. A forensic listing must not hide a volume on the LVM `VISIBLE` flag: that flag lives in
+    plaintext metadata an attacker with disk-write access can edit, so hiding on it would let evidence vanish. So
+    every LV is surfaced, and `note` explains what it is: a user volume carries None; a thin/cache pool's own
+    backing LV is labelled (identified ONLY by a thin-pool/cache-pool segment naming it — never a stray `pool`/
+    `data` field on an ordinary segment, which an attacker could add to point at a victim LV); any other non-visible
+    LV is labelled "hidden LV"; an LV dissect cannot open (a thin-pool container) is listed with fh None and why.
+
+    A linear LV in one segment on this PV is contiguous on disk, so it gets an absolute offset and the prefetch
+    planners can work on it. Anything else (striped, multi-segment, multi-PV, thin) is read through dissect's stream.
     """
     from dissect.volume.lvm import LVM2
 
@@ -342,28 +348,34 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     vg = LVM2([pv_fh]).volume_group
     sector = 512
     pvs = vg.physical_volumes
-    # LVs that are a pool's own backing, proven STRUCTURALLY by another LV's segment naming them (a thin-pool's
-    # metadata and data LVs, a cache-pool's): housekeeping, never user volumes, so they are left out silently. We
-    # key this on the segment reference, NOT on the LV's VISIBLE flag — that flag lives in plaintext LVM metadata
-    # anyone with disk write access can edit, so hiding a volume on it alone would let an adversary make evidence
-    # vanish from the listing.
-    backing = set()
+    # Role labels for a pool's own backing LVs, taken ONLY from a thin-pool/cache-pool segment that names them. Used
+    # to LABEL these LVs in the listing, never to hide them — so a forged reference cannot make a volume disappear.
+    roles = {}
     for lv in vg.logical_volumes.values():
         for segment in lv.segments:
-            for attr in ("metadata", "pool", "data"):   # thin-pool: metadata+pool; cache-pool: metadata+data
+            kind = getattr(segment, "type", None)
+            if kind == "thin-pool":
+                pairs = (("metadata", "thin-pool metadata backing"), ("pool", "thin-pool data backing"))
+            elif kind == "cache-pool":
+                pairs = (("metadata", "cache-pool metadata backing"), ("data", "cache-pool data backing"))
+            else:
+                continue
+            for attr, role in pairs:
                 ref = getattr(segment, attr, None)
                 if isinstance(ref, str):
-                    backing.add(ref)
+                    roles.setdefault(ref, role)
     for name, lv in vg.logical_volumes.items():
         visible = getattr(lv, "is_visible", True)
-        if not visible and name in backing:
-            continue
+        note = roles.get(name) or (None if visible else "hidden LV (not marked VISIBLE in LVM metadata)")
         try:
             fh = lv.open()
-        except Exception:
-            # The thin-pool container itself is visible but cannot be opened for reading (dissect raises; its thin
-            # volumes are the real ones, handled above). An LV whose extents are on another PV not fed here also
-            # lands here. Either way, skip it without dropping the rest of the volume group.
+        except Exception as exc:
+            # An LV dissect cannot open for reading: the thin-pool container (its thin volumes and backing LVs are
+            # listed in their own right), or an LV whose extents are on a PV not fed here. List it anyway, so
+            # nothing is silently dropped, with the reason and no readable file.
+            reason = (str(exc).split(",", 1)[0] or type(exc).__name__)[:80]
+            detail = f"not independently readable ({reason})"
+            yield f"lvm:{vg.name}/{name}", None, 0, None, f"{note}; {detail}" if note else detail
             continue
         size = getattr(fh, "size", 0) or 0
         offset = None
@@ -374,10 +386,6 @@ def _lvm_volumes(pv_fh, pv_offset: int):
                 pv = pvs.get(pv_name)
                 if pv is not None:
                     offset = pv_offset + (pv.pe_start + pv_extent * vg.extent_size) * sector
-        # A non-visible LV we could NOT prove is pool backing (e.g. a pmspare, or a volume whose VISIBLE flag was
-        # stripped): surface it, flagged, rather than hide it — a forensic listing must not drop a volume on a
-        # value an adversary can edit.
-        note = None if visible else "hidden LV (not marked VISIBLE in LVM metadata)"
         yield f"lvm:{vg.name}/{name}", offset, size, fh, note
 
 
@@ -634,6 +642,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         try:
             for label, offset, size, fh, note in _lvm_volumes(vol.fh, part.offset):
                 description = "LVM logical volume" + (f" ({note})" if note else "")
+                if fh is None:   # an LV dissect cannot open (a thin-pool container): listed for transparency, empty
+                    fh = SubFile(vol.fh, part.offset, 0)
                 first = next((v for v in result if v.label == label), None)
                 if first is not None:
                     # The same VG/LV name on two partitions (a cloned disk, two copies of one system image): each
