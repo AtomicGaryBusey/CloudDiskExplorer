@@ -506,10 +506,14 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     images (the Windows 11 *client* never destages parity to disk — it keeps raw writes as mirror-journal copies —
     so Server is required), validated by reading a position pattern back. All member disks required (no
     reconstruction from a missing disk). See docs/forensics/storage-spaces-parity.md.
-  - **Storage Spaces dual parity (LRC)** — still refused. Blocked on two things: (1) even Server did not destage a
-    dual-parity space to disk within a 10-minute idle (its members stayed ~1.27x the data size = journal copies),
-    so clean on-disk dual-parity data must be forced out first; (2) the layout is Microsoft's Local Reconstruction
-    Codes, a bigger decode than single parity's rotation.
+  - **Storage Spaces dual parity (LRC)** — still refused; a forced-destage + decode attempt (2026-10-29) hit real
+    walls, recorded in docs/forensics/storage-spaces-parity.md. Overflowing the write-back cache (~2 GiB write on
+    Server) DOES force a partial destage and real LRC parity forms on disk, but: (1) the position-pattern map is
+    confounded by LRC's local-parity groups (a local parity over a group with one non-zero data column equals that
+    data = a zero-XOR duplicate stamp), so the rotation is ambiguous wherever the space has zeros; (2) the fix —
+    fill the whole space so there are no zeros — FAILS because sustained writes saturate the mirrored WBC faster
+    than LRC destages ("could not be written to any of the copies"). Next attempt needs a fully-destaged zero-free
+    image (faster/bigger pool or a different flush trigger) or to solve the LRC(k,l,r) construction analytically.
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future

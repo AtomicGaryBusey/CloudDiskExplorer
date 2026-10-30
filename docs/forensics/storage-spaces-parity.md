@@ -50,9 +50,30 @@ Dual parity (`PhysicalDiskRedundancy=2`, 7+ columns) is **refused** with a clear
 2. **The layout is Local Reconstruction Codes (LRC), not RAID-6.** Even with clean data, the data/parity column
    placement is Microsoft's own erasure code, a larger reverse-engineering job than single parity's rotation.
 
-cdexp detects a dual-parity space and says it is not supported yet, rather than reading it wrong. Picking this up
-again means first forcing a full destage on a Server pool, then decoding the LRC data placement the same way single
-parity was done (a position pattern, imaged members, decode where each block landed).
+cdexp detects a dual-parity space and says it is not supported yet, rather than reading it wrong.
+
+**What a forced-destage + decode attempt found (2026-10-29), so the next one starts here:**
+
+- On Server 2022, writing ~2 GiB to a 7-column dual-parity space (to overflow the ~1 GiB mirrored write-back cache)
+  *does* force a partial destage: real LRC parity blocks appear on disk (≈175k non-data blocks for a 2 GiB write)
+  and roughly 4/5 of the written data ends up stored once. So the parity is formed and reachable in principle.
+- But the per-virtual-unit "which disk holds it" map is **not cleanly readable** from a position pattern. LRC uses
+  **local** parity groups as well as a global parity, and a local parity over a group where only one data column is
+  non-zero equals that data block — so it carries a duplicate copy of the stamp (a zero-XOR artifact). Wherever the
+  space has zero (unwritten) regions, many units show on two disks and the rotation is ambiguous.
+- The obvious fix — fill the **entire** space so there are no zero regions — **fails**: sustained writes saturate
+  the mirrored write-back cache faster than LRC can destage, and the write aborts with *"The specified data could
+  not be written to any of the copies."* So a fully-destaged, zero-free dual-parity image could not be captured
+  this way on this setup (small/slow pool).
+
+Net: single parity is a clean rotation that decodes from a position pattern; dual parity is Microsoft's LRC with
+local+global groups, and both the destage behaviour and the zero-XOR artifact make it a much larger reverse-
+engineering job. A future attempt needs either a way to fully destage a zero-free image (faster/larger pool, or a
+different flush trigger than cache overflow) or to work the LRC(k, l, r) construction out analytically and confirm
+it against the partial data.
+
+Picking this up means first getting a fully-destaged, fully-written dual-parity image on a Server pool, then
+decoding the LRC data placement the same way single parity was done.
 
 ## Reading a missing member
 
