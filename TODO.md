@@ -480,8 +480,10 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   `RuntimeError` from `lv.open()` hit the caller's blanket `except`); `_lvm_volumes` now skips an unopenable LV and
   keeps the rest (`tests/test_lvm_volume.py`, on dissect.volume's reused LVM images). The gaps it found, each a
   "wire an existing `dissect.volume` parser" job (fixtures in dissect.volume's suite, or QEMU/Windows-VM built):
-  - **Linux MD RAID (0/1/5/6/10)** — `dissect.volume.md` exists, not wired. A multi-disk NAS/cloud array is not
-    assembled, hiding its filesystem. Highest-value gap.
+  - **Linux MD RAID — done 2026-10-29** (`cdexp/mdraid.py`, through `dissect.volume.md`; `tests/test_mdraid.py`):
+    `md:DISK1+DISK2+...` assembles linear/RAID0/1/4/5/6/10 from named members (a RAID1 from a single member), and a
+    member disk is detected and described in the listing. Still open: auto-assembling a single-member array without
+    the `md:` prefix, and a first-party fixture with a file system on the array (QEMU-built).
   - **Windows LDM / dynamic disks** — `dissect.volume.ldm` exists, not wired (spanned/striped/mirror/RAID-5).
   - **LVM thin pools** — read a thin LV through `open_pool()`/the `dm` parser instead of skipping it
     (`tests/fixtures/lvm-thin.bin.gz` present).

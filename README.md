@@ -460,6 +460,10 @@ the volume (see `cdexp/fvefix.py`).
 - **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
   reports where its copies differ. Parity spaces are recognized, not read yet.
+- **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
+  `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
+  assembles from a single member, and a member disk is recognized and described in a listing. Read through
+  `dissect.volume.md`. See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
 
 See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
 
@@ -517,7 +521,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs`, `dissect.ffs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS, Btrfs, VMFS and UFS/FFS parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs`, `dissect.ffs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Linux MD RAID, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS, Btrfs, VMFS and UFS/FFS parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
 | Lifted from [dissect.target](https://github.com/fox-it/dissect.target) by Fox-IT (`cdexp/shellitems.py`, the BagMRU walk and the customDestinations reader in `cdexp/shortcuts.py`, and ported into `cdexp/prefetch.py` and `cdexp/execution.py`; the commit is recorded in each) | Shell items (also those of `explorer`'s Open and Save dialog lists), shellbags, jump lists, Prefetch, Shimcache | AGPL-3.0 |
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |
@@ -860,6 +864,10 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   [dissect.vmfs](https://github.com/fox-it/dissect.vmfs) (AGPL-3.0): VMFS is proprietary and cannot be made without
   an ESXi host, so these small datastores are reused to test cdexp's integration of that reader, with thanks. See
   `tests/fixtures/vmfs-SOURCE.txt`.
+- The LVM and MD RAID test images (`tests/fixtures/lvm*.bin.gz`, `tests/fixtures/md/*.bin.gz`) are likewise Fox-IT's
+  own, from [dissect.volume](https://github.com/fox-it/dissect.volume) (AGPL-3.0): device-mapper and md need a real
+  kernel to build offline, so these are reused to test cdexp's LVM and MD assembly, with thanks. See
+  `tests/fixtures/lvm-SOURCE.txt` and `tests/fixtures/md/SOURCE.txt`.
 - Real-disk tests and benchmarks used Azure VMs from the Windows Server 2016, 2019, 2022 and 2025, Ubuntu
   20.04 and 22.04, and Red Hat Enterprise Linux 9 marketplace images, and a Windows Server 2012 R2 guest
   under Hyper-V on an Azure VM (no 2012 R2 cloud image remains). Windows' own tools (`compact`, `fsutil`,

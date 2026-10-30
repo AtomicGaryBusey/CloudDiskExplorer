@@ -22,7 +22,7 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 | Windows Storage Spaces — simple (striped) | **yes** | `cdexp/spaces.py`, `spaces:A+B#SPACE`; `tests/test_spaces.py` | a member disk is detected and the user is told to open with `spaces:` |
 | Windows Storage Spaces — mirror (2/3-way) | **yes** | `cdexp/spaces.py`; `tests/test_spaces.py` (`spaces-mirror`) | `compare_copies` checks the copies agree |
 | Windows Storage Spaces — **parity** | **no** | — | `spaces.py` raises "parity space: not supported yet". Gap. |
-| Linux **MD RAID** (0/1/5/6/10) | **no** | — | `dissect.volume.md` exists, not wired. A member disk is not recognised as MD. Gap. |
+| Linux **MD RAID** (linear/0/1/4/5/6/10) | **yes** | `cdexp/mdraid.py`, `md:DISK1+DISK2...`; `tests/test_mdraid.py` | members named like `spaces:`; a RAID1 assembles from one member; a member disk is detected and described in the listing |
 | Windows **LDM** (dynamic disks: spanned/striped/mirror/RAID-5) | **no** | — | `dissect.volume.ldm` exists, not wired. Gap. |
 | **DDF** on-disk RAID metadata | **no** | — | `dissect.volume.ddf` exists, not wired; niche. Gap. |
 | Volume Shadow Copies (VSS) | **yes** | `cdexp/vss.py`; `tests/test_vssfix.py` | each shadow copy is its own volume |
@@ -34,18 +34,15 @@ Each is in TODO.md. All but Storage Spaces parity are "wire an existing `dissect
 are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` already are), or built via the QEMU route
 (`make-erofs.sh`) for LVM/MD, or on a Windows VM for LDM and Storage Spaces parity.
 
-1. **Linux MD RAID** — wire `dissect.volume.md`: detect an MD member (superblock 0.90/1.0/1.1/1.2), assemble the
-   array (one disk, or several fed together), present it as a volume. Fixtures: dissect.volume's `md/*.bin.gz`, or
-   `mdadm --create` on loop files under QEMU.
-2. **Windows LDM / dynamic disks** — wire `dissect.volume.ldm`. Fixtures: dissect.volume's `ldm/*`, or a Windows VM
+1. **Windows LDM / dynamic disks** — wire `dissect.volume.ldm`. Fixtures: dissect.volume's `ldm/*`, or a Windows VM
    converting a disk to dynamic and making spanned/striped/mirror volumes.
-3. **LVM thin pools** — read a thin LV through `dissect.volume`'s `open_pool()` / the `dm` thin parser, instead of
+2. **LVM thin pools** — read a thin LV through `dissect.volume`'s `open_pool()` / the `dm` thin parser, instead of
    skipping it. Fixture: `tests/fixtures/lvm-thin.bin.gz` (already present).
-4. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
+3. **LVM across multiple PVs** — gather every PV of a VG (across partitions/disks) and feed them to `LVM2` together,
    rather than one PV per partition.
-5. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
+4. **Storage Spaces parity** — `cdexp/spaces.py` reads simple and mirror; add single/dual parity (RAID-5/6-like).
    Fixture: a parity space made on a Windows VM.
-6. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
+5. **DDF RAID metadata** — wire `dissect.volume.ddf` if a case needs it (niche hardware-RAID-on-disk).
 
 ## Verified in this pass
 
@@ -55,3 +52,4 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
   **every** LV on that PV. `_lvm_volumes` now skips an unopenable LV and keeps the rest; a thin image yields its
   openable LVs. (Fixed 2026-10-29.)
 - Storage Spaces simple/mirror and VSS remain covered by their existing tests.
+- **MD RAID wired 2026-10-29** (`cdexp/mdraid.py`): `md:` source assembles linear/0/1/4/5/6/10 from named members, a RAID1 from a single member, and a member disk is described in the listing. Still open: auto-assembling a single-member array without naming it, and MD RAID on top of partitions vs whole disk.

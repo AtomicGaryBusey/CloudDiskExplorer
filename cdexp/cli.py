@@ -231,7 +231,7 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:", "inner:", "parts:",
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "spaces:", "optical:", "chain:", "inner:", "parts:",
                         "parents:")) \
             or Path(name).exists():
         return name
@@ -298,7 +298,7 @@ def open_any(source: str, keys: dict | None = None):
             raise SystemExit("parents:DIR[+DIR...]#CHILD: the folders (paths or URLs) to look for a differencing "
                              "disk's parents in, then the disk")
         source = resolve_source(child)
-        if source.startswith(("parents:", "chain:", "inner:", "parts:", "spaces:", "optical:")):
+        if source.startswith(("parents:", "chain:", "inner:", "parts:", "md:", "spaces:", "optical:")):
             raise SystemExit("parents:DIR#CHILD: the child is a VHD, VHDX or VHD Set file or URL (or a saved name "
                              "for one)")
     if source.startswith("inner:"):
@@ -348,6 +348,13 @@ def open_any(source: str, keys: dict | None = None):
             return spaces.open_space(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
         except (spaces.SpacesError, ContainerError) as exc:
             raise SystemExit(f"storage spaces: {exc}")
+    if source.startswith("md:"):
+        from . import mdraid
+
+        try:
+            return mdraid.open_array(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
+        except (mdraid.MdError, ContainerError) as exc:
+            raise SystemExit(f"md raid: {exc}")
     from . import applesparse, parallels
 
     bundle, snapshot = parallels.split_selector(source)
@@ -878,7 +885,7 @@ def _local_identity(source: str) -> str:
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
-    for prefix in ("chain:", "spaces:", "optical:", "parts:"):
+    for prefix in ("chain:", "md:", "spaces:", "optical:", "parts:"):
         if source.startswith(prefix):
             body, _, selector = source[len(prefix):].partition("#")
             parts = body.split("+")
@@ -1490,7 +1497,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
+    elif not url.startswith(("http://", "https://", "md:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
                              "parents:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
@@ -1515,7 +1522,7 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")
         return "parents:" + "+".join(again(f) for f in folders.split("+")) + (f"#{again(child)}" if sep else "")
-    for prefix in ("chain:", "optical:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
+    for prefix in ("chain:", "optical:", "md:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
         if value.startswith(prefix):
             return prefix + "+".join(again(part) for part in value[len(prefix):].split("+"))
     if not value.startswith(("http://", "https://")):
@@ -1686,7 +1693,7 @@ def cmd_info(args):
             if detached:
                 encryption = f"luks, header {detached}"
         if not vol.fs_type and not encryption:
-            from . import spaces
+            from . import mdraid, spaces
 
             if spaces.is_member(vol.fh):
                 try:
@@ -1696,6 +1703,8 @@ def cmd_info(args):
                            f"open with spaces:DISK1+DISK2...)"
                 except spaces.SpacesError as exc:
                     kind = f"storage-spaces member ({exc})"
+            elif mdraid.is_md(vol.fh):
+                kind = mdraid.describe_member(vol.fh)
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         if getattr(vol.fs, "cdexp_mirrored", None):
@@ -3322,7 +3331,7 @@ def _unlock_image(args, source: str) -> None:
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
 
     locked_qcow = locked_aff4 = locked_ad1 = False
-    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "spaces:", "optical:")) and not (
+    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "md:", "spaces:", "optical:")) and not (
             "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
         try:
             raw = open_source(source, cache_dir=CACHE)

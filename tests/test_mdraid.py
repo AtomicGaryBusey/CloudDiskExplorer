@@ -1,0 +1,79 @@
+"""Linux MD RAID assembly (cdexp/mdraid.py, through dissect.volume.md), on Fox-IT's dissect.volume MD test images
+(AGPL; see tests/fixtures/md/SOURCE.txt) — mdadm arrays cannot be built offline here. The images hold a raw
+pattern, so the tests check that the array is assembled (and striping/parity reconstructed), not a file system on
+it. See docs/forensics/volume-layer-coverage.md."""
+
+import gzip
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+from cdexp.mdraid import describe_member, is_md, member_info
+
+FIXTURES = Path(__file__).parent / "fixtures" / "md"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _members(tmp_path, *names) -> str:
+    """Gunzip the named member images to raw files and return an `md:` spec over them."""
+    paths = []
+    for name in names:
+        out = tmp_path / f"{name}.img"
+        with gzip.open(FIXTURES / f"{name}.bin.gz", "rb") as src, open(out, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        paths.append(str(out))
+    return "md:" + "+".join(paths)
+
+
+def test_raid1_assembles_from_a_single_member(env):
+    disk = cli.open_any(_members(env, "md-raid1-1"))
+    assert disk.level == 1 and disk.total == 2 and disk.present == 1
+    assert "RAID1" in disk.describe()
+    assert disk.size == 2097152 and len(disk.read(4096)) == 4096
+
+
+def test_raid1_assembles_from_both_members(env):
+    disk = cli.open_any(_members(env, "md-raid1-1", "md-raid1-2"))
+    assert disk.level == 1 and disk.size == 2097152
+
+
+def test_raid0_needs_all_members(env):
+    disk = cli.open_any(_members(env, "md-raid0-1", "md-raid0-2", "md-raid0-3"))
+    assert disk.level == 0 and disk.size == 5242880        # three members striped
+    with pytest.raises(SystemExit, match="Missing disks"):
+        cli.open_any(_members(env, "md-raid0-1", "md-raid0-2"))
+
+
+def test_raid5_reconstructs_from_its_members(env):
+    disk = cli.open_any(_members(env, "md-raid5-1", "md-raid5-2", "md-raid5-3"))
+    assert disk.level == 5 and disk.size == 2097152
+    disk.seek(1_000_000)
+    assert len(disk.read(4096)) == 4096
+
+
+def test_member_is_recognised_and_described(env):
+    out = env / "m.img"
+    with gzip.open(FIXTURES / "md-raid5-1.bin.gz", "rb") as src, open(out, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with open(out, "rb") as fh:
+        assert is_md(fh)
+        assert member_info(fh) == ("fedora:raid5", 5, 3)
+    with open(out, "rb") as fh:
+        desc = describe_member(fh)
+    assert "MD RAID member" in desc and "fedora:raid5" in desc and "RAID5" in desc
+    # a non-MD volume is not mistaken for one
+    import io
+    assert not is_md(io.BytesIO(b"\x00" * 100000))
+
+
+def test_unknown_array_name_is_an_error(env):
+    with pytest.raises(SystemExit, match="no MD array named"):
+        cli.open_any(_members(env, "md-raid5-1", "md-raid5-2", "md-raid5-3") + "#nosuch")

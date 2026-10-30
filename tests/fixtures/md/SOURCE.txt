@@ -1,0 +1,15 @@
+MD RAID test images (md-raid{0,1,5}-N.bin.gz)
+=============================================
+
+mdadm arrays cannot be built offline here (device-mapper/md needs a real kernel, which Docker Desktop's lacks).
+These are Fox-IT's own test images from dissect.volume, reused to test cdexp's MD assembly (cdexp/mdraid.py):
+
+  https://github.com/fox-it/dissect.volume  (AGPL-3.0, (c) Fox-IT and contributors), tests/_data/md/
+
+  md-raid1-1, md-raid1-2   a two-member RAID1 (mirror)
+  md-raid0-1, -2, -3       a three-member RAID0 (stripe)
+  md-raid5-1, -2, -3       a three-member RAID5
+
+The images hold a known raw pattern, not a file system (they verify the array is assembled and striping/parity
+reconstructed). Credited in the README. A first-party fixture (QEMU-built with a file system on the array) is a
+follow-up; see docs/forensics/volume-layer-coverage.md.
