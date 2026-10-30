@@ -468,9 +468,11 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   - **Single-device datastores only.** A datastore spanned across several devices/extents (`LVM(fhs)` with more than
     one) needs cdexp to gather the spanning members; deferred.
   - No prefetch planner (per-block reads over a ranged remote disk).
-- **UFS/FFS (UFS1/UFS2)** — `dissect.ffs` ✓. FreeBSD appliances (pfSense, TrueNAS CORE boot), Solaris and
-  older Unix images. *Fixture:* easiest on a FreeBSD/Parallels VM — `newfs` a file-backed `md` device, mount,
-  write files, dump the image (UFS1 and UFS2, little- and big-endian if cheap).
+- **UFS/FFS (UFS1/UFS2)** — **done 2026-10-29** (`cdexp/ufs.py`, through `dissect.ffs`; `tests/test_ufs.py`,
+  `tests/fixtures/make-ufs.sh`). Reads UFS1 and UFS2 (files, folders, symlinks, times incl. the UFS2 birth time,
+  ownership), with the same crafted-image hardening as the other readers. Fixtures are built offline from a
+  directory tree by NetBSD's `makefs` (which Debian packages) — no mount, no FreeBSD VM needed. Still open: no
+  prefetch planner (per-block reads over a ranged remote disk).
 - **Volume-layer verification pass** — no new reader; confirm what `dissect.volume` (`md`, `lvm`, `ldm`, `ddf`,
   `raid`, `dm`, `vinum`) plus cdexp's mirror/stripe/LVM/Storage-Spaces planners actually assemble, and write down the
   gaps. Cover: non-linear LVM (striped, mirrored, thin/thin-pool, cache), Linux MD RAID (0/1/5/6/10; 1.0/1.1/1.2

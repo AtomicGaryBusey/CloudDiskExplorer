@@ -289,6 +289,14 @@ def detect_filesystem(fh, tree: str | None = None):
         except (VmfsError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"VMFS, recognised by its VMware LVM header but not read: {exc}"
             return None, None
+    from .ufs import UfsError, UfsFS, is_ffs
+
+    if is_ffs(fh):
+        try:
+            return "ufs", UfsFS(fh)
+        except (UfsError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"UFS/FFS, recognised by its superblock but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known

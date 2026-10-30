@@ -1,0 +1,198 @@
+"""UFS/FFS (cdexp/ufs.py, read through dissect.ffs), on UFS1 and UFS2 images makefs built offline from one tree
+(tests/fixtures/make-ufs.sh): a small text file, a 1 MiB file, an empty file, nested folders and a symlink."""
+
+import functools
+import gzip
+import hashlib
+import io
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+from cdexp.disk import volumes
+from cdexp.ufs import Entry, is_ffs, UfsError, UfsFS
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@functools.cache
+def _image(name: str) -> bytes:
+    return gzip.open(FIXTURES / f"{name}.img.gz").read()
+
+
+def _manifest() -> dict:
+    want = {}
+    for line in (FIXTURES / "ufs-files.txt").read_text().splitlines():
+        if line.startswith("#"):
+            continue
+        if " -> " in line:
+            want[line.split(" -> ")[0]] = ("symlink", line.split(" -> ")[1].split(" ")[0])
+        else:
+            path, size, digest = (p.strip() for p in line.split("|"))
+            want[path] = ("file", int(size), digest)
+    return want
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+@pytest.mark.parametrize(("name", "version"), [("ufs1", 1), ("ufs2", 2)])
+def test_image_reads_back(name, version):
+    fs = UfsFS(io.BytesIO(_image(name)))
+    assert fs.describe() == f"UFS{version} file system"
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems
+    assert got["/dir"].kind == "dir" and got["/dir/sub"].kind == "dir"
+    assert got["/link"].kind == "symlink" and got["/link"].link == "hello.txt"
+    want = _manifest()
+    files = {p: v for p, v in want.items() if v[0] == "file"}
+    assert {p for p, e in got.items() if e.kind == "file"} == set(files)
+    for path, (_, size, digest) in files.items():
+        entry = got[path]
+        assert entry.kind == "file" and entry.size == size
+        assert hashlib.sha256(fs.open(entry).read()).hexdigest() == digest, path
+    assert got["/hello.txt"].mtime and got["/hello.txt"].uid == 0
+
+
+def test_reading_the_big_file_in_pieces():
+    fs = UfsFS(io.BytesIO(_image("ufs2")))
+    big = fs.entry(next(e.ref for e in fs.entries() if e.path == "/big.bin"))
+    whole = fs.open(big).read()
+    assert len(whole) == 1048576
+    stream = fs.open(big)
+    stream.seek(600_001)
+    assert stream.read(5000) == whole[600_001:605_001]
+
+
+@pytest.mark.parametrize("name", ["ufs1", "ufs2"])
+def test_through_the_index_and_the_commands(name, env, capsys):
+    path = env / f"{name}.img"
+    path.write_bytes(_image(name))
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type == "ufs" and vol.fs.describe().startswith("UFS")
+    cli.main(["ls", str(path), "/dir"])
+    assert sorted(capsys.readouterr().out.split()) == ["nested.txt", "sub/"]
+    cli.main(["cat", str(path), "/hello.txt"])
+    assert capsys.readouterr().out == "hello ufs\n"
+
+
+def test_detect():
+    assert is_ffs(io.BytesIO(_image("ufs1")))
+    assert is_ffs(io.BytesIO(_image("ufs2")))
+    assert not is_ffs(io.BytesIO(b"\x00" * 300000))
+
+
+def test_a_bad_superblock_is_named_not_read(env):
+    # a volume that is not UFS is simply not detected as one
+    path = env / "bad.img"
+    path.write_bytes(b"\x00" * 300000)
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type != "ufs"
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_damaged_images_do_not_crash(seed, env):
+    import random
+
+    rnd = random.Random(seed)
+    data = bytearray(_image("ufs1" if seed % 2 else "ufs2"))
+    for _ in range(rnd.randrange(1, 60)):
+        data[rnd.randrange(8192, len(data))] = rnd.randrange(256)
+    path = env / "fuzz.img"
+    path.write_bytes(bytes(data))
+    vol, = volumes(cli.open_any(str(path)))        # must not raise
+    if vol.fs_type == "ufs":
+        try:
+            for e in vol.fs.entries():
+                if e.kind == "file":
+                    vol.fs.open(e).read(4096)
+        except UfsError:
+            pass
+
+
+# -- hardening (same guards as the other readers) ----------------------------------------------------------------
+
+class _FakeNode:
+    def __init__(self, inum, kind="file", children=None, data=b"", link=None):
+        self.inum, self._kind, self._children, self._data, self.link = inum, kind, children or {}, data, link
+        self.mode, self.inode = 0o644, type("D", (), {"di_uid": 0, "di_gid": 0})()
+
+    def is_dir(self):
+        return self._kind == "dir"
+
+    def is_symlink(self):
+        return self._kind == "symlink"
+
+    def is_file(self):
+        return self._kind == "file"
+
+    btime = mtime = ctime = atime = 0
+
+    @property
+    def size(self):
+        return len(self._data) if self._kind != "symlink" else (len(self.link or "") if self.link else 0)
+
+    def listdir(self):
+        out = {".": self, "..": self}
+        out.update(self._children)
+        return out
+
+    def open(self):
+        return io.BytesIO(self._data)
+
+
+def _fs_over(root):
+    fs = UfsFS.__new__(UfsFS)
+    fs.problems, fs.unreadable = [], {}
+    fs._root_inode = root
+    fs.root_entry = Entry("/", "", "dir", 0, root.inum)
+    fs._by_ref = {root.inum: fs.root_entry}
+    fs._inodes = {root.inum: root}
+    fs._entries = None
+    return fs
+
+
+def test_directory_cycle_is_listed_once_not_followed():
+    child = _FakeNode(300, kind="dir")
+    root = _FakeNode(2, kind="dir", children={"loop": child})
+    child._children = {"back": root}
+    fs = _fs_over(root)
+    fs.entries()
+    assert any("cycle in the image" in p for p in fs.problems)
+    assert len(fs._entries) < 10
+
+
+def test_symlink_target_is_capped():
+    fs = UfsFS.__new__(UfsFS)
+    fs.problems = []
+
+    class Big:
+        size = 50_000
+        link = "x" * 50_000
+
+    class Small:
+        size = 9
+        link = "hello.txt"
+
+    assert fs._link(Big(), "/s") is None
+    assert any("symlink target is 50000 bytes" in p for p in fs.problems)
+    assert fs._link(Small(), "/s2") == "hello.txt"
+
+
+def test_depth_cap_stops_a_very_deep_chain():
+    from cdexp.ufs import MAX_DEPTH
+
+    root = _FakeNode(2, kind="dir")
+    node = root
+    for i in range(MAX_DEPTH + 50):
+        child = _FakeNode(1000 + i, kind="dir")
+        node._children = {"d": child}
+        node = child
+    fs = _fs_over(root)
+    fs.entries()
+    assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)
