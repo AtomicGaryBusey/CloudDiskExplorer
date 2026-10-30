@@ -96,6 +96,38 @@ The same layout is documented by the woffko project (`layout.rs`: `data_columns 
 fault-tolerance page counts *fault domains* rather than columns — its "12 fault domains, two groups of four,
 72.7%" example is the 11-fragment LRC(8, 2, 1), which is the 11-column standalone layout (8 data, groups 4+4).
 
+## Extent runs: fragmented and thin spaces
+
+A column of a parity space need not be one extent. An extent record gives a **run** of consecutive rows (a row is
+256 MiB of every column, `data columns × 256 MiB` of the space) from row `virtual slab / data columns`. A fixed space
+made where the pool's free space is split gets several runs, each column's on whatever disk had room. A **thin**
+space gets a run for each row as it is first written, wherever there is room then.
+
+**The stripes, and so the parity rotation, count from the first row of their run** (woffko; verified here). cdexp
+(`_Run` in `cdexp/spaces.py`) treats each run as a layout of its own: unit `u` of a run is on column `u % C` at row
+`u // d` of that run's extents. A missing member is rebuilt run by run, and its column may differ from run to run.
+Rows no run holds read as zeros: on a thin space they were never written (the space's description gives how many rows
+are allocated); on a fixed space the description says rows are missing from the metadata. Runs that overlap, that
+start inside a row, whose columns' extents do not line up, or that give one column two extents of the same rows (a
+moved column) are refused rather than guessed at.
+
+**Extents belong to their owner object, not to the update that wrote them.** cdexp used to group extent records with
+their space by the record's third integer, which is the sequence number of the database update that wrote it. A thin
+space's later rows are written in later updates, so they belonged to no space and read as zeros. They are grouped by
+their owner object now (the named space whose object it is, else the space whose other extents the owner has). On the
+thin space below, that row held NTFS's `$LogFile`.
+
+**Validated** on `tests/fixtures/spaces-runs.tar.xz` (built by `tests/fixtures/make-spaces-runs-windows.ps1`, Windows
+11 build 26300, one pool of three members):
+- `Frag` (fixed, 4 GiB, two runs around another space) and `Thin` (8 GiB, rows 0 and 6 allocated): all files match
+  the SHA-256 Windows computed, with every member present and with each one missing.
+- `RawFix` (fixed, two runs, no file system): stamped 4 KiB blocks written straight to its disk in rows 1, 2, 5 and 6
+  read back as Windows read them, from the members, also with each member missing. Its second run starts at stripe
+  unit 8192, not a multiple of 3: counted from the space's start, the rotation puts all 2,048 blocks of rows 5 and 6
+  in the wrong place.
+- `Raw` (thin, no file system): the same writes into rows Windows never allocated stay in the write-back cache only
+  (32 chunks) and read back from it.
+
 ## The write-back cache (SPACELOG)
 
 Every parity space Windows Server 2022 makes has a write-back cache: a hidden object of the space (owner id other

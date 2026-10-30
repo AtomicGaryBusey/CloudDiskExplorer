@@ -263,13 +263,12 @@ def test_parity_files_come_from_the_write_back_cache_as_windows_wrote_them(mirro
 # cache in the SPCACHE format, NTFS and 35 files; manifest.csv holds their SHA-256 values as Windows computed them.
 
 
-@pytest.fixture(scope="module")
-def spcache_pool(tmp_path_factory):
-    import csv
+def _unpack(tmp_path_factory, name):
+    """Unpack tests/fixtures/NAME.tar.xz (flat) into a new folder, leaving its runs of zeros sparse."""
     import tarfile
 
-    d = tmp_path_factory.mktemp("spaces-spcache")
-    with tarfile.open(FIX / "spaces-spcache.tar.xz") as tar:
+    d = tmp_path_factory.mktemp(name)
+    with tarfile.open(FIX / f"{name}.tar.xz") as tar:
         for member in tar:
             assert member.isfile() and "/" not in member.name
             src = tar.extractfile(member)
@@ -282,12 +281,24 @@ def spcache_pool(tmp_path_factory):
                     else:
                         dst.write(block)
                 dst.truncate()
-    with open(d / "manifest.csv", encoding="utf-8-sig", newline="") as f:
-        return d, {"/" + row["path"]: row["sha256"] for row in csv.DictReader(f)}
+    return d
 
 
-def _spcache_spec(d, skip=None):
-    return "spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in (1, 2, 3) if i != skip) + "#Parity3"
+def _csv(path):
+    import csv
+
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+@pytest.fixture(scope="module")
+def spcache_pool(tmp_path_factory):
+    d = _unpack(tmp_path_factory, "spaces-spcache")
+    return d, {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest.csv")}
+
+
+def _spcache_spec(d, skip=None, name="Parity3"):
+    return "spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in (1, 2, 3) if i != skip) + f"#{name}"
 
 
 def test_parity_files_come_from_the_spcache_write_back_cache_as_windows_wrote_them(spcache_pool):
@@ -314,6 +325,74 @@ def test_without_its_spcache_the_space_holds_no_volume(spcache_pool, monkeypatch
     d, _ = spcache_pool
     monkeypatch.setattr(spaces.VirtualDisk, "_open_spcache", lambda self, *a: None)
     assert not [v for v in volumes(cli.open_any(_spcache_spec(d))) if v.fs_type == "ntfs"]
+
+
+# tests/fixtures/spaces-runs.tar.xz, from tests/fixtures/make-spaces-runs-windows.ps1 on Windows 11 build 26300: one
+# pool of three dynamic VHDX members with 3-column parity spaces whose columns are held by more than one extent:
+# Frag (fixed, two runs around another space) and Thin (rows allocated as written, the second at row 6), each with
+# NTFS and files Windows hashed; RawFix (fixed, two runs) and Raw (thin) with stamped blocks written to the disk.
+
+
+@pytest.fixture(scope="module")
+def runs_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-runs")
+
+
+@pytest.mark.parametrize("name", ["Frag", "Thin"])
+def test_parity_spaces_of_several_extent_runs_read_as_windows_wrote_them(runs_pool, name):
+    from cdexp import cli
+
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(runs_pool / f"manifest-{name}.csv")}
+    disk = cli.open_any(_spcache_spec(runs_pool, name=name))
+    assert "2 extent runs" in disk.describe()
+    assert _files(disk) == want
+    for skip in (1, 2, 3):
+        assert _files(cli.open_any(_spcache_spec(runs_pool, skip, name))) == want, f"m{skip} missing"
+
+
+def _stamps_read_back(disk, checks):
+    """Each region Windows wrote and read back: (its SHA-256 matches, every 4 KiB block names its own number)."""
+    out = []
+    for row in checks:
+        at, n = int(row["offset"]), int(row["length"])
+        disk.seek(at)
+        data = disk.read(n)
+        own = all(data[k:k + 4] == b"SPCT" and struct.unpack_from("<q", data, k + 8)[0] == (at + k) // 4096
+                  for k in range(0, n, 4096))
+        out.append((hashlib.sha256(data).hexdigest() == row["sha256"], own))
+    return out
+
+
+@pytest.mark.parametrize("skip", [None, 1, 2, 3])
+def test_the_parity_rotation_restarts_in_each_extent_run(runs_pool, skip):
+    # RawFix's second run starts at stripe unit 8192, not a multiple of its 3 columns: counted from the space's start,
+    # the rotation puts every block of rows 5 and 6 (written there, on the members) in the wrong place
+    from cdexp import cli
+
+    disk = cli.open_any(_spcache_spec(runs_pool, skip, "RawFix"))
+    assert "SPCACHE" not in disk.describe()            # all of it from the members
+    assert _stamps_read_back(disk, _csv(runs_pool / "rawfix-check.csv")) == [(True, True)] * 4
+
+
+def test_writes_into_unallocated_thin_rows_are_read_from_the_cache(runs_pool):
+    # Windows allocated no row of Raw for them: they are in its write-back cache only
+    from cdexp import cli
+
+    disk = cli.open_any(_spcache_spec(runs_pool, name="Raw"))
+    assert "thin, 1 of 8 rows" in disk.describe() and "32 chunk(s)" in disk.describe()
+    assert _stamps_read_back(disk, _csv(runs_pool / "raw-check.csv")) == [(True, True)] * 4
+
+
+def test_a_thin_row_allocated_later_belongs_to_its_space(runs_pool):
+    # Thin's row 6 was allocated after the space was made, in a later database update: its extents carry a later
+    # sequence number than the space's record. Grouped by that number they belonged to no space, and NTFS's $LogFile,
+    # which lies in that row, read as zeros.
+    from cdexp import cli
+
+    disk = cli.open_any(_spcache_spec(runs_pool, name="Thin"))
+    assert "thin, 2 of 16 rows" in disk.describe()
+    disk.seek(6 * 2 * spaces.UNIT)
+    assert b"RSTR" in disk.read(4 << 20)
 
 
 def test_lost_mirror_slabs_are_refused(mirror_pool):

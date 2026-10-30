@@ -470,8 +470,9 @@ the volume (see `cdexp/fvefix.py`).
   is read too, following woffko's description; checked against files Windows 11 hashed, whose volume is not even
   found without the cache. A parity space of any kind reads with one
   member missing: that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since parity that is
-  out of date gives wrong bytes there. Two missing members are refused. Pools that keep their configuration on only
-  some disks open from any member that has a copy.
+  out of date gives wrong bytes there. Two missing members are refused. Thin parity spaces, and fixed ones Windows
+  split over several extents, read too (the parity rotation restarts in each extent run). Pools that keep their
+  configuration on only some disks open from any member that has a copy.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through

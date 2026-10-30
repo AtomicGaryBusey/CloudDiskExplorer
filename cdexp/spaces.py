@@ -27,6 +27,7 @@ Physical data starts 512 MiB into the member's pool partition (offset = (slab + 
 
 from __future__ import annotations
 
+import bisect
 import errno
 import io
 import struct
@@ -99,6 +100,7 @@ class Space:
     redundancy: int | None = None                # parity columns per row (PhysicalDiskRedundancy): 1 single, 2 dual
     groups: int | None = None                    # NumberOfGroups: LRC local groups of dual parity (1 = no LRC)
     guid: bytes = b""                            # as the named record stores it
+    provisioning: int | None = None              # 1 thin, 2 fixed
     slabs: list = field(default_factory=list)    # Slab
 
     def data_slabs(self) -> list:
@@ -147,7 +149,7 @@ def parse_member(fh) -> Member:
         if parts and part < parts <= MAX_PARTS:   # a larger claim would allocate parts slots for each record
             entries.setdefault(first, [None] * parts)[part] = record[16:]
         offset += 64
-    disks, spaces = {}, {}
+    disks, spaces, extents = {}, {}, []
     for parts in entries.values():
         if any(p is None for p in parts):
             continue
@@ -180,6 +182,8 @@ def parse_member(fh) -> Member:
                 if 4 <= n <= 8 and i + 1 + n <= len(data):
                     value = int.from_bytes(data[i + 1 : i + 1 + n], "big")
                     if value >= UNIT and value % UNIT == 0:
+                        if sizes and data[i - 1] in (1, 2):
+                            space.provisioning = data[i - 1]    # the byte before the allocation unit
                         sizes.append(value)
                         i += 1 + n
                         continue
@@ -206,8 +210,27 @@ def parse_member(fh) -> Member:
         elif kind == 4:
             extent = _extent(data)
             if extent is not None:
-                spaces.setdefault(extent[0], Space(extent[0], "")).slabs.append(extent[1])
+                extents.append(extent)
+    # An extent belongs to the object that owns it. Records written in one database update share a sequence number,
+    # which groups a new space's records; extents written later (a thin space's rows as they are first written)
+    # carry a later one, so each extent goes to the space that holds its owner: the named space whose object it is,
+    # else the space whose other extents that owner has, else the group of its own sequence.
+    owners = {sp.object_id: sid for sid, sp in spaces.items() if sp.object_id is not None}
+    for sequence, slab in extents:
+        owners.setdefault(slab.owner, sequence)
+    for sequence, slab in extents:
+        sid = owners.get(slab.owner, sequence)
+        spaces.setdefault(sid, Space(sid, "")).slabs.append(slab)
     return Member(fh, meta[0x30:0x40], disks, spaces)
+
+
+@dataclass
+class _Run:
+    """Rows `row`..`row + rows - 1` of a parity space, held by one extent per column: column -> (member, physical
+    byte offset of the extent)."""
+    row: int
+    rows: int
+    columns: dict
 
 
 class _ParityRebuild:
@@ -644,9 +667,7 @@ class VirtualDisk(io.RawIOBase):
         self.space, self.interleave = space, interleave
         self.columns, self.copies = space.columns, space.copies
         lengths = {sl.length for sl in slabs if sl.length}
-        if len(lengths) > 1:
-            raise SpacesError(f"slabs of different sizes ({sorted(lengths)} x 256 MiB) in one space: not supported")
-        self.slab_size = lengths.pop() * UNIT if lengths else (space.slab_size or UNIT)
+        self.slab_size = max(lengths) * UNIT if lengths else (space.slab_size or UNIT)
         self.size = space.size or 0
         self.missing = {}   # pool disk id -> GUID of members not given
         self.prefer_copy = None
@@ -655,6 +676,8 @@ class VirtualDisk(io.RawIOBase):
             self._init_parity(reference, slabs)
             self._pos = 0
             return
+        if len(lengths) > 1:
+            raise SpacesError(f"slabs of different sizes ({sorted(lengths)} x 256 MiB) in one space: not supported")
         self.row_size = self.columns * self.slab_size
         self.map = {}       # (row, column) -> [(copy, member, physical byte offset of the slab)], by copy
         needed = set()
@@ -706,38 +729,63 @@ class VirtualDisk(io.RawIOBase):
         if self.data_columns < 1:
             raise SpacesError(f"parity space {space.name!r}: {self.columns} columns with redundancy "
                               f"{self.redundancy} leaves no data columns")
-        # column -> (member, physical byte offset of its slab). One slab per column (one slab group) for now.
-        self.columns_map = {}
-        missing_columns = []
+        # Extent runs: an extent gives `length` consecutive rows (256 MiB of each column) from row virtual / D.
+        # A fixed space usually has one run per column; one made in a fragmented pool has several, a thin one gets
+        # a run for each row it writes, wherever there is room. The stripes, and so the rotation of the parity,
+        # count from the first row of their run (woffko; verified on a fixed space of two runs whose second starts
+        # at a unit that is not a multiple of the columns).
+        found = {}
         for sl in slabs:
-            if sl.column in self.columns_map or sl.column in missing_columns:
-                raise SpacesError("parity space with more than one slab per column: not supported yet")
-            guid = reference.disks.get(sl.disk)
-            member = self.members.get(guid)
-            if member is None:
-                self.missing[sl.disk] = guid
-                missing_columns.append(sl.column)
-                continue
-            self.columns_map[sl.column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
-        self.rebuilt = []   # columns whose data cells are rebuilt from their group's XOR parity
-        if self.missing:
-            names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items()) or "some"
-            if len(missing_columns) != 1:
+            length = sl.length or max(1, self.slab_size // UNIT)
+            if sl.virtual % self.data_columns:
+                raise SpacesError(f"parity space {space.name!r}: an extent starts inside a row (virtual slab "
+                                  f"{sl.virtual}, {self.data_columns} data columns): corrupt or crafted metadata")
+            cells = found.setdefault((sl.virtual // self.data_columns, length), {})
+            if sl.column in cells:
+                raise SpacesError(f"parity space {space.name!r}: two extents for column {sl.column} of the same "
+                                  "rows (a moved column?): not read")
+            cells[sl.column] = sl
+        self.runs, self.rebuilt, end = [], [], 0
+        for (row, rows), cells in sorted(found.items()):
+            # crafted metadata must not map a virtual offset to the wrong physical place: each run holds exactly
+            # the columns 0..columns-1, and runs do not overlap (columns whose runs differ are not read)
+            if set(cells) != set(range(self.columns)):
+                raise SpacesError(f"parity space {space.name!r}: columns {sorted(cells)} are not the expected "
+                                  f"0..{self.columns - 1} for rows {row}-{row + rows - 1} (corrupt or crafted "
+                                  "metadata, or columns whose extents do not line up: not read)")
+            if row < end:
+                raise SpacesError(f"parity space {space.name!r}: extent runs overlap at row {row} (corrupt or "
+                                  "crafted metadata)")
+            end = row + rows
+            columns, missing_columns = {}, []
+            for column, sl in cells.items():
+                guid = reference.disks.get(sl.disk)
+                member = self.members.get(guid)
+                if member is None:
+                    self.missing[sl.disk] = guid
+                    missing_columns.append(column)
+                    continue
+                columns[column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
+            if len(missing_columns) > 1:
+                names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
                 raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; rebuilding from "
                                   "parity is supported for one missing disk only (two need Reed-Solomon, not done)")
-            self.columns_map[missing_columns[0]] = (
-                _ParityRebuild(missing_columns[0], self.columns_map, self.columns, self.data_columns, self.groups,
-                               self.interleave), 0)
-            self.rebuilt = missing_columns
-        # crafted metadata must not map a virtual offset to the wrong physical place: require the data columns to
-        # be exactly 0..columns-1, and never let the readable size exceed what the one slab group holds.
-        if set(self.columns_map) != set(range(self.columns)):
-            raise SpacesError(f"parity space {space.name!r}: columns {sorted(self.columns_map)} are not the "
-                              f"expected 0..{self.columns - 1} (corrupt or crafted metadata)")
-        self._rows = self.slab_size // self.interleave        # physical stripe rows per column
-        self.row_size = self.data_columns * self.slab_size    # virtual bytes in the single slab group
-        if self.size > self.row_size:
-            self.size = self.row_size                         # clamp a metadata size larger than the slabs hold
+            if missing_columns:         # its data cells: the XOR of their group's other cells and parity
+                column = missing_columns[0]
+                columns[column] = (_ParityRebuild(column, columns, self.columns, self.data_columns, self.groups,
+                                                  self.interleave), 0)
+                if column not in self.rebuilt:
+                    self.rebuilt.append(column)
+            self.runs.append(_Run(row, rows, columns))
+        self._run_rows = [run.row for run in self.runs]
+        self.row_bytes = self.data_columns * UNIT             # virtual bytes in one row
+        self.thin = space.provisioning == 1
+        if not self.thin and self.size > end * self.row_bytes:
+            self.size = end * self.row_bytes                  # clamp a metadata size larger than the runs hold
+        # rows below the size that no run holds read as zeros: a thin space's unwritten rows, else damaged metadata
+        total = -(-self.size // self.row_bytes)
+        self.unallocated = total - sum(max(0, min(r.row + r.rows, total) - r.row) for r in self.runs)
+        self.slab_size = end * UNIT                           # a column's length, rows 0 to the last run's end
         self._open_cache(reference, slabs)
 
     def _open_cache(self, reference, data_slabs):
@@ -818,21 +866,26 @@ class VirtualDisk(io.RawIOBase):
         `unit mod columns` at physical row `unit // data_columns` of that column's slab (data_columns = columns -
         redundancy data units per physical row); the parity cells of each row are elsewhere and never read here."""
         unit, within = divmod(offset, self.interleave)
-        row = unit // self.data_columns
-        if row >= self._rows:                                 # past the slab (only on malformed metadata): zeros
-            return None, 0, self.interleave - within
-        column = unit % self.columns
         run = self.interleave - within
         if self.spcache is not None:        # chunks of the space that its write-back cache holds
             member, physical, run = self.spcache.lookup(offset, run)
             if member is not None:
                 return member, physical, run
+        row = offset // self.row_bytes
+        k = bisect.bisect_right(self._run_rows, row) - 1
+        if k < 0 or row >= self.runs[k].row + self.runs[k].rows:
+            return None, 0, run             # a row no extent holds: zeros
+        held = self.runs[k]
+        local = unit - held.row * self.row_bytes // self.interleave     # the unit's number within its run
+        column = local % self.columns
+        cell = (local // self.data_columns) * self.interleave + within  # its offset in the run's extent
         if self.cache is not None:          # the write-back cache holds newer data than the member does
-            record, at, run = self.cache.lookup(column, row * self.interleave + within, run)
+            # (SPACELOG addresses a column's cells from the column's start: one run on every image seen)
+            record, at, run = self.cache.lookup(column, held.row * UNIT + cell, run)
             if record is not None:
                 return record, at, run
-        member, base = self.columns_map[column]
-        return member, base + row * self.interleave + within, run
+        member, base = held.columns[column]
+        return member, base + cell, run
 
     def describe(self) -> str:
         if getattr(self, "parity", False):
@@ -842,8 +895,19 @@ class VirtualDisk(io.RawIOBase):
             text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} columns "
                     f"({self.data_columns} data + {self.columns - self.data_columns} parity), "
                     f"{self.interleave >> 10} KiB interleave")
+            if self.thin:
+                text += (f"; thin, {-(-self.size // self.row_bytes) - self.unallocated} of "
+                         f"{-(-self.size // self.row_bytes)} rows of {self.row_bytes >> 20} MiB allocated (the rest "
+                         "reads as zeros)")
+            elif self.unallocated:
+                text += (f"; {self.unallocated} row(s) below its size have no extent and read as zeros (corrupt or "
+                         "crafted metadata?)")
+            if len(self.runs) > 1:
+                text += f"; {len(self.runs)} extent runs"
             if self.rebuilt:
-                text += (f"; member disk missing: column {self.rebuilt[0]} is RECONSTRUCTED from parity (XOR of the "
+                held = (f"column {self.rebuilt[0]} is" if len(self.rebuilt) == 1 else
+                        f"columns {', '.join(map(str, self.rebuilt))} (by extent run) are")
+                text += (f"; member disk missing: {held} RECONSTRUCTED from parity (XOR of the "
                          "other columns), correct only where the parity was up to date when the pool stopped")
             if self.cache is not None and self.cache.records:
                 text += f"; {self.cache.records} write(s) read from its write-back cache"

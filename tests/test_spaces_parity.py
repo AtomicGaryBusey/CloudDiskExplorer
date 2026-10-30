@@ -99,7 +99,7 @@ def test_dual_parity_maps_each_unit_to_round_robin_column():
     I = vd.interleave
     for u in range(60):
         member, phys, _ = vd._locate_parity(u * I + 7)
-        exp_member, base = vd.columns_map[u % 7]
+        exp_member, base = vd.runs[0].columns[u % 7]
         assert member is exp_member, f"unit {u}: wrong column"
         assert phys == base + (u // 5) * I + 7, f"unit {u}: wrong physical offset"
 
@@ -114,7 +114,7 @@ def test_lrc_dual_parity_maps_each_unit_with_groups_plus_one_parity_units():
     I = vd.interleave
     for u in range(80):
         member, phys, _ = vd._locate_parity(u * I + 5)
-        exp_member, base = vd.columns_map[u % 12]
+        exp_member, base = vd.runs[0].columns[u % 12]
         assert member is exp_member and phys == base + (u // 9) * I + 5, f"unit {u}"
 
 
@@ -252,3 +252,34 @@ def test_a_member_without_a_configuration_copy_is_accepted(tmp_path):
     assert struct.unpack_from("<q", disk.read(16), 8)[0] == 6
     with pytest.raises(SpacesError, match="none of the member disks"):
         spaces.assemble([spaces.parse_member(io.BytesIO(bytes(meta)))], "sspS")
+
+
+def _runs(slabs, columns=3, size=8 * UNIT, provisioning=None):
+    """A crafted parity pool whose data extents are `slabs`: (virtual slab, column, length, disk, physical)."""
+    guids = {c: bytes([c + 1]) * 16 for c in range(columns)}
+    sp = Space(id=1, name="x", size=size, slab_size=UNIT, interleave_log2=18, object_id=10, resiliency=3,
+               redundancy=1, provisioning=provisioning)
+    sp.slabs = [Slab(virtual=v, column=c, disk=d, physical=p, length=n, owner=10) for v, c, n, d, p in slabs]
+    return [Member(io.BytesIO(b""), guids[c], dict(guids), {1: sp}) for c in range(columns)]
+
+
+def test_rows_no_extent_holds_read_as_zeros_and_are_counted():
+    # two runs of one row each (rows 0 and 3) on a thin space: rows 1-2 read as zeros, and the space says so
+    members = _runs([(0, c, 1, c, 0) for c in range(3)] + [(6, c, 1, c, 1) for c in range(3)], provisioning=1)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    assert "thin, 2 of 4 rows" in vd.describe() and "2 extent runs" in vd.describe()
+    assert vd._locate_parity(1 * 2 * UNIT)[0] is None and vd._locate_parity(3 * 2 * UNIT)[0] is not None
+    fixed = VirtualDisk(_runs([(0, c, 1, c, 0) for c in range(3)] + [(6, c, 1, c, 1) for c in range(3)],
+                              provisioning=2), 1, 1 << 18)
+    assert "2 row(s) below its size have no extent" in fixed.describe()
+
+
+@pytest.mark.parametrize("slabs, match", [
+    ([(0, c, 2, c, 0) for c in range(3)] + [(2, c, 1, c, 2) for c in range(3)], "overlap"),
+    ([(0, c, 1, c, 0) for c in range(3)] + [(1, c, 1, c, 1) for c in range(3)], "starts inside a row"),
+    ([(0, 0, 2, 0, 0), (0, 1, 1, 1, 0), (0, 2, 1, 2, 0), (2, 1, 1, 1, 1), (2, 2, 1, 2, 1)], "not the expected"),
+    ([(0, c, 1, c, 0) for c in range(3)] + [(0, 0, 1, 0, 5)], "two extents for column 0"),
+])
+def test_extent_runs_that_do_not_fit_together_are_refused(slabs, match):
+    with pytest.raises(SpacesError, match=match):
+        VirtualDisk(_runs(slabs), 1, 1 << 18)

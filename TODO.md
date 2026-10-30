@@ -3,13 +3,10 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
-## Storage Spaces: what is left (SPACELOG and SPCACHE caches read 2026-10-30)
+## Storage Spaces: what is left (both caches and extent runs read 2026-10-30)
 
 Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
 (Windows 11 24H2 and later, `SpCache`, after woffko's `docs/storage-spaces-format.md`). Not done:
-- **Parity spaces of more than one extent per column** are refused ("more than one slab per column"): thin spaces,
-  and fixed spaces Windows allocates in several runs. woffko: a stripe's rotation counts from the first row of the
-  extent run that holds it. Needs a real image of each kind (a thin parity space on the Parallels VM).
 - **SPCACHE not yet seen on a real image:** a log that wrapped (checkpoints, destaging), a space of 4 KiB logical
   sectors, and a cache spanning more than one column (refused). Writing well over 1 GiB into a parity space on the
   Parallels VM would give the first.
@@ -22,9 +19,11 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
   turn "RECONSTRUCTED, correct only where the parity was up to date" into a per-row answer.
 - **Stale extent copies**: an extent record's stale marker (0xffffffff on a current copy) is not checked, so a
   mirror could read a copy Windows knows to be out of date (woffko's `stale3` pool). Needs a fixture before changing.
-- **Grouping records by space**: cdexp groups extents with their space by the third integer of the record, which
-  woffko reads as the database sequence that wrote the record. It matched on every pool seen; a space resized or
-  repaired later may get records of another sequence. Check on a resized space.
+- **Moved columns**: a parity column Windows rebuilt on another disk becomes copy 1 of the same rows (woffko's
+  `replacedpar`, `replacedrun`); cdexp refuses two extents for one column's rows instead of taking the current one.
+  Needs a replaced-disk image (Repair-VirtualDisk after a disk swap).
+- **Extent runs of mirror and simple spaces**: they are mapped by row already, but a thin mirror and a fragmented one
+  have not been checked against a real image.
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 
