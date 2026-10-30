@@ -1037,32 +1037,43 @@ class VirtualDisk(io.RawIOBase):
             return None
         il, c, d, g = self.interleave, self.columns, self.data_columns, self.groups
         r = c - d
-        rows = max(1, chunk // il)
+        # never more than `chunk` bytes of a column at once: several stripes when cells are small, a cell in slices
+        # when it is larger (the interleave comes from the metadata: up to 256 MiB)
+        rows, piece = max(1, chunk // il), min(il, chunk)
         out, checked = [], 0
         for run in self.runs:
             stripes = run.rows * UNIT // il
             for s0 in range(0, stripes, rows):
+                if run.row * self.row_bytes + s0 * d * il >= self.size:
+                    break
                 n = min(rows, stripes - s0)
-                cells = {}
-                for column, (member, base) in run.columns.items():
-                    member.fh.seek(base + s0 * il)
-                    cells[column] = member.fh.read(n * il)
+                bad = set()
+                for sub in range(0, il, piece):
+                    cells = {}
+                    for column, (member, base) in run.columns.items():
+                        member.fh.seek(base + s0 * il + sub)
+                        cells[column] = member.fh.read(n * il if n > 1 else piece)
+                    for k in range(n):
+                        if k in bad:
+                            continue
+                        lo, hi = (k * il, (k + 1) * il) if n > 1 else (0, piece)
+                        first, start = ((s0 + k) * d) % c, 0
+                        for group in range(g):
+                            size = d // g + (group < d % g)
+                            acc = int.from_bytes(cells[(first - r + group) % c][lo:hi], "little")
+                            for i in range(start, start + size):
+                                acc ^= int.from_bytes(cells[(first + i) % c][lo:hi], "little")
+                            if acc:
+                                bad.add(k)
+                                break
+                            start += size
                 for k in range(n):
-                    s = s0 + k
-                    virtual = run.row * self.row_bytes + s * d * il
+                    virtual = run.row * self.row_bytes + (s0 + k) * d * il
                     if virtual >= self.size:
                         break
                     checked += 1
-                    first, start = (s * d) % c, 0
-                    for group in range(g):
-                        size = d // g + (group < d % g)
-                        acc = int.from_bytes(cells[(first - r + group) % c][k * il:(k + 1) * il], "little")
-                        for i in range(start, start + size):
-                            acc ^= int.from_bytes(cells[(first + i) % c][k * il:(k + 1) * il], "little")
-                        if acc:
-                            out.append((virtual, d * il))
-                            break
-                        start += size
+                    if k in bad:
+                        out.append((virtual, d * il))
                 if progress:
                     progress(run.row, s0)
         return out, checked

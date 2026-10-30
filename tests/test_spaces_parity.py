@@ -283,3 +283,27 @@ def test_rows_no_extent_holds_read_as_zeros_and_are_counted():
 def test_extent_runs_that_do_not_fit_together_are_refused(slabs, match):
     with pytest.raises(SpacesError, match=match):
         VirtualDisk(_runs(slabs), 1, 1 << 18)
+
+
+def test_the_parity_check_reads_a_wide_cell_in_slices_and_still_finds_a_mismatch():
+    # crafted metadata can claim a 256 MiB interleave: the check must not read whole cells at once
+    il = 1 << 20
+    cells = {c: bytearray(2 * il) for c in range(3)}
+    cells[0][il + 5] = 1                                   # stripe 1 no longer matches its parity
+    guids = {c: bytes([c + 1]) * 16 for c in range(3)}
+    sp = Space(id=1, name="x", size=2 * 2 * il, slab_size=UNIT, interleave_log2=20, object_id=10, resiliency=3,
+               redundancy=1)
+    sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c in range(3)]
+
+    class Counting(_At):
+        biggest = 0
+
+        def read(self, n=-1):
+            Counting.biggest = max(Counting.biggest, n)
+            return super().read(n)
+
+    members = [Member(Counting(2 * UNIT, bytes(cells[c])), guids[c], dict(guids), {1: sp}) for c in range(3)]
+    vd = VirtualDisk(members, 1, il)
+    Counting.biggest = 0
+    bad, checked = vd.compare_parity(chunk=64 << 10)
+    assert bad == [(2 * il, 2 * il)] and checked == 2 and Counting.biggest <= 64 << 10
