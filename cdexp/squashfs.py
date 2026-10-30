@@ -35,6 +35,17 @@ if TYPE_CHECKING:
 
 MAGIC = b"hsqs"
 MAX_ENTRIES = 10_000_000
+MAX_DEPTH = 256               # directories deeper than this are listed but not descended (a safety cap)
+
+
+def _loc(inode: INode) -> int:
+    """An inode's physical location (metadata block, then offset), as dissect.squashfs's own ``get`` packs it: a
+    stable identity the image cannot forge a collision for, used as the reader-assigned reference."""
+    return (inode.block << 16) | inode.offset
+
+
+def _has_loc(inode) -> bool:
+    return isinstance(getattr(inode, "block", None), int) and isinstance(getattr(inode, "offset", None), int)
 
 # A damaged image may fail inside dissect.squashfs in ways beyond its own Error (including a decompressor's error, as
 # directory metadata and file data are compressed); a partial failure lists what it can rather than crashing.
@@ -92,7 +103,7 @@ class SquashFsFS:
             self.fs = SquashFS(fh)
             root = self.fs.get("/")
             # reading the root inode's fields forces its (compressed) metadata, which can fail on a damaged image
-            self.root_entry = Entry("/", "", "dir", 0, root.inode_number, mtime=_ns(root.mtime),
+            self.root_entry = Entry("/", "", "dir", 0, _loc(root), mtime=_ns(root.mtime),
                                     attributes=root.mode, uid=root.uid, gid=root.gid)
         except _READ_ERRORS as exc:
             raise SquashfsError(str(exc)) from exc
@@ -118,10 +129,13 @@ class SquashFsFS:
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
-        stack: list[tuple[str, INode]] = [("", self._root_inode)]
+        # Directory locations already walked, so a crafted or damaged image whose directory points back at an
+        # ancestor (or itself) is listed once, not descended into forever.
+        walked: set[int] = {self.root_entry.ref}
+        stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
         count = 0
         while stack:
-            parent_path, node = stack.pop()
+            parent_path, node, depth = stack.pop()
             try:
                 children = list(node.iterdir())
             except _READ_ERRORS as exc:
@@ -136,23 +150,33 @@ class SquashFsFS:
                 path = f"{parent_path}/{text}"
                 kind = self._kind(child)
                 try:
-                    entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0),
-                                  child.inode_number, mtime=_ns(child.mtime),
-                                  link=child.link if kind == "symlink" else None,
+                    # ref is the inode's physical location (metadata block, offset): the reader assigns it, the image
+                    # cannot make two different inodes collide, and the same location always reads the same bytes, so
+                    # a shared ref (a hard link) is not a misattribution. inode_number is a label the image chooses.
+                    ref = _loc(child)
+                    entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
+                                  mtime=_ns(child.mtime), link=child.link if kind == "symlink" else None,
                                   attributes=child.mode, uid=child.uid, gid=child.gid)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    entry = Entry(path, text, "other", 0, getattr(child, "inode_number", 0) or 0)
+                    entry = Entry(path, text, "other", 0, _loc(child) if _has_loc(child) else len(out))
                 out.append(entry)
-                self._by_ref[entry.ref] = entry
-                self._inodes[entry.ref] = child
+                self._by_ref.setdefault(entry.ref, entry)     # first wins: a shared location is the same inode
+                self._inodes.setdefault(entry.ref, child)
                 count += 1
                 if count > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
                     self._entries = out
                     return out
                 if kind == "dir":
-                    stack.append((path, child))
+                    if entry.ref in walked:
+                        self.problems.append(f"{path}: a directory already walked at this location; "
+                                             f"listed but not descended (a cycle in the image)")
+                    elif depth >= MAX_DEPTH:
+                        self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
+                    else:
+                        walked.add(entry.ref)
+                        stack.append((path, child, depth + 1))
         self._entries = out
         return out
 

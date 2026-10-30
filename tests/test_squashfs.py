@@ -123,3 +123,95 @@ def test_damaged_images_do_not_crash(seed, env):
                     vol.fs.open(e).read(4096)
         except SquashfsError:
             pass
+
+
+# -- hardening for untrusted/crafted images (security review 2026-10-29) ------------------------------------------
+
+class _FakeNode:
+    """A stand-in SquashFS inode: crafting a real cyclic or inode-number-colliding squashfs image by hand is
+    impractical, so the walk's guards are exercised against a small inode graph built in memory."""
+
+    def __init__(self, block, offset, inode_number, kind="file", children=None, data=b"", mode=0o644):
+        self.block, self.offset, self.inode_number = block, offset, inode_number
+        self._kind, self._children, self._data, self.mode = kind, children or [], data, mode
+        self.name = ""
+        self.uid = self.gid = 0
+
+    def is_dir(self):
+        return self._kind == "dir"
+
+    def is_symlink(self):
+        return self._kind == "symlink"
+
+    def is_file(self):
+        return self._kind == "file"
+
+    @property
+    def size(self):
+        return len(self._data)
+
+    @property
+    def mtime(self):
+        return 0
+
+    def iterdir(self):
+        return iter(self._children)
+
+    def open(self):
+        return io.BytesIO(self._data)
+
+
+def _fs_over(root):
+    fs = SquashFsFS.__new__(SquashFsFS)
+    fs.problems, fs.unreadable = [], {}
+    fs._root_inode = root
+    from cdexp.squashfs import Entry, _loc
+    fs.root_entry = Entry("/", "", "dir", 0, _loc(root))
+    fs._by_ref = {fs.root_entry.ref: fs.root_entry}
+    fs._inodes = {fs.root_entry.ref: root}
+    fs._entries = None
+    return fs
+
+
+def test_directory_cycle_is_listed_once_not_followed():
+    # /loop is a directory whose only child points back at the root: a cycle a naive walk would follow forever
+    child = _FakeNode(5, 0, 7, kind="dir", children=[])
+    root = _FakeNode(0, 0, 1, kind="dir", children=[child])
+    child._children = [root]            # child -> root -> child -> ...
+    # name the inodes as a directory listing would
+    child.name, root.name = "loop", ""
+    fs = _fs_over(root)
+    entries = fs.entries()
+    paths = [e.path for e in entries]
+    assert paths == ["/loop", "/loop/"]            # listed to one level of repeat, then stopped
+    assert any("cycle in the image" in p for p in fs.problems)
+    # the root re-appears as /loop/ (name "") but is not descended again: finite, no MAX_ENTRIES blow-up
+    assert len(entries) < 10
+
+
+def test_same_inode_number_different_location_not_collapsed():
+    # two distinct inodes (different block/offset) share a crafted inode_number; their contents must not be swapped
+    a = _FakeNode(10, 0, 42, data=b"contents of A")
+    b = _FakeNode(20, 0, 42, data=b"contents of B")        # same inode_number, different location
+    a.name, b.name = "a.txt", "b.txt"
+    root = _FakeNode(0, 0, 1, kind="dir", children=[a, b])
+    fs = _fs_over(root)
+    got = {e.path: e for e in fs.entries()}
+    assert got["/a.txt"].ref != got["/b.txt"].ref          # distinct refs despite the shared inode number
+    assert fs.open(fs.entry(got["/a.txt"].ref)).read() == b"contents of A"
+    assert fs.open(fs.entry(got["/b.txt"].ref)).read() == b"contents of B"
+
+
+def test_depth_cap_stops_a_very_deep_chain():
+    from cdexp.squashfs import MAX_DEPTH
+    root = _FakeNode(0, 0, 1, kind="dir", children=[])
+    node = root
+    for i in range(MAX_DEPTH + 50):
+        child = _FakeNode(i + 1, 0, i + 2, kind="dir", children=[])
+        child.name = "d"
+        node._children = [child]
+        node = child
+    fs = _fs_over(root)
+    entries = fs.entries()
+    assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)
+    assert len([e for e in entries if e.kind == "dir"]) <= MAX_DEPTH + 1
