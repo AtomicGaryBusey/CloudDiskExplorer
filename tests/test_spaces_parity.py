@@ -139,3 +139,38 @@ def test_lrc_groups_on_single_parity_are_refused():
     members = _crafted([(c, None) for c in range(12)], size=100 * UNIT, redundancy=1, groups=2)
     with pytest.raises(SpacesError, match="not a layout Windows makes"):
         VirtualDisk(members, 1, 1 << 18)
+
+
+@pytest.mark.parametrize("dropped", [0, 1, 2])
+def test_one_missing_member_of_a_single_parity_space_is_rebuilt_from_parity(tmp_path, dropped):
+    # Drop each real member in turn: its column -- data cells in two rows of three, the parity cell in the third --
+    # is read back as the XOR of the other two columns, and every block still carries its own virtual index.
+    members = _members(tmp_path)
+    kept = [m for i, m in enumerate(members) if i != dropped]
+    kept.sort(key=lambda m: 0 if any(s.slabs for s in m.spaces.values()) else 1)
+    disk = spaces.assemble(kept, "sspS")
+    assert "RECONSTRUCTED from parity" in disk.describe() and len(disk.rebuilt) == 1
+    written = 12 << 20
+    disk.seek(0)
+    data = disk.read(written)
+    for b in range(written // 4096):
+        rec = data[b * 4096:b * 4096 + 16]
+        assert rec[:4] == b"SSPT" and struct.unpack_from("<q", rec, 8)[0] == b, f"block {b} (member {dropped} dropped)"
+
+
+def test_a_complete_single_parity_space_is_not_marked_reconstructed(tmp_path):
+    disk = spaces.assemble(_members(tmp_path), "sspS")
+    assert disk.rebuilt == [] and "RECONSTRUCTED" not in disk.describe()
+
+
+def test_two_missing_members_of_a_single_parity_space_are_refused(tmp_path):
+    members = _members(tmp_path)
+    with pytest.raises(SpacesError, match="one missing disk of a single-parity space only"):
+        spaces.assemble(members[:1], "sspS")
+
+
+def test_a_missing_member_of_a_dual_parity_space_is_refused():
+    # rebuilding dual parity / LRC is not validated on real images yet, so it is refused rather than attempted
+    members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
+    with pytest.raises(SpacesError, match="one missing disk of a single-parity space only"):
+        VirtualDisk(members[:-1], 1, 1 << 18)

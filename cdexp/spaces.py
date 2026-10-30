@@ -181,6 +181,33 @@ def parse_member(fh) -> Member:
     return Member(fh, meta[0x30:0x40], disks, spaces)
 
 
+class _ParityRebuild:
+    """Stands in for the one missing member of a single-parity space. Reading `n` bytes at offset `rel` (relative to
+    the missing column's slab) returns the XOR of the bytes at the same place in every other column's slab: in each
+    row the data cells and their parity cell XOR to zero, so that is the missing cell, whether it held data or
+    parity. Only as good as the parity: a write still in the write-back cache when the pool stopped is not in it."""
+
+    def __init__(self, others: list):
+        self.others = others        # [(Member, physical byte offset of that column's slab)]
+        self.fh = self              # read() treats a column's member as `member.fh`
+        self._pos = 0
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self._pos = offset
+        return offset
+
+    def read(self, n: int) -> bytes:
+        acc = 0
+        for member, base in self.others:
+            member.fh.seek(base + self._pos)
+            data = member.fh.read(n)
+            if len(data) != n:
+                raise SpacesError("short read from a member disk while rebuilding from parity")
+            acc ^= int.from_bytes(data, "little")
+        self._pos += n
+        return acc.to_bytes(n, "little")
+
+
 class VirtualDisk(io.RawIOBase):
     """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
     disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
@@ -259,19 +286,28 @@ class VirtualDisk(io.RawIOBase):
                               f"{self.redundancy} leaves no data columns")
         # column -> (member, physical byte offset of its slab). One slab per column (one slab group) for now.
         self.columns_map = {}
+        missing_columns = []
         for sl in slabs:
-            if sl.column in self.columns_map:
+            if sl.column in self.columns_map or sl.column in missing_columns:
                 raise SpacesError("parity space with more than one slab per column: not supported yet")
             guid = reference.disks.get(sl.disk)
             member = self.members.get(guid)
             if member is None:
                 self.missing[sl.disk] = guid
+                missing_columns.append(sl.column)
                 continue
             self.columns_map[sl.column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
+        self.rebuilt = []   # columns read back by XOR of the rest of their row
         if self.missing:
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items()) or "some"
-            raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; reconstructing a "
-                              "missing disk from parity is not supported yet (all member disks are required)")
+            if len(missing_columns) != 1 or self.redundancy != 1 or self.groups != 1:
+                raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; rebuilding from "
+                                  "parity is supported for one missing disk of a single-parity space only")
+            # One disk of a single-parity space: every row's cells (data and its one parity) XOR to zero, so the
+            # missing cell is the XOR of the same row's cells on every other column.
+            others = [self.columns_map[c] for c in sorted(self.columns_map)]
+            self.columns_map[missing_columns[0]] = (_ParityRebuild(others), 0)
+            self.rebuilt = missing_columns
         # crafted metadata must not map a virtual offset to the wrong physical place: require the data columns to
         # be exactly 0..columns-1, and never let the readable size exceed what the one slab group holds.
         if set(self.columns_map) != set(range(self.columns)):
@@ -299,9 +335,13 @@ class VirtualDisk(io.RawIOBase):
             kind = {1: "single-parity", 2: "dual-parity"}.get(self.redundancy, f"{self.redundancy}-redundancy parity")
             if self.groups > 1:
                 kind += f" (LRC, {self.groups} groups)"
-            return (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} columns "
+            text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} columns "
                     f"({self.data_columns} data + {self.columns - self.data_columns} parity), "
                     f"{self.interleave >> 10} KiB interleave")
+            if self.rebuilt:
+                text += (f"; member disk missing: column {self.rebuilt[0]} is RECONSTRUCTED from parity (XOR of the "
+                         "other columns), correct only where the parity was up to date when the pool stopped")
+            return text
         kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
         text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
                 f"{'s' if self.columns > 1 else ''}, {self.interleave >> 10} KiB interleave")

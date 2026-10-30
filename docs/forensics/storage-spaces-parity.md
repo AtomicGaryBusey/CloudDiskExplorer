@@ -94,9 +94,21 @@ fault-tolerance page counts *fault domains* rather than columns — its "12 faul
 
 ## Reading a missing member
 
-Not supported for any parity level. Reading uses the data units directly, so every member disk must be present; a
-pool with a failed disk would need parity reconstruction, which is not implemented. cdexp says so rather than
-returning zeros for the missing column.
+**Single parity, one missing disk: rebuilt.** In every row the data cells and their one parity cell XOR to zero,
+so the missing column's cell — data or parity — is the XOR of the same row's cells on every other column. cdexp
+does that on the fly for the missing column (`_ParityRebuild` in `cdexp/spaces.py`). Tested on the real Server 2022
+single-parity fixture by dropping each of its three members in turn: every block of the 12 MiB pattern read back
+with its own index.
+
+**This is reconstructed evidence, and it is only as good as the parity.** Storage Spaces parity holds recent writes
+in a write-back cache and destages them lazily (see above); a pool that stopped abruptly can have rows whose parity
+was never updated, and the rebuilt bytes for those rows are silently wrong. cdexp cannot yet tell which rows those
+are (the cache's on-disk format is not decoded), so the space's description says the column is RECONSTRUCTED from
+parity and correct only where the parity was up to date. Treat files that touch it accordingly.
+
+**Not rebuilt (refused):** two missing disks of anything; any missing disk of dual parity or LRC. One missing disk
+of dual parity or LRC is still plain XOR (the P parity, or the group's local parity), but that is not yet tested
+on real images; two missing disks need Reed-Solomon over GF(16).
 
 ## Sources
 

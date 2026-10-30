@@ -462,8 +462,10 @@ the volume (see `cdexp/fvefix.py`).
   where its copies differ. Parity spaces read in their rotating layout — single parity, dual parity, and dual parity
   with Local Reconstruction Codes (11+ columns) all share one round-robin law — reverse-engineered from Windows
   Server images and cross-checked against the woffko RE project and Microsoft's docs
-  ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)); all member disks must be
-  present.
+  ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)). A single-parity space reads
+  with one member missing — that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since stale
+  parity (writes still in the write-back cache when the pool stopped) would give wrong bytes there. Dual parity and
+  LRC need every member.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through
