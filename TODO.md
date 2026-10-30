@@ -490,9 +490,11 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     streams). Legacy (superseded by Storage Spaces). No fixtures ship; need a Windows VM to make dynamic disks.
   - **LVM thin pools — done 2026-10-29** (`cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py`): the thin
     volumes are read — dissect's `ThinSegment.open` already maps them through the pool, so the earlier pool-skip fix
-    had already made them readable; this pass verified a thin volume's data reads and stopped presenting LVM's
-    hidden internal LVs (`_tdata`/`_tmeta`/`pmspare`) as volumes (`is_visible`). It was not the `open_pool()` wiring
-    the backlog assumed. Still open: recovering deleted thin LVs from the pool's `_tdata` backing (a carving angle).
+    had already made them readable; this pass verified a thin volume's data reads. It was not the `open_pool()`
+    wiring the backlog assumed. A pool's `_tdata`/`_tmeta` backing is no longer listed as volumes, keyed on a
+    pool segment *structurally* referencing them — NOT the editable `VISIBLE` flag (a background security review
+    flagged that as attacker-controlled evidence hiding); any other non-visible LV is surfaced flagged "hidden"
+    rather than dropped. Still open: recovering deleted thin LVs from the pool's `_tdata` backing (a carving angle).
   - **LVM spanning multiple PVs** — gather every PV of a VG across partitions/disks and feed them to `LVM2`
     together, not one PV per partition.
   - **Storage Spaces parity** — `cdexp/spaces.py` does simple and mirror; add single/dual parity.

@@ -342,11 +342,21 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     vg = LVM2([pv_fh]).volume_group
     sector = 512
     pvs = vg.physical_volumes
+    # LVs that are a pool's own backing, proven STRUCTURALLY by another LV's segment naming them (a thin-pool's
+    # metadata and data LVs, a cache-pool's): housekeeping, never user volumes, so they are left out silently. We
+    # key this on the segment reference, NOT on the LV's VISIBLE flag — that flag lives in plaintext LVM metadata
+    # anyone with disk write access can edit, so hiding a volume on it alone would let an adversary make evidence
+    # vanish from the listing.
+    backing = set()
+    for lv in vg.logical_volumes.values():
+        for segment in lv.segments:
+            for attr in ("metadata", "pool", "data"):   # thin-pool: metadata+pool; cache-pool: metadata+data
+                ref = getattr(segment, attr, None)
+                if isinstance(ref, str):
+                    backing.add(ref)
     for name, lv in vg.logical_volumes.items():
-        if not getattr(lv, "is_visible", True):
-            # LVM's hidden internal LVs — a thin pool's _tdata (raw backing) and _tmeta (btree metadata), a
-            # pmspare — are housekeeping, not user volumes (lvs hides them without -a). The user's thin volumes are
-            # visible and read below (their ThinSegment.open() maps them through the pool).
+        visible = getattr(lv, "is_visible", True)
+        if not visible and name in backing:
             continue
         try:
             fh = lv.open()
@@ -364,7 +374,11 @@ def _lvm_volumes(pv_fh, pv_offset: int):
                 pv = pvs.get(pv_name)
                 if pv is not None:
                     offset = pv_offset + (pv.pe_start + pv_extent * vg.extent_size) * sector
-        yield f"lvm:{vg.name}/{name}", offset, size, fh
+        # A non-visible LV we could NOT prove is pool backing (e.g. a pmspare, or a volume whose VISIBLE flag was
+        # stripped): surface it, flagged, rather than hide it — a forensic listing must not drop a volume on a
+        # value an adversary can edit.
+        note = None if visible else "hidden LV (not marked VISIBLE in LVM metadata)"
+        yield f"lvm:{vg.name}/{name}", offset, size, fh, note
 
 
 def sector_size(disk) -> int:
@@ -618,8 +632,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
         result.append(vol)
         try:
-            for label, offset, size, fh in _lvm_volumes(vol.fh, part.offset):
-                description = "LVM logical volume"
+            for label, offset, size, fh, note in _lvm_volumes(vol.fh, part.offset):
+                description = "LVM logical volume" + (f" ({note})" if note else "")
                 first = next((v for v in result if v.label == label), None)
                 if first is not None:
                     # The same VG/LV name on two partitions (a cloned disk, two copies of one system image): each
