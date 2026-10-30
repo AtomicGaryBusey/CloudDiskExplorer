@@ -44,6 +44,9 @@ optical and Apple images sit inside a container that is read the same way: raw C
 CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
 only when a read needs them.
 
+Also read (read-only Linux file systems, listed by a directory walk): SquashFS (through `dissect.squashfs`; gzip and
+XZ compression), EROFS, F2FS and ReiserFS.
+
 ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
 
 Measured against real Azure disk snapshots with a cold cache, from a home connection (about
@@ -512,7 +515,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT and SquashFS parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
 | Lifted from [dissect.target](https://github.com/fox-it/dissect.target) by Fox-IT (`cdexp/shellitems.py`, the BagMRU walk and the customDestinations reader in `cdexp/shortcuts.py`, and ported into `cdexp/prefetch.py` and `cdexp/execution.py`; the commit is recorded in each) | Shell items (also those of `explorer`'s Open and Save dialog lists), shellbags, jump lists, Prefetch, Shimcache | AGPL-3.0 |
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |

@@ -1,0 +1,7 @@
+# SquashFS fixture contents (tests/fixtures/make-squashfs.sh). path | size | sha256(contents)
+/hello.txt | 15 | 5083a6caf42293cede10719595af49154bf9fdbe2c506e707f60b22d5a2bcd9e
+/empty | 0 | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/big.bin | 1048576 | fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83
+/dir/nested.txt | 7 | 370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3
+/dir/sub/deep.txt | 5 | 64896f89fd11190013b70103e603a1c5826e56b7fb7d2197ab279b0690043599
+/link -> hello.txt (symlink)

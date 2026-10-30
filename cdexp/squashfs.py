@@ -1,0 +1,217 @@
+"""SquashFS (the read-only compressed Linux file system: live CDs and installers, appliances, container base
+layers, and every Ubuntu snap under ``/var/lib/snapd/snaps``), read through ``dissect.squashfs``: its files and
+folders, their modification time, owner and mode, and their contents (gzip, LZO, LZ4, XZ and Zstandard compression,
+all decoded by dissect.squashfs). gzip and XZ use Python's built-in ``zlib`` and ``lzma``; LZO, LZ4 and Zstandard
+need dissect.squashfs's optional backends, so a volume compressed with one those backends are missing for is
+reported as recognised-but-not-read rather than opened.
+
+SquashFS is read-only, so there is nothing to recover: no deleted entries, no slack. cdexp adapts dissect.squashfs
+to the small reader interface that ``index._build_optical`` and ``files.open_entry`` share with the other
+read-only file systems (optical, UDF, HFS+/APFS, the archives, EROFS, F2FS and ReiserFS): ``entries()`` lists the
+tree once, ``entry(ref)`` finds one by its reference and ``open(entry)`` returns a file-like object for its bytes.
+``ref`` is the inode number, which SquashFS makes unique per inode; the walked inodes are kept so a later read opens
+the same one (``SquashFS.get`` takes a packed block/offset, not an inode number, so it cannot look one up).
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import lzma
+import struct
+import zlib
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from dissect.squashfs import SquashFS
+from dissect.squashfs.exceptions import Error as _DissectSquashError
+
+from .names import escape_component
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+    from dissect.squashfs.squashfs import INode
+
+MAGIC = b"hsqs"
+MAX_ENTRIES = 10_000_000
+
+# A damaged image may fail inside dissect.squashfs in ways beyond its own Error (including a decompressor's error, as
+# directory metadata and file data are compressed); a partial failure lists what it can rather than crashing.
+# NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
+_READ_ERRORS = (_DissectSquashError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
+                KeyError, zlib.error, lzma.LZMAError)
+
+
+class SquashfsError(Exception):
+    pass
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink | other
+    size: int
+    ref: int = 0                  # the inode number
+    runs: list = field(default_factory=list)   # no volume byte runs: data is compressed in blocks
+    btime: int | None = None
+    mtime: int | None = None      # nanoseconds since the epoch
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None  # the POSIX mode
+    uid: int | None = None
+    gid: int | None = None
+
+
+def is_squashfs(fh: BinaryIO) -> bool:
+    """True if the volume starts with the SquashFS magic (little-endian ``hsqs``)."""
+    try:
+        fh.seek(0)
+        return fh.read(4) == MAGIC
+    except (OSError, ValueError):
+        return False
+
+
+def _ns(when) -> int | None:
+    """dissect.squashfs gives a UTC ``datetime``; store nanoseconds since the epoch, as the other readers do."""
+    if isinstance(when, datetime.datetime):
+        return int(when.timestamp() * 1_000_000_000)
+    if isinstance(when, (int, float)):
+        return int(when) * 1_000_000_000
+    return None
+
+
+class SquashFsFS:
+    def __init__(self, fh: BinaryIO):
+        self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}
+        try:
+            fh.seek(0)   # dissect.squashfs reads the superblock from the current position; is_squashfs left it at 4
+            self.fs = SquashFS(fh)
+            root = self.fs.get("/")
+            # reading the root inode's fields forces its (compressed) metadata, which can fail on a damaged image
+            self.root_entry = Entry("/", "", "dir", 0, root.inode_number, mtime=_ns(root.mtime),
+                                    attributes=root.mode, uid=root.uid, gid=root.gid)
+        except _READ_ERRORS as exc:
+            raise SquashfsError(str(exc)) from exc
+        self._root_inode = root
+        self._by_ref: dict[int, Entry] = {self.root_entry.ref: self.root_entry}
+        self._inodes: dict[int, INode] = {self.root_entry.ref: root}
+        self._entries: list[Entry] | None = None
+
+    def describe(self) -> str:
+        return "SquashFS file system"
+
+    @staticmethod
+    def _kind(inode: INode) -> str:
+        if inode.is_dir():
+            return "dir"
+        if inode.is_symlink():
+            return "symlink"
+        if inode.is_file():
+            return "file"
+        return "other"
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        out: list[Entry] = []
+        stack: list[tuple[str, INode]] = [("", self._root_inode)]
+        count = 0
+        while stack:
+            parent_path, node = stack.pop()
+            try:
+                children = list(node.iterdir())
+            except _READ_ERRORS as exc:
+                self.unreadable[parent_path or "/"] = str(exc)
+                self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
+                continue
+            for child in children:
+                name = child.name
+                if name in (".", ".."):
+                    continue
+                text = escape_component(name)
+                path = f"{parent_path}/{text}"
+                kind = self._kind(child)
+                try:
+                    entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0),
+                                  child.inode_number, mtime=_ns(child.mtime),
+                                  link=child.link if kind == "symlink" else None,
+                                  attributes=child.mode, uid=child.uid, gid=child.gid)
+                except _READ_ERRORS as exc:
+                    self.problems.append(f"{path}: not read ({exc})")
+                    entry = Entry(path, text, "other", 0, getattr(child, "inode_number", 0) or 0)
+                out.append(entry)
+                self._by_ref[entry.ref] = entry
+                self._inodes[entry.ref] = child
+                count += 1
+                if count > MAX_ENTRIES:
+                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                    self._entries = out
+                    return out
+                if kind == "dir":
+                    stack.append((path, child))
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        if self._entries is None:
+            self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise SquashfsError(f"no inode {ref} in the SquashFS tree")
+        return found
+
+    def open(self, entry: Entry):
+        if entry.kind == "dir":
+            return io.BytesIO(b"")
+        if entry.kind == "symlink":
+            return io.BytesIO((entry.link or "").encode("utf-8", "surrogateescape"))
+        if self._entries is None:
+            self.entries()
+        inode = self._inodes.get(entry.ref)
+        if inode is None:
+            raise SquashfsError(f"no inode {entry.ref} in the SquashFS tree")
+        try:
+            return _Reader(inode.open())
+        except _READ_ERRORS as exc:
+            raise SquashfsError(str(exc)) from exc
+
+
+class _Reader(io.RawIOBase):
+    """Wraps dissect.squashfs's file stream so a decompression error on damaged data surfaces as SquashfsError (the
+    reader family's contract) rather than a raw zlib or lzma error, and callers see ContentsUnavailable."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._inner.tell()
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        try:
+            return self._inner.seek(offset, whence)
+        except _READ_ERRORS as exc:
+            raise SquashfsError(str(exc)) from exc
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._inner.read(size)
+        except _READ_ERRORS as exc:
+            raise SquashfsError(str(exc)) from exc
+
+    def readinto(self, buffer) -> int:
+        try:
+            data = self._inner.read(len(buffer))
+        except _READ_ERRORS as exc:
+            raise SquashfsError(str(exc)) from exc
+        buffer[: len(data)] = data
+        return len(data)

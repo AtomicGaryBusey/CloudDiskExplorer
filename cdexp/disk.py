@@ -265,6 +265,14 @@ def detect_filesystem(fh, tree: str | None = None):
         except (F2fsError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"F2FS, recognised by its superblock but not read: {exc}"
             return None, None
+    from .squashfs import SquashfsError, SquashFsFS, is_squashfs
+
+    if is_squashfs(fh):
+        try:
+            return "squashfs", SquashFsFS(fh)
+        except (SquashfsError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"SquashFS, recognised by its superblock but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known
@@ -275,7 +283,6 @@ def detect_filesystem(fh, tree: str | None = None):
 UNREAD_FILESYSTEMS = (
     (1024, struct.pack("<I", 0xF2F52010), "F2FS (Flash-Friendly File System; Android's userdata on many phones)"),
     (1024, struct.pack("<I", 0xE0F5E1E2), "EROFS (Android 10 and later system partitions)"),
-    (0, b"hsqs", "SquashFS"),
     (0x10040, b"_BHRfS_M", "Btrfs"),
     # ReiserFS 3: the superblock at 64 KiB, its magic 52 bytes in (at 8 KiB in 3.5's original layout); Reiser4's
     # master superblock at 64 KiB

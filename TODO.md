@@ -444,10 +444,12 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   `truncate -s 2G btrfs.img && mkfs.btrfs btrfs.img`, loop-mount it, write known files, then
   `btrfs subvolume create` and `btrfs subvolume snapshot`, unmount, read the image (mkfs needs no root; the mount to
   populate it does).
-- **SquashFS** — `dissect.squashfs` ✓. Everywhere: every Ubuntu snap is a squashfs image (dozens per cloud
-  VM), plus appliances, live systems and container base layers; read-only, so no deleted-data angle. *Fixture:*
-  `mksquashfs <dir> test.sqsh -comp zstd` (no root), repeated with `-comp xz`, `gzip`, `lz4`; also copy a real
-  `/var/lib/snapd/snaps/*.snap` off an Ubuntu VM.
+- **SquashFS** — **done 2026-10-29** (`cdexp/squashfs.py`, through `dissect.squashfs`; `tests/test_squashfs.py`,
+  `tests/fixtures/make-squashfs.sh`). Adapts dissect.squashfs to the `_build_optical` reader interface; gzip and XZ
+  read with Python's built-in `zlib`/`lzma`. Still open: LZO, LZ4 and Zstandard compression need dissect.squashfs's
+  optional backends (Zstandard wants a `backports`/3.14 `compression.zstd` module not present on 3.13), so a volume
+  using one is reported recognised-but-not-read; and there is no prefetch planner yet (reads are per-block, which is
+  slower over a ranged remote disk), unlike the ext/XFS/NTFS planners.
 - **VMFS** — `dissect.vmfs` ✓. VMware ESXi datastores that hold the VMDKs: host/virtualization forensics, not
   just guest disks. A container-level reader (it sits under the VMDKs). *Fixture:* harder — needs an ESXi host or
   a nested-ESXi VM to make a small VMFS5 and VMFS6 datastore image; no Linux mkfs for it.

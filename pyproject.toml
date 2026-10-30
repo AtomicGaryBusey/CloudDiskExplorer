@@ -22,6 +22,7 @@ dependencies = [
     "defusedxml>=0.7",
     "pycdlib>=1.14",
     "requests>=2.31",
+    "dissect-squashfs>=1",
 ]
 
 [project.optional-dependencies]
