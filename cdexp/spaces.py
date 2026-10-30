@@ -857,8 +857,11 @@ def _rs_times(coefficient: int, packets: list[int]) -> list[int]:
 
 
 def _gf16_inverse(a: int) -> int:
-    """The b with a times b = 1 in GF(16); a is not 0."""
-    return next(b for b in range(1, 16) if _gf16(a, b) == 1)
+    """The b with a times b = 1 in GF(16)."""
+    found = next((b for b in range(1, 16) if _gf16(a, b) == 1), None) if 0 < a < 16 else None
+    if found is None:
+        raise SpacesError(f"{a} has no inverse in GF(16): the global parity's weights are not a code Windows writes")
+    return found
 
 
 def _rs_unpackets(packets: list[int], length: int, sector: int) -> bytes:
@@ -1266,9 +1269,7 @@ class VirtualDisk(io.RawIOBase):
         il, c, d, g = self.interleave, self.columns, self.data_columns, self.groups
         r = c - d
         sizes = [d // g + (k < d % g) for k in range(g)]
-        coefficients = None
-        if r > g:                       # a global parity unit after the local ones
-            coefficients = ([k + 1 for size in sizes for k in range(size)] if g > 1 else _DUAL_COEFFICIENTS.get(d))
+        coefficients = self._weights() if r > g else None     # a global parity unit after the local ones
         # never more than `chunk` bytes of a column at once: several stripes when cells are small, a cell in slices
         # when it is larger (the interleave comes from the metadata: up to 256 MiB)
         rows, piece = max(1, chunk // il), min(il, chunk)
@@ -1334,10 +1335,21 @@ class VirtualDisk(io.RawIOBase):
         d, g = self.data_columns, self.groups
         if self.columns - d <= g:
             return None
+        sizes = [d // g + (k < d % g) for k in range(g)]
         if g > 1:
-            return [k + 1 for group in range(g) for k in range(d // g + (group < d % g))]
-        found = _DUAL_COEFFICIENTS.get(d)
-        return list(found) if found else None
+            weights = [k + 1 for size in sizes for k in range(size)]
+        else:
+            found = _DUAL_COEFFICIENTS.get(d)
+            weights = list(found) if found else None
+        # GF(16) has 15 non-zero weights, and two units of a group with one weight could not be told apart: a group
+        # of more than 15 data units (only crafted metadata gives one) has no code here
+        start = 0
+        for size in sizes:
+            group = weights[start:start + size] if weights else []
+            if weights and (not all(0 < w < 16 for w in group) or len(set(group)) != len(group)):
+                return None
+            start += size
+        return weights
 
     def _code_sector(self) -> int:
         """The space's logical sector size for the global parity's code when two members are rebuilt with it: where

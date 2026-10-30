@@ -444,3 +444,15 @@ def test_the_sector_size_is_sampled_without_listing_every_stripe():
     started = time.monotonic()
     assert vd._rs_sector((9, 1, 8, 2, 11), [5], 4096) is None      # empty members: nothing settles it
     assert time.monotonic() - started < 5
+
+
+def test_weights_that_are_no_code_are_refused_not_divided_by():
+    # crafted metadata: an LRC space of 2 groups over 36 columns has groups of 17 data units, more weights than GF(16)
+    # has; neither the rebuild nor the check may use them
+    members = _crafted([(c, None) for c in range(36)], size=100 * UNIT, redundancy=2, groups=2)
+    with pytest.raises(SpacesError, match="weights, not known"):
+        VirtualDisk(members[2:], 1, 1 << 18)
+    vd = VirtualDisk(members, 1, 1 << 18)
+    assert vd._weights() is None and vd.compare_parity().global_parity.startswith("not checked")
+    with pytest.raises(SpacesError, match="no inverse"):
+        spaces._gf16_inverse(0)
