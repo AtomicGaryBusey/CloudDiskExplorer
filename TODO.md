@@ -13,11 +13,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - **Write-back caches of simple and mirror spaces**: only parity spaces look for one. Windows Server 2025 refuses
   `-WriteCacheSize` on them ("Not Supported") and gives them none by default; woffko saw Insider build 26340 give
   simple spaces 1 GiB. Only a Windows 11 Insider pool (the Parallels VM) could show one.
-- **A real dual-parity / LRC member that missed writes**: `check-disk` names the member whose cell does not fit
-  (decoding the global parity), shown on the real 17-column LRC image with a member altered in memory and on crafted
-  spaces. Still to see: a member Windows actually left behind in a dual-parity and an LRC space (the
-  `seed-spaces-2025.ps1` stale stage with 7 and 11 columns), which would also verify woffko's coefficient table for
-  plain dual parity, not checked on an image here. Single parity cannot name the member.
+- **Plain dual parity of 8 to 10 columns**: the global parity's weights for 6 to 8 data units are woffko's, not
+  checked on an image here (5 units are). A clean 8-, 9- or 10-column dual-parity space would check each.
 - **A wrapped SPACELOG log**: read only to its end and flagged. Needs an image whose log wrapped (write well over
   the 1 GiB cache, then a little more) to learn where reading continues and how the tag's low bits change per lap.
 - **The second log** in a SPACELOG cache object (from 1 GiB; presumably the parity log of US9507733B2), and the

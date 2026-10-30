@@ -125,6 +125,7 @@ class Member:
     disks: dict               # disk id -> GUID
     spaces: dict              # space id -> Space
     sequence: int = -1        # the update sequence of its configuration copy (-1: it holds none)
+    objects: dict = field(default_factory=dict)   # object id -> (columns, log2(interleave)) of a space or child
 
 
 def is_member(fh) -> bool:
@@ -136,7 +137,13 @@ _PREFIXES = (b"\x01\x01\x00\x00", b"\x01\x00\x01\x00\x00")   # record versions 1
 
 
 def _parent(data: bytes):
-    """(object id, parent object id) of a space (type 3) or child space (type 6) record, read field by field as woffko
+    """(object id, parent object id) of a space or child space record (_object), or None."""
+    found = _object(data)
+    return found[:2] if found else None
+
+
+def _object(data: bytes):
+    """(object id, parent object id, columns, log2(interleave)) of a space (type 3) or child space (type 6) record, read field by field as woffko
     lays it out: id, sequence, GUID, name, description, three bytes (0, internal, role), on type 3 size and number,
     provisioning, allocation unit, a byte, the version's prefix, resiliency, redundancy, copies, groups, columns,
     log2(interleave); then on type 3 the cache size, three integers, a security descriptor (length byte), an integer
@@ -164,7 +171,8 @@ def _parent(data: bytes):
     v, i = _varint_run(data, i + len(prefix) + 1, 4)
     if len(v) < 4 or i >= len(data):
         return None
-    i += 1                                                    # log2(interleave)
+    columns, interleave_log2 = v[3], data[i]
+    i += 1
     if kind == 3:
         v, i = _varint_run(data, i, 4)
         if len(v) < 4 or i >= len(data):
@@ -173,7 +181,7 @@ def _parent(data: bytes):
         v, i = _varint_run(data, i, 2)
     else:
         v, i = _varint_run(data, i, 2)
-    return (head[0], v[1]) if len(v) == 2 else None
+    return (head[0], v[1], columns, interleave_log2) if len(v) == 2 else None
 
 
 def parse_member(fh) -> Member:
@@ -194,16 +202,18 @@ def parse_member(fh) -> Member:
         if parts and part < parts <= MAX_PARTS:   # a larger claim would allocate parts slots for each record
             entries.setdefault(first, [None] * parts)[part] = record[16:]
         offset += 64
-    disks, spaces, extents, parents = {}, {}, [], {}
+    disks, spaces, extents, parents, objects = {}, {}, [], {}, {}
     for parts in entries.values():
         if any(p is None for p in parts):
             continue
         data = b"".join(parts)
         kind = data[0]
         if kind in (3, 6):
-            link = _parent(data)
-            if link is not None and link[1]:
-                parents[link[0]] = link[1]
+            found = _object(data)
+            if found is not None:
+                objects[found[0]] = found[2:]
+                if found[1]:
+                    parents[found[0]] = found[1]
         if kind == 2 and len(data) >= 28:
             disk_id = _varints(data, 8, 1)
             if disk_id:
@@ -281,7 +291,7 @@ def parse_member(fh) -> Member:
         sid = space_of(slab.owner)
         sid = sequence if sid is None else sid
         spaces.setdefault(sid, Space(sid, "")).slabs.append(slab)
-    return Member(fh, meta[0x30:0x40], disks, spaces, struct.unpack_from(">Q", meta, 4096 + 0x40)[0])
+    return Member(fh, meta[0x30:0x40], disks, spaces, struct.unpack_from(">Q", meta, 4096 + 0x40)[0], objects)
 
 
 @dataclass
@@ -515,26 +525,31 @@ def _cache_entries(buf, at: int, count: int):
 
 
 class _SideSpace:
-    """A hidden one-column object of a space, such as its write-back cache: 256 MiB slabs by virtual slab number,
-    each with the copies present as (member, physical byte offset), in copy order."""
+    """A hidden object of a space, such as its write-back cache: a mirror of `columns` columns striped in `interleave`
+    units like a mirror space's data (one column: no striping). Its 256 MiB slabs by (row, column), each with the
+    copies present as (member, physical byte offset), in copy order. (Windows Server 2025 made a two-column
+    three-way mirror cache for a dual-parity space; one column for single parity.)"""
 
-    def __init__(self, slabs: dict):
-        self.slabs = slabs
-        contiguous = 0
-        while contiguous in slabs:
-            contiguous += 1
-        self.size = contiguous * UNIT   # what the header may name: the slabs present from the start, no gap
+    def __init__(self, slabs: dict, columns: int = 1, interleave: int = UNIT):
+        self.slabs, self.columns, self.interleave = slabs, columns, interleave
+        rows = 0
+        while all((rows, column) in slabs for column in range(columns)):
+            rows += 1
+        self.size = rows * columns * UNIT   # what the header may name: the rows present from the start, no gap
         self.copies = min(max((len(c) for c in slabs.values()), default=0), _MAX_SIDE_COPIES)
 
     def where(self, offset: int, copy: int = 0):
-        """(member, physical offset, bytes left in the slab) of `offset` in copy `copy` (the first copy present when
-        that one is not); (None, 0, left) where no copy is."""
-        slab, within = divmod(offset, UNIT)
-        copies = self.slabs.get(slab, ())
+        """(member, physical offset, bytes left in the interleave unit) of `offset` in copy `copy` (the first copy
+        present when that one is not); (None, 0, left) where no copy is."""
+        row, within = divmod(offset, self.columns * UNIT)
+        unit, at = divmod(within, self.interleave)
+        column = unit % self.columns
+        copies = self.slabs.get((row, column), ())
+        left = self.interleave - at
         if not copies:
-            return None, 0, UNIT - within
+            return None, 0, left
         member, base = copies[copy] if copy < len(copies) else copies[0]
-        return member, base + within, UNIT - within
+        return member, base + (unit // self.columns) * self.interleave + at, left
 
     def read(self, offset: int, n: int, copy: int = 0) -> bytes | None:
         out = bytearray()
@@ -688,8 +703,10 @@ class SpCache:
             else:
                 self.unknown += 1
                 continue
-            start = self.data_at + block * self.chunk          # a chunk spans at most two slabs
-            if self.side.where(start)[0] is None or self.side.where(start + self.chunk - 1)[0] is None:
+            start = self.data_at + block * self.chunk
+            step = min(self.side.interleave, UNIT)
+            if any(self.side.where(at)[0] is None
+                   for at in list(range(start, start + self.chunk, step)) + [start + self.chunk - 1]):
                 self.unreadable += 1    # its block is on member disks not given
                 continue
             out[offset // self.chunk] = (block, runs)
@@ -728,8 +745,9 @@ def _gf16(a: int, b: int) -> int:
 
 
 # The global parity of plain dual parity (no LRC) weights data unit i by these, by the number of data units D (woffko's
-# measurements of impulse pools; not seen on an image here). LRC weights the units of each group 1, 2, 3, ... instead
-# (verified on a 17-column Server 2022 space: every stripe recomputed matched).
+# measurements of impulse pools; for D = 5 verified here on a 7-column Server 2025 space, every stripe consistent).
+# LRC weights the units of each group 1, 2, 3, ... instead (verified on a 17-column Server 2022 and an 11-column
+# Server 2025 space).
 _DUAL_COEFFICIENTS = {5: (9, 1, 8, 2, 11), 6: (13, 9, 4, 1, 12, 8), 7: (13, 9, 4, 1, 12, 8, 5),
                       8: (13, 9, 4, 1, 12, 8, 5, 2)}
 
@@ -959,18 +977,18 @@ class VirtualDisk(io.RawIOBase):
                 member = self.members.get(reference.disks.get(sl.disk))
                 if member is not None:
                     present.append((sl, member))
-            if not any(sl.virtual == 0 for sl, _ in present):   # an object's header is at its start
+            if not any(sl.virtual == 0 and sl.column == 0 for sl, _ in present):   # its header: row 0, column 0
                 self.cache_note = (f"the start of its write-back cache (object {owner}) is on member disks not "
                                    "given: data written last may read as zeros or older data")
                 continue
-            first, member = next(p for p in present if p[0].virtual == 0)
+            first, member = next(p for p in present if p[0].virtual == 0 and p[0].column == 0)
             member.fh.seek((first.physical + DATA_START_UNITS) * UNIT)
             if member.fh.read(8) == SPCACHE_MAGIC:
-                self._open_spcache(owner, slabs, present)
+                self._open_spcache(owner, slabs, present, reference.objects.get(owner))
                 continue
             logs, errors = [], []
             for sl, member in present:
-                if sl.virtual != 0:
+                if sl.virtual != 0 or sl.column != 0:
                     continue
                 base = (sl.physical + DATA_START_UNITS) * UNIT
                 member.fh.seek(base)
@@ -993,26 +1011,30 @@ class VirtualDisk(io.RawIOBase):
             elif errors:
                 self.cache_note = "; ".join(errors) + ": data written last may read as zeros or older data"
 
-    def _open_spcache(self, owner, slabs, present):
-        """Read the SPCACHE write-back cache (SpCache) held by object `owner`, a one-column mirror."""
+    def _open_spcache(self, owner, slabs, present, layout=None):
+        """Read the SPCACHE write-back cache (SpCache) held by object `owner`, a mirror of `layout` (columns,
+        log2(interleave)) from its record; one column where the record was not read."""
         import uuid
 
-        if any(sl.column for sl in slabs):
-            self.cache_note = ("its write-back cache spans several columns, a layout not read yet: data written last "
-                               "may read as zeros or older data")
+        columns, interleave_log2 = layout or (1, None)
+        if any(sl.column for sl in slabs) and (columns < 2 or not interleave_log2 or not 9 <= interleave_log2 <= 28):
+            self.cache_note = ("its write-back cache spans several columns and its record does not say how: not "
+                               "read; data written last may read as zeros or older data")
             return
-        if sum(sl.length or 1 for sl in slabs) > _MAX_SIDE_SLABS * _MAX_SIDE_COPIES or \
-                any(sl.virtual + (sl.length or 1) > _MAX_SIDE_SLABS for sl in slabs):
+        if any(sl.column >= columns for sl in slabs) or \
+                sum(sl.length or 1 for sl in slabs) > _MAX_SIDE_SLABS * _MAX_SIDE_COPIES or \
+                any(sl.virtual + (sl.length or 1) * columns > _MAX_SIDE_SLABS for sl in slabs):
             self.cache_note = ("its write-back cache's extents claim more than a cache Windows makes (corrupt or "
                                "crafted metadata): not read; data written last may read as zeros or older data")
             return
-        by_virtual = {}
+        by_row = {}
         for sl, member in present:
             base = (sl.physical + DATA_START_UNITS) * UNIT
-            for j in range(sl.length or 1):
-                by_virtual.setdefault(sl.virtual + j, []).append((member, base + j * UNIT))
+            for j in range(sl.length or 1):             # an extent's length counts rows of its column
+                by_row.setdefault((sl.virtual // columns + j, sl.column), []).append((member, base + j * UNIT))
+        side = _SideSpace(by_row, columns, 1 << interleave_log2) if columns > 1 else _SideSpace(by_row)
         try:
-            self.spcache = SpCache(_SideSpace(by_virtual), self.data_columns * self.interleave,
+            self.spcache = SpCache(side, self.data_columns * self.interleave,
                                    uuid.UUID(bytes=self.space.guid).bytes_le if len(self.space.guid) == 16 else b"",
                                    self.size)
         except SpacesError as exc:

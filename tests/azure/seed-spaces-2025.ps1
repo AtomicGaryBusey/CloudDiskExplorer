@@ -16,10 +16,12 @@
 #            degraded. away\ holds the three members then (m1 as detached). Then all three attached again and the
 #            space brought online: returned\ holds them after Windows took m1 back. manifest-<snapshot>.csv: every
 #            file's SHA-256 as Windows read it at that point.
+#   stale7, stale11 - the same with dual parity over 7 columns and with local reconstruction codes over 11 (seven and
+#            eleven members): which member missed the writes can be told from the global parity.
 #   cached - a simple and a two-way mirror space (one column each) with -WriteCacheSize 1GB, NTFS and files:
 #            whether Windows gives them a cache, and what it holds. manifest-<space>.csv as above.
 # Every stage also writes extents-*.csv (Get-PhysicalExtent) and <Stage>.log facts (Get-VirtualDisk, pool version).
-param([string]$Dir = "C:\fixtures", [ValidateSet('wrap', 'stale', 'cached')][string]$Stage, [string]$Upload)
+param([string]$Dir = "C:\fixtures", [ValidateSet('wrap', 'stale', 'stale7', 'stale11', 'cached')][string]$Stage, [string]$Upload)
 $ErrorActionPreference = "Stop"
 $work = Join-Path $Dir $Stage
 $pool = "cdexp-$Stage"
@@ -71,13 +73,15 @@ public static class Seed {
 }
 "@
 
-foreach ($i in 1..3) {
+$count = @{ stale7 = 7; stale11 = 11 }[$Stage]
+if (-not $count) { $count = 3 }
+foreach ($i in 1..$count) {
     Invoke-DiskPart "create vdisk file=`"$work\m$i.vhdx`" maximum=8192 type=expandable"
     Attach $i
 }
 Start-Sleep 5
 $disks = Get-PhysicalDisk -CanPool $true | Where-Object { $_.Size -eq 8GB }
-if (@($disks).Count -ne 3) { throw "expected 3 poolable disks: " + (Get-PhysicalDisk | Format-Table FriendlyName, Size, CanPool, CannotPoolReason | Out-String) }
+if (@($disks).Count -ne $count) { throw "expected $count poolable disks: " + (Get-PhysicalDisk | Format-Table FriendlyName, Size, CanPool, CannotPoolReason | Out-String) }
 $sub = (Get-StorageSubSystem | Select-Object -First 1).FriendlyName
 New-StoragePool -FriendlyName $pool -StorageSubSystemFriendlyName $sub -PhysicalDisks $disks | Out-Null
 "Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
@@ -159,9 +163,13 @@ if ($Stage -eq 'wrap') {
     foreach ($i in 1..3) { Detach $i }
 }
 
-if ($Stage -eq 'stale') {
-    $vd = New-VirtualDisk -StoragePoolFriendlyName $pool -FriendlyName Stale -ResiliencySettingName Parity -NumberOfColumns 3 `
-        -ProvisioningType Fixed -Size 2GB
+if ($Stage -like 'stale*') {
+    # stale: single parity, 3 columns; stale7: dual parity, 7 columns (5 data); stale11: dual parity, 11 columns
+    # (Windows uses local reconstruction codes from 11: two groups of 4 data units)
+    $redundancy = if ($count -gt 3) { 2 } else { 1 }
+    $vd = New-VirtualDisk -StoragePoolFriendlyName $pool -FriendlyName Stale -ResiliencySettingName Parity `
+        -NumberOfColumns $count -PhysicalDiskRedundancy $redundancy -ProvisioningType Fixed -Size 2GB
+    Get-VirtualDisk Stale | Format-List NumberOfColumns, PhysicalDiskRedundancy, NumberOfGroups, Interleave, Size | Out-String
     $root = Formatted $vd 'Stale'
     WriteFiles $root 0 'before'
     Extents Stale 'healthy'
@@ -172,10 +180,10 @@ if ($Stage -eq 'stale') {
     Manifest (Root 'Stale') 'manifest-away.csv'
     Progress "written degraded"
     Offline @('Stale')
-    foreach ($i in 2, 3) { Detach $i }
+    foreach ($i in 2..$count) { Detach $i }
     New-Item -ItemType Directory -Force "$work\away" | Out-Null
-    foreach ($i in 1..3) { Copy-Item "$work\m$i.vhdx" "$work\away" }
-    foreach ($i in 1..3) { Attach $i }
+    foreach ($i in 1..$count) { Copy-Item "$work\m$i.vhdx" "$work\away" }
+    foreach ($i in 1..$count) { Attach $i }
     Start-Sleep 10
     try { Set-StoragePool -FriendlyName $pool -IsReadOnly $false } catch { "Set-StoragePool: $_" }
     Get-StoragePool $pool | Format-List IsReadOnly, ReadOnlyReason, HealthStatus, OperationalStatus | Out-String
@@ -187,9 +195,9 @@ if ($Stage -eq 'stale') {
     Manifest (Root 'Stale') 'manifest-returned.csv'
     Extents Stale 'returned'
     Offline @('Stale')
-    foreach ($i in 1..3) { Detach $i }
+    foreach ($i in 1..$count) { Detach $i }
     New-Item -ItemType Directory -Force "$work\returned" | Out-Null
-    foreach ($i in 1..3) { Move-Item "$work\m$i.vhdx" "$work\returned" }
+    foreach ($i in 1..$count) { Move-Item "$work\m$i.vhdx" "$work\returned" }
 }
 
 if ($Stage -eq 'cached') {

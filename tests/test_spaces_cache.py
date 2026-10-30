@@ -209,7 +209,7 @@ def _sp_cache(slots: dict, checkpoint=None, header=None, other: dict | None = No
         for b in range(BLOCKS):
             buf[DATA_AT + b * CHUNK:DATA_AT + (b + 1) * CHUNK] = bytes([b + 1]) * CHUNK
         copies.append((spaces.Member(io.BytesIO(bytes(buf)), b"", {}, {}), 0))
-    return spaces.SpCache(spaces._SideSpace({0: copies}), CHUNK, SP_GUID, 1 << 20)
+    return spaces.SpCache(spaces._SideSpace({(0, 0): copies}), CHUNK, SP_GUID, 1 << 20)
 
 
 def _block(cache, offset):
@@ -315,7 +315,7 @@ def test_a_cache_object_claiming_more_than_windows_makes_is_not_read():
 
 def test_a_cache_object_is_only_as_large_as_its_slabs_from_the_start():
     member = (spaces.Member(io.BytesIO(), b"", {}, {}), 0)
-    side = spaces._SideSpace({0: [member], 1: [member], 5: [member] * 9})
+    side = spaces._SideSpace({(0, 0): [member], (1, 0): [member], (5, 0): [member] * 9})
     assert side.size == 2 * spaces.UNIT and side.copies == 3
 
 
@@ -325,4 +325,16 @@ def test_a_slot_area_larger_than_windows_makes_is_refused_before_it_is_read():
     head = _sp_header(slots=0x10000, check_at=SLOT_AT + area, data_at=SLOT_AT + area + 2 * CHECK)
     member = (spaces.Member(io.BytesIO(head), b"", {}, {}), 0)
     with pytest.raises(spaces.SpacesError, match="outside it"):
-        spaces.SpCache(spaces._SideSpace({0: [member], 1: [member]}), CHUNK, SP_GUID, 1 << 20)
+        spaces.SpCache(spaces._SideSpace({(0, 0): [member], (1, 0): [member]}), CHUNK, SP_GUID, 1 << 20)
+
+
+def test_a_cache_object_striped_over_two_columns_maps_like_a_mirror_space():
+    # Server 2025's cache of a dual-parity space: two columns, 256 KiB units, three copies of each slab
+    a, b = (spaces.Member(io.BytesIO(), b"a", {}, {}), 0), (spaces.Member(io.BytesIO(), b"b", {}, {}), 0)
+    side = spaces._SideSpace({(0, 0): [a], (0, 1): [b], (1, 0): [a], (1, 1): [b]}, 2, 256 << 10)
+    assert side.size == 4 * spaces.UNIT
+    member, physical, left = side.where(3 * (256 << 10) + 10)      # unit 3: column 1, its second unit
+    assert (member.disk_guid, physical, left) == (b"b", (256 << 10) + 10, (256 << 10) - 10)
+    member, physical, _ = side.where(2 * spaces.UNIT + (256 << 10))  # row 1, unit 1: column 1
+    assert (member.disk_guid, physical) == (b"b", 0)
+    assert spaces._SideSpace({(0, 0): [a]}, 2, 256 << 10).size == 0   # a row without all its columns

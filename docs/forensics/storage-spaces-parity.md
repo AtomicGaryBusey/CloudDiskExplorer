@@ -190,12 +190,22 @@ only the first, a wrong global parity cell only the second. `compare_parity` dec
 - The sector size the packets come from is not in the metadata read here: stripes sampled over the space settle it
   (512 or 4096), and every stripe is tried with both, so stale cells in the sample cannot turn the check off.
 - **Plain dual parity** (7 to 10 columns) weights its data units by a table that depends on their number (woffko:
-  5 units 9, 1, 8, 2, 11; 6 to 8 the first of 13, 9, 4, 1, 12, 8, 5, 2). **Not verified on an image here.**
+  5 units 9, 1, 8, 2, 11; 6 to 8 the first of 13, 9, 4, 1, 12, 8, 5, 2). **Verified for 5 units** on a 7-column
+  Server 2025 space (every stripe consistent with it); 6 to 8 units are woffko's alone.
 - Tested: on the real 17-column space, one member's bytes altered in memory in 20 consecutive stripes of its column
   (members 0, 3, 7 and 16 in turn): exactly those 20 stripes flagged, and the altered member named in every one,
   whether its cell held data, a local parity or the global parity there. Crafted 7- and 12-column spaces (the global
   parity encoded in the test independently, 512- and 4096-byte sectors): every column altered in turn is named.
-- Not yet seen: a real dual-parity or LRC member that missed writes (the stale image is single parity).
+- **A member Windows actually left behind** (`tests/fixtures/spaces-2025-dual7.tar.xz` and `spaces-2025-lrc11.tar.xz`,
+  Windows Server 2025, the stale scenario above on a 7-column dual-parity and an 11-column LRC space): every stripe
+  that does not match names m1, the member that was detached (7 columns: 5 stripes, its cell data in 4 and the
+  global parity in 1; 11 columns: 3 stripes, data in 2 and a local parity in 1). Without m1 every file reads as
+  Windows read it; after it came back every stripe matches, and every file reads with any one member missing.
+- **Their write-back caches are striped**: a three-way mirror over two columns of 256 KiB units, where single
+  parity's is one column. cdexp refused such a cache at first, and when it read it, took the first slab at the
+  cache's start for its header: column 1's slab is there too, so with m1's copy missing the cache went unread
+  without a word and the volume was not found. The header is now read from row 0, column 0, and the cache's
+  columns and interleave from its own record.
 
 When the member came back, Windows brought it up to date at once (`returned-*`): every member set reads every file
 right, and every stripe matches. No clean pool of the fixtures, Server 2022 or Windows 11, fixed, thin, split,

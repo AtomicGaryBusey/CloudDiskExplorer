@@ -562,6 +562,59 @@ def test_every_stripe_of_a_clean_parity_space_matches_its_parity(mirror_pool):
     assert not found.ranges and found.checked == 16384 and found.global_parity is None
 
 
+# tests/fixtures/spaces-2025-dual7.tar.xz and spaces-2025-lrc11.tar.xz, from the stale7 and stale11 stages of
+# tests/azure/seed-spaces-2025.ps1 on Windows Server 2025: the stale-member scenario on a 7-column dual-parity space and
+# an 11-column LRC space (two groups of four), members <snapshot>-m<n>.vhdx. Their write-back caches are three-way
+# mirrors striped over two columns.
+
+
+@pytest.fixture(scope="module", params=[("spaces-2025-dual7", 7, 5), ("spaces-2025-lrc11", 11, 3)],
+                ids=["dual7", "lrc11"])
+def dual_stale(request, tmp_path_factory):
+    name, members, flagged = request.param
+    return _unpack(tmp_path_factory, name), members, flagged
+
+
+def _member_disk(path) -> bytes:
+    """The pool disk GUID of a member file (its SPACEDB header)."""
+    from cdexp import cli
+    from cdexp.disk import volumes
+
+    return next(spaces.parse_member(v.fh).disk_guid
+                for v in volumes(cli.open_any(str(path)), detect=False) if spaces.is_member(v.fh))
+
+
+def _dual(d, snapshot, members):
+    from cdexp import cli
+
+    return cli.open_any("spaces:" + "+".join(str(d / f"{snapshot}-m{i}.vhdx") for i in members) + "#Stale")
+
+
+def test_dual_parity_names_the_member_windows_left_behind(dual_stale):
+    # m1 was detached while files were written. Given with the others it reads stale; the global (Reed-Solomon)
+    # parity names it in every stripe that does not match, whatever its cell held there.
+    d, n, flagged = dual_stale
+    m1 = _member_disk(d / "away-m1.vhdx")
+    found = _dual(d, "away", range(1, n + 1)).compare_parity()
+    assert len(found.ranges) == flagged and found.global_parity.startswith("checked")
+    assert {guid for _what, _column, guid in found.culprits} == {m1}
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest-away.csv")}
+    assert _files(_dual(d, "away", range(2, n + 1))) == want            # without it: what Windows read
+
+
+def test_a_dual_parity_space_after_the_member_came_back_matches_everywhere(dual_stale):
+    # every stripe consistent with the global parity too: for 7 columns this verifies the weights of plain dual
+    # parity (5 data units: 9, 1, 8, 2, 11, from woffko) on Windows' own data
+    d, n, _ = dual_stale
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest-returned.csv")}
+    disk = _dual(d, "returned", range(1, n + 1))
+    found = disk.compare_parity()
+    assert not found.ranges and found.global_parity == "checked (GF(16) code over 512-byte sectors)"
+    assert "SPCACHE" in disk.describe()                  # the cache, striped over two columns, is read
+    for skip in (1, n):
+        assert _files(_dual(d, "returned", [i for i in range(1, n + 1) if i != skip])) == want, f"m{skip} missing"
+
+
 def test_lost_mirror_slabs_are_refused(mirror_pool):
     from cdexp import cli
 
