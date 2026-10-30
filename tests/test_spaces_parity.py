@@ -1,6 +1,6 @@
 """Windows Storage Spaces single-parity (RAID-5 left-symmetric) reading, on a first-party fixture built on a
-Windows Server 2022 Azure VM (tests/fixtures/ss-parity/SOURCE.txt; parity has no public spec and the Windows 11
-client does not destage parity to disk — see docs/forensics/storage-spaces-parity.md). The space was written with
+Windows Server 2022 Azure VM (tests/fixtures/ss-parity/SOURCE.txt; parity has no public spec — see
+docs/forensics/storage-spaces-parity.md). The space was written with
 a position-encoding pattern (every 4096-byte block stamped with its own virtual block index), so reading the
 reassembled virtual disk must return each block's own index."""
 
@@ -165,12 +165,90 @@ def test_a_complete_single_parity_space_is_not_marked_reconstructed(tmp_path):
 
 def test_two_missing_members_of_a_single_parity_space_are_refused(tmp_path):
     members = _members(tmp_path)
-    with pytest.raises(SpacesError, match="one missing disk of a single-parity space only"):
+    with pytest.raises(SpacesError, match="one missing disk only"):
         spaces.assemble(members[:1], "sspS")
 
 
-def test_a_missing_member_of_a_dual_parity_space_is_refused():
-    # rebuilding dual parity / LRC is not validated on real images yet, so it is refused rather than attempted
+class _At(io.RawIOBase):
+    """A member's pool partition holding `data` at byte `base` (zeros elsewhere), without allocating the 512 MiB
+    before the data area."""
+
+    def __init__(self, base, data):
+        self.base, self.data, self.pos = base, data, 0
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset
+        return offset
+
+    def read(self, n=-1):
+        start = self.pos - self.base
+        out = bytes(max(0, min(n, -start))) if start < 0 else b""
+        lo = max(start, 0)
+        out += self.data[lo:lo + n - len(out)]
+        out += bytes(n - len(out))
+        self.pos += n
+        return out
+
+
+@pytest.mark.parametrize("columns,groups", [(7, None), (12, 2), (17, 3)])
+def test_one_missing_member_of_dual_parity_or_lrc_is_rebuilt_from_its_groups_parity(columns, groups):
+    # Built here from the layout law alone, independently of the reader: in stripe s the d data units start at
+    # column (s*d) % C, followed by one XOR parity per local group (groups split the data units contiguously,
+    # the first d % g groups one larger), then the global parity (random here: it is never read). Each column's
+    # dropped data cells must come back as the XOR of its group. Validated on a real 17-column Server 2022 image:
+    # every column rebuilt identically to the all-members read (docs/forensics/storage-spaces-parity.md).
+    import random
+
+    rng = random.Random(columns)
+    il, rows = 4096, 6
+    g = groups or 1
+    d = columns - g - 1 if groups else columns - 2
+    cells = {c: bytearray(rows * il) for c in range(columns)}
+    virtual = bytearray()
+    for s in range(rows):
+        first = (s * d) % columns
+        data = [rng.randbytes(il) for _ in range(d)]
+        virtual += b"".join(data)
+        for k, cell in enumerate(data):
+            cells[(first + k) % columns][s * il:(s + 1) * il] = cell
+        start = 0
+        for group in range(g):
+            size = d // g + (group < d % g)
+            acc = 0
+            for cell in data[start:start + size]:
+                acc ^= int.from_bytes(cell, "little")
+            cells[(first + d + group) % columns][s * il:(s + 1) * il] = acc.to_bytes(il, "little")
+            start += size
+        cells[(first + d + g) % columns][s * il:(s + 1) * il] = rng.randbytes(il)
+    guids = {c: bytes([c + 1]) * 16 for c in range(columns)}
+    sp = Space(id=1, name="x", size=rows * d * il, slab_size=UNIT, interleave_log2=12, object_id=10,
+               resiliency=3, redundancy=2, groups=groups)
+    sp.slabs = [Slab(virtual=0, column=c, disk=c, physical=0, owner=10) for c in range(columns)]
+    members = [Member(_At(2 * UNIT, bytes(cells[c])), guids[c], dict(guids), {1: sp}) for c in range(columns)]
+    for dropped in range(columns):
+        vd = VirtualDisk([m for i, m in enumerate(members) if i != dropped], 1, il)
+        assert vd.rebuilt == [dropped] and "RECONSTRUCTED" in vd.describe()
+        vd.seek(0)
+        assert vd.read(len(virtual)) == bytes(virtual), f"column {dropped}"
+
+
+def test_two_missing_members_of_a_dual_parity_space_are_refused():
+    # two lost columns need the Reed-Solomon global parity, which is not implemented
     members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
-    with pytest.raises(SpacesError, match="one missing disk of a single-parity space only"):
-        VirtualDisk(members[:-1], 1, 1 << 18)
+    with pytest.raises(SpacesError, match="one missing disk only"):
+        VirtualDisk(members[:-2], 1, 1 << 18)
+
+
+def test_a_member_without_a_configuration_copy_is_accepted(tmp_path):
+    # Windows keeps the pool configuration on some members only (5 of 17 in a 17-column pool): a member without
+    # one holds data, and must not stop the pool from opening when it is given first
+    meta = bytearray(1 << 20)
+    meta[:8] = b"SPACEDB "
+    meta[0x30:0x40] = b"\x77" * 16
+    bare = spaces.parse_member(io.BytesIO(bytes(meta)))
+    assert bare.spaces == {} and bare.disk_guid == b"\x77" * 16
+    disk = spaces.assemble([bare] + _members(tmp_path), "sspS")
+    disk.seek(6 * 4096)
+    assert struct.unpack_from("<q", disk.read(16), 8)[0] == 6
+    with pytest.raises(SpacesError, match="none of the member disks"):
+        spaces.assemble([spaces.parse_member(io.BytesIO(bytes(meta)))], "sspS")

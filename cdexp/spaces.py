@@ -113,7 +113,9 @@ def parse_member(fh) -> Member:
     if meta[:8] != b"SPACEDB ":
         raise SpacesError("not a Storage Spaces pool partition")
     if meta[4096:4100] != b"SDBC":
-        raise SpacesError("SDBC block not found")
+        # Windows keeps the pool configuration on some disks of a large pool only (5 of 17 seen): a member
+        # without a copy still holds data, and the configuration comes from another member
+        return Member(fh, meta[0x30:0x40], {}, {})
     entries: dict[int, list] = {}
     offset = 4608
     while offset + 64 <= len(meta) and meta[offset : offset + 4] == b"SDBB":
@@ -183,15 +185,36 @@ def parse_member(fh) -> Member:
 
 
 class _ParityRebuild:
-    """Stands in for the one missing member of a single-parity space. Reading `n` bytes at offset `rel` (relative to
-    the missing column's slab) returns the XOR of the bytes at the same place in every other column's slab: in each
-    row the data cells and their parity cell XOR to zero, so that is the missing cell, whether it held data or
-    parity. Only as good as the parity: a write still in the write-back cache when the pool stopped is not in it."""
+    """Stands in for one missing member of a parity space and rebuilds its DATA cells (reads never need its parity
+    cells). In stripe s the parity block starts at column P = (C - r - r*s) mod C (r = parity units), data index i is
+    at column (P + r + i) mod C, and parity unit j is at column (P + j) mod C. The data indices are split into g
+    consecutive groups (the first D mod g one larger; g = 1 without LRC), and parity unit j < g is the XOR of group j.
+    So a missing data cell is the XOR of its group's other data cells and that group's XOR parity — never the
+    Reed-Solomon / global parity unit. With one group and one parity unit (single parity) that is the whole row.
+    Only as good as the parity: a write still in the write-back cache when the pool stopped is not in it."""
 
-    def __init__(self, others: list):
-        self.others = others        # [(Member, physical byte offset of that column's slab)]
+    def __init__(self, column: int, columns_map: dict, columns: int, data_columns: int, groups: int, interleave: int):
+        self.column, self.columns_map = column, columns_map
+        self.c, self.d, self.g, self.il = columns, data_columns, groups, interleave
+        self.r = columns - data_columns
         self.fh = self              # read() treats a column's member as `member.fh`
         self._pos = 0
+
+    def _sources(self, stripe: int) -> list:
+        """The columns whose cells in `stripe` XOR to this column's data cell."""
+        c, d, r, g = self.c, self.d, self.r, self.g
+        first = (stripe * d) % c                          # column of data index 0 (= P + r)
+        k = (self.column - first) % c                     # this column's data index in the stripe
+        if k >= d:
+            raise SpacesError("a parity cell of a missing member was asked for: only data cells are read")
+        start = 0
+        for group in range(g):
+            size = d // g + (group < d % g)
+            if start <= k < start + size:
+                break
+            start += size
+        parity = (first - r + group) % c                  # parity unit `group` = this group's XOR parity
+        return [(first + i) % c for i in range(start, start + size) if i != k] + [parity]
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         if whence != io.SEEK_SET or offset < 0:   # only VirtualDisk.read seeks here, always absolute
@@ -200,8 +223,12 @@ class _ParityRebuild:
         return offset
 
     def read(self, n: int) -> bytes:
+        stripe, within = divmod(self._pos, self.il)
+        if within + n > self.il:
+            raise SpacesError("a read across a stripe unit of a column rebuilt from parity")
         acc = 0
-        for member, base in self.others:
+        for column in self._sources(stripe):
+            member, base = self.columns_map[column]
             member.fh.seek(base + self._pos)
             data = member.fh.read(n)
             if len(data) != n:
@@ -209,6 +236,142 @@ class _ParityRebuild:
             acc ^= int.from_bytes(data, "little")
         self._pos += n
         return acc.to_bytes(n, "little")
+
+
+LOG_MAGIC = b"SPACELOG"
+SECTOR = 512
+_TAIL = SECTOR - 2              # each sector of a log record ends in a u16 tag; the bytes it replaced are kept
+_FIRST, _LAST = 0x40, 0x20      # tag bits of a record's first and last sector
+_MAX_RECORD = 64 << 20
+
+
+class _LogRecord:
+    """The data of one write-back cache record, read as a file: the sector-end bytes the log's tags replaced are
+    put back from the record's saved-bytes array."""
+
+    def __init__(self, source, data_at: int, saved: bytes):
+        self.source, self.data_at, self.saved = source, data_at, saved
+        self.fh = self          # VirtualDisk.read reads `member.fh`
+        self._pos = 0
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence != io.SEEK_SET or offset < 0:   # only VirtualDisk.read seeks here, always absolute
+            raise OSError(errno.EINVAL, "invalid seek in a write-back cache record")
+        self._pos = offset
+        return offset
+
+    def read(self, n: int) -> bytes:
+        self.source.seek(self.data_at + self._pos)
+        raw = bytearray(self.source.read(n))
+        for sector in range(self._pos // SECTOR, (self._pos + len(raw) + SECTOR - 1) // SECTOR):
+            for i in range(2):
+                at = sector * SECTOR + _TAIL + i - self._pos
+                if 0 <= at < len(raw):
+                    raw[at] = self.saved[2 * sector + i]
+        self._pos += len(raw)
+        return bytes(raw)
+
+
+def _unstamp(raw: bytearray, header_sectors: int) -> bytes | None:
+    """Check a log record's sector tags and put back the bytes they replaced, the header's first (the array of
+    saved bytes, one u16 per sector at the offset in 0x3c, is in the header). The saved bytes of the data sectors,
+    or None where the tags are not those of one whole record."""
+    sectors = len(raw) // SECTOR
+    tags = [int.from_bytes(raw[s * SECTOR + _TAIL:s * SECTOR + SECTOR], "little") for s in range(sectors)]
+    low = tags[0] & ~(_FIRST | _LAST)
+    for s, tag in enumerate(tags):
+        want = (_FIRST if s == 0 else 0) | (_LAST if s == sectors - 1 else 0) | low
+        if tag != want:
+            return None
+    saved_at = struct.unpack_from("<I", raw, 0x3C)[0]
+    if saved_at < 0x48 or saved_at + 2 * sectors > header_sectors * SECTOR:
+        return None
+    for s in range(header_sectors):
+        raw[s * SECTOR + _TAIL:s * SECTOR + SECTOR] = raw[saved_at + 2 * s:saved_at + 2 * s + 2]
+    return bytes(raw[saved_at + 2 * header_sectors:saved_at + 2 * sectors])
+
+
+class WriteCache:
+    """The write-back cache of a parity space as Windows Server 2022 (pool version 0x0300) keeps it: a hidden
+    mirrored object of the space (1.75 GiB by default) whose first GiB is a log ("SPACELOG"). Each record holds
+    whole sectors of one column, addressed by (column, byte offset in the column's slab), so a cached write
+    replaces the data cell there, not a virtual range. Writes stay in the log across a clean detach until the log
+    needs the room, and the parity on the members is not updated for them, so the log must be read before the
+    members: a 17-column image held 774 cells (194 MiB) only there.
+
+    Layout (observed, docs/forensics/storage-spaces-parity.md): a header record at sector 0 and a copy at the log's
+    end; records follow at sector = LSN, each with a 0x60-byte header, a saved-bytes array at 0x60 and a descriptor
+    (LSN copy, then column at +0x3c and column offset at +0x40); every sector's last u16 is a tag. The log is read
+    from the header's first LSN while records follow on; a log that reached its end and wrapped is not read past
+    the end, and says so."""
+
+    def __init__(self, fh, base: int, size: int, columns: int, column_size: int):
+        self.cells = {}         # column -> [(start, end, lsn, _LogRecord)] in LSN order
+        self.records = self.unknown = 0
+        self.wrapped = False
+        fh.seek(base)
+        raw = bytearray(fh.read(8 * SECTOR))
+        if raw[:8] != LOG_MAGIC or _unstamp(raw, 8) is None:
+            raise SpacesError("the write-back cache's log header is not readable")
+        guid = bytes(raw[0x10:0x20])
+        end, lsn = struct.unpack_from("<QQ", raw, 0xB0)
+        end = min(end, size // SECTOR)
+        while True:
+            if lsn < 8 or lsn >= end:
+                self.wrapped = lsn >= end
+                break
+            fh.seek(base + lsn * SECTOR)
+            head = fh.read(SECTOR)
+            if (len(head) < SECTOR or head[:8] != LOG_MAGIC or head[0x10:0x20] != guid
+                    or struct.unpack_from("<Q", head, 0x28)[0] != lsn):
+                break           # the end of what was written
+            sectors, header_sectors, kind = struct.unpack_from("<III", head, 0x30)
+            if kind != 3 or not 0 < header_sectors <= sectors or sectors * SECTOR > _MAX_RECORD:
+                break
+            if lsn + sectors > end:
+                self.wrapped = True
+                break
+            fh.seek(base + lsn * SECTOR)
+            raw = bytearray(fh.read(sectors * SECTOR))
+            saved = _unstamp(raw, header_sectors) if len(raw) == sectors * SECTOR else None
+            if saved is None:
+                break           # a torn record
+            self._add(raw, lsn, header_sectors, saved, fh, base, columns, column_size)
+            lsn += sectors
+        self.end = lsn          # where the log's valid records end
+
+    def _add(self, raw, lsn, header_sectors, saved, fh, base, columns, column_size):
+        desc = struct.unpack_from("<I", raw, 0x40)[0]
+        sectors = len(raw) // SECTOR
+        if desc + 0x48 > header_sectors * SECTOR or struct.unpack_from("<Q", raw, desc)[0] != lsn:
+            self.unknown += 1
+            return
+        kind, data_at, length, column, offset = struct.unpack_from("<IIIIQ", raw, desc + 0x30)
+        if (kind != 6 or data_at != header_sectors * SECTOR or data_at + length != sectors * SECTOR
+                or column >= columns or offset % SECTOR or offset + length > column_size):
+            self.unknown += 1   # a record shape not seen yet: counted, never guessed at
+            return
+        self.records += 1
+        record = _LogRecord(fh, base + lsn * SECTOR + data_at, saved)
+        self.cells.setdefault(column, []).append((offset, offset + length, lsn, record))
+
+    def lookup(self, column: int, offset: int, run: int):
+        """(record, offset in its data, run) of the newest record holding `offset` of `column`, or (None, 0, run)
+        with run cut where a record starts."""
+        cells = self.cells.get(column, ())
+        best = None
+        for i, (start, end, _, _) in enumerate(cells):                # LSN order: a later record wins
+            if start <= offset < end:
+                best = i
+        if best is not None:
+            start, end, _, record = cells[best]
+            run = min(run, end - offset)
+        for start, _, _, _ in (cells if best is None else cells[best + 1:]):   # a newer record inside cuts the run
+            if offset < start < offset + run:
+                run = start - offset
+        if best is None:
+            return None, 0, run
+        return record, offset - cells[best][0], run
 
 
 class VirtualDisk(io.RawIOBase):
@@ -300,16 +463,15 @@ class VirtualDisk(io.RawIOBase):
                 missing_columns.append(sl.column)
                 continue
             self.columns_map[sl.column] = (member, (sl.physical + DATA_START_UNITS) * UNIT)
-        self.rebuilt = []   # columns read back by XOR of the rest of their row
+        self.rebuilt = []   # columns whose data cells are rebuilt from their group's XOR parity
         if self.missing:
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items()) or "some"
-            if len(missing_columns) != 1 or self.redundancy != 1 or self.groups != 1:
+            if len(missing_columns) != 1:
                 raise SpacesError(f"parity space {space.name!r}: member disk(s) {names} missing; rebuilding from "
-                                  "parity is supported for one missing disk of a single-parity space only")
-            # One disk of a single-parity space: every row's cells (data and its one parity) XOR to zero, so the
-            # missing cell is the XOR of the same row's cells on every other column.
-            others = [self.columns_map[c] for c in sorted(self.columns_map)]
-            self.columns_map[missing_columns[0]] = (_ParityRebuild(others), 0)
+                                  "parity is supported for one missing disk only (two need Reed-Solomon, not done)")
+            self.columns_map[missing_columns[0]] = (
+                _ParityRebuild(missing_columns[0], self.columns_map, self.columns, self.data_columns, self.groups,
+                               self.interleave), 0)
             self.rebuilt = missing_columns
         # crafted metadata must not map a virtual offset to the wrong physical place: require the data columns to
         # be exactly 0..columns-1, and never let the readable size exceed what the one slab group holds.
@@ -320,6 +482,53 @@ class VirtualDisk(io.RawIOBase):
         self.row_size = self.data_columns * self.slab_size    # virtual bytes in the single slab group
         if self.size > self.row_size:
             self.size = self.row_size                         # clamp a metadata size larger than the slabs hold
+        self._open_cache(reference, slabs)
+
+    def _open_cache(self, reference, data_slabs):
+        """Find the space's write-back cache among its other objects and read its log (WriteCache). Anything that
+        keeps it from being read is said in describe(): its data would read as zeros or as older data."""
+        self.cache, self.cache_note, self.cache_copies = None, None, None
+        side = {}
+        for sl in self.space.slabs:
+            if sl not in data_slabs:
+                side.setdefault(sl.owner, []).append(sl)
+        for owner, slabs in sorted(side.items()):
+            present = []
+            for sl in sorted(slabs, key=lambda s: s.copy):
+                member = self.members.get(reference.disks.get(sl.disk))
+                if member is not None:
+                    present.append((sl, member))
+            if not present:
+                self.cache_note = (f"its write-back cache (object {owner}) is on member disks not given: data "
+                                   "written last may read as zeros or older data")
+                continue
+            logs, errors = [], []
+            for sl, member in present:
+                base = (sl.physical + DATA_START_UNITS) * UNIT
+                member.fh.seek(base)
+                magic = member.fh.read(8)
+                if magic == b"SPCACHE\0":
+                    self.cache_note = ("its write-back cache is in the newer SPCACHE format (Windows 11 24H2, Server "
+                                       "2025), which is not read yet: data written last may read as zeros or older "
+                                       "data")
+                    break
+                if magic != LOG_MAGIC:
+                    break       # another kind of object (a mirror's dirty region table, SPACEDRT)
+                try:
+                    logs.append((sl.copy, WriteCache(member.fh, base, (sl.length or 1) * UNIT, self.columns,
+                                                     self.slab_size)))
+                except SpacesError as exc:
+                    errors.append(f"copy {sl.copy}: {exc}")
+            if logs:
+                # The copies of the log can differ (one lagged by 3 records in a Server 2022 image, with the pool
+                # cleanly detached): the log that runs furthest is read, as replay would.
+                copy, self.cache = max(logs, key=lambda log: (log[1].end, -log[0]))
+                if len({(log.end, log.records) for _, log in logs}) > 1:
+                    self.cache_copies = ("its write-back cache copies differ ("
+                                         + ", ".join(f"copy {c}: {log.records} writes" for c, log in sorted(logs))
+                                         + f"); copy {copy}, whose log runs furthest, was read")
+            elif errors:
+                self.cache_note = "; ".join(errors) + ": data written last may read as zeros or older data"
 
     def _locate_parity(self, offset: int):
         """Map a virtual byte offset to (member, physical byte offset, run). Data unit `unit` is on column
@@ -330,8 +539,13 @@ class VirtualDisk(io.RawIOBase):
         if row >= self._rows:                                 # past the slab (only on malformed metadata): zeros
             return None, 0, self.interleave - within
         column = unit % self.columns
+        run = self.interleave - within
+        if self.cache is not None:          # the write-back cache holds newer data than the member does
+            record, at, run = self.cache.lookup(column, row * self.interleave + within, run)
+            if record is not None:
+                return record, at, run
         member, base = self.columns_map[column]
-        return member, base + row * self.interleave + within, self.interleave - within
+        return member, base + row * self.interleave + within, run
 
     def describe(self) -> str:
         if getattr(self, "parity", False):
@@ -344,6 +558,18 @@ class VirtualDisk(io.RawIOBase):
             if self.rebuilt:
                 text += (f"; member disk missing: column {self.rebuilt[0]} is RECONSTRUCTED from parity (XOR of the "
                          "other columns), correct only where the parity was up to date when the pool stopped")
+            if self.cache is not None and self.cache.records:
+                text += f"; {self.cache.records} write(s) read from its write-back cache"
+            if self.cache is not None and self.cache.wrapped:
+                text += ("; its write-back cache log wrapped around and is read only to its end: data written last "
+                         "may read as zeros or older data")
+            if self.cache is not None and self.cache.unknown:
+                text += (f"; {self.cache.unknown} write-back cache record(s) of a shape not seen yet were NOT read: "
+                         "data written last may read as zeros or older data")
+            if self.cache_copies:
+                text += "; " + self.cache_copies
+            if self.cache_note:
+                text += "; " + self.cache_note
             return text
         kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
         text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
@@ -538,6 +764,10 @@ def _looks_valid(vdisk: VirtualDisk) -> bool:
 
 def assemble(members: list[Member], space_name: str | None = None) -> VirtualDisk:
     """Reassemble a storage space, choosing the interleave that the stored structures confirm."""
+    configured = [m for m in members if m.spaces]
+    if not configured:
+        raise SpacesError("none of the member disks given holds a copy of the pool configuration")
+    members = configured[:1] + [m for m in members if m is not configured[0]]   # the configuration's reference
     candidates = {}
     for space in members[0].spaces.values():
         if space.slabs and space.name and (space_name is None or space.name == space_name):

@@ -462,12 +462,15 @@ the volume (see `cdexp/fvefix.py`).
   where its copies differ. Parity spaces read in their rotating layout — single parity, dual parity, and dual parity
   with Local Reconstruction Codes (11+ columns) all share one round-robin law — reverse-engineered from Windows
   Server images and cross-checked against the woffko RE project and Microsoft's docs
-  ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)). A single-parity space reads
-  with one member missing — that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since stale
-  parity (writes still in the write-back cache when the pool stopped) would give wrong bytes there. Dual parity and
-  LRC need every member. **Known gap (2026-10-30):** parity spaces keep recent writes in a hidden write-back cache
-  that cdexp does not read yet, so the most recently written data of a parity space can read as zeros; reading the
-  cache is the next piece of work (see TODO.md).
+  ([docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)). Recent writes to a parity
+  space stay in its hidden write-back cache, often across a clean shutdown, and are on no member's data extent.
+  cdexp reads that cache's log (the `SPACELOG` format of Windows Server 2022 pools, worked out here; no public
+  description exists) and lays it over the members. Checked against files Windows hashed, and on a 17-column image
+  whose 194 MiB of cached data would otherwise read as zeros. A cache in the newer `SPCACHE` format (Windows 11
+  24H2, Server 2025) is not read yet, and the space's description says so. A parity space of any kind reads with one
+  member missing: that column is rebuilt from parity and the space is labelled RECONSTRUCTED, since parity that is
+  out of date gives wrong bytes there. Two missing members are refused. Pools that keep their configuration on only
+  some disks open from any member that has a copy.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through
@@ -701,7 +704,12 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - **IETF**: [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) (UUIDs: the time and node in NTFS object
   IDs) and [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) (timestamps in the GUI API).
 - **Windows Storage Spaces** has no public documentation; its on-disk layout was worked out for this
-  project ([docs/findings/storage-spaces.md](docs/findings/storage-spaces.md)).
+  project ([docs/findings/storage-spaces.md](docs/findings/storage-spaces.md),
+  [docs/forensics/storage-spaces-parity.md](docs/forensics/storage-spaces-parity.md)). The parity layout was
+  cross-checked against **woffko**'s [ms-storage-spaces-linux-project](https://github.com/woffko/ms-storage-spaces-linux-project)
+  format notes (GPL-2.0-or-later; documentation only, no code used). The write-back cache's log matches the model of
+  Microsoft's patent [US 9,507,733 B2](https://patents.google.com/patent/US9507733B2) (G. Lyakhovitskiy, K. Mehra,
+  "Cache destaging for virtual storage devices"); its byte layout is this project's own work.
 
 ### Research, prior art and inspiration
 

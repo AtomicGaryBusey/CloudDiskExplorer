@@ -3,8 +3,9 @@ Storage Spaces single-parity fixture (d0.vhd.gz, d1.vhd.gz, d2.vhd.gz)
 
 The three member disks of a 3-column, single-parity (PhysicalDiskRedundancy=1, 256 KiB interleave) Windows
 Storage Spaces virtual disk "sspS". Built first-party on a throwaway Windows Server 2022 Azure VM (Storage
-Spaces parity has no public spec and must be reverse-engineered from real images; the Windows 11 *client* does
-not destage parity to disk, so Server is required — see docs/forensics/storage-spaces-parity.md).
+Spaces parity has no public spec and must be reverse-engineered from real images; writes stay in the space's
+write-back cache until its log needs the room, so the pattern was written on Server, larger than the cache — see
+docs/forensics/storage-spaces-parity.md).
 
 The space was written with a position-encoding pattern: every 4096-byte block stamped with its own virtual block
 index (magic "SSPT", a tag, the block number). The test reassembles the space from these members and checks that

@@ -71,6 +71,13 @@ needed only to sign in). The `gcp` subcommands run the [Google Cloud CLI](https:
 (`gcloud`), signed in with `gcloud auth login`, including its IAP tunnel. No other command uses these
 tools.
 
+**On Windows**, output that cdexp writes to a file or a pipe is UTF-8 with LF line ends, the same bytes as an
+`-o FILE` output. Windows PowerShell 5.1 (`powershell.exe`, the default on Windows 11) changes it, however: `>`
+writes what it receives as UTF-16 with a byte-order mark and CRLF line ends. A bodyfile or CSV made that way breaks
+mactime, CSV readers and grep. In Windows PowerShell, use `-o FILE` where a command has it (timeline, collect,
+owner, the CSV outputs). For `ls`, `find` and `tree`, use `cmd.exe` or PowerShell 7.4 or later, which pass the bytes
+through unchanged (checked on Windows 11, 2026-10-30).
+
 ## Command summary
 
 | Command | What it does | Needs the index |

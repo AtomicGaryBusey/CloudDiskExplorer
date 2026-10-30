@@ -3,19 +3,20 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
-## Correctness: Storage Spaces write-back cache (found 2026-10-30) — NEXT
+## Storage Spaces write-back cache: what is left (SPACELOG read 2026-10-30)
 
-- **Parity spaces keep recent writes in a hidden write-back cache (SPCACHE) that cdexp does not read**, so that data
-  reads as zeros (or older data) — silently. Every parity space has one (1 GiB by default); writes stay in it across
-  a clean detach and are destaged only when its log wraps, not on idle or disconnect. Found on a real 17-column Server
-  2022 image: 43,136 of 114,688 written blocks (whole chunks, one full stripe each) lived only in the cache's three
-  mirrored copies. The format is documented and verified by woffko/ms-storage-spaces-linux-project
-  (`docs/storage-spaces-format.md`, "Write-back cache (SPCACHE, LE)": header, SPSLOT log with checkpoints and replay
-  order, provisional and removal entries, partly valid chunks in logical sectors, copies that differ after an unclean
-  shutdown). To do: read the cache child space and overlay its current chunks on every read of the space (simple and
-  mirror spaces can have a cache too); validate against the 17-column image (`.cache/lrc17`, full read-back should
-  become 100%). Until then a parity space should carry a warning. Also correct storage-spaces-parity.md: the "client
-  never destages", "partial destage" and odd-count-XOR explanations were wrong in mechanism — it is this cache.
+The Server 2022 `SPACELOG` cache of parity spaces is read (`WriteCache`, docs/forensics/storage-spaces-parity.md).
+Not done:
+- **SPCACHE**, the newer cache of Windows 11 24H2 / Server 2025 pools (documented and verified by
+  woffko/ms-storage-spaces-linux-project, `docs/storage-spaces-format.md`, "Write-back cache (SPCACHE, LE)"). cdexp
+  names it and does not read it. A ground-truth image can be built on the Parallels Windows 11 VM (build 26200,
+  Hyper-V on): a parity space over VHDX members, NTFS with hashed files, detached cleanly.
+- **A wrapped SPACELOG log**: read only to its end and flagged. Needs an image whose log wrapped (write well over
+  the 1 GiB cache, then a little more) to learn where reading continues and how the tag's low bits change per lap.
+- **The second log** in the cache object (from 1 GiB; presumably the parity log of US9507733B2). Not read. It may
+  say which stripes' parity is out of date, which would turn "RECONSTRUCTED, correct only where the parity was up
+  to date" into a per-row answer.
+- **Write-back caches on simple and mirror spaces** (possible with an SSD tier or `-WriteCacheSize`): not looked for.
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 

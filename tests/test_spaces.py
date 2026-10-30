@@ -240,13 +240,28 @@ def test_mirror_copies_compared_and_chosen(mirror_pool, capsys):
     assert "mirror copies: 1 range(s) differ, 65536 bytes" in out and "! " in out and "mirror copies differ" in out
 
 
-def test_single_parity_assembles_and_lost_slabs_are_refused(mirror_pool):
+def test_parity_files_come_from_the_write_back_cache_as_windows_wrote_them(mirror_pool):
+    # Parity3's NTFS and files are partly only in the space's write-back cache (295 cached writes; its boot sector
+    # among them): read without the cache the volume is not even found. The cache's two copies differ (one lags by
+    # 3 records); the log that runs furthest is read, and with any one member missing the files still match.
+    from cdexp import cli
+
+    d, manifest = mirror_pool
+    want = {f["path"]: f["sha256"] for f in manifest["spaces"]["Parity3"]["files"]}
+    disk = cli.open_any(_spec(d, "Parity3"))
+    text = disk.describe()
+    assert "single-parity" in text and "295 write(s) read from its write-back cache" in text
+    assert "copy 0: 295 writes, copy 1: 292 writes" in text
+    assert disk.read(512)[510:] == b"\x55\xaa"   # the boot sector's last bytes: restored from the log's saved bytes
+    assert _files(disk) == want
+    for skip in (1, 2, 3, 4):
+        assert _files(cli.open_any(_spec(d, "Parity3", skip=skip))) == want, f"m{skip} missing"
+
+
+def test_lost_mirror_slabs_are_refused(mirror_pool):
     from cdexp import cli
 
     d, _ = mirror_pool
-    disk = cli.open_any(_spec(d, "Parity3"))   # single parity is now read (RAID-5 left-symmetric)
-    assert "single-parity" in disk.describe() and disk.size > 0
-    assert disk.read(512) == bytes(512)        # this Parity3 space was never written, so it reads as zeros
     two = f"spaces:{d / 'm1.vhdx'}+{d / 'm4.vhdx'}#Mirror1"   # m2 and m3 hold both copies of a slab
     with pytest.raises(SystemExit, match="no other copy holds"):
         cli.open_any(two)
