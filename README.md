@@ -474,6 +474,8 @@ the volume (see `cdexp/fvefix.py`).
   split over several extents, read too (the parity rotation restarts in each extent run), as do spaces whose columns
   a repair moved to another disk. Pools that keep their configuration on only some disks open from any member that
   has a copy; the newest copy is used, so a failed disk given with the others does not bring back the old layout.
+  A member that was away while the space was written holds stale cells that nothing on disk marks:
+  `check-disk` checks every stripe against its parity and lists those that do not match.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
   assembles from a single member, and a member disk is recognized and described in a listing. Read through

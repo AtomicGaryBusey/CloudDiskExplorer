@@ -603,8 +603,10 @@ class SpCache:
                 if found and (checkpoint is None or found[0] > checkpoint[0]):
                     checkpoint = found
         last, start, events = 0, 0, []
+        self.checkpoint = None          # (sequence, slot the log goes on at) of the checkpoint replayed from
         if checkpoint is not None:
             last, start, events = checkpoint
+            self.checkpoint = (last, start)
             events = list(events)
         for i in range(slots):
             slot = merged[(start + i) % slots]
@@ -1019,6 +1021,51 @@ class VirtualDisk(io.RawIOBase):
         if self.missing:
             text += f"; {len(self.missing)} member disk(s) missing, read from the other copies"
         return text
+
+    def compare_parity(self, chunk: int = 1 << 20, progress=None):
+        """Check every stripe of a parity space against its parity on the members: the data cells of each local group
+        and the group's XOR parity XOR to zero (single parity: the whole row; the Reed-Solomon / global parity is not
+        checked). Returns (ranges, checked): the virtual (offset, length) of each stripe that does not match, and the
+        number of stripes checked. The members are checked alone: a write still in the write-back cache has not
+        touched them, so their data and parity still agree there (older than what the cache holds). None when a
+        column is rebuilt from parity: a rebuilt column matches by construction, so nothing could be found.
+
+        A mismatch means a member holds data older than the others (written while it was away: Windows records
+        nothing on disk that says so) or a write cut off between data and parity. In such a stripe what a read
+        returns depends on which members are given."""
+        if not getattr(self, "parity", False) or self.rebuilt:
+            return None
+        il, c, d, g = self.interleave, self.columns, self.data_columns, self.groups
+        r = c - d
+        rows = max(1, chunk // il)
+        out, checked = [], 0
+        for run in self.runs:
+            stripes = run.rows * UNIT // il
+            for s0 in range(0, stripes, rows):
+                n = min(rows, stripes - s0)
+                cells = {}
+                for column, (member, base) in run.columns.items():
+                    member.fh.seek(base + s0 * il)
+                    cells[column] = member.fh.read(n * il)
+                for k in range(n):
+                    s = s0 + k
+                    virtual = run.row * self.row_bytes + s * d * il
+                    if virtual >= self.size:
+                        break
+                    checked += 1
+                    first, start = (s * d) % c, 0
+                    for group in range(g):
+                        size = d // g + (group < d % g)
+                        acc = int.from_bytes(cells[(first - r + group) % c][k * il:(k + 1) * il], "little")
+                        for i in range(start, start + size):
+                            acc ^= int.from_bytes(cells[(first + i) % c][k * il:(k + 1) * il], "little")
+                        if acc:
+                            out.append((virtual, d * il))
+                            break
+                        start += size
+                if progress:
+                    progress(run.row, s0)
+        return out, checked
 
     def compare_copies(self, chunk: int = 1 << 20, progress=None) -> list[tuple[int, int]]:
         """Virtual (offset, length) ranges, in interleave units, where the copies of a mirror differ."""

@@ -226,3 +226,24 @@ def test_the_remote_disk_page_cache_is_marked_sparse(tmp_path, monkeypatch):
     store = blob.PageStore(tmp_path / "cache", 1 << 40, 1 << 20)       # a 1 TiB disk
     store.data.close()
     assert marked == [store.data]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="F_PUNCHHOLE is macOS's")
+def test_a_punched_hole_is_given_back_and_reads_as_zeros(tmp_path):
+    # APFS allocates the gap a seek leaves (here 4 MiB of each 4 MiB + 4 KiB): punched out, it is free again
+    from cdexp.sparse import punch_hole
+
+    path = tmp_path / "holes.bin"
+    with open(path, "wb") as f:
+        for k in range(16):
+            f.seek(k * (4 << 20))
+            f.write(b"x" * 4096)
+        f.flush()
+        os.fsync(f.fileno())
+        assert path.stat().st_blocks * 512 > 32 << 20
+        for k in range(16):
+            assert punch_hole(f, k * (4 << 20) + 4096, (4 << 20) - 4096)
+    assert path.stat().st_blocks * 512 < 1 << 20
+    data = path.read_bytes()
+    assert all(data[k << 22:(k << 22) + 4096] == b"x" * 4096 for k in range(16))
+    assert data.count(b"x") == 16 * 4096

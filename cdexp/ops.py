@@ -6419,6 +6419,16 @@ def run_check_disk(disk, opts, log) -> Result:
             rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
                          "what": "mirror copies differ (Storage Spaces; reads use the lowest-numbered copy)",
                          "finding": True})
+    parity = None
+    if getattr(disk, "parity", False) and hasattr(disk, "compare_parity"):
+        # A Storage Spaces parity space: every stripe on the members against its parity.
+        log("checking every stripe of the parity space against its parity")
+        parity = disk.compare_parity()
+        for offset, length in (parity[0] if parity else ()):
+            rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
+                         "what": "stripe does not match its parity (Storage Spaces: a member holds older data than "
+                                 "the others, or a write was cut off; what reads return there depends on which "
+                                 "members are given)", "finding": True})
     chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or diskcheck.unexplained_kind(r.kind))]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
@@ -6431,11 +6441,20 @@ def run_check_disk(disk, opts, log) -> Result:
     if mirror is not None:
         summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
                                     else f"all {disk.copies} copies agree")
+    if parity is not None:
+        bad, checked = parity
+        summary["parity"] = (f"{len(bad)} of {checked} stripe(s) do not match their parity: a member may hold data "
+                             "older than the others (Windows records nothing on disk that says which); read without "
+                             "a member to see what the others hold" if bad else
+                             f"all {checked} stripe(s) match their parity")
+    elif getattr(disk, "parity", False):
+        summary["parity"] = ("not checked: a member is missing and its column is rebuilt from parity, so every stripe "
+                             "matches by construction")
 
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained", "mirror copies"):
+                    "unexplained", "mirror copies", "parity"):
             if key in summary:
                 yield f"{key}: {summary[key]}\n"
         for r in rows:

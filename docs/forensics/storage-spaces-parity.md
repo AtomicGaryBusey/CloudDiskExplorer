@@ -155,6 +155,30 @@ written degraded, a fourth disk added, the lost one retired and both spaces repa
 listed and removed. Every file matches the SHA-256 Windows computed (those written degraded included), from the
 current members, with any one of them missing, and with the pulled disk given too, first or last.
 
+## A member that missed writes
+
+When a member drops out while a parity space is online, Windows goes on writing the space degraded, with parity for
+the data the missing member should hold. **It writes nothing to the pool database while the member is away** (woffko
+saw the same with mirrors): on `tests/fixtures/spaces-2025-stale.tar.xz` (Server 2025) all three members hold the same
+configuration, update 2, with the same time. Neither the write-back cache nor the parity journal is on the missing
+member, and the journal records the stripes written as consistent, which they are, given the parity. So nothing on
+the disks says which member is stale.
+
+Given all three members, cdexp read the stale member's cells as data: three files written while it was away read
+wrong, without a warning. What does show it is the parity: those stripes (17) do not match it on the members. So:
+- `check-disk` on a parity space checks every stripe against its parity (`VirtualDisk.compare_parity`: each local
+  group's data cells and its XOR parity XOR to zero; the global parity of dual parity and LRC is not checked) and
+  lists the stripes that do not match, with what that means: a member holds data older than the others, or a write
+  was cut off. In those stripes what a read returns depends on which members are given; reading without the stale
+  member rebuilds its column from the others, which is what Windows read (all files matched without it).
+- A write still in the write-back cache has not touched the members, whose data and parity agree there: those stripes
+  are checked too, and match (54 such on the Server 2022 fixture, none flagged).
+- With a member missing, the check cannot run: a column rebuilt from parity matches by construction.
+
+When the member came back, Windows brought it up to date at once (`returned-*`): every member set reads every file
+right, and every stripe matches. No clean pool of the fixtures, Server 2022 or Windows 11, fixed, thin, split,
+repaired or LRC, has a stripe that does not match.
+
 ## The write-back cache (SPACELOG)
 
 Every parity space Windows Server 2022 makes has a write-back cache: a hidden object of the space (owner id other
@@ -240,8 +264,19 @@ single-parity space with the default 1 GiB cache and NTFS:
   chunks in the cache, the same results.
 Without the cache neither volume is found: NTFS's own structures are in it. Both copies of each cache were equal
 after the clean detach. The crafted caches of `tests/test_spaces_cache.py` cover the replay rules these images do not
-reach (checkpoints, destaging, reused blocks, provisional entries, copies that differ). Not seen on a real image yet:
-a cache whose log wrapped (checkpoints in use), a 4 KiB-sector space, and caches of simple and mirror spaces.
+reach (checkpoints, destaging, reused blocks, provisional entries, copies that differ).
+
+**A log that wrapped** (`tests/fixtures/spaces-2025-wrap.tar.xz`, Windows Server 2025 on Azure): 3,000 writes of one
+4 KiB block into distinct chunks of a raw parity space. Each write into a chunk the cache does not hold takes a slot
+and a block, so the 1,024-slot log went round twice: two checkpoints (sequences 1025 and 2050, each going on at slot
+0), and every chunk but the last 102 destaged. Replayed from the newest checkpoint, all 3,000 blocks read back as
+Windows read them. Each chunk was written once, so this image cannot tell the replay rules apart (ignoring the
+checkpoints or the destaging entries reads the same bytes); the crafted logs of `tests/test_spaces_cache.py` do.
+
+Not seen on a real image yet: a space of 4 KiB logical sectors, and caches of simple and mirror spaces. **Windows
+Server 2025 refuses those** (`New-VirtualDisk -WriteCacheSize` on a simple or mirror space: "Not Supported", on a
+pool of three file-backed disks), and makes them with no cache by default; woffko saw an Insider build of Windows 11
+give simple spaces one. Server 2025 makes **pool version 29**, as that Windows 11 build does.
 
 ## Reading a missing member
 

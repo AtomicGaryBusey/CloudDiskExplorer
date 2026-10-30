@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import spaces
-from cdexp.sparse import mark_sparse
+from cdexp.sparse import mark_sparse, punch_hole
 from cdexp.disk import SubFile
 
 from test_gui import env, server  # noqa: F401 (fixtures)
@@ -276,12 +276,22 @@ def _unpack(tmp_path_factory, name):
             with open(d / member.name, "wb") as dst:
                 zero = bytes(1 << 20)
                 mark_sparse(dst)
+                holes = []          # (offset, length) of the zeros skipped, merged
                 while block := src.read(1 << 20):
-                    if block == zero[:len(block)]:
-                        dst.seek(len(block), 1)
-                    else:
-                        dst.write(block)
+                    for at in range(0, len(block), 4096):   # a pool's members can be a few KiB per MiB of data
+                        piece = block[at:at + 4096]
+                        if piece != zero[:len(piece)]:
+                            dst.write(piece)
+                            continue
+                        where = dst.tell()
+                        dst.seek(len(piece), 1)
+                        if holes and sum(holes[-1]) == where:
+                            holes[-1] = (holes[-1][0], holes[-1][1] + len(piece))
+                        else:
+                            holes.append((where, len(piece)))
                 dst.truncate()
+                for at, length in holes:         # APFS allocated the gaps: give them back
+                    punch_hole(dst, at, length & ~4095)
     return d
 
 
@@ -469,6 +479,85 @@ def test_a_cache_object_names_its_parent():
         "06 05 00 00 00 00 00 48 01 20 01 02 d8 53 4f a6 23 b1 4e 7a b6 13 ff 97 5c 67 6c 46 00 00 00 00 00 00 07 02"
         " 04 10 00 00 00 02 01 00 01 00 00 02 01 01 01 02 01 01 01 01 12 00 01 1f 00 00 00 01")
     assert spaces._parent(container) == (31, 6) and spaces._parent(child) == (32, 31)
+
+
+# tests/fixtures/spaces-2025-wrap.tar.xz and spaces-2025-stale.tar.xz, from tests/azure/seed-spaces-2025.ps1 on Windows
+# Server 2025 (build 26100, pool version 29; an Azure VM): three dynamic VHDX members each.
+#   wrap  - a parity space with no file system: 3,000 writes of one stamped 4 KiB block into distinct 512 KiB chunks,
+#           so the cache's 1,024-slot log wrapped twice (checkpoints) and most chunks were destaged.
+#   stale - a parity space with NTFS: m1 detached while it was online and files written without it ("away"), then
+#           all three attached again ("returned"). Windows' SHA-256 of every file at both points.
+
+
+@pytest.fixture(scope="module")
+def wrap_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-2025-wrap")
+
+
+@pytest.fixture(scope="module")
+def stale_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-2025-stale")
+
+
+def test_a_write_back_cache_whose_log_wrapped_reads_as_windows_read_it(wrap_pool):
+    # Replayed from the newest checkpoint (sequence 2050, going on at slot 0): the 102 chunks still cached come from
+    # the cache, the destaged ones from the members, and every block reads back as Windows read it. (Each chunk was
+    # written once, so this image cannot tell the replay rules apart; the crafted logs of test_spaces_cache.py do.)
+    from cdexp import cli
+
+    disk = cli.open_any("spaces:" + "+".join(str(wrap_pool / f"m{i}.vhdx") for i in (1, 2, 3)) + "#Wrap")
+    assert "102 chunk(s) of 512 KiB read from its write-back cache" in disk.describe()
+    assert disk.spcache.checkpoint == (2050, 0) and not disk.spcache.unknown
+    checks = _csv(wrap_pool / "wrap-check.csv")
+    assert len(checks) == 3000 and _stamps_read_back(disk, checks) == [(True, True)] * 3000
+
+
+def _stale(d, snapshot, members):
+    from cdexp import cli
+
+    return cli.open_any("spaces:" + "+".join(str(d / f"{snapshot}-m{i}.vhdx") for i in members) + "#Stale")
+
+
+def test_a_member_that_missed_writes_is_found_by_its_parity(stale_pool):
+    # While m1 was away Windows wrote the space degraded, and wrote nothing to the pool database: m1's configuration
+    # copy is as current as the others'. Given with the others, m1's stale cells read back as data, wrong and without
+    # a warning; only the parity shows it: the stripes written while it was away do not match.
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(stale_pool / "manifest-away.csv")}
+    assert _files(_stale(stale_pool, "away", (2, 3))) == want            # m1's column rebuilt from parity
+    all_three = _stale(stale_pool, "away", (1, 2, 3))
+    got = _files(all_three)
+    assert sorted(p for p in want if got[p] != want[p]) == \
+        ["/away/f054_1048576.bin", "/away/f055_3000000.bin", "/away/f056_6291456.bin"]
+    bad, checked = all_three.compare_parity()
+    assert len(bad) == 17 and checked == 4096
+    assert _stale(stale_pool, "away", (2, 3)).compare_parity() is None    # a rebuilt column matches by construction
+
+
+def test_a_member_taken_back_is_brought_up_to_date(stale_pool):
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(stale_pool / "manifest-returned.csv")}
+    disk = _stale(stale_pool, "returned", (1, 2, 3))
+    assert _files(disk) == want and not disk.compare_parity()[0]
+
+
+def test_check_disk_names_the_stripes_that_do_not_match_their_parity(stale_pool):
+    import types
+
+    from cdexp import ops
+
+    result = ops.run_check_disk(_stale(stale_pool, "away", (1, 2, 3)),
+                                types.SimpleNamespace(extract=None, extract_all=False), lambda *_: None)
+    assert result.summary["parity"].startswith("17 of ")
+    assert sum(1 for r in result.rows if r["what"].startswith("stripe does not match its parity")) == 17
+
+
+def test_every_stripe_of_a_clean_parity_space_matches_its_parity(mirror_pool):
+    # stripes whose newer data is in the write-back cache (54 here) included: a cached write has not touched the
+    # members, whose data and parity still agree
+    from cdexp import cli
+
+    d, _ = mirror_pool
+    bad, checked = cli.open_any(_spec(d, "Parity3")).compare_parity()
+    assert not bad and checked == 16384
 
 
 def test_lost_mirror_slabs_are_refused(mirror_pool):
