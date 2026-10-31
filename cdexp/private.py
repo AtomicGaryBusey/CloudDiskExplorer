@@ -39,6 +39,19 @@ def _api():
                                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     kernel32.CreateFileW.restype = wintypes.HANDLE
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    # every call declared: a HANDLE or pointer left to ctypes' default int conversion overflows on 64-bit Windows
+    # (the pseudo-handle of GetCurrentProcess is -1, 0xFFFFFFFFFFFFFFFF), which stopped every command at 9c3c2f0
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.DWORD)]
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.ULONG)]
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.ULONG)]
+    advapi32.GetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+                                                   ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
     advapi32.SetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
                                                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
@@ -79,20 +92,24 @@ def user_sid() -> str:
     return _USER[0]
 
 
-def _sddl() -> str:
-    # D: the DACL; P: protected (nothing inherited from the folder above); each entry full access (FA), inherited by
-    # files (OI) and folders (CI) made inside: this user, SYSTEM (SY) and the Administrators group (BA)
-    return f"D:P(A;OICI;FA;;;{user_sid()})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+def _sddl(folder: bool = False) -> str:
+    # D: the DACL; P: protected (nothing inherited from the folder above); each entry full access (FA) for this user,
+    # SYSTEM (SY) and the Administrators group (BA); on a folder inherited by the files (OI) and folders (CI) made inside
+    inherit = "OICI" if folder else ""
+    return f"D:P(A;{inherit};FA;;;{user_sid()})(A;{inherit};FA;;;SY)(A;{inherit};FA;;;BA)"
 
 
 class _Descriptor:
     """The private security descriptor, freed on exit."""
 
+    def __init__(self, folder: bool = False):
+        self.folder = folder
+
     def __enter__(self):
         ctypes, _, advapi32, _ = _api()
         self.pointer = ctypes.c_void_p()
         if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                ctypes.c_wchar_p(_sddl()), 1, ctypes.byref(self.pointer), None):
+                _sddl(self.folder), 1, ctypes.byref(self.pointer), None):
             raise ctypes.WinError(ctypes.get_last_error())
         return self.pointer
 
@@ -128,7 +145,7 @@ def restrict(path) -> bool:
         return True
     ctypes, wintypes, advapi32, _ = _api()
     present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-    with _Descriptor() as descriptor:
+    with _Descriptor(os.path.isdir(path)) as descriptor:
         if not advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
                                                   ctypes.byref(defaulted)):
             return False
