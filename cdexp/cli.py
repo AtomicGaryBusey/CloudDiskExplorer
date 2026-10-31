@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_installs(args):
+    """macOS install history (see ops.run_installs)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_installs(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_persistence(args):
     """macOS persistence (see ops.run_persistence)."""
     from . import ops
@@ -5530,6 +5539,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                                                  "(repeatable)")
     p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
                    help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("installs", cmd_installs, "macOS install history: each install (InstallHistory.plist: "
+                                               "macOS updates, packages, App Store apps, security data) and each "
+                                               "package receipt, by time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("persistence", cmd_persistence, "macOS persistence: launchd jobs (daemons and agents), what "

@@ -220,7 +220,8 @@ the unified logs as `log show` prints them (macOS 27's LZBITMAP-compressed ones 
 file-system change history in `/.fseventsd` (deleted files' names, renames, permission and xattr changes; flags
 checked against Apple's own API); `cdexp persistence` lists launchd daemons and agents with what launchd and
 Background Task Management recorded of each (disabled, allowed, last run), login items, the records of removed jobs,
-and login hooks; `cdexp quarantine`
+and login hooks; `cdexp installs` gives the install history (updates, packages, App Store apps, security data)
+with each package receipt; `cdexp quarantine`
 gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
 biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
@@ -566,6 +567,7 @@ listed here.
 | Joachim Metz's ["Apple Unified Logging and Activity Tracing formats"](https://github.com/libyal/dtformats/blob/main/documentation/Apple%20Unified%20Logging%20and%20Activity%20Tracing%20formats.asciidoc) (libyal dtformats) and Mandiant's [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) | The tracev3, timesync, uuidtext and dsc layouts and the log record fields `cdexp/unifiedlog.py` reads (written from them; no code copied), checked against `log show` on an archive macOS collected | Documentation (Mandiant's: Apache-2.0) |
 | David Cowen's [FSEventsParser](https://github.com/dlcowen/FSEventsParser) and Yogesh Khatri's [mac_apt](https://github.com/ydkhatri/mac_apt) | The FSEvents page and record layouts (1SLD, 2SLD, 3SLD) `fsevents` reads (written from them; no code copied); the flag names were worked out again against Apple's FSEvents API on a macOS 27 VM | Documentation |
 | [ccl-segb](https://github.com/cclgroupltd/ccl-segb) by Alex Caithness (CCL Forensics) | The SEGB segment layouts (versions 1 and 2) `biome` reads macOS Biome streams from (written from that description; no code copied; version 2 checked on a macOS 27 VM's streams) | MIT; used as documentation |
+| Apple's `pkgutil` | The package receipts `installs` reads were checked against `pkgutil --pkg-info` | Verification |
 | Apple's `sfltool dumpbtm` and `launchctl print-disabled` | What `persistence` reads from Background Task Management stores and launchd's overrides was checked against them on a macOS 27 VM, and its type, flag and disposition names are theirs | Verification |
 | Public research on TCC (the `auth_value` and `auth_reason` codes) and Apple's `csreq` tool | The meanings `tcc` gives a grant's access and reason (Apple documents neither), and the text form its code requirements are checked against | Documentation; verification |
 | [libyal libpff](https://github.com/libyal/libpff)'s "Personal Folder File (PFF) format" by Joachim Metz | The layout of the OST version 36 (4 KiB pages and their footers, compressed blocks and their 24-byte footers, node B-tree entries) that `mail`'s unused-space scan reads | Documentation |

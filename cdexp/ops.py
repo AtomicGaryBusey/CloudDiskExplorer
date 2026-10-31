@@ -2297,6 +2297,90 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+INSTALLS_COLUMNS = ["time", "kind", "name", "version", "process", "content_type", "packages", "package_file", "prefix",
+                    "token", "path", "note"]
+
+
+def run_installs(session, opts, log) -> Result:
+    """macOS install history (installs.py): each InstallHistory.plist entry and each package receipt, by time, each
+    receipt named by the install it came with, and the packages of an install whose receipt is gone."""
+    from . import files, installs
+
+    index = session.index
+
+    def live(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                     if r["kind"] == "file" and not r["deleted"]), None)
+
+    def read(row, limit) -> bytes:
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    notes, entries, receipts = [], [], []
+    row = live(installs.HISTORY)
+    if row is not None:
+        try:
+            entries = installs.history(read(row, installs.MAX_HISTORY))
+        except Exception as exc:
+            notes.append(f"{installs.HISTORY}: not read: {cli._printable(str(exc)[:200])}")
+    for folder in installs.RECEIPTS:
+        found = index.lookup_all(folder, case_insensitive=session.case_insensitive)
+        if not found or found[0]["kind"] != "dir":
+            continue
+        for r in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?",
+                                  (found[0]["path"],)):
+            if not r["name"].lower().endswith(".plist"):
+                continue
+            try:
+                got = installs.receipt(read(r, installs.MAX_RECEIPT))
+            except Exception as exc:
+                got = None
+                notes.append(f"{cli._printable(r['path'])}: not read: {cli._printable(str(exc)[:200])}")
+            if got is not None:
+                receipts.append((got, r))
+    log(f"reading {len(entries)} install history entr(ies) and {len(receipts)} package receipt(s)")
+
+    def rows(result):
+        have = {g["package"] for g, _ in receipts}
+        by_package: dict = {}
+        for e in entries:
+            for p in e["packages"]:
+                by_package.setdefault(p, []).append(e)
+        out = []
+        for e in entries:
+            missing = [p for p in e["packages"] if p not in have]
+            out.append({"time": e["time"], "kind": "install", "name": e["name"], "version": e["version"],
+                        "process": e["process"], "content_type": e["content_type"],
+                        "packages": ", ".join(e["packages"]) or None, "package_file": None, "prefix": None,
+                        "token": None, "path": installs.HISTORY,
+                        "note": f"no receipt on this volume for {', '.join(missing)} (removed, forgotten with "
+                                "pkgutil --forget, or on another volume)" if missing else None})
+        for g, r in receipts:
+            # The install it came with: the history entry naming the package, nearest in time.
+            near = min(by_package.get(g["package"], []), default=None,
+                       key=lambda e: abs((e["time"] or 0) - (g["time"] or 0)))
+            out.append({"time": g["time"], "kind": "receipt", "name": near and near["name"], "version": g["version"],
+                        "process": g["process"], "content_type": None, "packages": g["package"],
+                        "package_file": g["package_file"], "prefix": g["prefix"], "token": g["token"],
+                        "path": r["path"],
+                        "note": None if near else "not in the install history"})
+        out.sort(key=lambda x: (x["time"] is None, x["time"] or 0, x["kind"]))
+        for x in out:
+            yield {k: (_ns_text(v) if k == "time" else cli._printable(v) if isinstance(v, str) else v)
+                   for k, v in x.items()}
+        result.summary.update(installs=len(entries), receipts=len(receipts),
+                              packages_without_receipt=len({p for e in entries for p in e["packages"]} - have))
+        result.notes.append("times are UTC; an install is an InstallHistory.plist entry (entries stay after a "
+                            "package is removed); a receipt is a package pkgutil knows of, named by the install that "
+                            "listed it nearest in time")
+        if not entries and not receipts:
+            result.notes.append("no install history or receipts found (open the Data volume, or macOS as it boots)")
+        result.notes.extend(notes)
+
+    return _simple_result("installs", INSTALLS_COLUMNS, rows)
+
+
 PERSISTENCE_COLUMNS = ["kind", "scope", "user", "label", "program", "run_at_load", "keep_alive", "schedule", "disabled",
                        "btm_user", "btm_state", "btm_type", "btm_flags", "developer", "team_id", "btm_name",
                        "executable", "last_used", "requirement", "path", "created", "modified", "note"]

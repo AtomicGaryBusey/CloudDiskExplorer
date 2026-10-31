@@ -1938,6 +1938,29 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### installs
+
+macOS install history: what was installed, when and by what. Open the Data volume, or macOS as it boots.
+
+```
+cdexp installs [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+One row per install and per package receipt, by `time`:
+
+- **`install`**: an entry of `/Library/Receipts/InstallHistory.plist`: macOS updates, packages, App Store apps and
+  Apple's security data (`content_type` `config-data`: XProtect, Gatekeeper and MRT updates), with the `name`,
+  `version`, the `process` that installed it (`installer`, `softwareupdated`, `appstoreagent`, ...) and its
+  `packages`. Entries stay after a package is removed: the `note` names the packages with no receipt.
+- **`receipt`**: a package `pkgutil` knows of, from `/private/var/db/receipts` and Apple's
+  `/Library/Apple/System/Library/Receipts`: its identifier (`packages`), `version`, install time (to the
+  microsecond), `process`, `prefix` (where it was installed), the `.pkg` file's name (`package_file`) and the install
+  `token` (one per install session). `name` is the install that listed the package nearest in time.
+
+Checked against `pkgutil --pkg-info` on a macOS 27 Mac: all 182 packages it knew, the same identifier, version and
+install time. On the cdexp-macOS VM, the history showed the XProtect updates macOS installed by itself while the VM
+ran unattended. The files each package installed (its `.bom`) are not read yet.
+
 ### persistence
 
 macOS persistence: what starts by itself, and what macOS recorded about it. Open the Data volume, or macOS as it

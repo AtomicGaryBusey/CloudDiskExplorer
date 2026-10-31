@@ -95,6 +95,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   quarantine: "Downloads (quarantine)",
   fsevents: "FSEvents",
   persistence: "Persistence",
+  installs: "Install history",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -161,6 +162,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time" },
   { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, last run); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
@@ -614,6 +616,7 @@ export function AnalysisDialog({
         return { ...withPaths(), ...(srumTables.length ? { tables: srumTables } : {}) };
       case "tasks":
       case "tcc":
+      case "installs":
         return {};
       case "quarantine":
       case "persistence":

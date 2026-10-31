@@ -244,6 +244,7 @@ export type AnalysisKind =
   | "quarantine"
   | "fsevents"
   | "persistence"
+  | "installs"
   | "unified-log"
   | "explorer"
   | "sticky-notes"
