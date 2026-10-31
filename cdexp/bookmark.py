@@ -23,6 +23,8 @@ import struct
 
 COCOA_EPOCH = 978_307_200
 MAX_DEPTH = 16
+MAX_VISITS = 100_000        # item references followed in one bookmark (the VM's: under 100)
+MAX_URL = 1 << 16           # a relative URL's joined length
 KEYS = {0x1003: "url", 0x1004: "path", 0x1005: "file_ids", 0x1040: "created", 0x2002: "volume_path",
         0x2010: "volume_name", 0x2011: "volume_uuid", 0x2012: "volume_size", 0x2013: "volume_created"}
 
@@ -46,9 +48,23 @@ def parse(raw: bytes) -> Bookmark:
         raise ValueError(f"bookmark header length {header} past the data")
     data = raw[header:min(len(raw), total) if total >= header else len(raw)]
 
+    done, busy, visits = {}, set(), [0]
+
     def item(offset: int, depth: int = 0):
-        if depth > MAX_DEPTH or offset + 8 > len(data):
+        """The item at offset, each read once: a reference back to one being read, past MAX_DEPTH or past
+        MAX_VISITS references in all is None."""
+        visits[0] += 1
+        if offset in done:
+            return done[offset]
+        if depth > MAX_DEPTH or offset in busy or visits[0] > MAX_VISITS or offset + 8 > len(data):
             return None
+        busy.add(offset)
+        value = read(offset, depth)
+        busy.discard(offset)
+        done[offset] = value
+        return value
+
+    def read(offset: int, depth: int):
         length, kind = struct.unpack_from("<II", data, offset)
         body = data[offset + 8:offset + 8 + length]
         if len(body) < length:
@@ -77,7 +93,9 @@ def parse(raw: bytes) -> Bookmark:
             return body.decode("utf-8", "surrogateescape")
         if kind == 0x0902 and length >= 8:
             base, rel = struct.unpack_from("<II", body)
-            return f"{item(base, depth + 1) or ''}{item(rel, depth + 1) or ''}"
+            parts = [item(base, depth + 1), item(rel, depth + 1)]
+            joined = "".join(p for p in parts if isinstance(p, str))
+            return joined if len(joined) <= MAX_URL else None
         return ("type", kind, body)
 
     found = Bookmark()

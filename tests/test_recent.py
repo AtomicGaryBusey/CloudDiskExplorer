@@ -69,6 +69,39 @@ def test_damaged_bookmarks_do_not_raise_past_their_items():
     assert bookmark.path(bookmark.parse(bytes(loop))) == "/Users/Shared"
 
 
+def _crafted(items: list[bytes], toc_key: int) -> bytes:
+    """Bookmark data of these items (each its type and body), one table of contents naming the last as toc_key."""
+    data, offsets = bytearray(b"\0\0\0\0"), []
+    for kind, body in items:
+        offsets.append(len(data))
+        data += len(body).to_bytes(4, "little") + kind.to_bytes(4, "little") + body
+    toc = len(data)
+    data += (20 + 12).to_bytes(4, "little") + b"\xfe\xff\xff\xff" + bytes(8) + (1).to_bytes(4, "little")
+    data += toc_key.to_bytes(4, "little") + offsets[-1].to_bytes(4, "little") + bytes(4)
+    data[0:4] = toc.to_bytes(4, "little")
+    return b"book" + (48 + len(data)).to_bytes(4, "little") + bytes(4) + (48).to_bytes(4, "little") + bytes(32) + data
+
+
+def test_crafted_references_cannot_multiply_work():
+    import time
+
+    # Each array lists the one before it 64 times, 16 deep: 64**16 reads if each reference were read anew.
+    items, prev = [(0x0101, b"x")], 4
+    for _ in range(16):
+        items.append((0x0601, prev.to_bytes(4, "little") * 64))
+        prev = 4 + sum(8 + len(b) for _, b in items[:-1])
+    start = time.monotonic()
+    found = bookmark.parse(_crafted(items, 0x1004))
+    assert time.monotonic() - start < 2 and isinstance(found["path"], list)
+    # An array that lists itself, and relative URLs doubling 16 times: no loop, no 2**16-fold string.
+    assert bookmark.parse(_crafted([(0x0601, (4).to_bytes(4, "little"))], 0x1004))["path"] == [None]
+    items, prev = [(0x0101, b"y" * 1000)], 4
+    for _ in range(16):
+        items.append((0x0902, prev.to_bytes(4, "little") * 2))
+        prev = 4 + sum(8 + len(b) for _, b in items[:-1])
+    assert len(bookmark.parse(_crafted(items, 0x1003))["url"] or "") <= bookmark.MAX_URL      # not 1000 * 2**16
+
+
 def _list(items, props=None) -> bytes:
     return _archive(("SFLListItems", {"items": [("SFLListItem", it) for it in items],
                                       "properties": props or {}}))
