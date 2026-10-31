@@ -1969,7 +1969,8 @@ creation date was the inode's to the millisecond (modification dates for 3,528; 
 items were deleted files, each with its path. Its two Safari downloads' `where_froms` were the same as their
 `kMDItemWhereFroms` attributes. The VM's stores are LZ4-compressed, with chunks that refer back into the chunk before
 (read by cdexp's own LZ4 decoder); the older layout with the tables inside `store.db`, LZFSE and zlib blocks were not
-seen; version 1 stores (before macOS 10.13) are not read.
+seen. A compressed LZFSE block is noted, not read (no decoder at hand limits its output); version 1 stores (before
+macOS 10.13) are not read. A store is read to 1 GiB decompressed and 10,000,000 items, and paths to 4,096 characters.
 
 ### ds-store
 
