@@ -57,7 +57,8 @@ _FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "'")
 
 
 def _cell(value):
-    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_START) else value
+    # a lone "-" (a time not recorded) is no formula in any of them: left as it is
+    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_START) and value != "-" else value
 
 
 def _csv_line(values: list) -> str:

@@ -40,6 +40,9 @@ def test_fat_end_to_end(env, capsys, fat_image, range_server, remote):
     with open(out_dir / "cdexp-manifest.csv", encoding="utf-8") as f:
         row = list(csv.DictReader(f))[0]
     assert row["sha256"] == hashlib.sha256(extracted).hexdigest()
+    # FAT records its writer's wall clock and no zone: written as that, with no Z claiming UTC (as `ls -l` shows it)
+    assert row["mtime"] and not row["mtime"].endswith("Z") and row["mtime"][:4].isdigit()
+    assert row["ctime"] == "-"                                   # FAT keeps no change time: no ' in front
     assert "SECRET" not in (out_dir / "cdexp-manifest.csv").read_text(encoding="utf-8")
 
     tree = run(capsys, "tree", "t").out

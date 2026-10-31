@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import files, private
 from ..blob import redact
-from ..cli import _time
+from ..cli import manifest_times
 from ..files import safe_destination
 from .jobs import Job
 from .state import ApiError, VolumeState, resolve_entry, scrub
@@ -89,6 +89,9 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     done_bytes = copied = 0
     errors: list[str] = []
     manifest, write_row = files.open_manifest(manifest_path)
+    with state.fs_lock:
+        fs_type = state.open_volume().fs_type
+    zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)
     with manifest:
         mains = [entry for entry in wanted if not (isinstance(entry, dict) and entry.get("_stream"))]
         if len(mains) > 1:  # fetch many small files in parallel batches first, like `cdexp cp`
@@ -130,9 +133,9 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 continue
             done_bytes += size_of(entry)
             copied += 1
+            times = manifest_times(entry, fs_type, zone)
             write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
-                             result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
-                             _time(entry["ctime"]), _time(entry["atime"]),
+                             result["sha256"], entry["deleted"], *times,
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
                              entry["ref"], command, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
             if stream:
@@ -147,8 +150,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             if efs:
                 efs_path, efs_size, hashes = efs
                 write_row([source, state.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
-                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], _time(entry["btime"]),
-                           _time(entry["mtime"]), _time(entry["ctime"]), _time(entry["atime"]),
+                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], *times,
                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path),
                            entry["ref"], command, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
             manifest.flush()

@@ -3022,7 +3022,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `size` | Bytes written to the output file |
 | `md5`, `sha1`, `sha256` | Hashes of the bytes written |
 | `deleted` | `1` if the entry was deleted, else `0` |
-| `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps, UTC, or `-` |
+| `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps in UTC (ending in `Z`, with every fractional digit the file system keeps), or `-` where none is recorded. FAT (and exFAT entries with no UTC offset) records its writer's local clock and no zone: with no [zone of record](#zone) that clock is written as it is, with no `Z`, as `ls -l` shows it; with one, it is converted to UTC |
 | `extracted_at` | UTC time the row was written |
 | `output` | Absolute path of the output file |
 | `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |

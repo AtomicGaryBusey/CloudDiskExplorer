@@ -1337,6 +1337,19 @@ def _time(ns) -> str:
         return f"(out of range: {int(ns)} ns since 1970)"
 
 
+def manifest_times(entry, fs_type: str | None, zone) -> list[str]:
+    """btime, mtime, ctime, atime for an export manifest: UTC with a Z, with every fractional digit kept; a FAT (or
+    offset-less exFAT) time with no zone of record as its wall clock with no Z, as `ls -l` shows it."""
+    from . import zoneofrecord
+
+    both = zoneofrecord.times(entry, fs_type, zone)
+    out = []
+    for key in ("btime", "mtime", "ctime", "atime"):
+        found = both.get(key) or {}
+        out.append(found.get("utc") or found.get("local") or _time(entry[key]))
+    return out
+
+
 def _ns(value) -> int | None:
     """An index time (int, or decimal text outside 64 bits) as int ns since 1970."""
     return None if value is None else int(value)
@@ -3240,6 +3253,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         log(f"prefetching {len(entries)} files")
         files.prefetch_entries(session.volume, session.disk, entries)
     copied = 0
+    fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
         try:
@@ -3271,9 +3285,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             continue
         copied += 1
         total += result["size"]
+        times = manifest_times(entry, fs_type, zone)
         write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
-                         result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
-                         _time(entry["ctime"]), _time(entry["atime"]),
+                         result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
         if result.get("notes"):
@@ -3289,8 +3303,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             if efs:
                 efs_path, efs_size, hashes = efs
                 write_row([source, session.volume.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
-                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], _time(entry["btime"]),
-                           _time(entry["mtime"]), _time(entry["ctime"]), _time(entry["atime"]),
+                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], *times,
                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path), entry["ref"],
                            note, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
         log(f"  [{n}/{len(targets)}] {_printable(shown)} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
