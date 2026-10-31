@@ -2027,6 +2027,115 @@ def run_tasks(session, opts, log) -> Result:
     return _simple_result("tasks", TASK_COLUMNS, rows)
 
 
+UNIFIED_LOG_COLUMNS = ["time", "kind", "level", "process", "pid", "euid", "subsystem", "category", "message", "sender",
+                       "thread", "activity", "parent", "signpost_name", "signpost_type", "signpost_scope",
+                       "signpost_id", "format", "boot", "file"]
+UNIFIED_LOG_FOLDERS = ("Persist", "Special", "Signpost", "HighVolume")
+
+
+def run_unified_log(session, opts, log) -> Result:
+    """macOS unified logs (unifiedlog.py): every event of the tracev3 files of /private/var/db/diagnostics (with the
+    volume's /private/var/db/uuidtext) or of a .logarchive folder, as log show prints them, filtered as read."""
+    import re
+
+    from . import files, unifiedlog
+
+    index = session.index
+    after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    pattern = re.compile(opts.grep, re.IGNORECASE) if getattr(opts, "grep", None) else None
+    process_like = (getattr(opts, "process", None) or "").lower() or None
+    subsystem = getattr(opts, "subsystem", None)
+    kinds = set(getattr(opts, "kinds", None) or [])
+    levels = {v.lower() for v in getattr(opts, "levels", None) or []}
+    root = (getattr(opts, "path", None) or "/private/var/db/diagnostics").rstrip("/") or "/"
+
+    def entry(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                     if not r["deleted"]), None)
+
+    def read(row, limit=128 << 20) -> bytes:
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    found = entry(root)
+    if found is None or found["kind"] != "dir":
+        raise SystemExit(f"not found: {cli._printable(root)} (macOS keeps its logs in /private/var/db/diagnostics: "
+                         "open the Data volume, or macOS as it boots; a .logarchive folder works too)")
+    archive = root.endswith(".logarchive")
+    strings_root = root if archive else "/private/var/db/uuidtext"
+
+    def strings_read(rel):
+        row = entry(f"{strings_root}/{rel}")
+        try:
+            return read(row, 256 << 20) if row is not None and row["kind"] == "file" else None
+        except Exception:
+            return None
+
+    strings = unifiedlog.Strings(strings_read)
+    boots: dict = {}
+    notes: list = []
+    timesync = entry(root + "/timesync")
+    if timesync is not None:
+        for row in index.walk(timesync["path"]):
+            if row["kind"] == "file" and not row["deleted"] and row["name"].endswith(".timesync"):
+                try:
+                    unifiedlog.read_timesync(read(row, 64 << 20), boots)
+                except Exception as exc:
+                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+    else:
+        notes.append("no timesync folder: times cannot be given")
+    tracev3 = []
+    for folder in UNIFIED_LOG_FOLDERS:
+        found_folder = entry(f"{root}/{folder}")
+        if found_folder is not None and found_folder["kind"] == "dir":
+            tracev3 += sorted((r for r in index.walk(found_folder["path"]) if r["kind"] == "file" and not r["deleted"]
+                               and r["name"].endswith(".tracev3")), key=lambda r: r["path"])
+    live = entry(root + "/logdata.LiveData.tracev3")
+    if live is not None:
+        tracev3.append(live)
+    log(f"reading {len(tracev3)} tracev3 file(s), {len(boots)} boot(s) in timesync")
+
+    def rows(result):
+        counts: Counter = Counter()
+        for row in tracev3:
+            told: list = []
+            try:
+                data = read(row)
+                window = (after, before) if after is not None or before is not None else None
+                for e in unifiedlog.events(data, boots, strings, told, window=window):
+                    counts["events"] += 1
+                    if after is not None and (e["time"] is None or e["time"] < after) or \
+                            before is not None and (e["time"] is None or e["time"] >= before):
+                        continue
+                    if kinds and e["kind"] not in kinds or levels and (e["level"] or "").lower() not in levels:
+                        continue
+                    if process_like and process_like not in (e["process"] or "").lower():
+                        continue
+                    if subsystem and not (e["subsystem"] or "").startswith(subsystem):
+                        continue
+                    if pattern and not pattern.search(e["message"] or ""):
+                        continue
+                    counts["shown"] += 1
+                    counts[e["kind"]] += 1
+                    yield {**{c: e.get(c) for c in UNIFIED_LOG_COLUMNS}, "time": _ns_text(e["time"]),
+                           "file": row["path"]}
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+            notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+        result.summary.update(files=len(tracev3), **counts)
+        result.notes.append("times are UTC (from the boot's timesync records); rows are in each file's order, files "
+                            "Persist, Special, Signpost, HighVolume, then the live one: not merged by time as log "
+                            "show does; a message is as log show prints it (its decoders as far as cdexp knows "
+                            "them: a value no decoder covers is shown as its number)")
+        if strings.missing:
+            result.notes.append(f"{len(strings.missing)} uuidtext or dsc file(s) not on the volume: those messages "
+                                f"have no text (format None); e.g. {', '.join(sorted(strings.missing)[:3])}")
+        result.notes.extend(notes)
+
+    return _simple_result("unified-log", UNIFIED_LOG_COLUMNS, rows)
+
+
 QUARANTINE_COLUMNS = ["kind", "user", "path", "quarantined", "agent", "flags", "event", "where_froms", "downloaded",
                       "event_time", "event_agent", "data_url", "origin_url", "origin_title", "sender", "type",
                       "created", "size", "note"]

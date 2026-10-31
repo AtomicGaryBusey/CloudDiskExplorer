@@ -613,7 +613,7 @@ the owner on 2026-10-27.
   recycle bin) and Linux (logins, packages, text logs, journal). The biggest OS-coverage asymmetry: we read the Mac
   filesystems and decrypt FileVault, then stop at the files. Add analyzers, roughly in value order: ~~TCC.db (privacy
   grants)~~ (done 2026-10-31, checked on the macOS 27.0.1 VM: a user's TCC.db is in a tccd container there), ~~KnowledgeC.db + Biome (app/usage activity)~~ (Biome done 2026-10-31: `cdexp biome`, checked on the macOS 27.0.1 VM, where knowledgeC.db held only 34 rows; KnowledgeC itself not read: worth it for macOS 13 and earlier images), ~~quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
-  downloads and their source URLs)~~ (done 2026-10-31: `cdexp quarantine`, checked on the macOS 27.0.1 VM), unified logs (`.tracev3`), FSEvents (`/.fseventsd`), Spotlight store (`store.db`),
+  downloads and their source URLs)~~ (done 2026-10-31: `cdexp quarantine`, checked on the macOS 27.0.1 VM), ~~unified logs (`.tracev3`)~~ (done 2026-10-31: `cdexp unified-log`), FSEvents (`/.fseventsd`), Spotlight store (`store.db`),
   launchd/login-items persistence, plist recent items and install history, `.DS_Store` (folder listings, including
   deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
@@ -630,21 +630,12 @@ the owner on 2026-10-27.
 - **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
   a disk) are recognized and refused by name (`cdexp/ewf.py`). Examiners are handed L01s by other tools. *Fixture:*
   make an L01 with FTK Imager or EnCase from a folder of known files.
-- **macOS unified logs (.tracev3): an own reader, chosen by the owner on 2026-10-31** (not Mandiant's Rust tool as an
-  external program). Done 2026-10-31 (`cdexp/unifiedlog.py`, no command yet): chunks, header, catalog, chunksets
-  (LZ4, and LZBITMAP version 12 on macOS 27: every chunkset of the VM's archive the same as libcompression),
-  firehose tracepoints (a 10 MB Persist file walks in 12 s), timesync (all 42,693 timed events of a reference minute
-  within 1.2 us of `log show`), log records' fields, and format strings from uuidtext and dsc (all 33,240 log and
-  signpost events of that minute: shared cache, main executable, absolute, UUID-relative), and the message: 33,238 of
-  that minute's 33,240 log messages exactly as `log show` prints them (values, private data, widths, Apple's decoders
-  network:tcp_*, mdns:*, mdnsresponder:*, mask.hash, location:escape_only, bytes, BOOL, uuid_t). Then every event
-  of the minute across its Persist, Special and Signpost files the same as `log show` on every field compared
-  (message, process, sender, subsystem, category, pid, uid, level, activity, signpost name/type/scope/id): 36,621
-  logs, 3,882 activities, 964 signposts, 1,156 simple dumps, 70 state dumps; the 18 state dumps of location's custom
-  structures are listed as not decoded. Next: more reference windows (other days and boots, other processes'
-  decoders), then `cdexp unified-log` with filters, and its speed (12 s for a 10 MB file). Reference: `log show` on
-  the .logarchive macOS collected from the cdexp-macOS VM (`log collect`), in narrow time windows only (the whole VM
-  exports to 40 GB of ndjson).
+- **macOS unified logs (.tracev3): done 2026-10-31** (`cdexp unified-log`, `cdexp/unifiedlog.py`; an own reader,
+  chosen by the owner over Mandiant's Rust tool as an external program). Checked against `log show` on the archive
+  macOS collected from the cdexp-macOS VM: every event of two minutes on different days and boots. Left: Apple's
+  decoders beyond those seen (a value with none is shown as its number), location's custom state dumps, merging
+  events across files by time, and speed without a time window (6 minutes for the VM's 450 MB). Reference: `log
+  show` on that archive in narrow windows only (the whole VM exports to 40 GB of ndjson).
 - **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
   free-space byte scan. There is no indexed full-text search over file *contents*, run where the disk lives (the
   same download-cost problem the carving item has). Even a batched regex/keyword pass over text-bearing files, run on

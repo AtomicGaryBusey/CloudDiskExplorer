@@ -1901,6 +1901,40 @@ run is 0x00000000 here and 0x00041303 there. The stored hash matched the file fo
 tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
 machine first stored the task (the same moment for every built-in one).
 
+### unified-log
+
+macOS unified logs (macOS 10.12 and later): every event of the `.tracev3` files, as `log show` prints it. Open the
+Data volume, or macOS as it boots.
+
+```
+cdexp unified-log [-v LABEL] [--path FOLDER] [--after TIME] [--before TIME] [--grep REGEX] [--process TEXT]
+                  [--subsystem NAME] [--kind KIND]... [--level LEVEL]... [--format csv|json] [-o FILE] DISK
+```
+
+It reads `/private/var/db/diagnostics` (Persist, Special, Signpost, HighVolume and the live file, with the
+`timesync` records that turn their Mach times into UTC) and the format strings in `/private/var/db/uuidtext`, or a
+`.logarchive` folder given with `--path` (which carries its own). One row per event: `time` (UTC), `kind` (`log`,
+`activity`, `signpost`, `statedump`, `simpledump`, `loss`), `level` (Default, Info, Debug, Error, Fault), `process`
+and `pid`, `euid`, `subsystem`, `category`, `message`, `sender` (the library that logged it), `thread`,
+`activity` and `parent`, the signpost's `signpost_name`, `signpost_type`, `signpost_scope` and `signpost_id`, the
+`format` string, the `boot` and the `file`. The filters are applied as the events are read; with `--after` or
+`--before`, the parts of the logs wholly outside the window are not even decompressed (a 25-second window of a VM's
+450 MB of logs: 6 s, against 6 minutes for all of them). Rows come in each file's order (Persist, Special,
+Signpost, HighVolume, then the live file), not merged by time as `log show` does.
+
+The format was read from Joachim Metz's dtformats and Mandiant's macos-UnifiedLogs (documentation; no code copied)
+and checked against `log show` on the archive macOS 27.0.1 itself collected (`log collect`) from a VM: every event of
+two minutes on different days and boots, 70,000 events of every kind, with the same message, process, sender,
+subsystem, category, pid, uid, level, activity and signpost fields; times within 1.2 µs. Things that differ:
+
+- macOS 27 compresses the logs with LZBITMAP version 12, which cdexp reads (its own decoder; checked against
+  libcompression on every chunk of the VM's logs).
+- A value is shown with Apple's decoders as far as cdexp knows them (`network:tcp_flags`, mDNSResponder's `mdns:`
+  and `mdnsresponder:` family, `mask.hash`, `location:escape_only`, `bytes`, `BOOL`, `uuid_t`, signpost metadata,
+  ...); a value no decoder covers is shown as its number, not a guessed name.
+- State dumps of a library's own structures (location's) are listed as not decoded.
+- A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
+
 ### quarantine
 
 macOS quarantine: where downloaded files came from. Open the Data volume, or macOS as it boots.

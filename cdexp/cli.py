@@ -2991,6 +2991,15 @@ def cmd_search_index(args):
     session.close()
 
 
+def cmd_unified_log(args):
+    """macOS unified logs (see ops.run_unified_log)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_unified_log(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_quarantine(args):
     """macOS quarantine (see ops.run_quarantine)."""
     from . import ops
@@ -5479,6 +5488,22 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("unified-log", cmd_unified_log, "macOS unified logs (.tracev3): every event as log show prints "
+                                                     "it, its time, process, subsystem and message, filtered as read")
+    p.add_argument("--path", metavar="FOLDER", help="the diagnostics folder (default /private/var/db/diagnostics, "
+                                                    "with /private/var/db/uuidtext) or a .logarchive folder")
+    p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
+    p.add_argument("--grep", metavar="REGEX", help="only messages matching this (any case)")
+    p.add_argument("--process", metavar="TEXT", help="only processes whose path holds this (any case)")
+    p.add_argument("--subsystem", metavar="NAME", help="only subsystems beginning with this, such as com.apple.TCC")
+    p.add_argument("--kind", dest="kinds", action="append",
+                   choices=["log", "activity", "signpost", "statedump", "simpledump", "loss"], help="only these kinds "
+                                                                                                 "(repeatable)")
+    p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
+                   help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("quarantine", cmd_quarantine, "macOS quarantine: where downloaded files came from (their "
                                                    "quarantine and where-from attributes, joined to the user's "
                                                    "quarantine events), and events whose file is gone")

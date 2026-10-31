@@ -578,6 +578,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before` | CSV, JSON |
 | Windows artifacts ▸ Scheduled tasks… | `tasks` | CSV, JSON |
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
+| macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
 | macOS ▸ Downloads (quarantine)… | `quarantine` (`all`) | CSV, JSON |
 | macOS ▸ Biome streams… | `biome` (`streams`: a list of stream names) | CSV, JSON |
 | Windows artifacts ▸ SRUM… | `srum`: paths, `--table` | CSV, JSON |

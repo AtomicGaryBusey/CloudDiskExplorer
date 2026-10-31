@@ -242,6 +242,7 @@ export type AnalysisKind =
   | "tcc"
   | "biome"
   | "quarantine"
+  | "unified-log"
   | "explorer"
   | "sticky-notes"
   | "google-drive"

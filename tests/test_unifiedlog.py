@@ -299,3 +299,61 @@ def test_a_signpost_name_in_the_large_shared_cache():
     assert sp.located.offset == (1 << 32) + 0x0303CD40 and sp.name.offset == (1 << 32) + 0x0303CB31
     assert (sp.subsystem, sp.signpost_id) == (0x2D, 0x21EED282D1CC4EE0)
     assert (ul.SIGNPOST_TYPES[0x81 & 3], ul.SIGNPOST_SCOPES[0x81 & 0xC0]) == ("begin", "process")
+
+
+def test_damage_inside_a_file_loses_only_the_damaged_part():
+    # a firehose chunk cut short after its first record, then a good chunk: the first record and the good chunk are
+    # read, the damage noted (an event cannot vanish behind a damaged one: the security review)
+    good = _firehose([(4, 0, 0x2, 0x100, 42, 5, b"\x00\x00")])
+    cut = bytearray(_firehose([(4, 0, 0x2, 0x100, 41, 1, b"\x00\x00"), (4, 0, 0x2, 0x100, 41, 2, b"\x00\x00")]))
+    struct.pack_into("<H", cut, 16 + 16, 0xFFF)                       # its public size claims far more than it has
+    data = _header() + _catalog() + _chunkset(bytes(cut) + good)
+    notes = []
+    got = [e["thread"] for e in ul.events(data, {}, ul.Strings(lambda rel: None), notes)]
+    assert 42 in got and 41 in got
+    huge = {"a": ["x" * 1000] * 5000}
+    import plistlib
+    text = ul._bounded_repr(plistlib.loads(plistlib.dumps(huge, fmt=plistlib.FMT_BINARY)))
+    assert len(text) < ul.MAX_DUMP_TEXT + 100 and text.endswith("<…cut>")
+
+
+def test_the_unified_log_command(tmp_path, monkeypatch):
+    import types
+
+    from cdexp import cli, files, ops
+
+    from test_execution import _index
+
+    # one log record: main executable's format "hello %d" (flags 0x2), one 4-byte number; a timesync putting Mach
+    # time 0 at 2026-10-31T00:00:00Z
+    body = struct.pack("<I", 0) + b"\x00\x01" + b"\x00\x04" + struct.pack("<i", 42)
+    points = [(4, 0x10, 0x2, 0x100, 7, 24, body)]                        # an Error
+    tracev3 = _header() + _catalog() + _chunkset(_firehose(points))
+    sync = struct.pack("<HHI", 0xBBB0, 48, 0) + BOOT.bytes + struct.pack("<IIQiI", 125, 3, 0, 0, 0)
+    sync += struct.pack("<HHIQQiI", 0x7354, 32, 0, 0, 1793404800 * 10 ** 9, 0, 0)
+    contents = {"/private/var/db/diagnostics/Persist/0000000000000001.tracev3": tracev3,
+                "/private/var/db/diagnostics/timesync/0000000000000001.timesync": sync,
+                "/private/var/db/uuidtext/D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"hello %d\0")])}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    opts = types.SimpleNamespace(path=None, after=None, before=None, grep=None, process=None, subsystem=None,
+                                 kinds=None, levels=None)
+    result = ops.run_unified_log(session, opts, lambda m: None)
+    rows = list(result.rows)
+    assert len(rows) == 1 and result.summary["events"] == 1
+    row = rows[0]
+    # the chunk's base (1000) and the record's delta (24): 1,024 ticks of 125/3 ns, 42,666 ns after the sync
+    assert (row["time"], row["kind"], row["level"], row["message"]) == ("2026-10-31T00:00:00.000042666Z", "log",
+                                                                        "Error", "hello 42")
+    assert (row["process"], row["pid"], row["euid"]) == ("/usr/libexec/demo", 1, 501)
+    for filtered in ({"grep": "nothing"}, {"levels": ["Fault"]}, {"after": "2026-11-01T00:00:00Z"},
+                     {"process": "launchd"}):
+        assert list(ops.run_unified_log(session, types.SimpleNamespace(**{**vars(opts), **filtered}),
+                                        lambda m: None).rows) == []
+    assert cli.build_parser().parse_args(["unified-log", "--level", "Error", "d"]).func is cli.cmd_unified_log
+    from cdexp.gui import analysis, server
+    assert "unified-log" in server.FEATURES
+    assert analysis.Analyses._options("unified-log", {"process": "Safari", "levels": ["Error"]}).process == "Safari"
+    with pytest.raises(Exception, match="grep"):
+        analysis.Analyses._options("unified-log", {"grep": "("})

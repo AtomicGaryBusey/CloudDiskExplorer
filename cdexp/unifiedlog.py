@@ -94,6 +94,7 @@ class Process:
 class Catalog:
     uuids: list
     processes: dict             # (first, second proc_id) -> Process
+    spans: list = field(default_factory=list)    # each following chunkset's (earliest, latest) Mach time
 
 
 def _cstring(blob: bytes, offset: int) -> str:
@@ -105,7 +106,7 @@ def read_catalog(data, at: int, size: int) -> Catalog:
     raw = bytes(data[at:at + size])
     if len(raw) < 24:
         raise LogError("the catalog is short")
-    strings_at, procs_at, proc_count, subchunks_at, _subchunk_count = struct.unpack_from("<HHHHH", raw, 0)
+    strings_at, procs_at, proc_count, subchunks_at, subchunk_count = struct.unpack_from("<HHHHH", raw, 0)
     base = 24                                    # the UUID array
     count = strings_at // 16
     uuids = [_uuid(raw[base + 16 * k:base + 16 * k + 16]) for k in range(count)]
@@ -134,7 +135,19 @@ def read_catalog(data, at: int, size: int) -> Catalog:
         processes[(first, second)] = Process(uuids[main] if main < len(uuids) else None,
                                              uuids[dsc] if dsc != 0xFFFF and dsc < len(uuids) else None,
                                              (first, second), pid, euid, images, subsystems)
-    return Catalog(uuids, processes)
+    spans, pos = [], base + subchunks_at
+    for _ in range(subchunk_count):
+        if pos + 28 > len(raw):
+            break
+        start, end, _size, _algorithm, count = struct.unpack_from("<QQIII", raw, pos)
+        pos += 28 + 2 * count
+        if pos + 4 > len(raw):
+            break
+        strings_count, = struct.unpack_from("<I", raw, pos)
+        pos += 4 + 2 * strings_count
+        pos += -(pos - base) % 8
+        spans.append((start, end))
+    return Catalog(uuids, processes, spans)
 
 
 # -- chunksets ------------------------------------------------------------------------------------
@@ -215,6 +228,16 @@ def firehose(chunk: bytes, offset: int = 0):
                          base + ((delta_high << 32) | delta_low), body, (first, second), stream, private, private_at)
         pos += 24 + size
         pos += -pos % 8
+
+
+def _firehose_prefix(chunk: bytes):
+    """The tracepoints of a damaged firehose chunk up to the damage."""
+    it = firehose(chunk, 16)
+    while True:
+        try:
+            yield next(it)
+        except (StopIteration, struct.error, IndexError, ValueError):
+            return
 
 
 def walk(data):
@@ -820,8 +843,8 @@ def decode_value(words: set, value, conv: str, size: int) -> str | None:
             return {1: "UDP", 2: "TCP"}.get(unsigned)
         if "mdns:rrtype" in words:
             return _RR_TYPES.get(unsigned)
-        if "mdns:nreason" in words and unsigned == 1:
-            return "no-data"
+        if "mdns:nreason" in words and unsigned in (1, 3):
+            return {1: "no-data", 3: "query-suppressed"}[unsigned]
         if "mdns:time_duration" in words and unsigned < 60:
             return f"{unsigned}s"
         if "mdns:dns.idflags" in words:
@@ -954,6 +977,47 @@ def read_oversize(chunk: bytes) -> tuple[tuple, Oversize]:
     return (first, second, ref), Oversize(chunk[48:48 + size + private], private)
 
 
+MAX_DUMP_TEXT = 1 << 20          # a state dump's text is cut here (its objects can refer to each other many times)
+
+
+def _bounded_repr(value) -> str:
+    """A property list's value as text, stopping once MAX_DUMP_TEXT characters or 100,000 objects are written."""
+    out, budget = [], [MAX_DUMP_TEXT, 100_000]
+
+    def add(text):
+        if budget[0] <= 0:
+            raise StopIteration
+        out.append(text[:budget[0]])
+        budget[0] -= len(text)
+
+    def walk(v, depth):
+        budget[1] -= 1
+        if budget[1] <= 0 or depth > 64:
+            raise StopIteration
+        if isinstance(v, dict):
+            add("{")
+            for k, item in v.items():
+                walk(k, depth + 1)
+                add(": ")
+                walk(item, depth + 1)
+                add(", ")
+            add("}")
+        elif isinstance(v, (list, tuple)):
+            add("[")
+            for item in v:
+                walk(item, depth + 1)
+                add(", ")
+            add("]")
+        else:
+            add(repr(v)[:MAX_DUMP_TEXT])
+
+    try:
+        walk(value, 0)
+    except StopIteration:
+        out.append(" <…cut>")
+    return "".join(out)
+
+
 def read_statedump(chunk: bytes) -> dict:
     first, second, _ttl, _, _, time, activity = struct.unpack_from("<QIBBHQQ", chunk, 16)
     kind, size = struct.unpack_from("<II", chunk, 64)
@@ -964,9 +1028,9 @@ def read_statedump(chunk: bytes) -> dict:
 
         try:
             value = plistlib.loads(data)
-            text = value if isinstance(value, str) else repr(value)
+            text = value if isinstance(value, str) else _bounded_repr(value)
         except Exception:
-            text = data.hex()
+            text = f"<{size} bytes, not a property list>"
     elif kind == 3:                     # a custom structure an Apple library decodes (location's): not read here
         library = bytes(chunk[72:136]).split(b"\0")[0].decode("utf-8", "replace")
         decoder = bytes(chunk[136:200]).split(b"\0")[0].decode("utf-8", "replace")
@@ -1001,32 +1065,48 @@ def _values_for(rec: LogRecord, tp: Tracepoint, oversize: dict):
     return items(rec, private_bytes(rec, tp))[0], None
 
 
-def events(data, boots: dict, strings: Strings, notes: list | None = None):
+def events(data, boots: dict, strings: Strings, notes: list | None = None, window: tuple | None = None):
     """Every event of a tracev3 file, in file order, as dicts: time (ns, UTC; None where no timesync record covers
     it), mach (continuous time), boot, kind (log, activity, signpost, statedump, simpledump, loss), level, pid, euid,
     process, sender, subsystem, category, thread, activity, message, format, and for signposts signpost_id,
     signpost_name, signpost_type, signpost_scope."""
     notes = notes if notes is not None else []
     header, sets, oversize = None, [], {}
+    margin = 2_000_000_000              # a chunkset is skipped only when wholly 2 s outside the window
     for tag, _subtag, at, size in chunks(data):
         if tag == HEADER:
             header = read_header(data, at, size)
         elif tag == CATALOG:
             catalog = read_catalog(data, at, size)
             sets.append((catalog, []))
+            seen = 0
         elif tag == CHUNKSET and sets:
+            span = catalog.spans[seen] if seen < len(catalog.spans) else None
+            seen += 1
+            if window is not None and span is not None and header is not None:
+                first, last = (wall_ns(boots, header.boot_uuid, t) for t in span)
+                after, before = window
+                if first is not None and last is not None and (
+                        after is not None and last < after - margin or before is not None and first > before + margin):
+                    continue                    # wholly outside the window: not decompressed
             try:
                 inner = decompress(data, at, size)
             except Exception as exc:
                 notes.append(f"a chunkset at {at - 16} not read: {exc}")
                 continue
-            for t, _s, a, n in chunks(inner):
-                piece = inner[a - 16:a + n]
-                if t == OVERSIZE:
-                    key, big = read_oversize(piece)
-                    oversize[key] = big
-                else:
-                    sets[-1][1].append((t, piece))
+            try:
+                for t, _s, a, n in chunks(inner):
+                    piece = inner[a - 16:a + n]
+                    if t == OVERSIZE:
+                        try:
+                            key, big = read_oversize(piece)
+                            oversize[key] = big
+                        except (struct.error, IndexError, ValueError) as exc:
+                            notes.append(f"an oversize record in the chunkset at {at - 16} not read: {exc}")
+                    else:
+                        sets[-1][1].append((t, piece))
+            except LogError as exc:             # a damaged chunk: the chunks before it are kept
+                notes.append(f"the chunkset at {at - 16} is damaged: {exc}")
     boot = header.boot_uuid if header else None
 
     def base(proc_id, mach, catalog):
@@ -1041,7 +1121,12 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None):
     for catalog, pieces in sets:
         for tag, piece in pieces:
             if tag == FIREHOSE:
-                for tp in firehose(piece, 16):
+                try:
+                    points = list(firehose(piece, 16))
+                except (struct.error, IndexError, ValueError) as exc:     # a damaged chunk: its readable records kept
+                    notes.append(f"a firehose chunk not read to its end: {exc}")
+                    points = list(_firehose_prefix(piece))
+                for tp in points:
                     process, event = base(tp.proc_id, tp.time, catalog)
                     event.update(kind=tp.kind, thread=tp.thread)
                     try:
@@ -1082,21 +1167,29 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None):
                     except (LogError, struct.error, IndexError) as exc:
                         event["message"] = f"<not read: {exc}>"[:300]
                     yield event
-            elif tag == STATEDUMP:
-                dump = read_statedump(piece)
-                _, event = base(dump["proc_id"], dump["time"], catalog)
-                event.update(kind="statedump", activity=dump["activity"],
-                             message=f"{dump['title']}\n{dump['text']}" if dump["title"] else dump["text"])
-                yield event
-            elif tag == SIMPLEDUMP:
-                dump = read_simpledump(piece)
-                _, event = base(dump["proc_id"], dump["time"], catalog)
-                image = strings.uuidtext(dump["sender"]) if dump["sender"] != _uuid(bytes(16)) else None
-                path = image.path if image else None
-                if path is None:                # a shared-cache library: named in that cache's image list
-                    cache = strings.dsc(dump["dsc"]) if dump["dsc"] != _uuid(bytes(16)) else None
-                    path = next((p for u, p in cache.images if u == dump["sender"]), None) if cache else None
-                event.update(kind="simpledump", thread=dump["thread"], subsystem=dump["subsystem"] or None,
-                             sender=path,
-                             level=LOG_TYPES.get(dump["log_type"], str(dump["log_type"])), message=dump["message"])
-                yield event
+            elif tag in (STATEDUMP, SIMPLEDUMP):
+                try:
+                    yield from _dump_event(tag, piece, catalog, base, strings)
+                except (struct.error, IndexError, ValueError) as exc:
+                    notes.append(f"a {'state' if tag == STATEDUMP else 'simple'} dump not read: {exc}")
+
+
+def _dump_event(tag, piece, catalog, base, strings):
+    """The event of a state dump or simple dump chunk."""
+    if tag == STATEDUMP:
+        dump = read_statedump(piece)
+        _, event = base(dump["proc_id"], dump["time"], catalog)
+        event.update(kind="statedump", activity=dump["activity"],
+                     message=f"{dump['title']}\n{dump['text']}" if dump["title"] else dump["text"])
+        yield event
+        return
+    dump = read_simpledump(piece)
+    _, event = base(dump["proc_id"], dump["time"], catalog)
+    image = strings.uuidtext(dump["sender"]) if dump["sender"] != _uuid(bytes(16)) else None
+    path = image.path if image else None
+    if path is None:                    # a shared-cache library: named in that cache's image list
+        cache = strings.dsc(dump["dsc"]) if dump["dsc"] != _uuid(bytes(16)) else None
+        path = next((p for u, p in cache.images if u == dump["sender"]), None) if cache else None
+    event.update(kind="simpledump", thread=dump["thread"], subsystem=dump["subsystem"] or None, sender=path,
+                 level=LOG_TYPES.get(dump["log_type"], str(dump["log_type"])), message=dump["message"])
+    yield event

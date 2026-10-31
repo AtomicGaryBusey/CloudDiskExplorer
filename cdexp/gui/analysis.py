@@ -85,6 +85,8 @@ KINDS = {
     "tcc": (None, {"format": "csv", "output": None}),
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
+    "unified-log": (None, {"path": None, "after": None, "before": None, "grep": None, "process": None,
+                           "subsystem": None, "kinds": None, "levels": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
@@ -472,6 +474,19 @@ class Analyses:
             opts.update(path=strings("path"), tables=strings("tables", set(srum.TABLES)))
         elif kind == "biome":
             opts["streams"] = strings("streams")
+        elif kind == "unified-log":
+            for key in ("path", "after", "before", "grep", "process", "subsystem"):
+                opts[key] = text(key)
+            if opts["grep"]:
+                try:
+                    re.compile(opts["grep"])
+                except re.error as exc:
+                    raise ApiError(400, f"grep: {exc}", "bad_request")
+            for key in ("after", "before"):
+                if opts[key] and cli._when(opts[key]) is None:
+                    raise ApiError(400, f"{key}: not an ISO 8601 time", "bad_request")
+            opts["kinds"] = strings("kinds", {"log", "activity", "signpost", "statedump", "simpledump", "loss"})
+            opts["levels"] = strings("levels", {"Default", "Info", "Debug", "Error", "Fault"})
         elif kind == "quarantine":
             if not isinstance(body.get("all", False), bool):
                 raise ApiError(400, "all must be true or false", "bad_request")
@@ -560,7 +575,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -650,6 +665,8 @@ class Analyses:
                 return ops.run_biome(session, opts, log)
             if kind == "quarantine":
                 return ops.run_quarantine(session, opts, log)
+            if kind == "unified-log":
+                return ops.run_unified_log(session, opts, log)
             if kind == "explorer":
                 return ops.run_explorer(session, opts, log)
             if kind == "sticky-notes":

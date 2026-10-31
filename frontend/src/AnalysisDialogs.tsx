@@ -93,6 +93,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   tcc: "Privacy grants (TCC)",
   biome: "Biome streams",
   quarantine: "Downloads (quarantine)",
+  "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
@@ -158,6 +159,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
@@ -352,6 +354,8 @@ export function AnalysisDialog({
   const [hashing, setHashing] = useState(true);
   const [f2fsEarlier, setF2fsEarlier] = useState(false);
   const [grep, setGrep] = useState("");
+  const [ulProcess, setUlProcess] = useState("");
+  const [ulSubsystem, setUlSubsystem] = useState("");
   const [zipOffset, setZipOffset] = useState("");
   const [zipLength, setZipLength] = useState("");
   const [indexStores, setIndexStores] = useState<string[]>([]);
@@ -418,6 +422,8 @@ export function AnalysisDialog({
     setHashing(true);
     setF2fsEarlier(false);
     setGrep("");
+    setUlProcess("");
+    setUlSubsystem("");
     setZipOffset("");
     setZipLength("");
     setIndexStores([]);
@@ -617,6 +623,10 @@ export function AnalysisDialog({
         return withPaths();
       case "text-logs":
         return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "unified-log":
+        return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}),
+                 ...(ulProcess.trim() ? { process: ulProcess.trim() } : {}),
+                 ...(ulSubsystem.trim() ? { subsystem: ulSubsystem.trim() } : {}) };
       case "search-index":
         return { ...withPaths(), ...(indexStores.length ? { stores: indexStores } : {}),
                  ...(grep.trim() ? { grep: grep.trim() } : {}), ...(wholeText ? { text: true } : {}) };
@@ -938,7 +948,8 @@ export function AnalysisDialog({
                   <Textarea className="mono" value={paths} onChange={(_, d) => setPaths(d.value)} rows={2} resize="vertical" />
                 </Field>
               )}
-              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted") && (
+              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted" ||
+                kind === "unified-log") && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
                     <Input className="mono" value={after} placeholder="2015-03-24T00:00:00Z" onChange={(_, d) => setAfter(d.value)} />
@@ -1034,6 +1045,21 @@ export function AnalysisDialog({
                     <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                   </Field>
                   <Checkbox checked={wholeText} onChange={(_, d) => setWholeText(!!d.checked)} label="Each item's whole indexed text (--text)" />
+                </>
+              )}
+              {kind === "unified-log" && (
+                <>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Process (--process)" hint="Part of its path, any case" style={{ flex: 1 }}>
+                      <Input className="mono" value={ulProcess} placeholder="Safari" onChange={(_, d) => setUlProcess(d.value)} />
+                    </Field>
+                    <Field label="Subsystem (--subsystem)" hint="Its beginning" style={{ flex: 1 }}>
+                      <Input className="mono" value={ulSubsystem} placeholder="com.apple.TCC" onChange={(_, d) => setUlSubsystem(d.value)} />
+                    </Field>
+                  </div>
+                  <Field label="Messages matching (--grep)" hint="A regular expression, any case. A time window reads much faster: parts of the logs outside it are not even decompressed">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
                 </>
               )}
               {kind === "text-logs" && (
