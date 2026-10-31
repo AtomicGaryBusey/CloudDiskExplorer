@@ -637,9 +637,12 @@ the owner on 2026-10-27.
   within 1.2 us of `log show`), log records' fields, and format strings from uuidtext and dsc (all 33,240 log and
   signpost events of that minute: shared cache, main executable, absolute, UUID-relative), and the message: 33,238 of
   that minute's 33,240 log messages exactly as `log show` prints them (values, private data, widths, Apple's decoders
-  network:tcp_*, mdns:*, mdnsresponder:*, mask.hash, location:escape_only, bytes, BOOL, uuid_t). Next: oversize
-  records (one message's values are there), activity, signpost, statedump, simpledump and loss records, more
-  reference windows (other processes' decoders), then `cdexp unified-log` with filters and its speed. Reference: `log show` on
+  network:tcp_*, mdns:*, mdnsresponder:*, mask.hash, location:escape_only, bytes, BOOL, uuid_t). Then every event
+  of the minute across its Persist, Special and Signpost files the same as `log show` on every field compared
+  (message, process, sender, subsystem, category, pid, uid, level, activity, signpost name/type/scope/id): 36,621
+  logs, 3,882 activities, 964 signposts, 1,156 simple dumps, 70 state dumps; the 18 state dumps of location's custom
+  structures are listed as not decoded. Next: more reference windows (other days and boots, other processes'
+  decoders), then `cdexp unified-log` with filters, and its speed (12 s for a 10 MB file). Reference: `log show` on
   the .logarchive macOS collected from the cdexp-macOS VM (`log collect`), in narrow time windows only (the whole VM
   exports to 40 GB of ndjson).
 - **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a

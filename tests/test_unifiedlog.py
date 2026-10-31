@@ -259,3 +259,43 @@ def _s(text: bytes, kind=0x22):
 ])
 def test_messages_as_log_show_prints_them(fmt, values, want):
     assert ul.format_message(fmt, values) == want
+
+
+def test_a_value_cut_short_and_values_after_a_backtrace():
+    # an item whose length has 0x8000 set was cut short (log show appends <…>); with a backtrace (0x1000) the value
+    # offsets still count from the values' start, the backtrace included
+    backtrace = b"\x01\x00\x12" + bytes([1]) + struct.pack("<H", 1) + uuid.UUID(int=5).bytes + \
+        struct.pack("<I", 0x10) + b"\x00"
+    backtrace += bytes(-len(backtrace) % 4)
+    values = backtrace + b"cut\x00whole\x00"
+    at = len(backtrace)
+    raw = b"\x22\x02" + b"\x42\x04" + struct.pack("<HH", at, 0x8000 | 3) + b"\x42\x04" + struct.pack("<HH", at + 4, 6)
+    rec = ul.LogRecord(ul.Located("main_exe", 0, False), None, None, None, None, None, raw + values)
+    got, trace = ul.items(rec)
+    assert [(i.value, i.truncated) for i in got] == [(b"cut", True), (b"whole\x00", False)]
+    assert trace == [(str(uuid.UUID(int=5)).upper(), 0x10)]
+    assert ul.format_message("%{public}@ and %{public}@", got) == "cut<…> and whole"
+
+
+@pytest.mark.parametrize("flags, fields, created, parent", [
+    (0x4, [(0x101, 0x80000000)], 0x101, None),                                       # the first ID
+    (0x15, [(0x6EC5, 0x80000000), "pid", (0xC904, 0x80000000)], 0xC904, None),        # the current one (0x1)
+    (0x215, [(0xD8F2, 0x80000000), "pid", (0xD8F2, 0x80000000), (0xD8F3, 0x80000000)], 0xD8F3, 0xD8F2),
+])
+def test_the_activity_created(flags, fields, created, parent):
+    # as log show named them on a macOS 27 VM (flags 0x4, 0x15 and 0x215)
+    body = b"".join(struct.pack("<Q", 0x2BD) if f == "pid" else struct.pack("<II", *f) for f in fields)
+    body += struct.pack("<I", 0x1234)                                                   # pc; shared cache: no more
+    act = ul.activity_record(ul.Tracepoint("activity", 1, flags, 0x500, 1, 0, body, (1, 2), 0))
+    assert (act.new_id, act.parent, act.pc) == (created, parent, 0x1234)
+
+
+def test_a_signpost_name_in_the_large_shared_cache():
+    # flags 0x822c: large offset and large shared cache for the format, then the name's reference and its own large
+    # shared cache value: (2 // 2) << 32 + reference, as log show resolved "configuration" on a macOS 27 VM
+    body = struct.pack("<I", 0x030131DC) + struct.pack("<HH", 1, 2) + struct.pack("<H", 0x2D)
+    body += struct.pack("<Q", 0x21EED282D1CC4EE0) + struct.pack("<I", 0x0303CB31) + struct.pack("<H", 2) + b"\x00\x00"
+    sp = ul.signpost_record(ul.Tracepoint("signpost", 0x81, 0x822C, 0x0303CD40, 1, 0, body, (1, 2), 0))
+    assert sp.located.offset == (1 << 32) + 0x0303CD40 and sp.name.offset == (1 << 32) + 0x0303CB31
+    assert (sp.subsystem, sp.signpost_id) == (0x2D, 0x21EED282D1CC4EE0)
+    assert (ul.SIGNPOST_TYPES[0x81 & 3], ul.SIGNPOST_SCOPES[0x81 & 0xC0]) == ("begin", "process")

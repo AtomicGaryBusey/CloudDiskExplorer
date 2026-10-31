@@ -533,6 +533,7 @@ class Item:
     value: object               # int for a number; bytes for a value read; None for one not given (private)
     private: bool = False
     size: int = 0
+    truncated: bool = False     # the logging system cut the value short
 
 
 def private_bytes(rec: LogRecord, tp: Tracepoint) -> bytes:
@@ -574,7 +575,8 @@ def _items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]
             heads.append((kind, raw[pos:pos + size], None))
             pos += size
     backtrace = []
-    if raw[pos:pos + 3] == b"\x01\x00\x12":           # a backtrace before the values
+    values = raw[pos:]                  # value offsets count from here, a backtrace (if any) included
+    if raw[pos:pos + 3] == b"\x01\x00\x12":           # a backtrace at the values' start
         uuid_count, offset_count = struct.unpack_from("<BH", raw, pos + 3)
         at = pos + 6
         uuids = [_uuid(raw[at + 16 * k:at + 16 * k + 16]) for k in range(uuid_count)]
@@ -585,8 +587,6 @@ def _items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]
         at += offset_count
         at += -at % 4
         backtrace = [(uuids[i] if i < len(uuids) else None, o) for i, o in zip(indexes, offsets)]
-        pos = at
-    values = raw[pos:]
     out = []
     for kind, inline, where in heads:
         if where is None:
@@ -594,12 +594,14 @@ def _items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]
                             kind in PRECISION_ITEMS else bytes(inline), kind == 0x01, len(inline)))
             continue
         offset, length = where
+        truncated = bool(length & 0x8000)                 # the high bit: the value was cut short
+        length &= 0x7FFF
         private = kind in PRIVATE_ITEMS
         if private:
             value = private_data[offset:offset + length] if private_data and length else None
         else:
             value = values[offset:offset + length]
-        out.append(Item(kind, value, private))
+        out.append(Item(kind, value, private, truncated=truncated))
     return out, backtrace
 
 
@@ -655,6 +657,8 @@ def _render_value(spec, item: Item | None, width, precision) -> str:
         text = _text_of(value)
         if text is None or (isinstance(value, (bytes, bytearray)) and not value):
             return "(null)"
+        if item.truncated:
+            text += "<…>"                       # cut short by the logging system (its length's 0x8000 bit)
         if precision is not None and isinstance(precision, int):
             text = text[:precision]
         if isinstance(width, int) and len(text) < width:
@@ -664,7 +668,7 @@ def _render_value(spec, item: Item | None, width, precision) -> str:
         raw = bytes(value or b"")
         if "uuid_t" in words and len(raw) == 16:
             return _uuid(raw)
-        return raw.hex()
+        return "'" + " ".join(f"{b:02X}" for b in raw) + "'"      # as log show writes bytes with no decoder
     if isinstance(value, (bytes, bytearray)):
         value = int.from_bytes(value, "little", signed=True) if value else 0
     if not isinstance(value, int):
@@ -791,6 +795,11 @@ def _json_string(text: str) -> str:
 
 def decode_value(words: set, value, conv: str, size: int) -> str | None:
     """The text of a value with one of Apple's decoders, or None where none of these applies."""
+    for word in words:                  # signpost metadata: log show marks each value up with its decoder and key
+        if word.startswith(("signpost.description:", "signpost.telemetry:")):
+            decoder, key = word.split(":", 1)
+            shown = _text_of(value) if isinstance(value, (bytes, bytearray)) else str(value)
+            return f"__##__{decoder}#____#{key}#_##_#{shown}##__##"
     number = value if isinstance(value, int) else None
     unsigned = _unsigned(number, size or 8) if number is not None else None
     if "mask.hash" in words and isinstance(value, (bytes, bytearray)):
@@ -833,6 +842,8 @@ def decode_value(words: set, value, conv: str, size: int) -> str | None:
             return _TCP_STATES[unsigned]
         if "location:CLClientInUseLevel" in words and unsigned == 0:
             return '"kCLClientInUseLevelNotInUse"'
+        if "location:CLClientAuthorizationStatus" in words and unsigned == 2:
+            return '"Denied"'
         if "bytes" in words and unsigned >= 1000:
             for unit, scale in (("GB", 10 ** 9), ("MB", 10 ** 6), ("kB", 10 ** 3)):
                 if unsigned >= scale:
@@ -840,3 +851,252 @@ def decode_value(words: set, value, conv: str, size: int) -> str | None:
     if "mdnsresponder:domain_name" in words and isinstance(value, (bytes, bytearray)):
         return _domain_name(bytes(value))
     return None
+
+
+# -- activity, signpost, oversize, statedump, simpledump ------------------------------------------------------
+
+@dataclass
+class Activity:
+    located: Located
+    new_id: int | None
+    pc: int
+    parent: int | None = None
+
+
+def activity_record(tp: Tracepoint) -> Activity:
+    """An activity tracepoint (Mandiant's activity.rs order): its new activity ID unless a user action, then the
+    optional IDs, the pc and the format string's location."""
+    body, flags, pos = tp.data, tp.flags, 0
+    first = current = other = None
+    if tp.log_type != 0x03:
+        first, _ = struct.unpack_from("<II", body, pos)
+        pos += 8
+    if flags & 0x10:
+        pos += 8
+    if flags & 0x1:
+        current, _ = struct.unpack_from("<II", body, pos)
+        pos += 8
+    if flags & 0x40:
+        pos += 4
+    if flags & 0x200:
+        other, _ = struct.unpack_from("<II", body, pos)
+        pos += 8
+    pc, = struct.unpack_from("<I", body, pos)
+    pos += 4
+    located, pos = _locate(flags, tp.format_ref, body, pos)
+    # the activity created is the "other" ID (0x200), else the current one (0x1), else the first; with an "other",
+    # the current is its parent (as log show gives them on a macOS 27 VM)
+    created = other if other is not None else current if current is not None else first
+    return Activity(located, created, pc, current if other is not None else None)
+
+
+SIGNPOST_TYPES = {0: "event", 1: "begin", 2: "end"}
+SIGNPOST_SCOPES = {0x40: "thread", 0x80: "process", 0xC0: "system"}
+
+
+@dataclass
+class Signpost(LogRecord):
+    signpost_id: int = 0
+    name: Located | None = None
+
+
+def signpost_record(tp: Tracepoint) -> Signpost:
+    """A signpost tracepoint (Mandiant's signpost.rs order); its name is a string reference resolved like a format."""
+    body, flags, pos = tp.data, tp.flags, 0
+    activity = persona = private = subsystem = ttl = oversize = None
+    if flags & 0x1:
+        activity, _ = struct.unpack_from("<II", body, pos)
+        pos += 8
+    if flags & 0x40:
+        persona, = struct.unpack_from("<I", body, pos)
+        pos += 4
+    if flags & 0x100:
+        private = struct.unpack_from("<HH", body, pos)
+        pos += 4
+    pc, = struct.unpack_from("<I", body, pos)
+    pos += 4
+    located, pos = _locate(flags, tp.format_ref, body, pos)
+    if flags & 0x200:
+        subsystem, = struct.unpack_from("<H", body, pos)
+        pos += 2
+    signpost_id, = struct.unpack_from("<Q", body, pos)
+    pos += 8
+    if flags & 0x400:
+        ttl = body[pos]
+        pos += 1
+    if flags & 0x800:
+        oversize, = struct.unpack_from("<I", body, pos)
+        pos += 4
+    name = None
+    if flags & 0x8000:
+        ref, = struct.unpack_from("<I", body, pos)
+        pos += 4
+        if located.kind == "shared_cache" and (flags & 0x20 or flags & 0xE == 0xC):
+            extra, = struct.unpack_from("<H", body, pos)
+            pos += 2
+            if flags & 0xE == 0xC:          # the name's own large shared cache value, as the format's: (n / 2) << 32
+                ref += (extra // 2) << 32
+            else:
+                ref += 0x80000000
+        name = Located(located.kind, ref, False, located.uuid, located.alt_index)
+    return Signpost(located, activity, private, subsystem, ttl, oversize, body[pos:], persona, pc, signpost_id, name)
+
+
+@dataclass
+class Oversize:
+    items: bytes                # as a log record's: the item count and items, then the values and private data
+    private_size: int
+
+
+def read_oversize(chunk: bytes) -> tuple[tuple, Oversize]:
+    """((proc_id, data reference), its values) of an oversize chunk."""
+    first, second, _ttl, _, _, _time, ref, size, private = struct.unpack_from("<QIBBHQIHH", chunk, 16)
+    return (first, second, ref), Oversize(chunk[48:48 + size + private], private)
+
+
+def read_statedump(chunk: bytes) -> dict:
+    first, second, _ttl, _, _, time, activity = struct.unpack_from("<QIBBHQQ", chunk, 16)
+    kind, size = struct.unpack_from("<II", chunk, 64)
+    title = bytes(chunk[200:264]).split(b"\0")[0].decode("utf-8", "replace")
+    data = bytes(chunk[264:264 + size])
+    if kind == 1:
+        import plistlib
+
+        try:
+            value = plistlib.loads(data)
+            text = value if isinstance(value, str) else repr(value)
+        except Exception:
+            text = data.hex()
+    elif kind == 3:                     # a custom structure an Apple library decodes (location's): not read here
+        library = bytes(chunk[72:136]).split(b"\0")[0].decode("utf-8", "replace")
+        decoder = bytes(chunk[136:200]).split(b"\0")[0].decode("utf-8", "replace")
+        text = f"<{size} bytes of {library} {decoder}, not decoded>"
+    else:
+        text = data.split(b"\0")[0].decode("utf-8", "replace") if data[:1].isascii() else data.hex()
+    return {"proc_id": (first, second), "time": time, "activity": activity & 0x7FFFFFFFFFFFFFFF, "kind": kind,
+            "title": title,
+            "text": text}
+
+
+def read_simpledump(chunk: bytes) -> dict:
+    first, second, _ttl, log_type, _, time, thread, _load = struct.unpack_from("<QIBBHQQQ", chunk, 16)
+    sub_size, msg_size = struct.unpack_from("<II", chunk, 92)
+    subsystem = bytes(chunk[100:100 + sub_size]).split(b"\0")[0].decode("utf-8", "replace")
+    message = bytes(chunk[100 + sub_size:100 + sub_size + msg_size]).split(b"\0")[0].decode("utf-8", "replace")
+    return {"proc_id": (first, second), "time": time, "thread": thread, "log_type": log_type,
+            "sender": _uuid(chunk[56:72]), "dsc": _uuid(chunk[72:88]), "subsystem": subsystem, "message": message}
+
+
+# -- events ---------------------------------------------------------------------------------------------------
+
+def _values_for(rec: LogRecord, tp: Tracepoint, oversize: dict):
+    """A log or signpost record's values: its own, or the oversize chunk's its reference names."""
+    if rec.oversize_ref is not None:
+        big = oversize.get((tp.proc_id[0], tp.proc_id[1], rec.oversize_ref))
+        if big is None:
+            return None, "its values are in an oversize record not in this file"
+        held = LogRecord(rec.located, rec.activity, None, rec.subsystem, rec.ttl, None, big.items)
+        private = big.items[len(big.items) - big.private_size:] if big.private_size else b""
+        return items(held, private)[0], None
+    return items(rec, private_bytes(rec, tp))[0], None
+
+
+def events(data, boots: dict, strings: Strings, notes: list | None = None):
+    """Every event of a tracev3 file, in file order, as dicts: time (ns, UTC; None where no timesync record covers
+    it), mach (continuous time), boot, kind (log, activity, signpost, statedump, simpledump, loss), level, pid, euid,
+    process, sender, subsystem, category, thread, activity, message, format, and for signposts signpost_id,
+    signpost_name, signpost_type, signpost_scope."""
+    notes = notes if notes is not None else []
+    header, sets, oversize = None, [], {}
+    for tag, _subtag, at, size in chunks(data):
+        if tag == HEADER:
+            header = read_header(data, at, size)
+        elif tag == CATALOG:
+            catalog = read_catalog(data, at, size)
+            sets.append((catalog, []))
+        elif tag == CHUNKSET and sets:
+            try:
+                inner = decompress(data, at, size)
+            except Exception as exc:
+                notes.append(f"a chunkset at {at - 16} not read: {exc}")
+                continue
+            for t, _s, a, n in chunks(inner):
+                piece = inner[a - 16:a + n]
+                if t == OVERSIZE:
+                    key, big = read_oversize(piece)
+                    oversize[key] = big
+                else:
+                    sets[-1][1].append((t, piece))
+    boot = header.boot_uuid if header else None
+
+    def base(proc_id, mach, catalog):
+        process = catalog.processes.get(proc_id)
+        return process, {"time": wall_ns(boots, boot, mach), "mach": mach, "boot": boot,
+                         "pid": process.pid if process else None, "euid": process.euid if process else None,
+                         "process": strings.process_path(process), "sender": None, "subsystem": None,
+                         "category": None, "thread": None, "activity": None, "message": None, "format": None,
+                         "level": None, "parent": None, "signpost_id": None, "signpost_name": None, "signpost_type": None,
+                         "signpost_scope": None}
+
+    for catalog, pieces in sets:
+        for tag, piece in pieces:
+            if tag == FIREHOSE:
+                for tp in firehose(piece, 16):
+                    process, event = base(tp.proc_id, tp.time, catalog)
+                    event.update(kind=tp.kind, thread=tp.thread)
+                    try:
+                        if tp.kind == "log":
+                            rec = log_record(tp)
+                            fmt, _, sender = strings.resolve(rec, process)
+                            values, problem = _values_for(rec, tp, oversize)
+                            sub = process.subsystems.get(rec.subsystem) if process and rec.subsystem is not None \
+                                else None
+                            event.update(level=LOG_TYPES.get(tp.log_type, str(tp.log_type)), sender=sender,
+                                         format=fmt, activity=rec.activity, subsystem=sub[0] if sub else None,
+                                         category=sub[1] if sub else None,
+                                         message=format_message(fmt, values) if values is not None else problem)
+                        elif tp.kind == "activity":
+                            act = activity_record(tp)
+                            fmt, _, sender = strings.resolve(LogRecord(act.located, None, None, None, None, None,
+                                                                       b"", pc=act.pc), process)
+                            event.update(level="create" if tp.log_type == 0x01 else "user action"
+                                         if tp.log_type == 0x03 else str(tp.log_type), sender=sender,
+                                         activity=act.new_id, parent=act.parent, message=fmt)
+                        elif tp.kind == "signpost":
+                            rec = signpost_record(tp)
+                            fmt, _, sender = strings.resolve(rec, process)
+                            name = strings.resolve(LogRecord(rec.name, None, None, None, None, None, b"", pc=rec.pc),
+                                                   process)[0] if rec.name else None
+                            values, problem = _values_for(rec, tp, oversize)
+                            sub = process.subsystems.get(rec.subsystem) if process and rec.subsystem is not None \
+                                else None
+                            event.update(sender=sender, format=fmt, activity=rec.activity,
+                                         subsystem=sub[0] if sub else None, category=sub[1] if sub else None,
+                                         message=format_message(fmt, values) if values is not None else problem,
+                                         signpost_id=rec.signpost_id, signpost_name=name,
+                                         signpost_type=SIGNPOST_TYPES.get(tp.log_type & 0x3),
+                                         signpost_scope=SIGNPOST_SCOPES.get(tp.log_type & 0xC0))
+                        elif tp.kind == "loss":
+                            start, end, count = struct.unpack_from("<QQQ", tp.data)
+                            event.update(message=f"lost {count} message(s) between these times")
+                    except (LogError, struct.error, IndexError) as exc:
+                        event["message"] = f"<not read: {exc}>"[:300]
+                    yield event
+            elif tag == STATEDUMP:
+                dump = read_statedump(piece)
+                _, event = base(dump["proc_id"], dump["time"], catalog)
+                event.update(kind="statedump", activity=dump["activity"],
+                             message=f"{dump['title']}\n{dump['text']}" if dump["title"] else dump["text"])
+                yield event
+            elif tag == SIMPLEDUMP:
+                dump = read_simpledump(piece)
+                _, event = base(dump["proc_id"], dump["time"], catalog)
+                image = strings.uuidtext(dump["sender"]) if dump["sender"] != _uuid(bytes(16)) else None
+                path = image.path if image else None
+                if path is None:                # a shared-cache library: named in that cache's image list
+                    cache = strings.dsc(dump["dsc"]) if dump["dsc"] != _uuid(bytes(16)) else None
+                    path = next((p for u, p in cache.images if u == dump["sender"]), None) if cache else None
+                event.update(kind="simpledump", thread=dump["thread"], subsystem=dump["subsystem"] or None,
+                             sender=path,
+                             level=LOG_TYPES.get(dump["log_type"], str(dump["log_type"])), message=dump["message"])
+                yield event
