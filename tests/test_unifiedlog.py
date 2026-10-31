@@ -199,3 +199,14 @@ def test_a_log_records_fields_by_its_flags():
     assert rec.located == ul.Located("shared_cache", (1 << 31) + 0x1234, False) and rec.items == b"\x00\x02"
     with pytest.raises(ul.LogError, match="not known"):
         ul.log_record(ul.Tracepoint("log", 0, 0x6, 0, 1, 0, struct.pack("<I", 0), (1, 2), 0))
+
+
+def test_a_chunkset_past_the_cap_is_refused_before_it_is_decoded(monkeypatch):
+    # a block header claiming more than the cap: refused from its header, nothing decoded (the security review)
+    monkeypatch.setattr(ul, "MAX_DECOMPRESSED", 1 << 20)
+    huge = b"bv41" + struct.pack("<II", 2 << 20, 4) + b"\0" * 4 + b"bv4$"
+    with pytest.raises(ul.LogError, match="more than it may"):
+        ul.decompress(huge, 0, len(huge))
+    big = _lzbitmap12(b"A", [(15, None, 1)]).replace((8).to_bytes(3, "little"), (0xFFFFFF).to_bytes(3, "little"), 1)
+    with pytest.raises(ul.LogError, match="more than"):
+        ul.decompress(big, 0, len(big))

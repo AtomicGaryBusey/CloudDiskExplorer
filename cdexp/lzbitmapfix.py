@@ -33,13 +33,14 @@ _H = struct.Struct("<H")
 _patched = False
 
 
-def decompress(src: bytes | BinaryIO) -> bytes:
+def decompress(src: bytes | BinaryIO, max_size: int | None = None) -> bytes:
     """LZBITMAP decompress from a file-like object or bytes.
 
     Decompresses until EOF or EOS of the input data.
 
     Args:
         src: File-like object or bytes to decompress.
+        max_size: The most the output may hold: a chunk that would take it past is refused before it is decoded.
 
     Returns:
         The decompressed data.
@@ -58,6 +59,9 @@ def decompress(src: bytes | BinaryIO) -> bytes:
     while True:
         compressed_size = int.from_bytes(src.read(3), "little")
         uncompressed_size = int.from_bytes(src.read(3), "little")
+
+        if max_size is not None and len(dst) + uncompressed_size > max_size:
+            raise ValueError(f"LZBITMAP stream decompresses to more than {max_size} bytes")
 
         if compressed_size == uncompressed_size + 6:  # chunk header size
             # Not compressed

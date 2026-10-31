@@ -146,10 +146,10 @@ def decompress(data, at: int, size: int) -> bytes:
     if bytes(data[at:at + 3]) == b"ZBM":          # macOS 27: LZBITMAP (version 12), not LZ4
         from .lzbitmapfix import decompress as lzbitmap
 
-        out = lzbitmap(bytes(data[at:at + size]))
-        if len(out) > MAX_DECOMPRESSED:
-            raise LogError("a chunkset decompresses to more than it may")
-        return out
+        try:
+            return lzbitmap(bytes(data[at:at + size]), max_size=MAX_DECOMPRESSED)
+        except ValueError as exc:
+            raise LogError(f"a chunkset: {exc}") from None
     out = bytearray()
     pos, end = at, at + size
     while pos + 4 <= end:
@@ -158,11 +158,15 @@ def decompress(data, at: int, size: int) -> bytes:
             break
         if magic == b"bv41":
             plain, packed = struct.unpack_from("<II", data, pos + 4)
+            if len(out) + plain > MAX_DECOMPRESSED:      # refused before it is decoded
+                raise LogError("a chunkset decompresses to more than it may")
             block = bytes(data[pos + 12:pos + 12 + packed])
             out += lz4.decompress(block, plain)
             pos += 12 + packed
         elif magic == b"bv4-":
             plain, = struct.unpack_from("<I", data, pos + 4)
+            if len(out) + plain > MAX_DECOMPRESSED:
+                raise LogError("a chunkset decompresses to more than it may")
             out += data[pos + 8:pos + 8 + plain]
             pos += 8 + plain
         else:
@@ -188,7 +192,8 @@ class Tracepoint:
     data: bytes
     proc_id: tuple[int, int]
     stream: int
-    private: bytes = b""
+    private: bytes = b""        # the chunk's private data, which begins at virtual offset private_at
+    private_at: int = 4096
 
 
 def firehose(chunk: bytes, offset: int = 0):
@@ -198,8 +203,8 @@ def firehose(chunk: bytes, offset: int = 0):
     pos, end = offset + 32, offset + 16 + public_size
     end = min(end, len(chunk))
     private = b""
-    if private_at < 4096:                       # private data at the chunk's end, at that virtual offset
-        private = chunk[offset - 16 + private_at:]
+    if private_at < 4096:                       # the chunk's last 4096 - private_at bytes
+        private = chunk[max(len(chunk) - (4096 - private_at), 0):]
     while pos + 24 <= end:
         kind, log_type, flags, ref, thread = struct.unpack_from("<BBHIQ", chunk, pos)
         delta_low, delta_high, size = struct.unpack_from("<IHH", chunk, pos + 16)
@@ -207,7 +212,7 @@ def firehose(chunk: bytes, offset: int = 0):
             break
         body = chunk[pos + 24:pos + 24 + size]
         yield Tracepoint(RECORD_TYPES.get(kind, f"type {kind}"), log_type, flags, ref, thread,
-                         base + ((delta_high << 32) | delta_low), body, (first, second), stream, private)
+                         base + ((delta_high << 32) | delta_low), body, (first, second), stream, private, private_at)
         pos += 24 + size
         pos += -pos % 8
 
@@ -512,3 +517,192 @@ class Strings:
         if text is None:
             return None, image, None
         return ("%s" if loc.dynamic else text.string(loc.offset)), image, text.path
+
+
+# -- values ------------------------------------------------------------------------------------------------
+
+NUMBER_ITEMS = {0x00, 0x02}
+PRECISION_ITEMS = {0x10, 0x12}
+PRIVATE_ITEMS = {0x01, 0x21, 0x25, 0x31, 0x35, 0x41, 0x45, 0x81, 0x85, 0xF1}
+RANGE_ITEMS = {0x05, 0x20, 0x21, 0x22, 0x25, 0x30, 0x31, 0x32, 0x35, 0x40, 0x41, 0x42, 0x45, 0x81, 0x85, 0xF1, 0xF2}
+
+
+@dataclass
+class Item:
+    kind: int                   # the item's type byte
+    value: object               # int for a number; bytes for a value read; None for one not given (private)
+    private: bool = False
+    size: int = 0
+
+
+def private_bytes(rec: LogRecord, tp: Tracepoint) -> bytes:
+    """A record's private data: its range (virtual offsets, as the chunk's) within the chunk's private data."""
+    if not rec.private_range or not tp.private:
+        return b""
+    start, size = rec.private_range
+    at = start - tp.private_at
+    return tp.private[at:at + size] if at >= 0 else b""
+
+
+def items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]:
+    """The values of a log record (its items, then the values area, then the backtrace if any)."""
+    raw = rec.items
+    if len(raw) < 2:
+        return [], []
+    count = raw[1]
+    pos, heads = 2, []
+    for _ in range(count):
+        if pos + 2 > len(raw):
+            raise LogError("a record's items run past it")
+        kind, size = raw[pos], raw[pos + 1]
+        pos += 2
+        if kind in NUMBER_ITEMS or kind in PRECISION_ITEMS:
+            heads.append((kind, raw[pos:pos + size], None))
+            pos += size
+        elif kind in RANGE_ITEMS or size == 4:
+            offset, length = struct.unpack_from("<HH", raw, pos) if size >= 4 else (0, 0)
+            heads.append((kind, None, (offset, length)))
+            pos += size
+        else:
+            heads.append((kind, raw[pos:pos + size], None))
+            pos += size
+    backtrace = []
+    if raw[pos:pos + 3] == b"\x01\x00\x12":           # a backtrace before the values
+        uuid_count, offset_count = struct.unpack_from("<BH", raw, pos + 3)
+        at = pos + 6
+        uuids = [_uuid(raw[at + 16 * k:at + 16 * k + 16]) for k in range(uuid_count)]
+        at += 16 * uuid_count
+        offsets = struct.unpack_from(f"<{offset_count}I", raw, at)
+        at += 4 * offset_count
+        indexes = raw[at:at + offset_count]
+        at += offset_count
+        at += -at % 4
+        backtrace = [(uuids[i] if i < len(uuids) else None, o) for i, o in zip(indexes, offsets)]
+        pos = at
+    values = raw[pos:]
+    out = []
+    for kind, inline, where in heads:
+        if where is None:
+            out.append(Item(kind, int.from_bytes(inline, "little", signed=True) if kind in NUMBER_ITEMS or
+                            kind in PRECISION_ITEMS else bytes(inline), kind == 0x01, len(inline)))
+            continue
+        offset, length = where
+        private = kind in PRIVATE_ITEMS
+        if private:
+            value = private_data[offset:offset + length] if private_data and length else None
+        else:
+            value = values[offset:offset + length]
+        out.append(Item(kind, value, private))
+    return out, backtrace
+
+
+# -- the message --------------------------------------------------------------------------------------------
+
+import re as _re
+
+_SPEC = _re.compile(r"%(?:\{([^}]*)\})?([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?(hh|h|ll|l|q|j|z|t|L)?([diouxXeEfgGaAcsSp@PmCD%])")
+
+
+def _unsigned(value: int, size: int) -> int:
+    return value & ((1 << (8 * size)) - 1) if size else value
+
+
+def _text_of(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).split(b"\0")[0].decode("utf-8", "replace")
+    return str(value)
+
+
+def _render(spec, item: Item | None, width, precision) -> str:
+    annotation, flags, conv = (spec.group(1) or "").strip(), spec.group(2) or "", spec.group(6)
+    words = {w.strip() for w in annotation.split(",")} if annotation else set()
+    if item is None:
+        return "<decode: missing data>"
+    if item.private or (item.value is None and item.kind in PRIVATE_ITEMS):
+        return "<private>"
+    value, size = item.value, len(item.value) if isinstance(item.value, (bytes, bytearray)) else 0
+    if conv in "sS@":
+        text = _text_of(value)
+        if text is None or (isinstance(value, (bytes, bytearray)) and not value):
+            return "(null)"
+        if precision is not None and isinstance(precision, int):
+            text = text[:precision]
+        return text
+    if conv == "P":
+        raw = bytes(value or b"")
+        if "uuid_t" in words and len(raw) == 16:
+            return _uuid(raw)
+        return raw.hex()
+    if isinstance(value, (bytes, bytearray)):
+        value = int.from_bytes(value, "little", signed=True) if value else 0
+    if not isinstance(value, int):
+        return str(value)
+    if "BOOL" in words:
+        return "YES" if value else "NO"
+    if "bool" in words:
+        return "true" if value else "false"
+    if "errno" in words or "darwin.errno" in words:
+        import os
+        try:
+            return f"[{value}: {os.strerror(value)}]"
+        except ValueError:
+            return f"[{value}]"
+    item_size = getattr(item, "size", 0) or 8
+    if conv in "di":
+        text = str(value)
+    elif conv == "u":
+        text = str(_unsigned(value, item_size))
+    elif conv in "xX":
+        text = format(_unsigned(value, item_size), conv)
+        if "#" in flags and value:
+            text = ("0x" if conv == "x" else "0X") + text
+    elif conv == "o":
+        text = format(_unsigned(value, item_size), "o")
+    elif conv == "p":
+        text = f"0x{_unsigned(value, 8):x}"
+    elif conv == "c":
+        text = chr(value & 0xFF)
+    elif conv in "eEfgGaA":
+        number = struct.unpack("<d", struct.pack("<q", value))[0] if item_size == 8 else \
+            struct.unpack("<f", struct.pack("<i", value & 0xFFFFFFFF if value >= 0 else value))[0]
+        text = ("%" + ("." + str(precision) if isinstance(precision, int) else "") + conv) % number
+    else:
+        text = str(value)
+    if isinstance(width, int) and len(text) < width:
+        text = text.rjust(width, "0" if "0" in flags and "-" not in flags else " ") if "-" not in flags \
+            else text.ljust(width)
+    return text
+
+
+def format_message(fmt: str | None, values: list) -> str | None:
+    """A message as `log show` prints it: the format string with each %-specifier given its value."""
+    if fmt is None:
+        return None
+    queue = list(values)
+    out, last = [], 0
+    for spec in _SPEC.finditer(fmt):
+        out.append(fmt[last:spec.start()])
+        last = spec.end()
+        if spec.group(6) == "%":
+            out.append("%")
+            continue
+        width, precision = spec.group(3), spec.group(4)
+        if width == "*":
+            width = queue.pop(0).value if queue and queue[0].kind in PRECISION_ITEMS | NUMBER_ITEMS else None
+        elif width:
+            width = int(width)
+        if precision == "*":
+            precision = queue.pop(0).value if queue and queue[0].kind in PRECISION_ITEMS | NUMBER_ITEMS else None
+        elif precision:
+            precision = int(precision)
+        while queue and queue[0].kind in PRECISION_ITEMS:       # a precision item not asked for by this one
+            if spec.group(6) in "sS@P":
+                precision = queue.pop(0).value
+                break
+            queue.pop(0)
+        item = queue.pop(0) if queue else None
+        out.append(_render(spec, item, width, precision))
+    out.append(fmt[last:])
+    return "".join(out).rstrip("\n")         # log show drops a message's trailing newlines (the kernel's end in one)
