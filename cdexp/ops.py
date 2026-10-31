@@ -2392,16 +2392,25 @@ def run_spotlight(session, opts, log) -> Result:
                         tables = SP.Tables().from_maps(maps)
                     else:
                         tables = store.tables()
-                    found = [it for _page, data in store.metadata(told) for it in SP.items(data, tables, told)]
+
+                    def walk(told):
+                        """The store's items, read again each pass: the items are not all kept at once."""
+                        budget = [SP.MAX_ITEMS]
+                        for _page, data in store.metadata(told):
+                            yield from SP.items(data, tables, told, budget)
+
+                    named = {}          # pass 1: each item's parent and name, for the paths
+                    for it in walk(told):
+                        n = it["values"].get("_kMDItemFileName") or it["values"].get("kMDItemDisplayName")
+                        named[it["id"]] = (it["parent"], n if isinstance(n, str) else "")
                 except Exception as exc:
                     notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
                     continue
                 notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
                 counts["stores"] += copy == "store.db"
-                named = {it["id"]: (it["parent"], it["values"].get("_kMDItemFileName")
-                                    or it["values"].get("kMDItemDisplayName") or "") for it in found}
-                places = SP.paths({k: (p, n if isinstance(n, str) else "") for k, (p, n) in named.items()})
-                for it in found:
+                places = SP.paths(named)
+                del named
+                for it in walk([]):     # pass 2: the rows (its notes were given by pass 1)
                     key = (it["id"], it["updated"])
                     if key in seen:
                         continue

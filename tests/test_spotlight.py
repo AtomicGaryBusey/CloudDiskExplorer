@@ -165,6 +165,9 @@ def test_damage_and_loops():
     start = time.monotonic()
     long_chain = {n: (n + 1, "x") for n in range(10, 30_010)}           # 30,000 deep, never reaching the root
     assert SP.paths(long_chain) == {2: "/"} and time.monotonic() - start < 5
+    deep = {n: (n - 1 if n > 10 else 2, "n" * 200) for n in range(10, 2_010)}   # reaches the root, 400,000 long
+    built = SP.paths(deep)
+    assert max(map(len, built.values())) <= SP.MAX_PATH and 10 in built and 2_009 not in built
     with pytest.raises(ValueError, match="version 1"):
         SP.Store(b"7tsd" + bytes(0x2000))
     with pytest.raises(ValueError, match="no 8tsd"):
@@ -174,6 +177,17 @@ def test_damage_and_loops():
     struct.pack_into("<II", broken, 0x5000 + 24, 1 << 30, 4)
     notes = []
     assert list(SP.Store(bytes(broken)).metadata(notes)) == [] and "LZ4 chunk of" in notes[0]
+
+
+def test_a_page_listed_twice_is_read_once():
+    data = bytearray(_store(ITEMS))
+    struct.pack_into("<I", data, 0x1000 + 8, 900)                        # 900 entries...
+    for i in range(900):
+        struct.pack_into("<QII", data, 0x1000 + 20 + 16 * i, 500, 5, 0x4000)   # ...all naming page 5
+    assert len(list(SP.Store(bytes(data)).metadata([]))) == 1
+    budget, notes = [2], []
+    page, raw = next(SP.Store(_store(ITEMS)).metadata([]))
+    assert len(list(SP.items(raw[:-16], _tables(), notes, budget))) == 2 and "more than" in notes[0]
 
 
 def test_the_spotlight_command(tmp_path, monkeypatch):

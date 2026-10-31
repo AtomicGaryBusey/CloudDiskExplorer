@@ -22,8 +22,8 @@ Written from Yogesh Khatri's spotlight_parser (no code copied). Checked on the c
 Data volume's store held 3,709 items; for all 3,630 whose ID was an inode on the volume, the volume's name for that
 inode was the item's _kMDItemFileName (3,621 also with the same parent); 78 IDs were inodes no longer on it. Its
 LZ4 chunks that refer to the chunk before decompressed to their stated sizes, and every item read to its end. The
-older layout, with the tables in store.db's own blocks, and LZFSE and zlib blocks were not seen; version 1 stores
-("7tsd", before macOS 10.13) are not read.
+older layout, with the tables in store.db's own blocks, and LZFSE and zlib blocks were not seen; a compressed LZFSE
+block is noted, not read; version 1 stores ("7tsd", before macOS 10.13) are not read.
 """
 
 from __future__ import annotations
@@ -36,7 +36,10 @@ COCOA_EPOCH = 978_307_200
 PAGE = 0x1000
 MAX_STORE = 4 << 30
 MAX_BLOCK = 1 << 26
-MAX_ITEMS = 10_000_000
+MAX_ITEMS = 10_000_000       # items in a store, all blocks together
+MAX_TOTAL = 1 << 30          # bytes decompressed from a store's blocks, all together
+MAX_PATH = 4096              # a path's length, in characters
+MAX_PATH_TOTAL = 1 << 28     # characters of all the paths built for a store
 MAX_VALUES = 1 << 20
 MAX_MAP = 1 << 30
 _LANGUAGE = re.compile(rb"\x16\x02[^\x00]{0,2}")
@@ -241,9 +244,11 @@ class Store:
 
     def metadata(self, notes: list):
         """Each metadata block's decompressed items data: (page, data)."""
-        from dissect.util.compression import lzfse
-
-        for page in self.pages:
+        total = 0
+        for page in dict.fromkeys(self.pages):          # a page listed twice is read once
+            if total > MAX_TOTAL:
+                notes.append(f"more than {MAX_TOTAL} bytes decompressed: the rest of the blocks not read")
+                return
             try:
                 block = self._block(page)
                 logical, block_type, plain = struct.unpack_from("<III", block, 8)
@@ -271,25 +276,26 @@ class Store:
                         else:
                             break
                 elif block_type & 0x2000:
-                    magic = block[20:24]
-                    if magic[:3] != b"bvx" or struct.unpack_from("<I", block, 24)[0] > MAX_BLOCK:
-                        raise ValueError(f"an LZFSE stream {magic!r} not read (no header, or past {MAX_BLOCK} bytes)")
-                    if magic == b"bvx-":
-                        out = block[28:28 + struct.unpack_from("<I", block, 24)[0]]
-                    else:
-                        out = lzfse.decompress(block[20:end])
+                    # LZFSE: only a stored ("bvx-") stream is read. No store seen used LZFSE, and the decoder at hand
+                    # has no output limit, so a compressed stream is noted, not decompressed.
+                    if block[20:24] != b"bvx-":
+                        raise ValueError(f"an LZFSE stream ({block[20:24]!r}): not read")
+                    out = block[28:28 + min(struct.unpack_from("<I", block, 24)[0], MAX_BLOCK)]
                 else:
                     d = zlib.decompressobj()
                     out = d.decompress(block[20:end], MAX_BLOCK)
                 if len(out) > MAX_BLOCK:
                     raise ValueError("decompressed past the block limit")
+                total += len(out)
                 yield page, bytes(out)
             except Exception as exc:
                 notes.append(f"metadata block at page {page}: {str(exc)[:200]}")
 
 
-def items(data: bytes, tables: Tables, notes: list):
-    """The items of a metadata block's data: {id, flags, store_id, parent, updated (Unix us), values, note}."""
+def items(data: bytes, tables: Tables, notes: list, budget: list | None = None):
+    """The items of a metadata block's data: {id, flags, store_id, parent, updated (Unix us), values, note}. budget,
+    [items left], is shared by a store's blocks."""
+    budget = budget if budget is not None else [MAX_ITEMS]
     pos, count = 0, 0
     while pos + 4 <= len(data):
         (size,) = struct.unpack_from("<I", data, pos)
@@ -298,8 +304,10 @@ def items(data: bytes, tables: Tables, notes: list):
         if not size or len(rec) < size:
             break
         count += 1
-        if count > MAX_ITEMS:
-            notes.append(f"more than {MAX_ITEMS} items in a block: the rest not read")
+        budget[0] -= 1
+        if budget[0] < 0:
+            if budget[0] == -1:
+                notes.append(f"more than {MAX_ITEMS} items in the store: the rest not read")
             return
         yield item(rec, tables)
 
@@ -409,6 +417,7 @@ def paths(found: dict[int, tuple[int, str]]) -> dict[int, str]:
     """Each item's path from the items' parents and names ({id: (parent, name)}); the root is item 2."""
     out: dict[int, str] = {2: "/"}
     failed: set[int] = set()
+    left = [MAX_PATH_TOTAL]
 
     def walk(n: int) -> str | None:
         chain, at = [], n
@@ -421,6 +430,10 @@ def paths(found: dict[int, tuple[int, str]]) -> dict[int, str]:
         base = out[at]
         for k in reversed(chain):
             base = (base.rstrip("/") + "/" + found[k][1]) if found[k][1] else base
+            left[0] -= len(base)
+            if len(base) > MAX_PATH or left[0] < 0:     # too long, or the store's budget spent: no path
+                failed.update(chain)
+                return None
             out[k] = base
         return out[n]
 
