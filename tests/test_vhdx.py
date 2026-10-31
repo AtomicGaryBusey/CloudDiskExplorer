@@ -16,25 +16,18 @@ import tarfile
 import pytest
 
 from cdexp import cli, vhd, vhdx
-from cdexp.sparse import mark_sparse
 from cdexp.disk import volumes
 from cdexp.refs.minstore import crc32c
 
 from test_floppy import FIXTURES
 from test_gui import env, server  # noqa: F401 (fixtures)
 from test_refs_reader import PARTITION
+import fixturecopy
 
 
 def _unpack(name: str, out):
     with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
-        zero = bytes(1 << 20)
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return out
 
 
@@ -208,14 +201,7 @@ def windows(tmp_path_factory):
             assert member.isfile() and "/" not in member.name
             src = tar.extractfile(member)
             with open(d / member.name, "wb") as dst:   # sparse: the images are mostly zeros
-                zero = bytes(1 << 20)
-                mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-                while block := src.read(1 << 20):
-                    if block == zero[:len(block)]:
-                        dst.seek(len(block), 1)
-                    else:
-                        dst.write(block)
-                dst.truncate()
+                fixturecopy.copyfileobj(src, dst)
     manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8-sig"))
     return d, manifest
 

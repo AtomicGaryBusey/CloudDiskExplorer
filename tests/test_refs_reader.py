@@ -18,12 +18,12 @@ import struct
 import pytest
 
 from cdexp import cli, files, index
-from cdexp.sparse import mark_sparse
 from cdexp.disk import get_volume
 from cdexp.refs import fs as refs_fs
 from cdexp.refs.minstore import Minstore, crc32c, crc64_nvme
 
 from test_floppy import FIXTURES
+import fixturecopy
 
 # A 64 KiB-cluster volume from Server 2025 also reads with no differences, but is not committed.
 VOLUMES = {"2019": ("3.4", 2040, 4096), "2022": ("3.7", 2041, 4096), "2025": ("3.14", 2040, 4096)}
@@ -32,15 +32,8 @@ PARTITION = 16 << 20   # the ReFS partition's offset in each VHD (GPT, after the
 
 def _unpack(name: str, out):
     """Decompress a fixture VHD into a sparse file (2 GiB, nearly all zeros)."""
-    zero = bytes(1 << 20)
     with lzma.open(FIXTURES / f"refs-{name}.vhd.xz") as src, open(out, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return out
 
 

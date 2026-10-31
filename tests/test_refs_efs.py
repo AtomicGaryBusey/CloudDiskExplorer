@@ -16,25 +16,18 @@ import struct
 import pytest
 
 from cdexp import cli
-from cdexp.sparse import mark_sparse
 from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 MANIFEST = json.loads((FIXTURES / "refs-2025-efs.json").read_text(encoding="utf-8"))
 
 
 def _unpack(name: str, out):
-    zero = bytes(1 << 20)
     with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return out
 
 

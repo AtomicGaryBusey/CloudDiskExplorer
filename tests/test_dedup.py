@@ -21,25 +21,18 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, dedup, files
-from cdexp.sparse import mark_sparse
 from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
+import fixturecopy
 
 VERSIONS = ("2012r2", "2016", "2019", "2022", "2025")
 MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
 
 
 def _unpack(name: str, out):
-    zero = bytes(1 << 20)
     with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return out
 
 
@@ -129,7 +122,7 @@ def _patch(image, path: str, offset: int, data: bytes):
 @pytest.mark.parametrize("what", ["chunk", "stream map", "store"])
 def test_damage_is_reported_not_returned(images, tmp_path, what):
     image = tmp_path / "damaged.vhd"
-    image.write_bytes(images["2022"].read_bytes())
+    fixturecopy.copy(images["2022"], image)
     store = "System Volume Information/Dedup/ChunkStore/{CCDBEB41-D021-4065-8684-1D8F1905F5B3}.ddp"
     if what == "chunk":      # a byte of random.bin's first chunk (stored as it is, at 0x5000 + its 0x58 header)
         _patch(image, store + "/Data/00000001.00010000.ccc", 0x5000 + 0x58 + 100, b"\xff")
@@ -343,7 +336,7 @@ def test_deleted_and_rewritten_files_are_rebuilt_from_the_chunk_store(orphan_ima
 def test_a_stream_the_delete_log_does_not_vouch_for_is_unused(orphan_images, env, tmp_path, capsys):
     """An entry that fails its CRC-32 is not taken: its stream is listed as unused, and still rebuilt."""
     image = tmp_path / "damaged.vhd"
-    image.write_bytes(orphan_images["2022"].read_bytes())
+    fixturecopy.copy(orphan_images["2022"], image)
     store = next(iter(dedup.chunk_stores(_volume(image).fs)))
     fs = _volume(image).fs
     log = next(n for n in fs.mft.get(f"{store.path}/Stream").listdir() if n.endswith(".delete.log"))
@@ -529,7 +522,7 @@ def test_a_0103_recall_value_not_seen_is_refused(recall_images):
 def test_a_stream_map_segment_must_point_back_at_the_one_before(recall_images, tmp_path):
     """2012 R2's huge.bin: its second segment's back pointer changed, the chain is refused, not read past."""
     image = tmp_path / "damaged.vhd"
-    image.write_bytes(recall_images["2012r2"].read_bytes())
+    fixturecopy.copy(recall_images["2012r2"], image)
     fs = _volume(image).fs
     store = next(iter(dedup.chunk_stores(fs)))
     path = f"{store.path}/Stream/00010000.00000001.ccc"

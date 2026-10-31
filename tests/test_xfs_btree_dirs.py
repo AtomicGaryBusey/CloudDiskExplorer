@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 from cdexp import index
-from cdexp.sparse import mark_sparse
 from cdexp.blob import RemoteDisk
 from cdexp.disk import volumes
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "xfs-btree-dirs.json").read_text(encoding="utf-8"))
@@ -27,15 +27,8 @@ QUIET = lambda *_: None  # noqa: E731
 @pytest.fixture(scope="module")
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("xfs-btree") / "xfs-btree-dirs.img"
-    zero = bytes(1 << 20)
     with lzma.open(FIX / "xfs-btree-dirs.img.xz") as src, open(path, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):   # 2 GiB, nearly all zeros: written sparse
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

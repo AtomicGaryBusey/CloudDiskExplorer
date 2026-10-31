@@ -145,19 +145,24 @@ def _original_sparse_img():
         session.close()
 
 
-class _CountingSeeks:
-    """An output file that counts the bytes extract() skips with a relative seek (the holes it leaves)."""
+class _CountingWrites:
+    """An output file that counts the bytes extract() writes (the rest of the file are the holes it leaves)."""
 
     def __init__(self, f):
-        self.f, self.skipped = f, 0
+        self.f, self.written = f, 0
 
     def __getattr__(self, name):
         return getattr(self.f, name)
 
-    def seek(self, offset, whence=0):
-        if whence == 1:
-            self.skipped += offset
-        return self.f.seek(offset, whence)
+    def write(self, data):
+        self.written += len(data)
+        return self.f.write(data)
+
+
+def _allocated(path) -> int | None:
+    """Bytes allocated to `path`; None where the platform does not say (Windows has no st_blocks)."""
+    blocks = getattr(os.stat(path), "st_blocks", None)
+    return None if blocks is None else blocks * 512
 
 
 def _extract_sparse_img(tmp_path):
@@ -168,9 +173,10 @@ def _extract_sparse_img(tmp_path):
     session = cli.Session(argparse.Namespace(disk=str(FIXTURES / "archives" / "sparse.tar"), volume="auto"))
     try:
         with open(tmp_path / "sparse.img", "xb") as f:
-            out = _CountingSeeks(f)
+            out = _CountingWrites(f)
             files.extract(session.volume, session.disk, session.index.lookup("/sparse.img"), out)
-        return (tmp_path / "sparse.img").read_bytes(), out.skipped
+        data = (tmp_path / "sparse.img").read_bytes()
+        return data, len(data) - out.written
     finally:
         session.close()
 
@@ -178,8 +184,8 @@ def _extract_sparse_img(tmp_path):
 def test_an_export_leaves_holes_inside_a_big_chunk(env, tmp_path, monkeypatch):
     # The tar reader hands /sparse.img (3 MiB: 64 KiB pieces 0 and 48 hold data) over as ONE chunk; zeros were looked
     # for per chunk, so it was written out dense on every platform. They are now looked for in 64 KiB pieces, and the
-    # output is marked sparse once, at the first hole (NTFS needs that). Whether a gap becomes a hole is then the
-    # file system's call (APFS zero-fills gaps of a few MiB), so this counts what extract skips.
+    # output is marked sparse once, at the first hole (NTFS needs that). The 3 MiB gap is made by setting the size
+    # before the next write: APFS allocated it whole when a seek alone left it (gaps up to 16 MiB, macOS 27).
     from cdexp import files
 
     calls = []
@@ -188,6 +194,8 @@ def test_an_export_leaves_holes_inside_a_big_chunk(env, tmp_path, monkeypatch):
     data, skipped = _extract_sparse_img(tmp_path)
     assert data == _original_sparse_img()
     assert len(calls) == 1 and skipped == 47 * 65536
+    allocated = _allocated(tmp_path / "sparse.img")
+    assert allocated is None or allocated <= 1 << 20, allocated
 
 
 def test_where_a_volume_cannot_hold_holes_the_zeros_are_written(env, tmp_path, monkeypatch):
@@ -226,6 +234,30 @@ def test_the_remote_disk_page_cache_is_marked_sparse(tmp_path, monkeypatch):
     store = blob.PageStore(tmp_path / "cache", 1 << 40, 1 << 20)       # a 1 TiB disk
     store.data.close()
     assert marked == [store.data]
+
+
+def test_the_page_cache_leaves_gaps_between_pages_unallocated(tmp_path):
+    # pages are written at their disk offsets, often past the end of chunks.bin: APFS allocated each gap of up to
+    # 16 MiB that such a write left, so the cache grew to the span read across, not the pages it holds. And pages of
+    # zeros (most of a mostly empty disk) were written out: a test's 2 GiB VHD took 1,985 MiB of cache for 70 of data
+    from cdexp import blob
+
+    page = 64 << 10
+    store = blob.PageStore(tmp_path / "cache", 1 << 30, page)
+    runs = {0: b"a" * page, 48: b"b" * 2 * page, 160: b"c" * page, 20: b"d" * page,    # the last inside the file
+            300: b"e" * page + bytes(2 * page) + b"f" * page, 400: b"g" * page + bytes(3 * page)}
+    for first, data in runs.items():
+        store.put_run(first, data)
+    try:
+        for first, data in runs.items():
+            assert store.get(first, len(data)) == data
+        assert store.get(1, page) == bytes(page) and store.get(403, page) == bytes(page)
+        assert all(store.has(p) for p in range(400, 404))
+    finally:
+        store.close()
+    assert store.data_path.stat().st_size == 404 * page
+    allocated = _allocated(store.data_path)
+    assert allocated is None or allocated <= 640 << 10, allocated   # 25 MiB spanned, 512 KiB of data held
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="F_PUNCHHOLE is macOS's")

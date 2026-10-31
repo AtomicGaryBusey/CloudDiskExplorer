@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from cdexp import spaces
-from cdexp.sparse import mark_sparse, punch_hole
 from cdexp.disk import SubFile
 
 from test_gui import env, server  # noqa: F401 (fixtures)
@@ -149,14 +148,7 @@ def mirror_pool(tmp_path_factory):
             assert member.isfile() and "/" not in member.name
             src = tar.extractfile(member)
             with open(d / member.name, "wb") as dst:
-                zero = bytes(1 << 20)
-                mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-                while block := src.read(1 << 20):
-                    if block == zero[:len(block)]:
-                        dst.seek(len(block), 1)
-                    else:
-                        dst.write(block)
-                dst.truncate()
+                fixturecopy.copyfileobj(src, dst)
     return d, json.loads((d / "manifest.json").read_text(encoding="utf-8"))
 
 
@@ -274,24 +266,7 @@ def _unpack(tmp_path_factory, name):
             assert member.isfile() and "/" not in member.name
             src = tar.extractfile(member)
             with open(d / member.name, "wb") as dst:
-                zero = bytes(1 << 20)
-                mark_sparse(dst)
-                holes = []          # (offset, length) of the zeros skipped, merged
-                while block := src.read(1 << 20):
-                    for at in range(0, len(block), 4096):   # a pool's members can be a few KiB per MiB of data
-                        piece = block[at:at + 4096]
-                        if piece != zero[:len(piece)]:
-                            dst.write(piece)
-                            continue
-                        where = dst.tell()
-                        dst.seek(len(piece), 1)
-                        if holes and sum(holes[-1]) == where:
-                            holes[-1] = (holes[-1][0], holes[-1][1] + len(piece))
-                        else:
-                            holes.append((where, len(piece)))
-                dst.truncate()
-                for at, length in holes:         # APFS allocated the gaps: give them back
-                    punch_hole(dst, at, length & ~4095)
+                fixturecopy.copyfileobj(src, dst)
     return d
 
 

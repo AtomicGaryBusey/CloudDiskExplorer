@@ -137,12 +137,16 @@ def content_query(url: str) -> str:
     return urlencode(keep)
 
 
+PUNCH_BACK = 64 << 20       # how far behind a written run absent pages are punched (APFS fills up to about 16 MiB)
+
+
 class PageStore:
     """Persistent page cache: a sparse data file (laid out like the disk) plus a presence bitmap."""
 
     def __init__(self, directory: Path, size: int, page: int):
         directory.mkdir(parents=True, exist_ok=True)
         self.page = page
+        self.zero = bytes(page)
         self.count = (size + page - 1) // page
         self.data_path = directory / "chunks.bin"
         self.bitmap_path = directory / f"pages-{page}.bitmap"
@@ -185,15 +189,47 @@ class PageStore:
             return self.data.read(length)
 
     def put_run(self, first: int, data: bytes) -> None:
+        """Store pages `first`... Pages of zeros are not written, but left as holes (a mostly empty remote disk would
+        otherwise be cached as gigabytes of zeros); the file's size still covers them."""
         with self.lock:
-            self.data.seek(first * self.page)
-            self.data.write(data)
+            at = first * self.page
+            view = memoryview(data)
+            zero = []           # (offset, length) in `data` of the runs of zero pages
+            for off in range(0, len(data), self.page):
+                piece = view[off:off + self.page]
+                if piece == self.zero[:len(piece)]:
+                    if zero and sum(zero[-1]) == off:
+                        zero[-1] = (zero[-1][0], zero[-1][1] + len(piece))
+                    else:
+                        zero.append((off, len(piece)))
+            written = 0
+            for off, length in zero + [(len(data), 0)]:
+                if off > written:
+                    self.data.seek(at + written)
+                    self.data.write(view[written:off])
+                written = off + length
+            if self.data.seek(0, 2) < at + len(data):
+                self.data.truncate(at + len(data))      # a run that ends in zeros: its size, so get reads it whole
+            if sparse.PUNCHES:
+                for off, length in zero:                # APFS filled them behind the writes after them
+                    sparse.punch_hole(self.data, at + off, length)
+                self._punch_behind(first)
             # Mark present only after the data is written.
             for page in range(first, first + (len(data) + self.page - 1) // self.page):
                 self.bitmap[page >> 3] |= 1 << (page & 7)
             self.dirty += 1
             if self.dirty >= 64:
                 self._flush()
+
+    def _punch_behind(self, first: int) -> None:
+        """Give back the absent pages before `first`, back to the last present one: APFS fills the bytes behind a
+        write with allocated zeros when the data before them is up to about 16 MiB back (and never ahead of it)."""
+        page = first - 1
+        low = max(0, first - (PUNCH_BACK // self.page))
+        while page >= low and not self.has(page):
+            page -= 1
+        if page + 1 < first:
+            sparse.punch_hole(self.data, (page + 1) * self.page, (first - page - 1) * self.page)
 
     def _flush(self) -> None:
         tmp = self.bitmap_path.with_suffix(".tmp")

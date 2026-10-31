@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from cdexp import ops
-from cdexp.sparse import mark_sparse
 from cdexp.disk import SubFile, volumes
 from cdexp.refs import RefsVolume, open_refs
 from cdexp.refs import allocation, check, history
@@ -20,6 +19,7 @@ from cdexp.refs.minstore import Minstore, PageRef, RefsError, Stats
 from cdexp.refs.v1 import BLOCK, Ref1, Refs1FS, Store1
 
 from test_floppy import FIXTURES
+import fixturecopy
 
 C = 4096
 
@@ -283,15 +283,8 @@ def test_allocation_sets_are_cut_to_the_image():
 @pytest.fixture(scope="module")
 def v1_image(tmp_path_factory):
     out = tmp_path_factory.mktemp("secreview-refs1x") / "refs-2012r2.vhd"
-    zero = bytes(1 << 20)
     with lzma.open(FIXTURES / "refs-2012r2.vhd.xz") as src, open(out, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 20):
-            if block == zero[:len(block)]:
-                dst.seek(len(block), 1)
-            else:
-                dst.write(block)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     return out
 
 
@@ -346,13 +339,7 @@ def test_old_pages_inside_a_live_file_are_not_old_directory_tables(v1_image, tmp
     copy = tmp_path / "planted.vhd"
     copy.write_bytes(b"")
     with open(v1_image, "rb") as src, open(copy, "wb") as dst:
-        mark_sparse(dst)   # NTFS fills a skipped gap with allocated zeros unless marked
-        while block := src.read(1 << 24):
-            if any(block):
-                dst.write(block)
-            else:
-                dst.seek(len(block), 1)
-        dst.truncate()
+        fixturecopy.copyfileobj(src, dst)
     with open(copy, "r+b") as fh:
         fh.seek(PARTITION_1X + target * BLOCK)
         fh.write(planted)

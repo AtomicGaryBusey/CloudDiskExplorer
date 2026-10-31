@@ -881,16 +881,16 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     total = 0
     holes = _seekable(out)
     marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary
-    hole_at_end = False
+    pending = 0           # zeros skipped since the last write
     written_since_check = SPACE_CHECK     # check before the first write too
 
     def copy(chunks, keep: int = 0) -> bytes:
         """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes.
-        A chunk of zeros is skipped with a seek where the output allows it, so a sparse or mostly empty file (a
+        A chunk of zeros is skipped with a seek where the output allows it (and the gap APFS fills is punched out), so a sparse or mostly empty file (a
         2 GB dedup index, a preallocated database) is not written out byte by byte; the bytes read back the same.
         Where the volume cannot hold a hole (NTFS without the sparse flag, FAT, exFAT) the zeros are written, so the
         free-space check counts them."""
-        nonlocal total, hole_at_end, written_since_check, holes, marked
+        nonlocal total, pending, written_since_check, holes, marked
         head = bytearray()
         for chunk in chunks:
             # zeros are looked for in HOLE_MIN pieces: a reader may hand over a whole file (an archive member) as one
@@ -905,7 +905,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                     holes = hole = sparse.mark_sparse(out)
                 if hole:
                     out.seek(len(data), 1)
-                    hole_at_end = True
+                    pending += len(data)
                 else:
                     if written_since_check >= SPACE_CHECK:
                         free = _free_space(out)
@@ -915,16 +915,19 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                         written_since_check = 0
                     out.write(data)
                     written_since_check += len(data)
-                    hole_at_end = False
+                    if pending:     # APFS filled the gap behind the write: give it back
+                        sparse.punch_hole(out, out.tell() - len(data) - pending, pending)
+                        pending = 0
                 md5.update(data)
                 sha1.update(data)
                 sha256.update(data)
                 total += len(data)
                 if len(head) < keep:
                     head += data[:keep - len(head)]
-        if hole_at_end:
+        if pending:
             out.truncate()      # a file that ends in zeros: set its size, since nothing was written there
-            hole_at_end = False
+            sparse.punch_hole(out, out.tell() - pending, pending)       # which APFS fills too
+            pending = 0
         return bytes(head)
 
     def result(notes: str) -> dict:
