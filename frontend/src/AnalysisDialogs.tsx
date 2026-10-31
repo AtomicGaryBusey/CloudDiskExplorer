@@ -89,6 +89,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   zipscan: "ZIP records",
   "search-index": "Search index",
   srum: "SRUM",
+  tasks: "Scheduled tasks",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
@@ -147,6 +148,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "explorer", label: "Explorer history…", icon: <History16Regular />, hint: "cdexp explorer: Explorer's searches, typed paths, Run dialog, recent documents, Open and Save dialogs' files and folders, and the disc burning setting" },
   { group: "Windows artifacts", kind: "google-drive", label: "Google Drive…", icon: <History16Regular />, hint: "cdexp google-drive: the Drive client's sync log and its databases' rows, live and deleted" },
   { group: "Windows artifacts", kind: "sticky-notes", label: "Sticky Notes…", icon: <History16Regular />, hint: "cdexp sticky-notes: each user's Sticky Notes with their times, and deleted notes' traces" },
+  { group: "Windows artifacts", kind: "tasks", label: "Scheduled tasks…", icon: <CalendarLtr16Regular />, hint: "cdexp tasks: each scheduled task's file and registry copy, its last run and result, and hidden, removed or altered tasks" },
   { group: "Windows artifacts", kind: "srum", label: "SRUM…", icon: <Clock16Regular />, hint: "cdexp srum: per program and user, about hourly, the bytes each sent and received, its CPU and disk use, and the network connections (SRUDB.dat)" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
@@ -590,6 +592,8 @@ export function AnalysisDialog({
         return sources.length ? { sources } : {};
       case "srum":
         return { ...withPaths(), ...(srumTables.length ? { tables: srumTables } : {}) };
+      case "tasks":
+        return {};
       case "explorer":
       case "sticky-notes":
       case "google-drive":

@@ -238,6 +238,7 @@ export type AnalysisKind =
   | "zipscan"
   | "search-index"
   | "srum"
+  | "tasks"
   | "explorer"
   | "sticky-notes"
   | "google-drive"

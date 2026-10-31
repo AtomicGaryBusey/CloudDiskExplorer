@@ -1,0 +1,112 @@
+"""Scheduled tasks (cdexp/schedtasks.py; `cdexp tasks`): task files and the TaskCache registry copy, written here with
+hivewriter in the layout a Windows 11 (build 26200) VM's held (schedtasks.py's docstring), and the disagreements a
+crafted machine shows: a hidden task (no SD), a removed one's name left in Tree, a file changed after registration,
+a file never registered."""
+
+import hashlib
+import struct
+import types
+
+import pytest
+
+from cdexp import files, ops, schedtasks
+
+import hivewriter as hw
+from test_execution import _index
+
+T0 = 134_000_000_000_000_000          # a FILETIME (2025-08-23)
+TASK = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Date>2026-10-01T12:00:00</Date><Author>{author}</Author><URI>\\{name}</URI></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger><CalendarTrigger/></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings><Enabled>{enabled}</Enabled><Hidden>{hidden}</Hidden></Settings>
+  <Actions Context="Author"><Exec><Command>C:\\Users\\Public\\{name}.exe</Command><Arguments>-q</Arguments></Exec>
+    <ComHandler><ClassId>{{0000-1111}}</ClassId></ComHandler></Actions>
+</Task>"""
+
+
+def _xml(name, author="EVIL\\admin", enabled="true", hidden="false") -> bytes:
+    return b"\xff\xfe" + TASK.format(name=name, author=author, enabled=enabled, hidden=hidden).encode("utf-16-le")
+
+
+def _dynamic(last_run=T0, result=0):
+    return struct.pack("<IQQIIQ", 3, T0 - 10 ** 12, last_run, 0, result, last_run)
+
+
+FILES = {"/Windows/System32/Tasks/Updater": _xml("Updater"),
+         "/Windows/System32/Tasks/Ghost": _xml("Ghost"),
+         "/Windows/System32/Tasks/Edited": _xml("Edited"),
+         "/Windows/System32/Tasks/Loose": _xml("Loose", enabled="false", hidden="true")}
+
+
+def _software():
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    tasks, tree = cache.key("Tasks"), cache.key("Tree")
+    for guid, name, digest in (("{11111111-0000-0000-0000-000000000001}", "Updater", FILES["/Windows/System32/Tasks/Updater"]),
+                               ("{11111111-0000-0000-0000-000000000002}", "Ghost", FILES["/Windows/System32/Tasks/Ghost"]),
+                               ("{11111111-0000-0000-0000-000000000003}", "Edited", _xml("Edited", author="someone else"))):
+        key = tasks.key(guid)
+        key.value("Path", hw.REG_SZ, f"\\{name}")
+        key.value("Hash", hw.REG_BINARY, hashlib.sha256(digest[2:]).digest())
+        key.value("DynamicInfo", hw.REG_BINARY, _dynamic(result=0x80070002 if name == "Edited" else 0))
+        entry = tree.key(name, written=T0)
+        entry.value("Id", hw.REG_SZ, guid)
+        entry.value("Index", hw.REG_DWORD, 3)
+        if name != "Ghost":                                          # Ghost's SD deleted: hidden (Tarrask)
+            entry.value("SD", hw.REG_BINARY, b"\x01\x00\x04\x80")
+    gone = tree.key("Removed", written=T0)                            # its Tasks key and file are gone
+    gone.value("Id", hw.REG_SZ, "{11111111-0000-0000-0000-000000000009}")
+    gone.value("Index", hw.REG_DWORD, 0)
+    gone.value("SD", hw.REG_BINARY, b"\x01\x00\x04\x80")
+    return hw.hive(root)
+
+
+def test_dynamic_info_and_the_hash():
+    assert schedtasks.dynamic_info(_dynamic(result=1)) == {"stored": (T0 - 10 ** 12 - 116_444_736_000_000_000) * 100,
+                                                           "last_run": (T0 - 116_444_736_000_000_000) * 100,
+                                                           "last_result": 1}
+    assert schedtasks.dynamic_info(b"\x03\x00") == {} and schedtasks.dynamic_info(None) == {}
+    raw = _xml("x")
+    assert schedtasks.xml_hash(raw) == hashlib.sha256(raw[2:]).hexdigest()
+
+
+def test_the_task_file():
+    task = schedtasks.parse_xml(_xml("Loose", enabled="false", hidden="true"))
+    assert task["actions"] == ["C:\\Users\\Public\\Loose.exe -q", "COM {0000-1111}"]
+    assert task["triggers"] == ["LogonTrigger", "CalendarTrigger"] and task["user"] == "S-1-5-18"
+    assert task["enabled"] is False and task["hidden_setting"] is True and task["run_level"] == "HighestAvailable"
+    assert task["author"] == "EVIL\\admin" and task["date"] == "2026-10-01T12:00:00"
+    with pytest.raises(Exception):      # defusedxml: an entity is refused, not expanded
+        schedtasks.parse_xml(b'<?xml version="1.0"?><!DOCTYPE t [<!ENTITY a "aaaa">]><Task>&a;</Task>')
+
+
+def test_the_tasks_command(tmp_path, monkeypatch):
+    contents = {**FILES, "/Windows/System32/config/SOFTWARE": _software()}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_tasks(session, types.SimpleNamespace(), lambda m: None)
+    rows = {r["path"]: r for r in result.rows}
+    assert set(rows) == {"\\Updater", "\\Ghost", "\\Edited", "\\Loose", "\\Removed"}
+    assert result.summary == {"tasks": 5, "hidden": 1, "removed": 1, "xml_changed": 1}
+    updater = rows["\\Updater"]
+    assert updater["note"] is None and updater["xml_changed"] is False and updater["hidden"] is False
+    assert updater["actions"] == "C:\\Users\\Public\\Updater.exe -q | COM {0000-1111}"
+    assert updater["last_run"].startswith("2025-") and updater["last_result"] == "0x00000000"
+    assert updater["software_hive"] == "/Windows/System32/config/SOFTWARE" and updater["tree_written"].startswith("2025-")
+    assert rows["\\Ghost"]["hidden"] is True and "no SD value" in rows["\\Ghost"]["note"]
+    assert rows["\\Edited"]["xml_changed"] is True and rows["\\Edited"]["last_result"] == "0x80070002"
+    assert "changed after the Task Scheduler stored it" in rows["\\Edited"]["note"]
+    assert rows["\\Loose"]["note"] == "an XML file the Task Scheduler has not registered"
+    assert rows["\\Loose"]["enabled"] is False and rows["\\Loose"]["guid"] is None
+    assert "task is gone" in rows["\\Removed"]["note"] and rows["\\Removed"]["xml_file"] is None
+
+
+def test_cli_and_gui_registration():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    assert cli.build_parser().parse_args(["tasks", "d"]).func is cli.cmd_tasks
+    assert analysis.KINDS["tasks"][0] is None and "tasks" in server.FEATURES

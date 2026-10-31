@@ -1870,6 +1870,34 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### tasks
+
+Scheduled tasks: every task's XML file (`/Windows/System32/Tasks`) and the Task Scheduler's registry copy of it
+(`TaskCache` in each SOFTWARE hive), side by side, with where they disagree.
+
+```
+cdexp tasks [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
+`run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
+handler), what the registry keeps (`last_run` and `last_result`, `stored`, `guid`, `tree_written`: when its Tree key
+was last written), and these findings, each in `note`:
+
+- **hidden**: its Tree entry has no `SD` value, so `schtasks` and the Task Scheduler do not list it (the "Tarrask"
+  technique deletes it).
+- **removed**: a Tree entry whose task is gone; the task's name and `tree_written` are left.
+- **xml_changed**: the file no longer matches the SHA-256 the Task Scheduler stored of it: edited after it was
+  registered.
+- a task registered without its file, or a file never registered.
+
+Checked on a Windows 11 (build 26200) VM, against Windows' own `Get-ScheduledTask` and `Get-ScheduledTaskInfo`: all 276
+tasks found, their actions the same, and the last run the same for 274 (the other two Windows shows as never run, its
+1999-11-30 placeholder, though the registry keeps a 2025 time); `last_result` matches Windows' except that a task never
+run is 0x00000000 here and 0x00041303 there. The stored hash matched the file for all 276. The VM held 34 removed
+tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
+machine first stored the task (the same moment for every built-in one).
+
 ### srum
 
 SRUM, the System Resource Usage Monitor (Windows 8 and later): per program and user, about once an hour and for

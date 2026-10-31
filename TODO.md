@@ -621,8 +621,11 @@ the owner on 2026-10-27.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a
   Windows 11 VM against `powercfg /srumutil`; energy and timeline tables not read) (`SRUDB.dat` — per-app network bytes and resource use, often the only on-disk
   record of how much data left a host; an ESE database, and `dissect.database` already reads ESE), ~~BAM/DAM~~
-  (done 2026-10-30: `execution --source bam`, checked against a Windows 11 VM), **ActivitiesCache.db** (Windows Timeline), **RecentDocs / RunMRU / typed paths**
-  (NTUSER), and **Scheduled Tasks** (`\Windows\System32\Tasks` XML plus the registry mirror). *Fixture:* the
+  (done 2026-10-30: `execution --source bam`, checked against a Windows 11 VM), **ActivitiesCache.db** (Windows Timeline; on a Windows 11 build 26200 VM, 2026-10-30, the three databases held only
+  settings-sync, credential-vault and key records, types 11, 12 and 15, no activity history: worth it for Windows 10
+  1803 to 21H2 images, to be checked against one), ~~RecentDocs / RunMRU / typed paths~~
+  (NTUSER; already read by `explorer`), and ~~Scheduled Tasks~~ (done 2026-10-31: `cdexp tasks`, files and TaskCache
+  compared, checked on a Windows 11 VM). *Fixture:* the
   existing Windows 11 (Personal) VM.
 - **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
   a disk) are recognized and refused by name (`cdexp/ewf.py`). Examiners are handed L01s by other tools. *Fixture:*

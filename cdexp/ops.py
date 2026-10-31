@@ -1961,6 +1961,71 @@ def run_search_index(session, opts, log) -> Result:
     return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
 
 
+TASK_COLUMNS = ["path", "hidden", "xml_changed", "enabled", "hidden_setting", "author", "registration_date", "stored",
+                "last_run", "last_result", "user", "run_level", "triggers", "actions", "tree_written", "xml_file",
+                "guid", "software_hive", "note"]
+
+
+def run_tasks(session, opts, log) -> Result:
+    """Scheduled tasks (schedtasks.py): every task's XML file in /Windows/System32/Tasks and the Task Scheduler's
+    registry copy (TaskCache in each SOFTWARE hive), with where they disagree: hidden tasks (no SD), removed ones whose
+    name is left, files changed after they were registered, and tasks registered without a file or the reverse."""
+    from . import registry, schedtasks, timezone
+
+    index = session.index
+
+    def rows(result):
+        notes: list = []
+        folder = index.lookup_all(schedtasks.TASKS_FOLDER, case_insensitive=True)
+        xml_files = {}
+        if folder and folder[0]["kind"] == "dir":
+            root = folder[0]["path"]
+            for row in index.walk(root):
+                if row["kind"] != "file" or row["deleted"]:
+                    continue
+                if len(xml_files) >= schedtasks.MAX_TASKS:
+                    notes.append(f"more than {schedtasks.MAX_TASKS} task files: the rest are not read")
+                    break
+                try:
+                    raw = _read_capped(session, row, schedtasks.MAX_XML)
+                except Exception as exc:
+                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                    continue
+                name = "\\" + row["path"][len(root):].strip("/").replace("/", "\\")
+                xml_files[name.lower()] = (name, raw)
+        else:
+            notes.append(f"no {schedtasks.TASKS_FOLDER} folder")
+        hives, _more = timezone.config_hives(index, "software")
+        log(f"reading {len(xml_files)} task file(s) and {len(hives)} SOFTWARE hive(s)")
+        counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}
+        for hive_row in hives or [None]:
+            tasks, tree = {}, {}
+            if hive_row is not None:
+                try:
+                    hive, _ = timezone.load_hive(session.volume, session.disk, index, hive_row)[:2]
+                    tasks, tree = schedtasks.registry_tasks(hive, notes)
+                except Exception as exc:
+                    notes.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
+            for r in schedtasks.combine(xml_files, tasks, tree):
+                counts["tasks"] += 1
+                counts["hidden"] += bool(r["hidden"])
+                counts["removed"] += "task is gone" in (r["note"] or "")
+                counts["xml_changed"] += bool(r["xml_changed"])
+                yield {**r, "stored": _ns_text(r["stored"]), "last_run": _ns_text(r["last_run"]),
+                       "last_result": f"0x{r['last_result']:08X}" if r["last_result"] is not None else None,
+                       "tree_written": _ns_text(registry.filetime_ns(r["tree_written"]))
+                       if r["tree_written"] else None,
+                       "software_hive": hive_row["path"] if hive_row is not None else None}
+        result.summary.update(counts)
+        result.notes.append("times are UTC; last_run and last_result are the Task Scheduler's (0x00000000 for a task "
+                            "that has not run: Windows shows that as 0x00041303); stored is when this machine first "
+                            "stored the task (read from the registry, not shown by Windows); registration_date is "
+                            "what the task file says, set by whoever wrote it")
+        result.notes.extend(notes)
+
+    return _simple_result("tasks", TASK_COLUMNS, rows)
+
+
 SRUM_COLUMNS = ["database", "table", "time", "app", "app_kind", "user", "bytes_sent", "bytes_received", "interface",
                 "profile_id", "connected_seconds", "connected_since", "foreground_cycles", "background_cycles",
                 "foreground_bytes_read", "foreground_bytes_written", "background_bytes_read",

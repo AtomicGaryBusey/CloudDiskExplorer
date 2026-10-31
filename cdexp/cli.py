@@ -2978,6 +2978,15 @@ def cmd_search_index(args):
     session.close()
 
 
+def cmd_tasks(args):
+    """Scheduled tasks (see ops.run_tasks)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_tasks(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_srum(args):
     """SRUM, the System Resource Usage Monitor (see ops.run_srum)."""
     from . import ops
@@ -5427,6 +5436,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                          "traces (the Metafile, free space)")
     p.add_argument("path", nargs="*", metavar="PATH", help="a StickyNotes.snt, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("tasks", cmd_tasks, "scheduled tasks: each task's XML file and the Task Scheduler's registry copy, "
+                                         "with last run and result, and where they disagree (hidden tasks, removed "
+                                         "ones, files changed after registration)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
