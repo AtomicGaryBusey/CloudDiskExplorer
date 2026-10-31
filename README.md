@@ -224,7 +224,8 @@ and login hooks; `cdexp installs` gives the install history (updates, packages, 
 with each package receipt; `cdexp recent` lists each user's recent apps, documents, servers and folders and the
 volumes the Finder sidebar remembers, each item's bookmark read without resolving it; `cdexp ds-store` reads the
 Finder's `.DS_Store` files (names of items since deleted or moved, Trash put-back places, earlier records left in the
-file); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
+file); `cdexp grep` searches the contents of a volume's files in one job (text, bytes or regular
+expressions); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
 deleted files' too, with their paths, checked against the volume's own inodes); `cdexp quarantine`
 gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
 biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's

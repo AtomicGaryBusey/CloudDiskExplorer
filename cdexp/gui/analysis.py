@@ -86,6 +86,9 @@ KINDS = {
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
     "recent": (None, {"format": "csv", "output": None}),
+    "grep": (None, {"text": None, "hex": None, "regex": None, "ignore_case": False, "name": None, "under": None,
+                    "exclude": None, "deleted": "include", "max_size": None, "max_bytes": None, "max_file_hits": None,
+                    "max_hits": None, "format": "csv", "output": None}),
     "spotlight": (None, {"deleted_only": False, "grep": None, "attributes": False, "format": "csv",
                          "output": None}),
     "ds-store": (None, {"under": None, "records": False, "format": "csv", "output": None}),
@@ -498,6 +501,28 @@ class Analyses:
             if not isinstance(body.get("fast", False), bool):
                 raise ApiError(400, "fast must be true or false", "bad_request")
             opts["fast"] = body.get("fast") is True
+        elif kind == "grep":
+            from .. import grep
+
+            texts, hexes, regexes = strings("text") or [], strings("hex") or [], strings("regex") or []
+            if len(texts) + len(hexes) + len(regexes) > 64:
+                raise ApiError(400, "at most 64 patterns", "bad_request")
+            if not isinstance(body.get("ignore_case", False), bool):
+                raise ApiError(400, "ignore_case must be true or false", "bad_request")
+            for key in ("max_size", "max_bytes", "max_file_hits", "max_hits"):
+                value = body.get(key)
+                if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+                    raise ApiError(400, f"{key} must be a whole number above 0", "bad_request")
+                opts[key] = value
+            if body.get("deleted", "include") not in ("include", "exclude", "only"):
+                raise ApiError(400, "deleted must be include, exclude or only", "bad_request")
+            try:
+                grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True)
+            except ValueError as exc:
+                raise ApiError(400, str(exc), "bad_request")
+            opts.update(text=texts, hex=hexes, regex=regexes, ignore_case=body.get("ignore_case") is True,
+                        name=text("name"), under=text("under"), exclude=strings("exclude") or [],
+                        deleted=body.get("deleted", "include"))
         elif kind == "spotlight":
             for key in ("deleted_only", "attributes"):
                 if not isinstance(body.get(key, False), bool):
@@ -604,7 +629,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -708,6 +733,8 @@ class Analyses:
                 return ops.run_ds_store(session, opts, log)
             if kind == "spotlight":
                 return ops.run_spotlight(session, opts, log)
+            if kind == "grep":
+                return ops.run_grep(session, opts, log)
             if kind == "explorer":
                 return ops.run_explorer(session, opts, log)
             if kind == "sticky-notes":

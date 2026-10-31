@@ -3935,6 +3935,35 @@ cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
 ```
 
+### grep
+
+Search the contents of a volume's files in one job. It runs where cdexp runs: for a cloud disk read from your
+computer, each file searched is read over the network as `cat` would read it; run cdexp in the disk's region (on a
+VM there) and only the matches come back to you.
+
+```
+cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [--name GLOB] [--under FOLDER]
+           [--exclude GLOB]... [--deleted include|exclude|only] [--max-size BYTES] [--max-bytes BYTES]
+           [--max-file-hits N] [--max-hits N] [--format csv|json] [-o FILE] DISK
+```
+
+The files are those the index selects: by `--name` (`*` and `?`, any case), `--under` a folder, leaving out
+`--exclude` whole-path patterns (`*` crosses `/`), and deleted files searched where their contents can still be read
+(`--deleted exclude` leaves them out, `only` searches only them). Each file's contents are read as the file system gives them
+(decompressed, decrypted; not its alternate data streams or extended attributes) and searched for `--text` (as UTF-8 and as UTF-16LE), `--hex` bytes
+or `--regex` (a Python regular expression over the bytes as UTF-8); `-i` ignores the case of ASCII letters.
+
+One row per match: `path`, `offset` in the file, `pattern`, `encoding`, `context` (the bytes around it as text, the
+match in brackets), `size`, `deleted`, `ref`. A file is read in 4 MiB pieces; a match crossing from one into the next
+is found (a regular expression's up to 4,096 bytes long). Files larger than `--max-size` (256 MiB) are skipped,
+`--max-bytes` stops the search after that much, and at most `--max-file-hits` (100) matches are listed per file and
+`--max-hits` (10,000) in all; the notes say what was not searched and which files could not be read. No match in a
+file not searched says nothing about it.
+
+Checked on the cdexp-macOS VM: two words over a user's Preferences gave the same 749 matches, per file, word and
+encoding, as counting the bytes of the copied files; the whole Data volume (27,527 files, 6.2 GB) was searched in
+two minutes on a MacBook Air.
+
 ### free-search
 
 Search an ext volume's free space only: the blocks its block bitmaps mark unallocated, where a deleted file's data

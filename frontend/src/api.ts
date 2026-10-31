@@ -248,6 +248,7 @@ export type AnalysisKind =
   | "recent"
   | "ds-store"
   | "spotlight"
+  | "grep"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

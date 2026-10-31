@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_grep(args):
+    """A content search of the volume's files (see ops.run_grep)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_grep(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_spotlight(args):
     """macOS Spotlight store (see ops.run_spotlight)."""
     from . import ops
@@ -5523,6 +5532,26 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("grep", cmd_grep, "search the contents of the volume's files (by name, folder and deleted "
+                                       "state) for text (UTF-8 and UTF-16LE), bytes or regular expressions")
+    p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")
+    p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
+    p.add_argument("--regex", action="append", metavar="REGEX",
+                   help="a Python regular expression over each file's bytes as UTF-8 (repeatable)")
+    p.add_argument("-i", "--ignore-case", action="store_true", help="ASCII letters in any case")
+    p.add_argument("--name", metavar="GLOB", help="only files whose name matches (* and ?, any case; default *)")
+    p.add_argument("--under", metavar="FOLDER", help="only files under this folder")
+    p.add_argument("--exclude", action="append", metavar="GLOB",
+                   help="leave out files whose whole path matches (* crosses /; repeatable)")
+    p.add_argument("--deleted", choices=["include", "exclude", "only"], default="include",
+                   help="deleted files: searched where their contents can be read (default), left out, or only them")
+    p.add_argument("--max-size", type=int, metavar="BYTES", help=f"skip files larger than this (default "
+                                                                  f"{256 << 20})")
+    p.add_argument("--max-bytes", type=int, metavar="BYTES", help="search at most this many bytes in all")
+    p.add_argument("--max-file-hits", type=int, metavar="N", help="matches listed per file (default 100)")
+    p.add_argument("--max-hits", type=int, metavar="N", help="matches listed in all (default 10000)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("free-search", cmd_free_search, "search an ext volume's free blocks only (what its block bitmaps "
                                                      "mark unallocated, where deleted files' data stays) for text "
                                                      "(UTF-8 and UTF-16LE) or bytes")

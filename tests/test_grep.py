@@ -1,0 +1,97 @@
+"""Content search (cdexp/grep.py; `cdexp grep`). On the cdexp-macOS VM, `grep --text Safari --text com.apple` over a
+user's Preferences gave the same 749 matches, per file, pattern and encoding, as counting the copied files' bytes."""
+
+import re
+import types
+
+import pytest
+
+from cdexp import files, grep, ops
+
+from test_execution import _index
+
+
+def _found(pieces, *, texts=(), hexes=(), regexes=(), ignore_case=False, max_hits=1000):
+    regex, names, overlap = grep.compile_search(list(texts), list(hexes), list(regexes), ignore_case)
+    return [(h["offset"], h["pattern"], h["encoding"]) for h in grep.search(pieces, regex, names, overlap, max_hits)]
+
+
+def test_matches_across_every_split_are_found_once():
+    data = b"x" * 37 + b"needle" + b"y" * 11 + "needle".encode("utf-16-le") + b"z" * 5 + b"needle"
+    want = [(37, "needle", "utf-8"), (54, "needle", "utf-16le"), (71, "needle", "utf-8")]
+    assert _found([data], texts=["needle"]) == want
+    for size in (1, 2, 3, 5, 7, 11, 13, 40):
+        pieces = [data[i:i + size] for i in range(0, len(data), size)]
+        assert _found(pieces, texts=["needle"]) == want, size
+
+
+def test_regex_hex_and_case():
+    data = b"id=1234; ID=99; \x4d\x5a\x90\x00 tail"
+    assert _found([data], regexes=[r"id=\d+"]) == [(0, r"id=\d+", "regex")]
+    assert _found([data], regexes=[r"id=\d+"], ignore_case=True) == [(0, r"id=\d+", "regex"), (9, r"id=\d+", "regex")]
+    assert _found([data], hexes=["4d5a90"]) == [(16, "4d5a90", "bytes")]
+    assert _found([data[:14], data[14:]], regexes=[r"ID=\d+;"]) == [(9, r"ID=\d+;", "regex")]
+    long = b"A" * 10 + b"<" + b"q" * 3000 + b">" + b"B"
+    pieces = [long[i:i + 1000] for i in range(0, len(long), 1000)]
+    assert _found(pieces, regexes=[r"<q+>"]) == [(10, "<q+>", "regex")]      # 3,002 bytes, across three pieces
+    with pytest.raises(ValueError, match="regular expression"):
+        grep.compile_search([], [], ["("], False)
+    with pytest.raises(ValueError, match="no pattern"):
+        grep.compile_search([], [], [], False)
+
+
+def test_hit_limit_and_context():
+    regex, names, overlap = grep.compile_search(["ab"], [], [], False)
+    hits = list(grep.search([b"ab" * 10], regex, names, overlap, 3))
+    assert len(hits) == 3 and hits[-1]["more"] and not hits[0]["more"]
+    hit = next(grep.search([b"before\x00text ab after"], regex, names, overlap))
+    assert hit["context"] == "before.text [ab] after"
+
+
+def test_the_grep_command(tmp_path, monkeypatch):
+    contents = {"/Users/a/notes.txt": b"meet at the dock at noon",
+                "/Users/a/big.bin": b"dock" * 10,
+                "/Users/a/Library/cache.txt": b"dock",
+                "/Users/b/report.TXT": "the dock".encode("utf-16-le"),
+                "/Windows/x.txt": b"dock",
+                "/Users/a/broken.txt": b"dock"}
+    index = _index(tmp_path, contents)
+    index.db.execute("UPDATE entries SET deleted = 1 WHERE path = '/Users/b/report.TXT'")
+
+    def stream(volume, disk, row):
+        if row["path"].endswith("broken.txt"):
+            raise files.ContentsUnavailable("not readable here")
+        return iter([contents[row["path"]]])
+
+    monkeypatch.setattr(files, "stream", stream)
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    opts = types.SimpleNamespace(text=["dock"], name="*.txt", under="/Users", exclude=["*/library/*"], max_size=30)
+    result = ops.run_grep(session, opts, lambda m: None)
+    rows = list(result.rows)
+    assert [(r["path"], r["offset"], r["encoding"], r["deleted"]) for r in rows] == [
+        ("/Users/a/notes.txt", 12, "utf-8", False), ("/Users/b/report.TXT", 8, "utf-16le", True)]
+    assert result.summary["selected"] == 3 and result.summary["unreadable"] == 1
+    assert any("broken.txt: not readable here" in n for n in result.notes)
+    only = list(ops.run_grep(session, types.SimpleNamespace(text=["dock"], deleted="only"), lambda m: None).rows)
+    assert [r["path"] for r in only] == ["/Users/b/report.TXT"]
+    sized = ops.run_grep(session, types.SimpleNamespace(text=["dock"], name="big.bin", max_size=30), lambda m: None)
+    assert list(sized.rows) == [] and sized.summary["too_big"] == 1
+    with pytest.raises(SystemExit, match="no pattern"):
+        ops.run_grep(session, types.SimpleNamespace(), lambda m: None)
+
+
+def test_cli_and_gui_registration():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    args = cli.build_parser().parse_args(["grep", "--text", "a", "--regex", "b+", "-i", "--name", "*.txt",
+                                          "--exclude", "/Windows/*", "--deleted", "only", "d"])
+    assert args.func is cli.cmd_grep and args.regex == ["b+"] and args.deleted == "only" and args.ignore_case
+    assert analysis.KINDS["grep"][0] is None and "grep" in server.FEATURES
+    opts = analysis.Analyses._options("grep", {"text": ["a"], "deleted": "only", "max_size": 10})
+    assert opts.deleted == "only" and opts.max_size == 10
+    for bad in ({"text": ["a"], "deleted": "some"}, {"regex": ["("]}, {"text": ["a"], "max_size": 0}):
+        with pytest.raises(Exception):
+            analysis.Analyses._options("grep", bad)
+    assert re.compile(grep.compile_search(["x"], [], [], False)[0].pattern)

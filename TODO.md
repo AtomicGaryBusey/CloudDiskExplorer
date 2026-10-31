@@ -644,10 +644,13 @@ the owner on 2026-10-27.
   events across files by time, and speed (6 minutes for the VM's 450 MB; `--fast` skips by the catalogs' dates,
   which can be edited, so it is opt-in). Reference: `log
   show` on that archive in narrow windows only (the whole VM exports to 40 GB of ndjson).
-- **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
-  free-space byte scan. There is no indexed full-text search over file *contents*, run where the disk lives (the
-  same download-cost problem the carving item has). Even a batched regex/keyword pass over text-bearing files, run on
-  the reader VM or in-region, would close most of it.
+- ~~**Content/keyword search as a job.**~~ (done 2026-10-31: `cdexp grep`, and the GUI/REST `grep` analysis, a
+  batched text, hex and regex pass over the files the index selects, in one job where cdexp runs; checked on the
+  cdexp-macOS VM against counting the copied files' bytes. Left: running it next to a cloud disk (the reader VMs
+  serve blocks only: from the examiner's computer each file searched is read over the network), an indexed full-text search, which would answer
+  repeated searches without reading every file again; the MCP server's `cdexp_search_files` could start this job
+  instead of reading each file over REST.) Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
+  free-space byte scan.
 
 ### Suite features (valuable, but what makes a "suite" — recorded, low urgency)
 

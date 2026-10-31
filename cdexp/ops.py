@@ -2297,6 +2297,93 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+GREP_COLUMNS = ["path", "offset", "pattern", "encoding", "context", "size", "deleted", "ref", "note"]
+GREP_MAX_SIZE = 256 << 20
+
+
+def run_grep(session, opts, log) -> Result:
+    """A content search of the volume's files (grep.py): the files the index selects by name, folder and deleted
+    state, each read as the file system gives it, searched for text, hex bytes or regular expressions."""
+    from . import files, grep
+
+    index = session.index
+    try:
+        regex, names, overlap = grep.compile_search(list(getattr(opts, "text", None) or []),
+                                                    list(getattr(opts, "hex", None) or []),
+                                                    list(getattr(opts, "regex", None) or []),
+                                                    bool(getattr(opts, "ignore_case", False)))
+    except ValueError as exc:
+        raise SystemExit(f"grep: {exc}")
+    name = (getattr(opts, "name", None) or "*").lower()
+    under = (getattr(opts, "under", None) or "/").rstrip("/")
+    excludes = [e.lower() for e in getattr(opts, "exclude", None) or []]
+    deleted = getattr(opts, "deleted", None) or "include"            # include, exclude or only
+    max_size = getattr(opts, "max_size", None) or GREP_MAX_SIZE
+    max_bytes = getattr(opts, "max_bytes", None)
+    max_file_hits = getattr(opts, "max_file_hits", None) or grep.MAX_FILE_HITS
+    max_hits = getattr(opts, "max_hits", None) or grep.MAX_HITS
+    query = "SELECT * FROM entries WHERE kind = 'file'"
+    if deleted == "exclude":
+        query += " AND deleted = 0"
+    elif deleted == "only":
+        query += " AND deleted = 1"
+    params: tuple = ()
+    if under:
+        query += " AND (path = ? OR path LIKE ? ESCAPE '\\')"
+        like = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        params = (under, like)
+    selected = [r for r in index.db.execute(query + " ORDER BY path", params)
+                if fnmatch.fnmatchcase(r["name"].lower(), name)
+                and not any(fnmatch.fnmatchcase(r["path"].lower(), e) for e in excludes)]
+    log(f"searching {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB")
+
+    def rows(result):
+        counts: Counter = Counter()
+        unreadable: list = []
+        read_bytes, hits = 0, 0
+        for row in selected:
+            size = row["size"] or 0
+            if size > max_size:
+                counts["too_big"] += 1
+                continue
+            if max_bytes is not None and read_bytes + size > max_bytes:
+                counts["over_max_bytes"] += 1
+                continue
+            counts["searched"] += 1
+            read_bytes += size
+            first = True
+            try:
+                for hit in grep.search(files.stream(session.volume, session.disk, row), regex, names, overlap,
+                                       min(max_file_hits, max_hits - hits)):
+                    hits += 1
+                    counts["files_with_hits"] += first
+                    first = False
+                    yield {"path": cli._printable(row["path"]), "offset": hit["offset"], "pattern": hit["pattern"],
+                           "encoding": hit["encoding"], "context": hit["context"], "size": size,
+                           "deleted": bool(row["deleted"]), "ref": row["ref"],
+                           "note": "more matches in this file not listed" if hit["more"] else None}
+            except Exception as exc:        # ContentsUnavailable, ShortRead, a damaged file: noted, the rest go on
+                counts["unreadable"] += 1
+                if len(unreadable) < 50:
+                    unreadable.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc)[:200])}")
+            if hits >= max_hits:
+                result.notes.append(f"{max_hits} matches: the search stopped at {cli._printable(row['path'])}")
+                break
+        result.summary.update(selected=len(selected), hits=hits, bytes_searched=read_bytes, **counts)
+        result.notes.append(
+            "offset is the match's place in the file; context shows the bytes around it as text, the match in "
+            "brackets; text is searched as UTF-8 and UTF-16LE, a regular expression over the bytes as UTF-8 "
+            f"(matches crossing a 4 MiB piece found up to {grep.SPAN} bytes long); a deleted file is searched where "
+            "its contents can still be read; no match in a file not searched (too big, unreadable) says nothing")
+        if counts["too_big"]:
+            result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not searched (--max-size)")
+        if counts["over_max_bytes"]:
+            result.notes.append(f"{counts['over_max_bytes']} file(s) not searched: past --max-bytes")
+        result.notes.extend(unreadable)
+
+    return _simple_result("grep", GREP_COLUMNS, rows)
+
+
 SPOTLIGHT_COLUMNS = ["scope", "path", "name", "on_volume", "id", "parent_id", "kind", "content_type", "app", "url",
                      "created", "modified", "added", "last_used", "use_count", "used_dates", "downloaded",
                      "where_froms", "size", "owner_uid", "updated", "store", "copy", "note", "attributes"]
