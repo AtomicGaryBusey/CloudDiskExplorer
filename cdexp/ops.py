@@ -2297,6 +2297,114 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+DS_STORE_COLUMNS = ["folder", "name", "in_folder", "state", "modified", "physical_size", "logical_size",
+                    "icon_location", "comment", "put_back_name", "put_back_folder", "other", "source",
+                    "source_modified", "note"]
+DS_STORE_RECORD_COLUMNS = ["folder", "name", "in_folder", "state", "code", "meaning", "type", "value", "offset",
+                           "source", "source_modified"]
+
+
+def run_ds_store(session, opts, log) -> Result:
+    """macOS .DS_Store (dsstore.py): for each folder's .DS_Store, one row per item the Finder recorded (its recorded
+    modification time, sizes, icon position, comment, Trash put-back name and folder), whether it is in the folder
+    now, and earlier copies of records found in the file's unused space; with `records`, one row per record."""
+    from . import dsstore, files
+
+    index = session.index
+    per_record = bool(getattr(opts, "records", False))
+    under = (getattr(opts, "under", None) or "/").rstrip("/")
+    stores = [r for r in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = ?",
+                                          (".DS_Store",))
+              if not under or r["path"] == under + "/.DS_Store" or r["path"].startswith(under + "/")]
+    stores.sort(key=lambda r: r["path"])
+    log(f"reading {len(stores)} .DS_Store file(s)")
+
+    def present(folder: str) -> set:
+        names = {r["name"] for r in index.db.execute(
+            "SELECT name FROM entries WHERE deleted = 0 AND parent_path = ?", (folder or "/",))}
+        return {n.lower() for n in names} if session.case_insensitive else names
+
+    def rows(result):
+        counts: Counter = Counter()
+        notes = []
+        for row in stores:
+            folder = row["path"].rsplit("/", 1)[0] or "/"
+            try:
+                if (row["size"] or 0) > dsstore.MAX_FILE:
+                    raise ValueError(f"{row['size']} bytes, larger than {dsstore.MAX_FILE}")
+                data = b"".join(files.stream(session.volume, session.disk, row))
+                store = dsstore.Store(data)
+                told: list = []
+                live = store.records(told)
+                earlier = store.earlier(live)
+            except Exception as exc:
+                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                continue
+            notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+            counts["files"] += 1
+            here = present(folder if folder != "/" else "/")
+            stamp = _ns_text(row["mtime"])
+
+            def there(name):
+                if name == "." or "/" in name:      # the folder itself, or a path rather than a name
+                    return None
+                return (name.lower() if session.case_insensitive else name) in here
+
+            records = [(r, "live") for r in live] + [(r, "earlier copy") for r in earlier]
+            counts["records"] += len(live)
+            counts["earlier_copies"] += len(earlier)
+            if per_record:
+                for r, state in records:
+                    yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in {
+                        "folder": folder, "name": r["name"], "in_folder": there(r["name"]), "state": state,
+                        "code": r["code"], "meaning": dsstore.CODES.get(r["code"]), "type": r["type"],
+                        "value": _ns_text(dsstore.time_ns(r)) if dsstore.time_ns(r) is not None
+                        else dsstore.describe(r), "offset": r["offset"], "source": row["path"],
+                        "source_modified": stamp}.items()}
+                continue
+            items: dict = {}
+            for r, state in records:
+                items.setdefault((r["name"], state), []).append(r)
+            for (name, state), recs in items.items():
+                by = {r["code"]: r for r in recs}
+
+                def value(*codes):
+                    found = next((by[c] for c in codes if c in by), None)
+                    if found is None:
+                        return None
+                    ns = dsstore.time_ns(found)
+                    return _ns_text(ns) if ns is not None else dsstore.describe(found)
+
+                inside = there(name)
+                counts["items"] += 1
+                counts["items_not_in_folder"] += inside is False
+                named = {"modD", "moDD", "ph1S", "lg1S", "Iloc", "cmmt", "ptbN", "ptbL"}
+                yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in {
+                    "folder": folder, "name": name, "in_folder": inside, "state": state,
+                    "modified": value("moDD", "modD"), "physical_size": value("ph1S"), "logical_size": value("lg1S"),
+                    "icon_location": value("Iloc"), "comment": value("cmmt"), "put_back_name": value("ptbN"),
+                    "put_back_folder": value("ptbL"),
+                    "other": ", ".join(sorted(c for c in by if c not in named)) or None,
+                    "source": row["path"], "source_modified": stamp,
+                    "note": "the folder's own view settings" if name == "." else
+                    "a path, not a name in this folder (on a macOS 27 VM, /Applications/.DS_Store named "
+                    "/Calculator.app, with the system volume's time: most likely an app of /System/Applications, "
+                    "which the Finder shows in Applications)" if "/" in name else
+                    "not in this folder now (deleted, moved or renamed since the Finder recorded it)"
+                    if inside is False else None}.items()}
+        result.summary.update(counts)
+        result.notes.append(
+            "times are UTC; a .DS_Store keeps what the Finder recorded about a folder's items, so an item can be "
+            "listed that is no longer there (in_folder false); modified is the item's modification time when the "
+            "Finder recorded it; put_back_name and put_back_folder (in .Trashes) are a trashed item's original name "
+            "and folder; an earlier copy is a record found in the file's unused space, different from the live ones")
+        if not stores:
+            result.notes.append("no .DS_Store files found")
+        result.notes.extend(notes)
+
+    return _simple_result("ds-store", DS_STORE_RECORD_COLUMNS if per_record else DS_STORE_COLUMNS, rows)
+
+
 RECENT_COLUMNS = ["user", "list", "position", "name", "target", "url", "target_created", "volume_name", "volume_uuid",
                   "file_id", "hidden", "pinned", "list_modified", "source", "note"]
 

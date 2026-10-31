@@ -246,6 +246,7 @@ export type AnalysisKind =
   | "persistence"
   | "installs"
   | "recent"
+  | "ds-store"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

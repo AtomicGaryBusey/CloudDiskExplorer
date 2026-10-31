@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_ds_store(args):
+    """macOS .DS_Store files (see ops.run_ds_store)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ds_store(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_recent(args):
     """macOS recent items (see ops.run_recent)."""
     from . import ops
@@ -5548,6 +5557,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                                                  "(repeatable)")
     p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
                    help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("ds-store", cmd_ds_store, "macOS .DS_Store files: the items the Finder recorded in each "
+                                               "folder (often since deleted or moved), their recorded times, sizes, "
+                                               "comments and Trash put-back places, and earlier records left in the "
+                                               "file")
+    p.add_argument("--under", metavar="FOLDER", help="only .DS_Store files under this folder")
+    p.add_argument("--records", action="store_true", help="one row per record, with its code and value")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("recent", cmd_recent, "macOS recent items: each user's recent apps, documents, servers and "

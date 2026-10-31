@@ -620,8 +620,9 @@ the owner on 2026-10-27.
   `backgrounditems.btm`, and whether a removed job's record survives a restart), ~~plist recent items~~ (done 2026-10-31: `cdexp recent`, shared file lists and the Finder's recent folders,
   bookmarks checked against Foundation on the macOS 27.0.1 VM; the pre-10.13 `com.apple.recentitems.plist` not
   read) and ~~install history~~ (done 2026-10-31: `cdexp installs`, checked against `pkgutil`; a package's
-  `.bom` file list not read yet), `.DS_Store` (folder listings, including
-  deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
+  `.bom` file list not read yet), ~~`.DS_Store` (folder listings, including
+  deleted names)~~ (done 2026-10-31: `cdexp ds-store`; checked on a macOS 27 Mac's 225 files by their own record
+  counts, not against an independent reader; the comment and put-back codes not seen on the VM). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a

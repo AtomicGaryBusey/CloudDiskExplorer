@@ -1938,6 +1938,33 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### ds-store
+
+macOS `.DS_Store` files: what the Finder recorded about each folder's items. Names of items since deleted, moved or
+renamed are often only here. Works on any volume a Mac wrote to, USB sticks and network shares included.
+
+```
+cdexp ds-store [-v LABEL] [--under FOLDER] [--records] [--format csv|json] [-o FILE] DISK
+```
+
+One row per item of each `.DS_Store` (`--under` keeps those under a folder): its `folder` and `name`, `in_folder`
+(whether an item of that name is in the folder now: false for one deleted, moved or renamed since), `modified` (the
+item's modification time when the Finder recorded it), `physical_size` and `logical_size`, `icon_location`, the
+Finder `comment`, and in a volume's `.Trashes` the trashed item's `put_back_name` and `put_back_folder` (its
+original name and folder). `other` lists the item's other record codes (view settings and the like); `.` is the
+folder itself. `--records` gives one row per record instead: its `code`, `meaning`, `type`, `value` and `offset`.
+
+Earlier copies of records are left in a `.DS_Store`'s unused space (past a node's last record, and in its root and
+DSDB blocks). Those that differ from the live records are listed with `state` `earlier copy`.
+
+Checked on the 225 `.DS_Store` files of a macOS 27 Mac: every record tree held the record count its header gave
+(4,451 records); 71 names were of items no longer in their folders; `modD` matched the item's modification time
+within a second for 304 of the 633 items still there (the others had changed since). Their unused space held 534
+more records, 527 copies of live ones and 7 earlier view settings; free blocks were zeros. On the cdexp-macOS VM,
+`/Applications/.DS_Store` names `/Calculator.app`, a path rather than a name (`in_folder` is left empty for those):
+most likely the system volume's app, which the Finder shows in Applications. No independent reader was run beside
+it; the comment and put-back codes were not on the VM.
+
 ### recent
 
 macOS recent items: the lists each user's Mac keeps of recently used apps, documents, servers and folders. Open the

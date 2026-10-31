@@ -580,6 +580,7 @@ cancelled). The volume must be indexed.
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
 | macOS ▸ Downloads (quarantine)… | `quarantine` (`all`) | CSV, JSON |
+| macOS ▸ .DS_Store files… | `ds-store` (`under`, `records`) | CSV, JSON |
 | macOS ▸ Recent items… | `recent` | CSV, JSON |
 | macOS ▸ Install history… | `installs` | CSV, JSON |
 | macOS ▸ Persistence (launchd, login items)… | `persistence` (`all`) | CSV, JSON |
