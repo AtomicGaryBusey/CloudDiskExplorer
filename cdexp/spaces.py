@@ -447,6 +447,7 @@ SECTOR = 512
 _TAIL = SECTOR - 2              # each sector of a log record ends in a u16 tag; the bytes it replaced are kept
 _FIRST, _LAST = 0x40, 0x20      # tag bits of a record's first and last sector
 _MAX_RECORD = 64 << 20
+_POSITION = 0xFFFFFFFF          # an LSN's low 32 bits: its sector in the log; the high bits count the log's laps
 
 
 class _LogRecord:
@@ -505,12 +506,13 @@ class WriteCache:
 
     Layout (observed, docs/forensics/storage-spaces-parity.md): a header record at sector 0 and a copy at the log's
     end; records follow at sector = LSN, each with a 0x60-byte header, a saved-bytes array at 0x60 and a descriptor
-    (LSN copy, then column at +0x3c and column offset at +0x40); every sector's last u16 is a tag. The log is read
-    from the header's first LSN while records follow on; a log that reached its end and wrapped is not read past
-    the end, and says so."""
+    (LSN copy, then column at +0x3c, offset at +0x40 within the extent run that starts at the space offset at +0x48);
+    every sector's last u16 is a tag. An LSN's low 32 bits are its sector in the log and its high bits count the
+    log's laps; where the next record would not fit, the writer goes on at sector 8 with the next lap. The log is
+    read from the header's first LSN while records follow on, across one such wrap."""
 
     def __init__(self, fh, base: int, size: int, columns: int, column_size: int):
-        self.cells = {}         # column -> [(start, end, lsn, _LogRecord)] in LSN order
+        self.cells = {}         # (column, its extent run's start in the space) -> [(start, end, lsn, _LogRecord)]
         self.records = self.unknown = 0
         self.wrapped = False
         fh.seek(base)
@@ -520,29 +522,42 @@ class WriteCache:
         guid = bytes(raw[0x10:0x20])
         end, lsn = struct.unpack_from("<QQ", raw, 0xB0)
         end = min(end, size // SECTOR)
-        while True:
-            if lsn < 8 or lsn >= end:
-                self.wrapped = lsn >= end
-                break
-            fh.seek(base + lsn * SECTOR)
+        self.laps = 0           # times the records read went on at the log's start
+
+        def head_at(lsn):
+            """(sectors, header sectors) of the record whose LSN is `lsn`, at its position; None if it is not there."""
+            fh.seek(base + (lsn & _POSITION) * SECTOR)
             head = fh.read(SECTOR)
             if (len(head) < SECTOR or head[:8] != LOG_MAGIC or head[0x10:0x20] != guid
                     or struct.unpack_from("<Q", head, 0x28)[0] != lsn):
-                break           # the end of what was written
+                return None
             sectors, header_sectors, kind = struct.unpack_from("<III", head, 0x30)
             if kind != 3 or not 0 < header_sectors <= sectors or sectors * SECTOR > _MAX_RECORD:
+                return None
+            return sectors, header_sectors
+
+        while True:
+            found = head_at(lsn) if 8 <= (lsn & _POSITION) < end else None
+            if found is None or (lsn & _POSITION) + found[0] > end:
+                # The writer goes on at sector 8 with the next lap where the next record would not fit: that
+                # record's LSN there says so. A log's live part is shorter than the log, so it wraps once at most.
+                after = ((lsn >> 32) + 1) << 32 | 8
+                if self.laps == 0 and head_at(after) is not None:
+                    lsn, self.laps = after, 1
+                    continue
+                # stopped at the log's end, or at a record crossing it (not a layout seen): data may be missing;
+                # anywhere else this is the end of what was written
+                self.wrapped = found is not None or (lsn & _POSITION) >= end
                 break
-            if lsn + sectors > end:
-                self.wrapped = True
-                break
-            fh.seek(base + lsn * SECTOR)
+            sectors, header_sectors = found
+            fh.seek(base + (lsn & _POSITION) * SECTOR)
             raw = bytearray(fh.read(sectors * SECTOR))
             saved = _unstamp(raw, header_sectors) if len(raw) == sectors * SECTOR else None
             if saved is None:
                 break           # a torn record
             self._add(raw, lsn, header_sectors, saved, fh, base, columns, column_size)
             lsn += sectors
-        self.end = lsn          # where the log's valid records end
+        self.end = (self.laps, lsn & _POSITION)     # how far the log's valid records run, to compare copies
 
     def _add(self, raw, lsn, header_sectors, saved, fh, base, columns, column_size):
         desc = struct.unpack_from("<I", raw, 0x40)[0]
@@ -550,19 +565,19 @@ class WriteCache:
         if desc + 0x48 > header_sectors * SECTOR or struct.unpack_from("<Q", raw, desc)[0] != lsn:
             self.unknown += 1
             return
-        kind, data_at, length, column, offset = struct.unpack_from("<IIIIQ", raw, desc + 0x30)
+        kind, data_at, length, column, offset, run = struct.unpack_from("<IIIIQQ", raw, desc + 0x30)
         if (kind != 6 or data_at != header_sectors * SECTOR or data_at + length != sectors * SECTOR
-                or column >= columns or offset % SECTOR or offset + length > column_size):
+                or column >= columns or offset % SECTOR or offset + length > column_size or run % SECTOR):
             self.unknown += 1   # a record shape not seen yet: counted, never guessed at
             return
         self.records += 1
-        record = _LogRecord(fh, base + lsn * SECTOR + data_at, saved)
-        self.cells.setdefault(column, []).append((offset, offset + length, lsn, record))
+        record = _LogRecord(fh, base + (lsn & _POSITION) * SECTOR + data_at, saved)
+        self.cells.setdefault((column, run), []).append((offset, offset + length, lsn, record))
 
-    def lookup(self, column: int, offset: int, run: int):
-        """(record, offset in its data, run) of the newest record holding `offset` of `column`, or (None, 0, run)
-        with run cut where a record starts."""
-        cells = self.cells.get(column, ())
+    def lookup(self, column: int, offset: int, run: int, start: int = 0):
+        """(record, offset in its data, run) of the newest record holding `offset` of `column` in the extent run that
+        starts at byte `start` of the space, or (None, 0, run) with run cut where a record starts. (LSN order.)"""
+        cells = self.cells.get((column, start), ())
         best = None
         for i, (start, end, _, _) in enumerate(cells):                # LSN order: a later record wins
             if start <= offset < end:
@@ -1175,8 +1190,8 @@ class VirtualDisk(io.RawIOBase):
         column = local % self.columns
         cell = (local // self.data_columns) * self.interleave + within  # its offset in the run's extent
         if self.cache is not None:          # the write-back cache holds newer data than the member does
-            # (SPACELOG addresses a column's cells from the column's start: one run on every image seen)
-            record, at, run = self.cache.lookup(column, held.row * UNIT + cell, run)
+            # (SPACELOG addresses a cell by its extent run's start in the space, column and offset in the run)
+            record, at, run = self.cache.lookup(column, cell, run, held.row * self.row_bytes)
             if record is not None:
                 return record, at, run
         member, base = held.columns[column]
@@ -1231,7 +1246,8 @@ class VirtualDisk(io.RawIOBase):
             if self.cache is not None and self.cache.records:
                 text += f"; {self.cache.records} write(s) read from its write-back cache"
             if self.cache is not None and self.cache.wrapped:
-                text += ("; its write-back cache log wrapped around and is read only to its end: data written last "
+                text += ("; its write-back cache log reached its end and did not go on at its start as expected: it is "
+                         "read only to its end, and data written last "
                          "may read as zeros or older data")
             if self.cache is not None and self.cache.unknown:
                 text += (f"; {self.cache.unknown} write-back cache record(s) of a shape not seen yet were NOT read: "

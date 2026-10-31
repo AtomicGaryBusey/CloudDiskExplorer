@@ -1,5 +1,5 @@
-# Storage Spaces pools on Windows Server 2025 (build 26100, pool version 28), for what the reader has not seen on a
-# real image yet. Run as SYSTEM through tests/azure/launch-task.py, one stage per step:
+# Storage Spaces pools on Windows Server 2025 (build 26100, pool version 29; the logwrap stages on Server 2022), for
+# what the reader has not seen on a real image yet. Run as SYSTEM through tests/azure/launch-task.py, one stage per step:
 #   python3 tests/azure/launch-task.py tests/azure/seed-spaces-2025.ps1 C:\fixtures sp25 \
 #       "-Dir C:\fixtures -Stage wrap -Upload '<container URL with a write SAS>'" \
 #       tests/azure/seed-spaces-2025.ps1 "-Dir C:\fixtures -Stage stale -Upload '...'" \

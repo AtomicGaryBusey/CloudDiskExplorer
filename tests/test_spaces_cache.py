@@ -6,7 +6,7 @@ among them; its 42 files must match the SHA-256 values Windows recorded, with ev
 missing (test_spaces.py). Validated further, outside the suite, on a 17-column dual-parity LRC image whose 774 cached
 cells (194 MiB) were on no member: every 4 KiB block of the 512 MiB written read back byte-exact
 (docs/forensics/storage-spaces-parity.md). The crafted logs here pin the edge cases: newest record wins, saved
-sector-end bytes, a torn record, a record of an unknown shape, a log that wrapped."""
+sector-end bytes, a torn record, a record of an unknown shape, a log that wraps (laps), extent runs."""
 
 import io
 import struct
@@ -44,18 +44,18 @@ def _header(lsn, sectors, header_sectors, kind, guid=GUID):
 
 
 def _superblock(end, first=8):
-    rec, _ = _header(0, 8, 8, 2)
+    rec, _ = _header(first & ~0xFFFFFFFF, 8, 8, 2)
     struct.pack_into("<QQQ", rec, 0xB0, end, first, first)
     return _stamp(rec, 8)
 
 
-def _record(lsn, column, offset, data, shape=6):
+def _record(lsn, column, offset, data, shape=6, run=0):
     header_sectors = 3
     sectors = header_sectors + len(data) // SECTOR
     rec, desc = _header(lsn, sectors, header_sectors, 3)
     struct.pack_into("<Q", rec, desc, lsn)
     struct.pack_into("<IIIIQ", rec, desc + 0x18, 0x20, len(data), 0x30, 0x198, 2)
-    struct.pack_into("<IIIIQ", rec, desc + 0x30, shape, header_sectors * SECTOR, len(data), column, offset)
+    struct.pack_into("<IIIIQQ", rec, desc + 0x30, shape, header_sectors * SECTOR, len(data), column, offset, run)
     rec[header_sectors * SECTOR:] = data
     return _stamp(rec, header_sectors)
 
@@ -128,6 +128,37 @@ def test_a_log_that_reached_its_end_is_marked_wrapped():
     log = _log([(0, 0, _data(1)), (1, 0, _data(2))], end=8 + 7 + 3)  # the second record would cross the end
     cache = WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
     assert cache.records == 1 and cache.wrapped
+
+
+def test_a_log_goes_on_at_its_start_with_the_next_lap():
+    # As Windows Server 2022 writes it: an LSN's low 32 bits are its sector, the high bits count laps, and where the
+    # next record would not fit the writer goes on at sector 8 with the next lap. Read from the header's first LSN
+    # (lap 1) across the wrap; lap 1's older records before it and anything after lap 2's last are not read.
+    end = 8 + 3 * 7 + 3                       # room for three records of 7 sectors, and 3 sectors to spare
+    log = bytearray(4 << 20)
+    log[:8 * SECTOR] = _superblock(end, first=1 << 32 | 15)
+    for lsn, fill in ((1 << 32 | 8, 1), (1 << 32 | 15, 2), (1 << 32 | 22, 3), (2 << 32 | 8, 4)):
+        rec = _record(lsn, 0, (fill - 1) * 4 * SECTOR if fill != 4 else 0, _data(fill))
+        log[(lsn & 0xFFFFFFFF) * SECTOR:(lsn & 0xFFFFFFFF) * SECTOR + len(rec)] = rec
+    cache = WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert (cache.records, cache.laps, cache.end, cache.wrapped) == (3, 1, (1, 15), False)
+    assert _read(cache, 0, 0, 4 * SECTOR) == _data(4)                 # lap 2's record, at sector 8 again
+    assert _read(cache, 0, 4 * SECTOR, 4 * SECTOR) == _data(2) and _read(cache, 0, 8 * SECTOR, SECTOR) == _data(3, 1)
+
+
+def test_a_record_names_its_extent_run():
+    # A space of several extent runs: a record's offset is within its column's extent in the run that starts at the
+    # space offset at +0x48 (a 6-run Server 2022 space: 20,000 writes read back as Windows read them only so).
+    log = bytearray(4 << 20)
+    log[:8 * SECTOR] = _superblock(4096)
+    for lsn, run, fill in ((8, 0, 1), (15, 2 << 30, 2)):
+        rec = _record(lsn, 1, 0, _data(fill), run=run)
+        log[lsn * SECTOR:lsn * SECTOR + len(rec)] = rec
+    cache = WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert _read(cache, 1, 0, SECTOR) == _data(1, 1)
+    record, at, _ = cache.lookup(1, 0, SECTOR, start=2 << 30)
+    record.seek(at)
+    assert record.read(SECTOR) == _data(2, 1) and cache.lookup(1, 0, SECTOR, start=1 << 30)[0] is None
 
 
 def test_an_unreadable_log_header_is_refused():

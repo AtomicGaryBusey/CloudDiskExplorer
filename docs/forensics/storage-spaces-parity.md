@@ -228,24 +228,42 @@ mirror's side object is a different thing (`SPACEDRT`, a dirty-region table). No
 the layout below was worked out from three Server 2022 images. **Observed fields (little-endian):**
 
 - **Every 512-byte sector ends in a u16 tag** at 0x1fe: 0x40 marks a record's first sector, 0x20 its last, plus
-  low bits that were 4 throughout. The two bytes the tag replaced are kept in the record header's **saved-bytes
+  low bits that were 4 throughout, and the log's lap in bits 8 and up (0x044 on lap 0, 0x144 on lap 1, 0x244,
+  0x344). The two bytes the tag replaced are kept in the record header's **saved-bytes
   array**, one u16 per sector of the record, at the offset in 0x3c (0x60). Proven on real data: Parity3's NTFS boot
   sector is in its cache, and only with the bytes put back does it end in `55 AA` and the volume open.
-- **Record header**: `SPACELOG`, u32 1, u32 512, a GUID (the log's), u64 1, **u64 LSN at 0x28** (the record's
-  position in sectors from the object start), u32 record sectors at 0x30, u32 header sectors at 0x34, u32 type at
+- **Record header**: `SPACELOG`, u32 1, u32 512, a GUID (the log's), u64 1, **u64 LSN at 0x28**: its low 32 bits
+  are the record's position in sectors from the object start, its high bits count the log's laps, u32 record sectors at 0x30, u32 header sectors at 0x34, u32 type at
   0x38 (2 = log header, 3 = record), u32 saved-bytes offset at 0x3c, u32 descriptor offset at 0x40 (= the array end,
   aligned to 8).
 - **Log header** (sector 0, 8 sectors; a copy in the last 4 KiB of the log): u64 at 0xb0 = the sector where the log
   ends (the copy), u64 at 0xb8 = the first LSN (8 here), u64 at 0xc0 = a later LSN (not needed to read).
 - **Data record descriptor**: LSN again, then at +0x30: u32 6, u32 data offset (= header sectors × 512), u32 data
-  length, u32 **column**, u64 **byte offset within the column's slab**. So the cache holds column cells, not virtual
-  ranges: a cached write replaces the bytes of that column at that offset. Records seen hold one sector up to one
+  length, u32 **column**, u64 **byte offset within the column's extent**, u64 **the start of that extent run in
+  the space** (bytes; 0 in a space of one run, then 2 GiB, 4 GiB, ... for a 3-column space of 1 GiB extents). So
+  the cache holds column cells, not virtual ranges: a cached write replaces the bytes of that column at that offset
+  of that run. Records seen hold one sector up to one
   whole 256 KiB cell. The parity on the members is not updated for them.
 
 cdexp (`WriteCache` in `cdexp/spaces.py`) reads the log from the first LSN while records follow on (magic, GUID,
-LSN equal to the position, consistent tags) and lays the cached ranges over the members' data, the newest record
-winning. It stops at a torn record. A record of another shape is counted and not read. A log that reached its end
-(and would wrap) is read only to its end. Each of these is said in the space's description. Newer Windows uses
+LSN equal to the lap and position, consistent tags) and lays the cached ranges over the members' data, the newest
+record winning. **Where the next record would not fit before the log's end, the writer goes on at sector 8 with the
+next lap** (the rest is left as it was), and so does cdexp, when the record there carries that LSN. It stops at a
+torn record. A record of another shape is counted and not read; a record that crosses the log's end (not seen) stops
+the reading. Each of these is said in the space's description.
+
+**Logs that wrapped** (Windows Server 2022 on Azure, `seed-spaces-2025.ps1 -Stage logwrap` and `logwrap-small`): raw
+3-column parity spaces, 64 KiB writes into distinct stripes, then the first 500 offsets written again.
+- A 64 MB cache (`tests/fixtures/spaces-2022-logwrap.tar.xz`): 3,500 writes went round the log three times. The
+  header's first LSN is lap 3, sector 52769; the live part runs to sector 58703 (46 records), lap 2's older records
+  after it. All 3,000 offsets read back as Windows read them, 46 from the log. (Before, cdexp took that LSN for a
+  position past the log's end and read nothing from it: 46 writes read as older data.)
+- The default 1 GiB cache on an 11 GiB space (6 extent runs; 15 GB unpacked, so not in the suite): 20,500 writes, a
+  lap and a quarter. The live part runs from lap 1, sector 105691 to sector 548838: 3,434 data records read, all
+  20,000 offsets as Windows read them. Writes past the first extent run had read 8 GiB too low until the run start
+  at +0x48 was read. One record of kind 0x105 (143 sectors, holding other LSNs of the log; perhaps a checkpoint) is
+  counted as not read; nothing read wrong without it.
+- The second log (from 1 GiB) is still not read. Newer Windows uses
 another format, `SPCACHE` (next section).
 
 **The cache's copies can differ.** Parity3's two copies hold 295 and 292 records with the pool cleanly detached.

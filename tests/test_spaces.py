@@ -487,6 +487,30 @@ def test_a_write_back_cache_whose_log_wrapped_reads_as_windows_read_it(wrap_pool
     assert len(checks) == 3000 and _stamps_read_back(disk, checks) == [(True, True)] * 3000
 
 
+# tests/fixtures/spaces-2022-logwrap.tar.xz, from the logwrap-small stage of seed-spaces-2025.ps1 on Windows Server
+# 2022 (Azure VM): a raw 3-column parity space with a 64 MB SPACELOG cache, 3,000 writes of 64 KiB into distinct
+# stripes, then the first 500 written again: the log went round three times (laps 0 to 3).
+
+
+def test_a_spacelog_log_that_wrapped_reads_as_windows_read_it(tmp_path_factory):
+    import hashlib
+
+    from cdexp import cli
+
+    d = _unpack(tmp_path_factory, "spaces-2022-logwrap")
+    disk = cli.open_any("spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in (1, 2, 3)) + "#Wrap")
+    # the log's live part: lap 3, sectors 52769 to 58703, the 46 writes not yet destaged (before, nothing was read
+    # from it: the header's first LSN, 3 << 32 | 52769, was taken for a position past the end)
+    assert disk.cache.end == (0, 58703) and disk.cache.records == 46 and not disk.cache.wrapped
+    assert "46 write(s) read from its write-back cache" in disk.describe() and "wrapped" not in disk.describe()
+    checks = _csv(d / "wrap-check.csv")
+    got = []
+    for row in checks:
+        disk.seek(int(row["offset"]))
+        got.append(hashlib.sha256(disk.read(int(row["length"]))).hexdigest() == row["sha256"])
+    assert len(checks) == 3000 and all(got)
+
+
 def _stale(d, snapshot, members):
     from cdexp import cli
 
