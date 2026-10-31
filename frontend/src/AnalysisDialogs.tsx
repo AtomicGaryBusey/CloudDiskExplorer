@@ -98,6 +98,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   installs: "Install history",
   recent: "Recent items",
   "ds-store": ".DS_Store files",
+  spotlight: "Spotlight store",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -164,6 +165,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "spotlight", label: "Spotlight store…", icon: <DocumentSearch16Regular />, hint: "cdexp spotlight: the metadata Spotlight kept of each file (kind, dates, last use, use count, download source), deleted files' too, with their paths" },
   { group: "macOS", kind: "ds-store", label: ".DS_Store files…", icon: <DocumentSearch16Regular />, hint: "cdexp ds-store: the items the Finder recorded in each folder (often since deleted or moved), their recorded times, sizes, comments and Trash put-back places" },
   { group: "macOS", kind: "recent", label: "Recent items…", icon: <History16Regular />, hint: "cdexp recent: each user's recent apps, documents, servers and folders, each app's Open Recent, the Finder sidebar and tags, with where each item was" },
   { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time" },
@@ -623,6 +625,9 @@ export function AnalysisDialog({
       case "installs":
       case "recent":
         return {};
+      case "spotlight":
+        return { ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { deleted_only: true } : {}),
+                 ...(wholeText ? { attributes: true } : {}) };
       case "ds-store":
         return { ...(fsePath.trim() ? { under: fsePath.trim() } : {}), ...(loadedFiles ? { records: true } : {}) };
       case "quarantine":
@@ -1037,6 +1042,17 @@ export function AnalysisDialog({
               {kind === "quarantine" && (
                 <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
                           label="Every file macOS marked, not only downloads (--all; sandboxed apps' files are marked too)" />
+              )}
+              {kind === "spotlight" && (
+                <>
+                  <Field label="Paths holding (--grep)" hint="Plain text, any case">
+                    <Input className="mono" value={grep} placeholder="/Users/" onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                            label="Only items whose file is no longer on the volume (--deleted-only)" />
+                  <Checkbox checked={wholeText} onChange={(_, d) => setWholeText(!!d.checked)}
+                            label="Every value Spotlight kept, as JSON (--attributes)" />
+                </>
               )}
               {kind === "ds-store" && (
                 <>

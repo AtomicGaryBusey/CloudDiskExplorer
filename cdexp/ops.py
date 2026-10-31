@@ -2297,6 +2297,180 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+SPOTLIGHT_COLUMNS = ["scope", "path", "name", "on_volume", "id", "parent_id", "kind", "content_type", "app", "url",
+                     "created", "modified", "added", "last_used", "use_count", "used_dates", "downloaded",
+                     "where_froms", "size", "owner_uid", "updated", "store", "copy", "note", "attributes"]
+_VOLUME_STORE = re.compile(r"^(?:/System/Volumes/Data)?/\.Spotlight-V100/Store-V2/[^/]+$")
+
+
+def _spotlight_scope(folder: str) -> str:
+    """What a store indexes, by where it is: this volume (its IDs are this volume's inodes), the boot or Preboot
+    volume (macOS 27 keeps their stores in /private/var/db/Spotlight-V100), or an app's content (CoreSpotlight)."""
+    if _VOLUME_STORE.match(folder):
+        return "this volume"
+    for name in ("BootVolume", "Preboot"):
+        if f"/Spotlight-V100/{name}/" in folder:
+            return f"{name} volume"
+    return "app content (CoreSpotlight)" if folder.endswith(".spotlightV3") or "CoreSpotlight" in folder \
+        else "another volume or app"
+
+
+def run_spotlight(session, opts, log) -> Result:
+    """macOS Spotlight (spotlight.py): each item of each store.db (and the items only in its .store.db copy) with
+    its path, whether its inode is still on the volume, and the metadata Spotlight kept: kind, dates, last use, use
+    count, download source; with `attributes`, every value as JSON."""
+    from . import files, spotlight as SP
+
+    index = session.index
+    gone_only = bool(getattr(opts, "deleted_only", False))
+    every = bool(getattr(opts, "attributes", False))
+    grep = (getattr(opts, "grep", None) or "").lower()
+    stores = [r for r in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                          "name IN ('store.db', '.store.db')")]
+    by_folder: dict = {}
+    for r in stores:
+        by_folder.setdefault(r["parent_path"], {})[r["name"]] = r
+    log(f"reading {len(by_folder)} Spotlight store(s)")
+
+    def read(row, limit):
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    def sibling(folder, name):
+        return next((r for r in index.lookup_all(f"{folder}/{name}", case_insensitive=session.case_insensitive)
+                     if r["kind"] == "file" and not r["deleted"]), None)
+
+    def text(value):
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return " | ".join(str(text(v)) for v in value) or None
+        return value.hex() if isinstance(value, bytes) else value
+
+    def plain(value):
+        if isinstance(value, bytes):
+            return value.hex()
+        if isinstance(value, list):
+            return [plain(v) for v in value]
+        return value
+
+    def rows(result):
+        import unicodedata
+
+        counts: Counter = Counter()
+        notes: list = []
+        on_volume: dict = {}             # inode -> its names (NFC), read once
+        if by_folder:
+            for r in index.db.execute("SELECT ref, name FROM entries WHERE deleted = 0 AND ref IS NOT NULL"):
+                on_volume.setdefault(r["ref"], set()).add(unicodedata.normalize("NFC", r["name"]))
+        for folder, copies in sorted(by_folder.items()):
+            if "store.db" not in copies and ".store.db" not in copies:
+                continue
+            try:
+                maps = {}
+                for n in (1, 2, 4, 5):
+                    data, offs = sibling(folder, f"dbStr-{n}.map.data"), sibling(folder, f"dbStr-{n}.map.offsets")
+                    if data is not None and offs is not None:
+                        maps[n] = (read(data, SP.MAX_MAP), read(offs, SP.MAX_MAP))
+            except Exception as exc:
+                notes.append(f"{cli._printable(folder)}: its dbStr files not read: {cli._printable(str(exc)[:200])}")
+                continue
+            seen: set = set()
+            scope = _spotlight_scope(folder)
+            here = scope == "this volume"
+            for copy in ("store.db", ".store.db"):
+                row = copies.get(copy)
+                if row is None:
+                    continue
+                told: list = []
+                try:
+                    store = SP.Store(read(row, SP.MAX_STORE))
+                    if store.tables_in_maps:
+                        if not {1, 2} <= set(maps):
+                            raise ValueError("its tables are in dbStr-N.map files, which are not beside it")
+                        tables = SP.Tables().from_maps(maps)
+                    else:
+                        tables = store.tables()
+                    found = [it for _page, data in store.metadata(told) for it in SP.items(data, tables, told)]
+                except Exception as exc:
+                    notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                    continue
+                notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+                counts["stores"] += copy == "store.db"
+                named = {it["id"]: (it["parent"], it["values"].get("_kMDItemFileName")
+                                    or it["values"].get("kMDItemDisplayName") or "") for it in found}
+                places = SP.paths({k: (p, n if isinstance(n, str) else "") for k, (p, n) in named.items()})
+                for it in found:
+                    key = (it["id"], it["updated"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    counts["items"] += 1
+                    v = it["values"]
+                    name = v.get("_kMDItemFileName") or v.get("kMDItemDisplayName")
+                    name = name if isinstance(name, str) else None
+                    path = places.get(it["id"])
+                    live = on_volume.get(it["id"])
+                    if not here or it["id"] == 1:
+                        state = None
+                    elif not live:
+                        state = "no"
+                    elif name is None or unicodedata.normalize("NFC", name) in live:
+                        state = "yes"
+                    else:
+                        state = "renamed"
+                    if not name:
+                        title = v.get("kMDItemTitle") or v.get("kMDItemDisplayName")
+                        name = text(title) if isinstance(title, (str, list)) else None
+                    if state:
+                        counts[f"on_volume_{state}"] += 1
+                    if gone_only and state != "no" and state != "renamed" or \
+                            grep and grep not in (path or name or "").lower():
+                        continue
+                    url = v.get("kMDItemContentURL") or v.get("kMDItemURL")
+                    out = {
+                        "scope": scope, "path": path if scope != "app content (CoreSpotlight)" else None,
+                        "name": name, "on_volume": state, "id": it["id"], "parent_id": it["parent"],
+                        "kind": text(v.get("kMDItemKind")), "content_type": text(v.get("kMDItemContentType")),
+                        "app": text(v.get("_kMDItemBundleID")), "url": text(url),
+                        "created": _ns_text(v.get("_kMDItemCreationDate") or v.get("kMDItemContentCreationDate")),
+                        "modified": _ns_text(v.get("kMDItemContentModificationDate")),
+                        "added": _ns_text(v.get("kMDItemDateAdded")),
+                        "last_used": _ns_text(v.get("kMDItemLastUsedDate")),
+                        "use_count": v.get("kMDItemUseCount"),
+                        "used_dates": " | ".join(_ns_text(d) for d in v.get("kMDItemUsedDates") or [] if d) or None,
+                        "downloaded": " | ".join(_ns_text(d) for d in v.get("kMDItemDownloadedDate") or [] if d)
+                        if isinstance(v.get("kMDItemDownloadedDate"), list)
+                        else _ns_text(v.get("kMDItemDownloadedDate")),
+                        "where_froms": text(v.get("kMDItemWhereFroms")),
+                        "size": v.get("kMDItemLogicalSize"), "owner_uid": v.get("_kMDItemOwnerUserID"),
+                        "updated": _ns_text(it["updated"] * 1000) if it["updated"] else None,
+                        "store": folder, "copy": copy, "note": it["note"],
+                        "attributes": json.dumps({k: plain(x) for k, x in sorted(v.items())}) if every else None}
+                    if it["id"] == 1 and not v.get("_kMDItemFileName"):
+                        out["note"] = "the store's own record"
+                    elif path is None and it["id"] != 2 and here:
+                        out["note"] = "; ".join(filter(None, [out["note"], "its parent is not in the store: no path"]))
+                    # The JSON is ASCII, its control characters escaped by json itself.
+                    yield {k: cli._printable(x) if isinstance(x, str) and k != "attributes" else x
+                           for k, x in out.items()}
+        result.summary.update(counts)
+        result.notes.append(
+            "times are UTC; path is built from the store's own parents and names; scope is what the store indexes "
+            "(this volume, the boot or Preboot volume, or an app's content, whose items are not files); on_volume, "
+            "for this volume's store, says whether the item's ID (its inode) is on the volume now (no: deleted; "
+            "renamed: the inode has another name); created, modified, added, last_used, use_count and where_froms "
+            "are what Spotlight recorded when it last indexed the item (updated); copy .store.db rows are items only "
+            "in the store's second copy")
+        if not by_folder:
+            result.notes.append("no Spotlight stores found (macOS keeps one per volume in "
+                                "/.Spotlight-V100/Store-V2: open the Data volume, or an external drive's volume)")
+        result.notes.extend(notes)
+
+    return _simple_result("spotlight", SPOTLIGHT_COLUMNS, rows)
+
+
 DS_STORE_COLUMNS = ["folder", "name", "in_folder", "state", "modified", "physical_size", "logical_size",
                     "icon_location", "comment", "put_back_name", "put_back_folder", "other", "source",
                     "source_modified", "note"]

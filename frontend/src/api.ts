@@ -247,6 +247,7 @@ export type AnalysisKind =
   | "installs"
   | "recent"
   | "ds-store"
+  | "spotlight"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

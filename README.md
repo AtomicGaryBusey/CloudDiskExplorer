@@ -224,7 +224,8 @@ and login hooks; `cdexp installs` gives the install history (updates, packages, 
 with each package receipt; `cdexp recent` lists each user's recent apps, documents, servers and folders and the
 volumes the Finder sidebar remembers, each item's bookmark read without resolving it; `cdexp ds-store` reads the
 Finder's `.DS_Store` files (names of items since deleted or moved, Trash put-back places, earlier records left in the
-file); `cdexp quarantine`
+file); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
+deleted files' too, with their paths, checked against the volume's own inodes); `cdexp quarantine`
 gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
 biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
@@ -571,6 +572,7 @@ listed here.
 | David Cowen's [FSEventsParser](https://github.com/dlcowen/FSEventsParser) and Yogesh Khatri's [mac_apt](https://github.com/ydkhatri/mac_apt) | The FSEvents page and record layouts (1SLD, 2SLD, 3SLD) `fsevents` reads (written from them; no code copied); the flag names were worked out again against Apple's FSEvents API on a macOS 27 VM | Documentation |
 | [ccl-segb](https://github.com/cclgroupltd/ccl-segb) by Alex Caithness (CCL Forensics) | The SEGB segment layouts (versions 1 and 2) `biome` reads macOS Biome streams from (written from that description; no code copied; version 2 checked on a macOS 27 VM's streams) | MIT; used as documentation |
 | Alastair Houghton's [mac_alias](https://github.com/dmgbuild/mac_alias) and Sarah Edwards's [mac4n6](https://www.mac4n6.com/) research on shared file lists | The bookmark data layout and keys `cdexp/bookmark.py` reads (written from it; no code copied), and where the recent item lists are; checked against Foundation's reading of the same bookmarks on a macOS 27 VM | Documentation (mac_alias: MIT) |
+| Yogesh Khatri's [spotlight_parser](https://github.com/ydkhatri/spotlight_parser) | The Spotlight store.db and dbStr map layouts, the item and value encodings `cdexp/spotlight.py` reads (written from it; no code copied); checked against the volume's own inodes on a macOS 27 VM | GPL-3.0; used as documentation |
 | Wim Lewis's Mac::Finder::DSStore format notes, Mark Mentovai's [DS_Store file format](https://wiki.mozilla.org/DS_Store_File_Format) notes and the Kaitai Struct [ds_store](https://formats.kaitai.io/ds_store/) specification | The buddy allocator, record tree, record codes and value types `cdexp/dsstore.py` reads (written from them; no code copied); checked on a macOS 27 Mac's .DS_Store files by their own record counts | Documentation |
 | Apple's `pkgutil` | The package receipts `installs` reads were checked against `pkgutil --pkg-info` | Verification |
 | Apple's `sfltool dumpbtm` and `launchctl print-disabled` | What `persistence` reads from Background Task Management stores and launchd's overrides was checked against them on a macOS 27 VM, and its type, flag and disposition names are theirs | Verification |

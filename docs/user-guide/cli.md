@@ -1938,6 +1938,39 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### spotlight
+
+macOS Spotlight's stores: the metadata Spotlight indexed for each file, kept after the file is deleted. Open the Data
+volume (or an external drive's volume).
+
+```
+cdexp spotlight [-v LABEL] [--deleted-only] [--grep TEXT] [--attributes] [--format csv|json] [-o FILE] DISK
+```
+
+It reads every `store.db` (and its `.store.db` copy, for the items only there) on the volume, with the `dbStr-N.map`
+tables beside it. One row per item: its `scope` (what the store indexes), `path` (built from the store's own parent
+IDs and names), `name`, `on_volume`, `id` and `parent_id`, `kind`, `content_type`, `app` and `url` (for app
+content), `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`, `downloaded`, `where_froms`,
+`size`, `owner_uid`, and `updated` (when Spotlight last indexed the item; its values are as they were then).
+`--attributes` adds every value Spotlight kept, as JSON; `--deleted-only` keeps the items whose file is gone;
+`--grep` the paths holding a text.
+
+- **This volume's store** (`/.Spotlight-V100/Store-V2/UUID`): an item's ID is its file's inode, so `on_volume` says
+  whether it is still there (`no`: deleted; `renamed`: the inode has another name). A deleted file keeps its path,
+  dates, kind and download source here.
+- **The boot and Preboot volumes' stores** (macOS 27 keeps them in `/private/var/db/Spotlight-V100`): items of
+  those volumes, whose IDs on the sealed system volume are not inodes; no paths.
+- **App content** (CoreSpotlight, `index.spotlightV3` in a user's `Library/Metadata/CoreSpotlight` and app data
+  such as a Photos library): items apps gave Spotlight (reminders, settings, help pages), with the `app` that did.
+
+Checked on the cdexp-macOS VM (macOS 27.0.1): its Data volume's store held 3,709 items. For all 3,630 whose ID was an
+inode on the volume, the volume's name for that inode was the item's name; 3,601 paths were the same; every
+creation date was the inode's to the millisecond (modification dates for 3,528; the others had changed since). 78
+items were deleted files, each with its path. Its two Safari downloads' `where_froms` were the same as their
+`kMDItemWhereFroms` attributes. The VM's stores are LZ4-compressed, with chunks that refer back into the chunk before
+(read by cdexp's own LZ4 decoder); the older layout with the tables inside `store.db`, LZFSE and zlib blocks were not
+seen; version 1 stores (before macOS 10.13) are not read.
+
 ### ds-store
 
 macOS `.DS_Store` files: what the Finder recorded about each folder's items. Names of items since deleted, moved or
