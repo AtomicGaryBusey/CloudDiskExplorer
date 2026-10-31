@@ -210,3 +210,14 @@ def test_a_chunkset_past_the_cap_is_refused_before_it_is_decoded(monkeypatch):
     big = _lzbitmap12(b"A", [(15, None, 1)]).replace((8).to_bytes(3, "little"), (0xFFFFFF).to_bytes(3, "little"), 1)
     with pytest.raises(ul.LogError, match="more than"):
         ul.decompress(big, 0, len(big))
+
+
+def test_crafted_values_do_not_run_away():
+    big = ul.Item(0x00, 10 ** 9, size=4)
+    assert ul.format_message("[%*d]", [big, ul.Item(0x00, 7, size=4)]) == "[7]"          # a width past 4096 not applied
+    assert ul.format_message("%{errno}d", [ul.Item(0x00, 1 << 70, size=8)]).startswith("<decode:")
+    assert ul.format_message("%f", [ul.Item(0x00, 1 << 70, size=8)]).startswith("<decode:")
+    assert ul.format_message("%s %s", [ul.Item(0x20, b"")]) == "(null) <decode: missing data>"
+    rec = ul.LogRecord(ul.Located("main_exe", 0, False), None, None, None, None, None, b"\x00\x02\x00\x08")
+    with pytest.raises(ul.LogError, match="run past"):
+        ul.items(rec)

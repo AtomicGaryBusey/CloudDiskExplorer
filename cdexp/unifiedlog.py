@@ -546,6 +546,13 @@ def private_bytes(rec: LogRecord, tp: Tracepoint) -> bytes:
 
 def items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]:
     """The values of a log record (its items, then the values area, then the backtrace if any)."""
+    try:
+        return _items(rec, private_data)
+    except (struct.error, IndexError) as exc:
+        raise LogError(f"a record's values cannot be read: {exc}") from None
+
+
+def _items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]:
     raw = rec.items
     if len(raw) < 2:
         return [], []
@@ -615,12 +622,27 @@ def _text_of(value) -> str | None:
     return str(value)
 
 
+MAX_WIDTH = 4096                # a width or precision past this (crafted data) is not applied
+
+
+def _bounded(value):
+    return value if isinstance(value, int) and 0 <= value <= MAX_WIDTH else None
+
+
 def _render(spec, item: Item | None, width, precision) -> str:
+    try:
+        return _render_value(spec, item, _bounded(width), _bounded(precision))
+    except (struct.error, OverflowError, ValueError, TypeError):
+        return f"<decode: {getattr(item, 'value', None)!r}>"[:200]
+
+
+def _render_value(spec, item: Item | None, width, precision) -> str:
     annotation, flags, conv = (spec.group(1) or "").strip(), spec.group(2) or "", spec.group(6)
     words = {w.strip() for w in annotation.split(",")} if annotation else set()
     if item is None:
         return "<decode: missing data>"
-    if item.private or (item.value is None and item.kind in PRIVATE_ITEMS):
+    # a private value is printed where the log kept it (its private data); "<private>" where it did not
+    if item.value is None or (item.kind == 0x01 and not item.size):
         return "<private>"
     value, size = item.value, len(item.value) if isinstance(item.value, (bytes, bytearray)) else 0
     if conv in "sS@":
@@ -629,6 +651,8 @@ def _render(spec, item: Item | None, width, precision) -> str:
             return "(null)"
         if precision is not None and isinstance(precision, int):
             text = text[:precision]
+        if isinstance(width, int) and len(text) < width:
+            text = text.ljust(width) if "-" in flags else text.rjust(width)
         return text
     if conv == "P":
         raw = bytes(value or b"")
@@ -705,4 +729,4 @@ def format_message(fmt: str | None, values: list) -> str | None:
         item = queue.pop(0) if queue else None
         out.append(_render(spec, item, width, precision))
     out.append(fmt[last:])
-    return "".join(out).rstrip("\n")         # log show drops a message's trailing newlines (the kernel's end in one)
+    return "".join(out).rstrip()       # log show drops a message's trailing white space (the kernel's end in "\n")
