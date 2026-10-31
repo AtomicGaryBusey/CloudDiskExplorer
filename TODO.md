@@ -33,13 +33,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
   count (reads now capped at the window, exif._Buffered); test_secreview_refs held a 2 GiB volume twice (now written
   block by block). Each test's peak is now under 10 MB.
 
-- Test memory left (test design, not cdexp): test_secreview_filesystems' ext4 and XFS extent-tree tests hold the
-  ~320 MB prealloc images as a bytearray and copy them once or twice more (0.96 to 1.6 GB per test on the Mac,
-  2.86 GB commit on Windows). Patch a sparse temporary file instead, as test_secreview_refs now does. (test_windows_platform's
-  1.04 GB on Windows was test_ls_piped_on_windows_writes_utf8 decompressing a 480 MB image whole: fixed, with the 21
-  other tests that did the same, by fixturecopy.unpack.)
-
-Done 2026-10-30: manifest rename reasons (each output renamed says why in `notes`, and which file it clashed with),
+Done 2026-10-30: the test memory peaks (fixtures streamed to sparse files, 1110ecd; the ext4/XFS extent-tree tests
+hold one copy of their image, read through a view: 0.96-1.6 GB to 0.32-0.64 GB per test). Manifest rename reasons (each output renamed says why in `notes`, and which file it clashed with),
 lone surrogates written `\uD83D` everywhere (cli._printable and the GUI as the index stores them; typed back in either
 case), and the messages and docs on private files say what each platform does (private.py).
 

@@ -870,8 +870,44 @@ def _patched():
 
 
 def _fixture(name: str) -> bytearray:
+    """A gzipped fixture, decompressed straight into one buffer of its size (gzip's ISIZE): the prealloc images are
+    ~320 MB, and read() then bytearray() held two of them (with each bytes() copy after, 1.6 GB per test)."""
+    with open(FIX / name, "rb") as raw:
+        raw.seek(-4, 2)
+        size = struct.unpack("<I", raw.read(4))[0]
+    data = bytearray(size)
+    view, at = memoryview(data), 0
     with gzip.open(FIX / name) as f:
-        return bytearray(f.read())
+        while at < size and (n := f.readinto(view[at:at + (1 << 20)])):
+            at += n
+        assert at == size and not f.read(1), name
+    return data
+
+
+class _View(io.RawIOBase):
+    """A read-only file over a buffer, without copying it (io.BytesIO copies a bytearray)."""
+
+    def __init__(self, buffer):
+        self.buffer, self.pos = buffer, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def seek(self, offset, whence=0):
+        self.pos = (offset, self.pos + offset, len(self.buffer) + offset)[whence]
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def readinto(self, out):
+        piece = memoryview(self.buffer)[self.pos:self.pos + len(out)]
+        out[:len(piece)] = piece
+        self.pos += len(piece)
+        return len(piece)
 
 
 class _Hang(BaseException):
@@ -952,7 +988,7 @@ def _ext4_with_root(i_block: bytes, blocks: dict[int, bytes]) -> bytearray:
     from dissect.extfs import ExtFS
 
     data = _fixture("prealloc-ext4.img.gz")
-    fs = ExtFS(io.BytesIO(bytes(data)))
+    fs = ExtFS(_View(data))
     bs, isz = fs.block_size, fs.sb.s_inode_size
     table = fs._read_group_desc(0).bg_inode_table_lo
     iblock = table * bs + (2 - 1) * isz + 0x28  # root directory inode (2), i_block
@@ -992,7 +1028,7 @@ def test_ext_extent_dag_raises():
 
     from dissect.extfs import extfs
 
-    fs = ExtFS(io.BytesIO(bytes(_extent_dag())))
+    fs = ExtFS(_View(_extent_dag()))
     root = fs.get_inode(2)
     with pytest.raises(Error, match="twice"):  # 4 * 340^3 extents from three blocks without the check
         list(itertools.islice(extfs._parse_extents(root, io.BytesIO(root.inode.i_block)), 5_000_000))
@@ -1001,7 +1037,7 @@ def test_ext_extent_dag_raises():
 
 
 def test_ext_extent_dag_does_not_hang_index(tmp_path):
-    _, messages = _index(tmp_path, bytes(_extent_dag()))
+    _, messages = _index(tmp_path, _extent_dag())
     assert any("unreadable directories" in m for m in messages)
 
 
@@ -1015,7 +1051,7 @@ def test_ext_extent_tree_checks(i_block, blocks, message):
     from dissect.extfs import ExtFS
     from dissect.extfs.exceptions import Error
 
-    fs = ExtFS(io.BytesIO(bytes(_ext4_with_root(i_block, blocks))))
+    fs = ExtFS(_View(_ext4_with_root(i_block, blocks)))
     with pytest.raises(Error, match=message):
         fs.get_inode(2).dataruns()
 
@@ -1065,7 +1101,7 @@ def _xfs_btree_file(build):
     from dissect.xfs import XFS
 
     data = _fixture("prealloc-xfs.img.gz")
-    fs = XFS(io.BytesIO(bytes(data)))
+    fs = XFS(_View(data))
     target = next(n for n in fs.root.iterdir() if n.filetype == 0o100000)
     ag, bs, isz = target.ag, fs.block_size, fs.sb.sb_inodesize
     assert ag.num == 0 and target.inode.di_version == 3
@@ -1093,7 +1129,7 @@ def _xfs_btree_file(build):
         return (bs - len(hdr)) // 16
 
     build(root, node, free)
-    return XFS(io.BytesIO(bytes(data))).get_inode(target.inum)
+    return XFS(_View(data)).get_inode(target.inum)
 
 
 def test_xfs_bmbt_dag_raises():
@@ -1127,8 +1163,7 @@ def test_xfs_planner_reads_each_bmbt_block_once():
 
     inode = _xfs_btree_file(build)
     fs = inode.xfs
-    fs.fh.seek(0)
-    disk = _Disk(fs.fh.read())
+    disk = _Disk(fs.fh.buffer)
     index._xfs_prefetch_bmbt(SimpleNamespace(offset=0), disk, fs, [inode], QUIET)
     assert disk.reads == 3
 
