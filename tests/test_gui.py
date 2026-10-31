@@ -353,8 +353,8 @@ def test_export_uses_shared_safe_destination(tmp_path):
         assert not any(part in ("..", ".") for part in dest.relative_to(root).parts), path
         assert not any(c in dest.relative_to(root).as_posix() for c in "\\\x00\x07"), path   # a separator isn't one
 
-    # A symlink planted in the output folder cannot redirect writes.
-    (root / "evil").symlink_to(tmp_path)
+    # A symlink planted in the output folder cannot redirect writes (skipped from here only where Windows makes none).
+    portable.symlink(root / "evil", tmp_path, directory=True)
     with pytest.raises(ValueError):
         helper(out, entry("/evil/file"), taken)
 

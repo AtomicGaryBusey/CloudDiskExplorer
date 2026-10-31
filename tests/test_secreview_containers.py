@@ -559,7 +559,7 @@ def test_absolute_and_non_local_parent_locators_are_not_followed():
     for rel in ("/etc/hosts", "C:\\VMs\\base.vhd", "\\\\server\\share\\base.vhd"):
         assert vhd.relative_candidate("/evidence/child.vhd", rel) is None
     assert vhd.relative_candidate("gcp://project/zone/vm", "base.vhd") is None
-    assert vhd.relative_candidate("/evidence/child.vhd", "..\\base\\base.vhd") == "/base/base.vhd"
+    assert vhd.relative_candidate("/evidence/child.vhd", "..\\base\\base.vhd") == os.path.normpath("/base/base.vhd")
     assert vhd.relative_candidate("https://h/c/child.vhd?sig=x", "base.vhd") == "https://h/c/base.vhd?sig=x"
 
 

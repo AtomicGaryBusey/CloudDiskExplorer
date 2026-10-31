@@ -142,7 +142,7 @@ class StoredResult:
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:     # offsets count "\n" (Windows wrote \r\n)
             position = 0
             for n, row in enumerate(self.result.rows, 1):
                 if n % 1000 == 0:
@@ -157,7 +157,7 @@ class StoredResult:
         stop = len(self.offsets) if limit is None else min(len(self.offsets), offset + limit)
         if offset >= stop:
             return
-        with open(self.path, encoding="utf-8") as fh:
+        with open(self.path, "rb") as fh:          # byte offsets: a text file's seek takes cookies, not bytes
             fh.seek(self.offsets[offset])
             for _ in range(offset, stop):
                 yield json.loads(fh.readline())

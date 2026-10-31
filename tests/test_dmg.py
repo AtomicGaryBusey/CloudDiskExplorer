@@ -351,6 +351,8 @@ def test_sparse_bundle_files_must_be_regular_files_inside_it(sparse_dir, tmp_pat
         match = "not opened|outside the sparse bundle"
     elif kind == "fifo":
         (bundle / "bands" / "0").unlink()
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("Windows has no FIFOs")
         os.mkfifo(bundle / "bands" / "0")
         match = "not a regular file"
     else:

@@ -1429,7 +1429,32 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _error(self, status, message, code="error", **extra):
+        self._drain()
         self._json(status, {"error": scrub(message), "code": code, **extra})
+
+    def _drain(self) -> None:
+        """Read a request body nothing has read before an early reply (a wrong token or Host, a refused method or
+        type). Left in the socket, it makes Windows reset the connection when it closes, and the client can lose the
+        reply (WinError 10053/10054 instead of the 401). One larger than MAX_BODY is not read: the connection closes."""
+        if getattr(self, "_body_read", True):
+            return
+        self._body_read = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if not 0 < length <= MAX_BODY:
+            self.close_connection = self.close_connection or bool(length)
+            return
+        # briefly: a client that announces a body and sends none must not hold the reply up
+        previous = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(0.5)
+            self.rfile.read(length)
+        except OSError:
+            self.close_connection = True
+        finally:
+            self.connection.settimeout(previous)
 
     def _host_ok(self) -> bool:
         port = self.server.server_port
@@ -1449,11 +1474,14 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             raise ApiError(413, "request body too large", "too_large")
         if not length:
+            self._body_read = True
             return {}
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ApiError(415, "expected application/json", "bad_content_type")
         try:
-            body = json.loads(self.rfile.read(length))
+            data = self.rfile.read(length)
+            self._body_read = True
+            body = json.loads(data)
         except ValueError:
             raise ApiError(400, "invalid JSON", "bad_json") from None
         if not isinstance(body, dict):
@@ -1474,11 +1502,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         # No CORS: refuse preflights outright so no other origin is ever granted access.
+        self._body_read = False
         self._error(405, "method not allowed", "method")
 
     do_PUT = do_PATCH = do_OPTIONS
 
     def _dispatch(self, method):
+        self._body_read = False         # per request: a kept-alive connection serves several
         if not self._host_ok():
             return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header", "bad_host")
         url = urlsplit(self.path)

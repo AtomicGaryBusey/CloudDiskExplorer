@@ -44,11 +44,7 @@ def assert_private(path, mode: int = 0o600) -> None:
     if sys.platform != "win32":
         assert stat.S_IMODE(os.stat(path).st_mode) == mode, oct(stat.S_IMODE(os.stat(path).st_mode))
         return
-    import re
-
     from cdexp import private
 
     sddl = private.access_list(path)
-    assert sddl and sddl.startswith("D:P"), sddl             # protected: nothing inherited from the folder above
-    trustees = set(re.findall(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)", sddl))
-    assert trustees and trustees <= {"OW", "SY", "BA"}, sddl
+    assert private.is_private(sddl, private.user_sid()), sddl     # protected; this user, SYSTEM, Administrators

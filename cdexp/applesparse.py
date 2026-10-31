@@ -347,6 +347,8 @@ def is_sparse_bundle(source: str) -> bool:
     if os.path.isdir(source):
         return os.path.isfile(os.path.join(source, "Info.plist")) and os.path.isdir(os.path.join(source, "bands"))
     path = source.split("?", 1)[0]
+    if "://" not in path:
+        path = path.replace(os.sep, "/")        # a Windows path's separators
     return path.endswith("/Info.plist") and ".sparsebundle/" in path
 
 

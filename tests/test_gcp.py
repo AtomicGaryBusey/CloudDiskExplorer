@@ -16,6 +16,7 @@ from cdexp import cli, files, gcp, index, placement
 from cdexp.disk import get_volume, open_source
 from cdexp.gcp_reader import make_server
 import fixturecopy
+import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -131,7 +132,7 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     state = cli._gcp_state()["web"]
     assert made == [] and state["snapshot"] == "nightly" and state["zone"] == ZONE and not state["created_by_cdexp"]
     token_path = gcp.token_file(state["vm"])
-    assert token_path.stat().st_mode & 0o777 == 0o600
+    portable.assert_private(token_path)
     source = cli._load_sources()["web"]
     assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}/evidence?snapshot=1234"
     assert token_path.read_text() not in source

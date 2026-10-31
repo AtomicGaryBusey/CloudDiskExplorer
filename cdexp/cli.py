@@ -3229,8 +3229,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             destination.parent.mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)
-            out = open(destination, "xb")  # never overwrite
-            private.restrict(destination)   # the umask's 0600, on Windows
+            out = private.create(destination)  # never overwrite; the umask's 0600, on Windows too
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
             continue
@@ -5876,7 +5875,9 @@ def main(argv=None, prog: str = "cdexp"):
     os.umask(0o077)
     if sys.platform == "win32":
         for folder in (CACHE, CONFIG):
-            private.keep_private(folder)
+            if not private.keep_private(folder):
+                log(f"warning: {folder} cannot be made private to this user (a volume without access lists, such as "
+                    "FAT or exFAT?): keys are not saved there; keep it on NTFS")
     _route_library_output()
     migrate_legacy_dirs()
     parser = build_parser(prog)

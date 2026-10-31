@@ -1110,8 +1110,7 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     target["path"] = f"{entry['path']}[$EFS]"
     destination = safe_destination(out_dir, target, taken)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with open(destination, "xb") as out:
-        private.restrict(destination)       # the umask's 0600, on Windows
+    with private.create(destination) as out:     # never overwrite; the umask's 0600, on Windows too
         out.write(data)
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
 

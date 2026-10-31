@@ -1,65 +1,112 @@
 """Files and folders only their user can read: saved disk sources and keys, the GUI's launch page and results,
-chain-of-custody records, tokens. On macOS and Linux that is the mode they are created with (0600, 0700). On Windows
-the mode means nothing, and a new file takes its folder's access list: private under %USERPROFILE%, but not where
-CDEXP_CONFIG or a custody folder points elsewhere. There each one gets an access list of its own, protected from
-inheritance: full control for its owner, SYSTEM and the Administrators group, and nobody else."""
+chain-of-custody records, tokens, the cache, exported files. On macOS and Linux that is the mode they are created
+with (0600, 0700, umask 077). On Windows the mode means nothing, and a new file takes its folder's access list:
+private under %USERPROFILE%, but not where CDEXP_CONFIG, CDEXP_CACHE or a custody folder points elsewhere. There each
+one gets an access list of its own, protected from inheritance: full control for this user (by SID), SYSTEM and the
+Administrators group, and nobody else. A file is created with it (CreateFileW with the security descriptor), so no
+other access list ever applies to it; a secret or record whose list cannot be set (a FAT or exFAT volume) is not
+written at all."""
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
-# D: the DACL; P: protected (nothing inherited from the folder above); each ACE full access (FA), inherited by files
-# (OI) and folders (CI) created inside: OW the owner, SY SYSTEM, BA the Administrators group
-SDDL = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+_TRUSTEE = re.compile(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)")     # the SID of each allow entry in SDDL
+_DENY_OR_OTHER = re.compile(r"\((?!A;)")
 
 
-def restrict(path) -> bool:
-    """Give `path` (a file or folder) the owner-only access list on Windows. True if it has it now (always outside
-    Windows, where the mode cdexp creates with does this); False where Windows refused (a volume without access
-    lists: FAT, exFAT, some network shares)."""
-    if sys.platform != "win32":
-        return True
+def is_private(sddl: str | None, user: str) -> bool:
+    """Whether an access list (SDDL) is protected and allows only `user` (a SID string), SYSTEM and Administrators."""
+    if not sddl or not sddl.startswith("D:P"):
+        return False
+    dacl = sddl[sddl.index("D:"):].split("S:", 1)[0]
+    trustees = set(_TRUSTEE.findall(dacl))
+    allowed = {user, "SY", "BA"} | ({"LA"} if user.endswith("-500") else set())    # SDDL's name for that account
+    return bool(trustees) and trustees <= allowed and not _DENY_OR_OTHER.search(dacl)
+
+
+def _api():
     import ctypes
     from ctypes import wintypes
 
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    descriptor = ctypes.c_void_p()
-    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            ctypes.c_wchar_p(SDDL), 1, ctypes.byref(descriptor), None):
-        return False
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.SetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                               ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                               ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                               ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    return ctypes, wintypes, advapi32, kernel32
+
+
+_USER: list[str] = []
+
+
+def user_sid() -> str:
+    """This process's user, as a SID string (S-1-5-21-...)."""
+    if _USER:
+        return _USER[0]
+    ctypes, wintypes, advapi32, kernel32 = _api()
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):   # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
     try:
-        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-        if not advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
-                                                  ctypes.byref(defaulted)):
-            return False
-        set_info = advapi32.SetNamedSecurityInfoW
-        set_info.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-                             ctypes.c_void_p, ctypes.c_void_p]
-        set_info.restype = wintypes.DWORD
-        # SE_FILE_OBJECT 1; DACL_SECURITY_INFORMATION 4 | PROTECTED_DACL_SECURITY_INFORMATION 0x80000000
-        return set_info(str(path), 1, 0x80000004, None, None, dacl, None) == 0
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))                         # TokenUser
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]                  # TOKEN_USER.User.Sid
+        text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            _USER.append(text.value)
+        finally:
+            kernel32.LocalFree(text)
     finally:
-        kernel32.LocalFree(descriptor)
+        kernel32.CloseHandle(token)
+    return _USER[0]
+
+
+def _sddl() -> str:
+    # D: the DACL; P: protected (nothing inherited from the folder above); each entry full access (FA), inherited by
+    # files (OI) and folders (CI) made inside: this user, SYSTEM (SY) and the Administrators group (BA)
+    return f"D:P(A;OICI;FA;;;{user_sid()})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+
+class _Descriptor:
+    """The private security descriptor, freed on exit."""
+
+    def __enter__(self):
+        ctypes, _, advapi32, _ = _api()
+        self.pointer = ctypes.c_void_p()
+        if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                ctypes.c_wchar_p(_sddl()), 1, ctypes.byref(self.pointer), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return self.pointer
+
+    def __exit__(self, *_):
+        _api()[3].LocalFree(self.pointer)
 
 
 def access_list(path) -> str | None:
-    """The access list of `path` as SDDL (Windows); None elsewhere or where it cannot be read. For tests and checks."""
+    """The access list of `path` as SDDL (Windows); None elsewhere or where it cannot be read (FAT, exFAT)."""
     if sys.platform != "win32":
         return None
-    import ctypes
-    from ctypes import wintypes
-
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    get_info = advapi32.GetNamedSecurityInfoW
-    get_info.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-                         ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-    get_info.restype = wintypes.DWORD
+    ctypes, wintypes, advapi32, kernel32 = _api()
     descriptor, text = ctypes.c_void_p(), wintypes.LPWSTR()
-    if get_info(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)) != 0:
+    if advapi32.GetNamedSecurityInfoW(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)) != 0:
         return None
     try:
         if not advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text),
@@ -73,28 +120,83 @@ def access_list(path) -> str | None:
         kernel32.LocalFree(descriptor)
 
 
-def keep_private(folder: Path) -> None:
-    """The Windows counterpart of the umask cdexp runs with: `folder` (the cache or the configuration) made and given
-    the owner-only access list, which what is created in it inherits. Only when it does not have it already: setting
-    a folder's access list walks everything in it, and a cache can hold many files."""
+def restrict(path) -> bool:
+    """Give `path` (a file or folder) the private access list on Windows, and say whether it has it now (always True
+    outside Windows, where the mode cdexp creates with does this). False where Windows refused or the volume keeps no
+    access lists (FAT, exFAT, some network shares)."""
     if sys.platform != "win32":
-        return
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (access_list(folder) or "").startswith("D:P"):
-        restrict(folder)
+        return True
+    ctypes, wintypes, advapi32, _ = _api()
+    present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+    with _Descriptor() as descriptor:
+        if not advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                                                  ctypes.byref(defaulted)):
+            return False
+        # SE_FILE_OBJECT 1; DACL_SECURITY_INFORMATION 4 | PROTECTED_DACL_SECURITY_INFORMATION 0x80000000
+        if advapi32.SetNamedSecurityInfoW(str(path), 1, 0x80000004, None, None, dacl, None) != 0:
+            return False
+    return is_private(access_list(path), user_sid())
 
 
-def mkdir(path: Path) -> Path:
-    """Make the folder (and its parents) private: mode 0700 where it is made, and on Windows the owner-only access
-    list, set again on one that was already there."""
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    restrict(path)
-    return path
+def _create(path, flags: int) -> int:
+    """os.open for a new private file on Windows: CreateFileW with the private security descriptor, so the file has
+    it from the start. A file already there (O_EXCL not given) keeps its own list: it is restricted after."""
+    import msvcrt
+
+    ctypes, wintypes, _, kernel32 = _api()
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", wintypes.BOOL)]
+
+    access = 0xC0000000 if flags & os.O_RDWR else 0x40000000                  # GENERIC_READ|WRITE, or WRITE
+    disposition = 1 if flags & os.O_EXCL else 2 if flags & os.O_TRUNC else 4  # CREATE_NEW, CREATE_ALWAYS, OPEN_ALWAYS
+    with _Descriptor() as descriptor:
+        attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        handle = kernel32.CreateFileW(str(path), access, 7, ctypes.addressof(attributes), disposition, 0x80, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        error = ctypes.get_last_error()
+        raise OSError(0, ctypes.FormatError(error), str(path), error)     # winerror 80: FileExistsError, as os.open
+    return msvcrt.open_osfhandle(handle, (flags & (os.O_RDWR | os.O_WRONLY | os.O_APPEND)) | os.O_BINARY)
 
 
 def open_new(path, flags: int) -> int:
-    """os.open(path, flags | O_CREAT, 0o600) for a private file, given its owner-only access list on Windows before
-    anything is written to it."""
-    fd = os.open(path, flags | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
-    restrict(path)
-    return fd
+    """os.open(path, flags | O_CREAT, 0o600) for a secret or a record. On Windows it is created with the private
+    access list; where the list cannot be set it is not written: the file is removed and PermissionError raised
+    (a FAT or exFAT volume has none: put CDEXP_CONFIG, the cache and custody folders on NTFS)."""
+    if sys.platform != "win32":
+        return os.open(path, flags | os.O_CREAT, 0o600)
+    fd = _create(path, flags)
+    if is_private(access_list(path), user_sid()) or restrict(path):
+        return fd
+    os.close(fd)
+    os.unlink(path)
+    raise PermissionError(f"{path}: cannot be made private here (a volume without access lists, such as FAT or "
+                          "exFAT?), so it was not written; keep cdexp's configuration, cache and custody folders on "
+                          "NTFS")
+
+
+def create(path):
+    """open(path, "xb") for an exported file: on Windows created with the private access list (the umask's 0600). A
+    volume without access lists (an exFAT drive) takes it as it is, as it takes a mode on macOS."""
+    if sys.platform != "win32":
+        return open(path, "xb")
+    return os.fdopen(_create(path, os.O_WRONLY | os.O_EXCL), "wb")
+
+
+def keep_private(folder: Path) -> bool:
+    """The Windows counterpart of the umask cdexp runs with: `folder` (the cache or the configuration) made, and given
+    the private access list, which what is made in it inherits, unless it allows nobody else already (setting a
+    folder's list walks everything in it, and a cache can hold many files). False if it cannot be made private."""
+    if sys.platform != "win32":
+        return True
+    folder.mkdir(parents=True, exist_ok=True)
+    return is_private(access_list(folder), user_sid()) or restrict(folder)
+
+
+def mkdir(path: Path) -> Path:
+    """Make the folder (and its parents) private: mode 0700 where it is made, and on Windows the private access list
+    unless it has it already."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    keep_private(path)
+    return path

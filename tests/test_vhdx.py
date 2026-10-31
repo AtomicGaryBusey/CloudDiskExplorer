@@ -482,7 +482,7 @@ def test_vhd_set_takes_the_newer_valid_header_and_reads_a_checkpoint_chain(vhd_s
     assert _files_with_sizes(cli.open_any(str(tmp_path / "set.vhds"))) == {f["path"]: (f["size"], f["sha256"]) for f in second["files"]}
     data[0x20000 + 0x30] ^= 1   # the newer header damaged: the older one names a file that is not there
     (tmp_path / "set.vhds").write_bytes(data)
-    with pytest.raises(SystemExit, match="VHD Set: its current file missing.avhdx: .*No such file"):
+    with pytest.raises(SystemExit, match="VHD Set: its current file missing.avhdx: .*(No such file|cannot find the file)"):
         cli.open_any(str(tmp_path / "set.vhds"))
     data[0x10000 + 0x30] ^= 1
     (tmp_path / "set.vhds").write_bytes(data)

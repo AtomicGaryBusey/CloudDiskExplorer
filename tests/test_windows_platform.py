@@ -375,3 +375,50 @@ def test_windows_own_tar_is_used_as_bsdtar_only_from_system32(monkeypatch):
     monkeypatch.setattr(external.subprocess, "run", subprocess.run)
     monkeypatch.setattr(external.shutil, "which", lambda name: "/usr/bin/bsdtar" if name == "bsdtar" else None)
     assert external.bsdtar() == "/usr/bin/bsdtar"        # one on the PATH named bsdtar comes first
+
+
+def test_an_access_list_is_private_only_with_this_user_system_and_administrators():
+    # cdexp/private.py's check (the security review of 0760db2): protected, and nobody but this user (by SID, not
+    # "owner rights": a folder someone else made would let its owner in), SYSTEM and Administrators
+    from cdexp.private import is_private
+
+    me = "S-1-5-21-1-2-3-1001"
+    ours = f"D:P(A;OICI;FA;;;{me})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    assert is_private(ours, me) and is_private("D:PAI(A;;FA;;;SY)(A;;FA;;;" + me + ")", me)
+    assert not is_private(ours.replace("D:P", "D:", 1), me)                     # inherits from the folder above
+    assert not is_private(ours + "(A;;FR;;;WD)", me)                             # Everyone may read
+    assert not is_private(ours.replace(me, "S-1-5-21-1-2-3-1002"), me)           # another user
+    assert not is_private(f"D:P(A;;FA;;;OW)(A;;FA;;;SY)", me)                    # whoever owns it
+    assert not is_private(ours + "(OA;;FA;;;WD)", me) and not is_private(None, me) and not is_private("", me)
+    assert is_private("D:P(A;;FA;;;LA)(A;;FA;;;SY)", "S-1-5-21-1-2-3-500")     # the built-in Administrator account
+
+
+def test_a_sparse_bundle_is_known_by_a_windows_path_to_its_info_plist(monkeypatch):
+    # is_sparse_bundle looked for "/Info.plist" and ".sparsebundle/" only: a Windows path to one was a plain file
+    import ntpath
+    import types
+
+    from cdexp import applesparse
+
+    monkeypatch.setattr(applesparse, "os", types.SimpleNamespace(path=ntpath, sep="\\"))
+    assert applesparse.is_sparse_bundle(r"C:\cases\b.sparsebundle\Info.plist")
+    assert not applesparse.is_sparse_bundle(r"C:\cases\b.sparsebundle\token")
+    assert applesparse.is_sparse_bundle("https://h/c/b.sparsebundle/Info.plist?sig=x")
+
+
+def test_gui_result_pages_count_newlines_as_written(tmp_path, monkeypatch):
+    # StoredResult kept each row's offset counting "\n"; Windows' text mode wrote "\r\n", so every page after the first
+    # seeked into the middle of a row (500, JSONDecodeError). Written with newline="\n" now: one byte per row end.
+    import types
+
+    from cdexp import ops
+    from cdexp.gui import analysis
+
+    monkeypatch.setattr(analysis.cli, "CONFIG", tmp_path / "config")
+    rows = [{"n": n, "text": f"row {n}"} for n in range(25)]
+    job = types.SimpleNamespace(id=1, check_cancelled=lambda: None, update=lambda *a: None)
+    stored = analysis.StoredResult(job, ops.Result("x", [("n", "n")], iter(rows), {}))
+    stored.fill(job)
+    data = stored.path.read_bytes()
+    assert b"\r" not in data and data.count(b"\n") == 25
+    assert list(stored.rows(10, 5)) == rows[10:15] and list(stored.rows(24)) == rows[24:]
