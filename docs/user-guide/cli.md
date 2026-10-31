@@ -3962,7 +3962,9 @@ file not searched says nothing about it.
 
 Checked on the cdexp-macOS VM: two words over a user's Preferences gave the same 749 matches, per file, word and
 encoding, as counting the bytes of the copied files; the whole Data volume (27,527 files, 6.2 GB) was searched in
-two minutes on a MacBook Air.
+two minutes on a MacBook Air. On NTFS (a Windows 11 VHDX), every count was the same as counting the files Windows
+read: plain, LZNT1-compressed, WOF XPRESS4K, XPRESS8K, XPRESS16K and LZX, sparse, UTF-16LE (one match at an odd
+offset) and both encodings in one file; a file's alternate data stream was not searched.
 
 ### free-search
 
@@ -3990,6 +3992,35 @@ runs, and the E01 stores those 925,961 chunks in 293 MiB (902,441 of them in 128
 `free-search --text vulnosadmin` searched all of it in 798 s (36 MiB/s; the first 512 MiB, where most of the old data
 is, at about 1.7 MiB/s) and found 301 hits, among them older copies of `/etc/passwd` and `/etc/gshadow`; the cache
 grew by 655 MB.
+
+### xfs-deleted
+
+XFS: deleted files, from what XFS leaves of them. No file is extracted.
+
+```
+cdexp xfs-deleted [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
+```
+
+When Linux deletes a file on XFS it frees the inode and clears its mode, size and extent count, but leaves its
+times and the bytes of its extent list: where its data was. `xfs-deleted` reads every free inode of every
+allocation group's inode B+tree and lists those that still hold extent records: `inode`, `deleted` (the change time,
+which XFS sets when it frees the inode), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
+is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
+`export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
+again), `partly free` or `reused`. For a free one, `file_type` and `blocks_sha256` (of its whole blocks; the
+file's own hash needs its size) are read from its data, unless `--no-hash`.
+
+`names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
+low 32 bits of its inode number (the whole number when it is inside a larger freed region), matched to the deleted
+inode. A short-form directory (inside its inode) is compacted when an entry goes, so those names are lost. A
+deleted name whose inode was used again is listed on its own row.
+
+What is left depends on the inode having been written in place with its extents before it was freed: a file that
+lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
+log, which is not read yet. Checked on images made in a Linux container (`tests/fixtures/make-xfs-deleted.sh`):
+every deleted file that outlived a remount was found, with the extents `xfs_bmap` gave before the deletion and its
+data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
+file made and deleted within one mount left nothing.
 
 ### ext-deleted
 

@@ -249,6 +249,7 @@ export type AnalysisKind =
   | "ds-store"
   | "spotlight"
   | "grep"
+  | "xfs-deleted"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

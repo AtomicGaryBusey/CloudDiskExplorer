@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_xfs_deleted(args):
+    """XFS deleted files (see ops.run_xfs_deleted)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_xfs_deleted(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_grep(args):
     """A content search of the volume's files (see ops.run_grep)."""
     from . import ops
@@ -5532,6 +5541,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("xfs-deleted", cmd_xfs_deleted, "XFS: deleted files from the free inodes that still hold their "
+                                                     "extents, named from the entries left in directory blocks: "
+                                                     "times, old extents, whether their blocks are still free")
+    p.add_argument("--no-hash", action="store_true", help="do not read free blocks for their type and SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("grep", cmd_grep, "search the contents of the volume's files (by name, folder and deleted "
                                        "state) for text (UTF-8 and UTF-16LE), bytes or regular expressions")
     p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")

@@ -1,0 +1,86 @@
+{
+ "/short/s2.txt": {
+  "inode": 133,
+  "size": 13,
+  "extents": [
+   [
+    0,
+    11,
+    1
+   ]
+  ],
+  "sha256": "c01de6417be7e2c3596e6143fd14b8255acc8e7fae70219f6bd29244091601a3"
+ },
+ "/block/b7.txt": {
+  "inode": 262279,
+  "size": 15,
+  "extents": [
+   [
+    0,
+    20505,
+    1
+   ]
+  ],
+  "sha256": "bfd1fc3d8b0aba9238410270c271ef194e16a440648585fbf7e6c00d49a733c2"
+ },
+ "/block/b30.txt": {
+  "inode": 262302,
+  "size": 15,
+  "extents": [
+   [
+    0,
+    20528,
+    1
+   ]
+  ],
+  "sha256": "de835ad1d08e8519cfe035cc0414f7580ddbde26e69b31a445302ce599af401b"
+ },
+ "/leaf/leaf-entry-number-17.txt": {
+  "inode": 655505,
+  "size": 15,
+  "extents": [
+   [
+    0,
+    57460,
+    1
+   ]
+  ],
+  "sha256": "8f193bf24af408ac349a5cde7ab58d436c18c3465126231c39adda188b6cefb0"
+ },
+ "/leaf/leaf-entry-number-400.txt": {
+  "inode": 655888,
+  "size": 15,
+  "extents": [
+   [
+    0,
+    57843,
+    1
+   ]
+  ],
+  "sha256": "301f503a2c1c414d04099e85f9a45ce5b20a08500d54404704295808ce8b867e"
+ },
+ "/big.txt": {
+  "inode": 135,
+  "size": 600000,
+  "extents": [
+   [
+    0,
+    24,
+    147
+   ]
+  ],
+  "sha256": "0592b4d277deeba4f7247515ce1f4cdc6933af4726e3fb59573a8c02b1d09049"
+ },
+ "/note.txt": {
+  "inode": 136,
+  "size": 24,
+  "extents": [
+   [
+    0,
+    13,
+    1
+   ]
+  ],
+  "sha256": "247d0b17d1c1389a990484c2caf7917d9ae3cd623345c2ca994abe1985d2c829"
+ }
+}

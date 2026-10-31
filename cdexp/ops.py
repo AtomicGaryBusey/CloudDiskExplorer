@@ -2297,6 +2297,124 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+XFS_DELETED_COLUMNS = ["inode", "names", "deleted", "modified", "accessed", "created", "blocks", "size_up_to",
+                       "extents", "blocks_state", "file_type", "blocks_sha256", "note"]
+XFS_HASH_MAX = 256 << 20
+
+
+def run_xfs_deleted(session, opts, log) -> Result:
+    """XFS: deleted files from free inodes that still hold their extent records (xfsdeleted.py), named from the
+    entries left in directory blocks; each with its times, old extents, whether those blocks are still free, and for
+    free ones the data's type and SHA-256. No file is extracted."""
+    import hashlib
+
+    from . import filetype, xfsdeleted as X
+
+    volume = session.volume
+    if volume.fs_type != "xfs":
+        raise SystemExit("xfs-deleted works on XFS volumes only")
+    fs = volume.fs
+    geo = X.Geometry(fs.sb)
+    hashing = not getattr(opts, "no_hash", False)
+    notes: list = []
+    log("reading the inode B+trees")
+    found = {}
+    for number, info in X.scan(fs, geo, notes, log):
+        found[number] = info
+        if len(found) >= X.MAX_DELETED:
+            notes.append(f"more than {X.MAX_DELETED} deleted inodes: the rest not read")
+            break
+    log(f"{len(found)} deleted inode(s) with extents; reading the free space and directories")
+    free = X.free_extents(fs, geo, notes)
+    names: dict = {}            # inode -> [path]; low 32 bits -> [path] where the high bits were overwritten
+    low_names: dict = {}
+    loose: list = []
+    for row in session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                        "ref IS NOT NULL"):
+        try:
+            node = fs.get_inode(row["ref"])
+            if node.inode.di_format not in (2, 3):          # short-form directories keep no freed names
+                continue
+            stream = node.open()
+            data = stream.read(X.MAX_DIR_BYTES)
+        except Exception:
+            continue
+        for at in range(0, len(data), geo.dir_block):
+            for entry in X.freed_names(data[at:at + geo.dir_block], geo):
+                path = (row["path"].rstrip("/") + "/" + cli._printable(
+                    entry["name"].decode("utf-8", "surrogateescape")))
+                if entry["inode"] is not None:
+                    names.setdefault(entry["inode"], []).append(path)
+                else:
+                    low_names.setdefault(entry["inode_low32"], []).append(path)
+                loose.append((entry, path))
+        if len(loose) >= X.MAX_NAMES:
+            notes.append(f"more than {X.MAX_NAMES} freed names: the rest of the directories not read")
+            break
+
+    def data_reader(extents):
+        def read(offset, length):
+            out = bytearray()
+            for file_block, fsb, count, _ in extents:
+                start, end = file_block * geo.block_size, (file_block + count) * geo.block_size
+                if end <= offset or start >= offset + length:
+                    continue
+                lo, hi = max(offset, start), min(offset + length, end)
+                fs.fh.seek(geo.fsb_to_byte(fsb) + lo - start)
+                out += fs.fh.read(hi - lo)
+            return bytes(out)
+        return read
+
+    def rows(result):
+        counts: Counter = Counter()
+        matched = set()
+        found_low = {n & 0xFFFFFFFF for n in found}
+        for number, info in sorted(found.items()):
+            blocks = sum(c for _, _, c, _ in info["extents"])
+            state = X.block_state(info["extents"], geo, free)
+            these = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
+            matched.add(number)
+            file_type = digest = None
+            if state == "free":
+                read = data_reader(info["extents"])
+                try:
+                    found_type = filetype.identify(read, blocks * geo.block_size)
+                    file_type = found_type["type"] if found_type else None
+                    if hashing and blocks * geo.block_size <= XFS_HASH_MAX:
+                        digest = hashlib.sha256(read(0, blocks * geo.block_size)).hexdigest()
+                except Exception as exc:
+                    notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
+            counts[state] += 1
+            counts["named"] += bool(these)
+            yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
+                   "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
+                   "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": blocks * geo.block_size,
+                   "extents": "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
+                                        for fb, fsb, c, u in info["extents"]),
+                   "blocks_state": state, "file_type": file_type, "blocks_sha256": digest,
+                   "note": None if state == "free" else "some or all of its blocks were reused: what is there now "
+                                                        "may be another file's"}
+        for entry, path in loose:
+            number = entry["inode"]
+            if number in matched or (number is None and entry["inode_low32"] in found_low):
+                continue
+            counts["names_only"] += 1
+            which = number if number is not None else f"low 32 bits {entry['inode_low32']}"
+            yield {**{c: None for c in XFS_DELETED_COLUMNS}, "inode": number, "names": path,
+                   "note": f"a deleted name whose inode ({which}) is in use again or holds no extents"}
+        result.summary.update(deleted_inodes=len(found), **counts)
+        result.notes.append(
+            "times are UTC; deleted is the inode's change time, which XFS sets when it frees it; the size is gone "
+            "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
+            "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
+            "since (or were, and freed again); blocks_sha256 is of its whole blocks (the size, and so the file's own "
+            "hash, is gone); names come from the entries left in block, leaf and node "
+            "directories (a short-form directory keeps none), matched to the inode by number")
+        result.notes.extend(notes)
+
+    return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
+
+
 GREP_COLUMNS = ["path", "offset", "pattern", "encoding", "context", "size", "deleted", "ref", "note"]
 GREP_MAX_SIZE = 256 << 20
 

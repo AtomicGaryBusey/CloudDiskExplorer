@@ -662,9 +662,10 @@ the owner on 2026-10-27.
 
 ### Filesystem feature parity
 
-- **XFS deleted-file recovery.** Deleted entries are recovered on NTFS, ReFS, FAT, exFAT, UDF, ext and ReiserFS; XFS
-  has none (APFS is explicitly not planned; XFS was simply never added). XFS removal clears much of the inode, so
-  recovery is partial at best (orphaned inodes, the log) — the gap and its difficulty recorded together.
+- ~~**XFS deleted-file recovery.**~~ (done 2026-10-31: `cdexp xfs-deleted`: free inodes that keep their extent
+  records, named from freed block/leaf/node directory entries, checked on images a Linux container made. Left: the
+  log, which holds files made and deleted before their inodes were written in place, and their earlier inode
+  copies; deleted entries in the GUI's tree; v4 (non-CRC) volumes not tested.)
 
 ### Verification passes (find the gaps, do not assume them)
 

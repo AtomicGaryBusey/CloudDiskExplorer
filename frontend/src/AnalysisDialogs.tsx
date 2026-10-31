@@ -100,6 +100,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "ds-store": ".DS_Store files",
   spotlight: "Spotlight store",
   grep: "Content search",
+  "xfs-deleted": "XFS deleted files",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -129,6 +130,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "ext-deleted": ["ext"],
   "ext-journal": ["ext"],
   "free-search": ["ext"],
+  "xfs-deleted": ["xfs"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
@@ -179,6 +181,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
+  { group: "Linux", kind: "xfs-deleted", label: "XFS deleted files…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-deleted: deleted files from the free inodes that still hold their extents, named from the entries left in directory blocks, with their times and whether their blocks are still free" },
   { group: "Linux", kind: "free-search", label: "Search free space…", icon: <DocumentSearch16Regular />, hint: "cdexp free-search: search only the blocks ext's bitmaps mark free, where deleted files' data stays, for text (UTF-8 and UTF-16LE) or bytes" },
   { group: "Linux", kind: "reiserfs-deleted", label: "Deleted ReiserFS files…", icon: <DocumentSearch16Regular />, hint: "cdexp reiserfs-deleted: deleted files and folders the ReiserFS journal's copies of leaves still hold, with their names, folders, times and data" },
   { group: "Linux", kind: "f2fs-deleted", label: "Deleted F2FS files…", icon: <DocumentSearch16Regular />, hint: "cdexp f2fs-deleted: deleted files whose inodes' older copies F2FS's log still holds (Android's userdata), with their names, folders, times and data" },
@@ -648,6 +651,8 @@ export function AnalysisDialog({
       case "installs":
       case "recent":
         return {};
+      case "xfs-deleted":
+        return hashing ? {} : { no_hash: true };
       case "spotlight":
         return { ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { deleted_only: true } : {}),
                  ...(wholeText ? { attributes: true } : {}) };
@@ -1162,7 +1167,7 @@ export function AnalysisDialog({
                   <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                 </Field>
               )}
-              {kind === "ext-deleted" && (
+              {(kind === "ext-deleted" || kind === "xfs-deleted") && (
                 <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}
                           label="Read each recoverable file for its type and SHA-256 (off: --no-hash, faster)" />
               )}

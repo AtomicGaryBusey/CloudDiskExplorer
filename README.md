@@ -28,7 +28,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 |---|---|---|
 | NTFS | the `$MFT` (one batch) | full tree from MFT records, including deleted entries |
 | ext2/3/4 | inode tables, then directory blocks | full walk from the cache |
-| XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
+| XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache; `cdexp xfs-deleted` finds deleted files whose inodes still hold their extents, named from freed directory entries |
 | FAT | (directory walk) | |
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
 | ReFS 3.4-3.14 | the object table, then every directory table level by level (own reader) | every metadata page's checksum is recomputed and reported |
@@ -693,6 +693,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   FAT, DIFAT and directory entries), PKWARE's ZIP application note, ECMA-376 (Office Open XML package names) and the
   OASIS OpenDocument specification (its `mimetype` member), ISO/IEC 14496-12 (MP4 `ftyp` boxes), and each other
   format's published signature.
+- XFS deleted files (`cdexp/xfsdeleted.py`, written from it): XFS Algorithms & Data Structures (the on-disk inode,
+  the inode and free space B+trees, directory data blocks and their free regions). Its test image is made by
+  xfsprogs (`mkfs.xfs`, `xfs_bmap`) and deleted from by Linux, in a Debian container
+  (`tests/fixtures/make-xfs-deleted.sh`).
 - Volume metadata (`cdexp/volmeta.py`, written from these): Microsoft's FAT specification ("FAT: General Overview of
   On-Disk Format" 1.03) and exFAT file system specification; the Linux kernel's ext4 documentation ("Super Block");
   XFS Algorithms & Data Structures; Apple's Technical Note TN1150 (HFS Plus Volume Format) and the Apple File System

@@ -592,6 +592,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Search index… | `search-index`: paths, `--store`, `--grep`, `--text` | CSV, JSON |
 | Windows artifacts ▸ Mail stores… | `mail`: paths, `--bodies` | CSV, JSON |
 | Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--grep`, `--after`, `--before` | CSV, JSON |
+| Linux ▸ XFS deleted files… (XFS) | `xfs-deleted` (reading for type and SHA-256, or `--no-hash`) | CSV, JSON |
 | Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
 | Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |
 | Any volume ▸ Photo EXIF…, ZIP records… | `exif`: paths; `zipscan`: a file, `--offset`, `--length` | CSV, JSON |
