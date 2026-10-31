@@ -50,11 +50,10 @@ Three fixtures provide real disk images:
 
 - `multi_fs_image` (ext4, XFS and NTFS) and `luks_image` (LUKS2) are decompressed from committed
   files, so their tests run on every platform with no extra tools.
-- `fat_image` is built at test time with macOS `hdiutil`. On other platforms its 11 tests are
-  **skipped** (pytest reports them as `s`): the end-to-end CLI tests, the GUI browse, download,
-  export, routing, refresh, `HEAD` ticket and layout-error tests, and the FAT case-insensitivity
-  and unknown-volume regression tests. Check the skip count before relying on a run made on Linux
-  or Windows.
+- The FAT images (`fat_image` and the FAT disks of `test_archives.py`, `test_cloud_targets.py`,
+  `test_fat_names.py` and `test_pcap.py`) were built at test time with macOS `hdiutil`, so their 33 tests
+  were skipped elsewhere. Since 2026-10-30 they are committed (`tests/fixtures/fat*.img.gz`, made by
+  `make-fat-images.sh` on macOS) and run on every platform.
 
 Five skips are expected everywhere: `test_planner_index_matches_plain_walk[ntfs]`, because NTFS has no
 directory-walk builder to compare against; `test_every_file_from_aws` in `test_ebs.py`, which runs only
@@ -74,7 +73,7 @@ Defined in `tests/conftest.py`, plus a few per-file fixtures.
 | Fixture | Scope | What it provides |
 |---|---|---|
 | `range_server` | function | A function `serve(path) -> url`. It starts a local `ThreadingHTTPServer` on `127.0.0.1` that serves the file with HTTP `Range` support: `HEAD` returns `Content-Length` and an `ETag`; `GET` requires a `Range: bytes=START-END` header and returns `206`. The URL has a fake SAS query, `?sv=test&sig=SECRET`, so tests can assert that `SECRET` never appears in output, logs, manifests or API responses. `serve.handler.requests_seen` records the requested ranges. The server does not implement Get Page Ranges, so `allocated` is `None` unless a test sets it. |
-| `fat_image` | session | A 40 MB disk image with an MBR and one FAT32 partition, built with `hdiutil create -fs "MS-DOS FAT32" -layout MBRSPUD`, mounted, filled with `/Windows/System32/hello.txt` (`hello from fat\n`) and `/big.bin` (3 MiB + 123 random bytes), detached, and converted to a raw `.cdr` image. Skipped if `hdiutil` is missing. |
+| `fat_image` | session | `tests/fixtures/fat32-test.img.gz` decompressed: a 40 MB disk image with an MBR and one FAT32 partition, holding `/Windows/System32/hello.txt` (`hello from fat\n`) and `/big.bin` (3 MiB + 123 seeded random bytes). Made on macOS by `tests/fixtures/make-fat-images.sh` (`hdiutil create -fs "MS-DOS FAT32" -layout MBRSPUD`, filled, converted to raw), which also makes the FAT images of `test_archives.py`, `test_cloud_targets.py`, `test_fat_names.py` and `test_pcap.py`. The script zeroes the free space and the leftovers of macOS's `._` files, so nothing of the Mac that made them is in the images. |
 | `multi_fs_image` (`test_filesystems.py`) | session | `tests/fixtures/multi-fs.img.gz` decompressed to a temporary file. See [The multi-filesystem fixture](#the-multi-filesystem-fixture). |
 | `luks_image` (`test_encryption.py`, `test_gui.py`) | session | `tests/fixtures/luks2.img.gz` decompressed to a temporary file. See [The LUKS fixture](#the-luks-fixture). |
 | `luks_disk` (`test_gui.py`) | function | Adds `luks_image`, served through `range_server`, to the GUI server as disk `enc` |

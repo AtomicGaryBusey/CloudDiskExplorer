@@ -30,6 +30,7 @@ from cdexp.blob import LocalDisk, RemoteDisk
 from cdexp.disk import get_volume, volumes
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 HERE = Path(__file__).parent / "fixtures" / "archives"
 MANIFEST = json.loads((HERE / "archives.json").read_text(encoding="utf-8"))
@@ -258,19 +259,10 @@ def test_inner_sources(tmp_path, capsys, monkeypatch):
         cli.main(["info", f"inner:{nested}#images/floppy.img"])
 
 
-@pytest.mark.skipif(not shutil.which("hdiutil"), reason="needs hdiutil to build a FAT image holding a zip")
 def test_zip_inside_a_file_system(tmp_path, capsys, monkeypatch):
+    # a FAT16 volume (no partition table) holding /loot.zip: tests/fixtures/fat16-zip.img.gz (make-fat-images.sh)
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
-    dmg = tmp_path / "fat.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "8m", "-fs", "MS-DOS FAT16", "-volname", "CASE",
-                    "-layout", "NONE", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True)
-    mount = [line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0]
-    try:
-        shutil.copy(HERE / "basic.zip", Path(mount) / "loot.zip")
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
-    subprocess.run(["hdiutil", "convert", "-quiet", str(dmg), "-format", "UDTO", "-o", str(tmp_path / "fat")], check=True)
+    fixturecopy.gunzip("fat16-zip.img.gz", tmp_path / "fat.cdr")
     source = f"inner:{tmp_path / 'fat.cdr'}#/loot.zip"
     cli.main(["ls", source, "/docs"])
     assert "notes.txt" in capsys.readouterr().out

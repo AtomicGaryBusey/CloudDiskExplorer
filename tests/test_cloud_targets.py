@@ -1,13 +1,11 @@
 """The AWS and Google Cloud artifact sets of `collect` (sources: docs/forensics/aws-gcp-artifacts.md)."""
 
-import shutil
-import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from cdexp import cli, ops, targets
+import fixturecopy
 
 # Paths the vendors' documentation or agent source gives, as they appear on a disk (one or more per row). Those
 # marked "seen" were on the real guests checked on 2026-10-16 (docs/forensics/aws-gcp-artifacts.md).
@@ -139,23 +137,8 @@ ON_IMAGE = {
 
 @pytest.fixture
 def cloud_image(tmp_path_factory):
-    if not shutil.which("hdiutil"):
-        pytest.skip("needs hdiutil to build the FAT test image")
-    work = tmp_path_factory.mktemp("cloudfat")
-    dmg = work / "t.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname", "CLOUD",
-                    "-layout", "MBRSPUD", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True,
-                         encoding="utf-8")
-    mount = [line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0]
-    try:
-        for name, text in ON_IMAGE.items():
-            (Path(mount) / name).parent.mkdir(parents=True, exist_ok=True)
-            (Path(mount) / name).write_text(text, encoding="utf-8")
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
-    subprocess.run(["hdiutil", "convert", "-quiet", str(dmg), "-format", "UDTO", "-o", str(work / "t")], check=True)
-    return work / "t.cdr"
+    # the files of ON_IMAGE on FAT32: tests/fixtures/fat32-cloud.img.gz (make-fat-images.sh; rebuild it on a change)
+    return fixturecopy.gunzip("fat32-cloud.img.gz", tmp_path_factory.mktemp("cloudfat") / "t.cdr")
 
 
 def test_collect_finds_cloud_artifacts_by_default(env, cloud_image, capsys):

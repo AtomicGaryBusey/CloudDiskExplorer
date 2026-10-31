@@ -1,13 +1,11 @@
 """FAT 8.3 names stored in capitals with DIR_NTRes case bits show in lower case, as Windows and Linux show them."""
 
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
 from cdexp import cli
 from cdexp.fatfix import cased_short_name
+import fixturecopy
 
 
 def test_cased_short_name():
@@ -40,26 +38,8 @@ NAMES = {
 
 @pytest.fixture
 def image(tmp_path_factory):
-    if not shutil.which("hdiutil"):
-        pytest.skip("needs hdiutil to build the FAT test image")
-    work = tmp_path_factory.mktemp("fatcase")
-    dmg = work / "t.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname", "CASE",
-                    "-layout", "MBRSPUD", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True,
-                         encoding="utf-8")
-    mount = Path([line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0])
-    try:
-        (mount / "config").mkdir()
-        for name in NAMES:
-            if name != "config":
-                (mount / "config" / name).write_text(f"this is {name}\n", encoding="utf-8")
-        for junk in mount.rglob("._*"):
-            junk.unlink()
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", str(mount)], check=True)
-    subprocess.run(["hdiutil", "convert", "-quiet", str(dmg), "-format", "UDTO", "-o", str(work / "t")], check=True)
-    return work / "t.cdr"
+    # the names of NAMES on FAT32: tests/fixtures/fat32-names.img.gz (make-fat-images.sh; rebuild it on a change)
+    return fixturecopy.gunzip("fat32-names.img.gz", tmp_path_factory.mktemp("fatcase") / "t.cdr")
 
 
 def test_short_names_keep_their_case(env, image, capsys):

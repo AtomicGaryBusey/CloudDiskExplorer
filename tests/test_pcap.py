@@ -7,14 +7,13 @@ naming a server, captured by tcpdump; the .pcapng is editcap's copy of it, and p
 
 import hashlib
 import json
-import shutil
 import struct
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, pcap
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 TSHARK = json.loads((FIX / "pcap-loopback.json").read_text(encoding="utf-8"))
@@ -79,27 +78,8 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture(scope="module")
 def disk(tmp_path_factory):
     """A FAT disk with both captures in a folder, and a .cap and a .dmp that are not captures."""
-    if not shutil.which("hdiutil"):
-        pytest.skip("needs hdiutil to build the FAT test image")
-    work = tmp_path_factory.mktemp("pcapdisk")
-    dmg = work / "p.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname", "PCAP",
-                    "-layout", "MBRSPUD", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True,
-                         encoding="utf-8")
-    mount = Path([line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0])
-    try:
-        (mount / "captures").mkdir()
-        shutil.copyfile(FIX / "pcap-loopback.pcap", mount / "captures" / "lo.pcap")
-        shutil.copyfile(FIX / "pcap-loopback.pcapng", mount / "captures" / "lo.pcapng")
-        (mount / "screen.cap").write_bytes(b"not a capture" * 10)
-        shutil.copyfile(FIX / "pcap-loopback.pcap", mount / "interception")       # no extension: found by content
-        (mount / "README").write_bytes(b"not a capture either" * 3)
-        (mount / "memory.dmp").write_bytes(b"PAGEDU64" + bytes(100))
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", str(mount)], check=True)
-    subprocess.run(["hdiutil", "convert", "-quiet", str(dmg), "-format", "UDTO", "-o", str(work / "p")], check=True)
-    return work / "p.cdr"
+    # tests/fixtures/fat32-pcap.img.gz (make-fat-images.sh)
+    return fixturecopy.gunzip("fat32-pcap.img.gz", tmp_path_factory.mktemp("pcapdisk") / "p.cdr")
 
 
 def test_the_command_finds_every_capture(env, disk, capsys):

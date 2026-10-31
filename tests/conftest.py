@@ -1,8 +1,5 @@
 import http.server
-import os
 import re
-import shutil
-import subprocess
 import threading
 from pathlib import Path
 
@@ -61,20 +58,8 @@ def range_server(tmp_path):
 
 @pytest.fixture(scope="session")
 def fat_image(tmp_path_factory):
-    """A small MBR disk with one FAT32 partition and a couple of files (macOS hdiutil)."""
-    if not shutil.which("hdiutil"):
-        pytest.skip("needs hdiutil to build the FAT test image")
-    work = tmp_path_factory.mktemp("fat")
-    dmg = work / "t.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname", "TEST",
-                    "-layout", "MBRSPUD", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True, encoding="utf-8")
-    mount = [line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0]
-    try:
-        (Path(mount) / "Windows" / "System32").mkdir(parents=True)
-        (Path(mount) / "Windows" / "System32" / "hello.txt").write_text("hello from fat\n", encoding="utf-8")
-        (Path(mount) / "big.bin").write_bytes(os.urandom(3 * 1024 * 1024 + 123))
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
-    subprocess.run(["hdiutil", "convert", "-quiet", str(dmg), "-format", "UDTO", "-o", str(work / "t")], check=True)
-    return work / "t.cdr"
+    """A small MBR disk with one FAT32 partition and a couple of files (tests/fixtures/fat32-test.img.gz, made by
+    macOS: make-fat-images.sh)."""
+    import fixturecopy
+
+    return fixturecopy.gunzip("fat32-test.img.gz", tmp_path_factory.mktemp("fat") / "t.cdr")

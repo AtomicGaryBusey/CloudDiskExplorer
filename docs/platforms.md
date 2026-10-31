@@ -43,7 +43,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 |---|---|---|
 | `az`, `aws`, `gcloud` | the cloud commands | all; the user installs and signs in |
 | bsdtar, 7-Zip | members in methods cdexp does not decode | see above |
-| `hdiutil` | building some test images, and the Apple image fixtures | macOS only; tests that need it are skipped elsewhere |
+| `hdiutil` | rebuilding test fixtures (the FAT images, `make-fat-images.sh`; the Apple images) | macOS only; the images are committed, so the tests that read them run everywhere |
 
 ## For per-platform releases
 

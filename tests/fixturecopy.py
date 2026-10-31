@@ -33,3 +33,13 @@ def copy(source, destination):
     with open(source, "rb") as src, open(destination, "wb") as dst:
         copyfileobj(src, dst)
     return destination
+
+
+def gunzip(name: str, destination):
+    """tests/fixtures/NAME (gzip) decompressed, sparsely, to `destination`."""
+    import gzip
+    from pathlib import Path
+
+    with gzip.open(Path(__file__).parent / "fixtures" / name) as src, open(destination, "wb") as dst:
+        copyfileobj(src, dst)
+    return destination
