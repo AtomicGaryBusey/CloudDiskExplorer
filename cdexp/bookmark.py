@@ -122,7 +122,9 @@ def parse(raw: bytes) -> Bookmark:
 
 
 def _key(value):
-    return value if isinstance(value, (str, int)) else repr(value)
+    """A dictionary item's key as given where it is text or a number; otherwise only its type's name (a repr would
+    walk a shared structure once per reference)."""
+    return value if isinstance(value, (str, int)) else f"<{type(value).__name__}>"
 
 
 def path(b: Bookmark) -> str | None:

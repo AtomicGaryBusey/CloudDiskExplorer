@@ -93,6 +93,12 @@ def test_crafted_references_cannot_multiply_work():
     start = time.monotonic()
     found = bookmark.parse(_crafted(items, 0x1004))
     assert time.monotonic() - start < 2 and isinstance(found["path"], list)
+    # The same nesting as a dictionary's key: not written out as text.
+    key = 4 + sum(8 + len(b) for _, b in items[:-1])
+    nested = items + [(0x0701, key.to_bytes(4, "little") + (4).to_bytes(4, "little"))]
+    start = time.monotonic()
+    assert bookmark.parse(_crafted(nested, 0x1004))["path"] == {"<list>": "x"}
+    assert time.monotonic() - start < 2
     # An array that lists itself, and relative URLs doubling 16 times: no loop, no 2**16-fold string.
     assert bookmark.parse(_crafted([(0x0601, (4).to_bytes(4, "little"))], 0x1004))["path"] == [None]
     items, prev = [(0x0101, b"y" * 1000)], 4
