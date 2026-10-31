@@ -5494,6 +5494,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                     "with /private/var/db/uuidtext) or a .logarchive folder")
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
+    p.add_argument("--fast", action="store_true",
+                   help="with --after/--before: skip the parts of the logs their catalogs date outside the window "
+                        "without reading them (much faster; trusts those dates, which can be edited: the skipped "
+                        "parts are counted in the notes)")
     p.add_argument("--grep", metavar="REGEX", help="only messages matching this (any case)")
     p.add_argument("--process", metavar="TEXT", help="only processes whose path holds this (any case)")
     p.add_argument("--subsystem", metavar="NAME", help="only subsystems beginning with this, such as com.apple.TCC")

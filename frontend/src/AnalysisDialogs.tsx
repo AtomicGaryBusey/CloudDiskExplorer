@@ -624,7 +624,7 @@ export function AnalysisDialog({
       case "text-logs":
         return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
       case "unified-log":
-        return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}),
+        return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { fast: true } : {}),
                  ...(ulProcess.trim() ? { process: ulProcess.trim() } : {}),
                  ...(ulSubsystem.trim() ? { subsystem: ulSubsystem.trim() } : {}) };
       case "search-index":
@@ -1057,9 +1057,11 @@ export function AnalysisDialog({
                       <Input className="mono" value={ulSubsystem} placeholder="com.apple.TCC" onChange={(_, d) => setUlSubsystem(d.value)} />
                     </Field>
                   </div>
-                  <Field label="Messages matching (--grep)" hint="A regular expression, any case. A time window reads much faster: parts of the logs outside it are not even decompressed">
+                  <Field label="Messages matching (--grep)" hint="A regular expression, any case">
                     <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                   </Field>
+                  <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                            label="Fast with a time window (--fast): skip the parts of the logs their catalogs date outside it. Those dates can be edited; the skipped parts are counted in the notes" />
                 </>
               )}
               {kind === "text-logs" && (

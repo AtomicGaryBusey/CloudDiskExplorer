@@ -2095,6 +2095,9 @@ def run_unified_log(session, opts, log) -> Result:
     if live is not None:
         tracev3.append(live)
     log(f"reading {len(tracev3)} tracev3 file(s), {len(boots)} boot(s) in timesync")
+    if getattr(opts, "fast", False) and (after is not None or before is not None):
+        notes.append("--fast: parts of the logs were skipped by the times their catalogs give, which can be edited; "
+                     "each file's note says how many. Without --fast every event is read and filtered by its own time")
 
     def rows(result):
         counts: Counter = Counter()
@@ -2102,7 +2105,8 @@ def run_unified_log(session, opts, log) -> Result:
             told: list = []
             try:
                 data = read(row)
-                window = (after, before) if after is not None or before is not None else None
+                window = (after, before) if getattr(opts, "fast", False) and (after is not None or
+                                                                              before is not None) else None
                 for e in unifiedlog.events(data, boots, strings, told, window=window):
                     counts["events"] += 1
                     if after is not None and (e["time"] is None or e["time"] < after) or \

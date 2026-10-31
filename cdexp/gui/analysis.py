@@ -86,7 +86,8 @@ KINDS = {
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
     "unified-log": (None, {"path": None, "after": None, "before": None, "grep": None, "process": None,
-                           "subsystem": None, "kinds": None, "levels": None, "format": "csv", "output": None}),
+                           "subsystem": None, "kinds": None, "levels": None, "fast": False, "format": "csv",
+                           "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
@@ -487,6 +488,9 @@ class Analyses:
                     raise ApiError(400, f"{key}: not an ISO 8601 time", "bad_request")
             opts["kinds"] = strings("kinds", {"log", "activity", "signpost", "statedump", "simpledump", "loss"})
             opts["levels"] = strings("levels", {"Default", "Info", "Debug", "Error", "Fault"})
+            if not isinstance(body.get("fast", False), bool):
+                raise ApiError(400, "fast must be true or false", "bad_request")
+            opts["fast"] = body.get("fast") is True
         elif kind == "quarantine":
             if not isinstance(body.get("all", False), bool):
                 raise ApiError(400, "all must be true or false", "bad_request")

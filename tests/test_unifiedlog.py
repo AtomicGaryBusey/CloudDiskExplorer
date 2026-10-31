@@ -66,16 +66,20 @@ def _header() -> bytes:
 MAIN = uuid.UUID("D339377B-2AD6-3AED-8AF7-2A437F8C71FE")
 
 
-def _catalog() -> bytes:
+def _catalog(spans=()) -> bytes:
     uuids = MAIN.bytes + uuid.UUID(int=7).bytes
     strings = b"com.example.sub\0general\0"
     proc = struct.pack("<HHHHQIIIIII", 0, 0, 0, 1, 0x1234, 7, 1, 501, 0, 1, 0)
     proc += struct.pack("<IIHIH", 0x4000, 0, 0, 0x1000, 0)
     proc += struct.pack("<II", 1, 0) + struct.pack("<HHH", 3, 0, 16)
     proc += bytes(-(len(proc)) % 8)
-    head = struct.pack("<HHHHH", 32, 32 + len(strings), 1, 32 + len(strings) + len(proc), 0) + bytes(6) + \
+    sub = b""
+    for start, end in spans:                       # each following chunkset's earliest and latest Mach time
+        sub += struct.pack("<QQIII", start, end, 0, 0x100, 0) + struct.pack("<I", 0)
+        sub += bytes(-(len(uuids) + len(strings) + len(proc) + len(sub)) % 8)
+    head = struct.pack("<HHHHH", 32, 32 + len(strings), 1, 32 + len(strings) + len(proc), len(spans)) + bytes(6) + \
         struct.pack("<Q", 0)
-    return _chunk(ul.CATALOG, 0x11, head + uuids + strings + proc)
+    return _chunk(ul.CATALOG, 0x11, head + uuids + strings + proc + sub)
 
 
 def _firehose(points) -> bytes:
@@ -357,3 +361,24 @@ def test_the_unified_log_command(tmp_path, monkeypatch):
     assert analysis.Analyses._options("unified-log", {"process": "Safari", "levels": ["Error"]}).process == "Safari"
     with pytest.raises(Exception, match="grep"):
         analysis.Analyses._options("unified-log", {"grep": "("})
+
+
+def test_a_catalog_that_lies_about_times_hides_nothing_unless_fast():
+    # the catalog dates the chunkset a day later than its record (a crafted file): read in full by default; with a
+    # window (--fast) it is skipped and the skip is noted; a catalog whose date count does not match its chunksets is
+    # not trusted at all (the security review)
+    sync = struct.pack("<HHI", 0xBBB0, 48, 0) + BOOT.bytes + struct.pack("<IIQiI", 125, 3, 0, 0, 0)
+    sync += struct.pack("<HHIQQiI", 0x7354, 32, 0, 0, 1793404800 * 10 ** 9, 0, 0)
+    boots = {}
+    ul.read_timesync(sync, boots)
+    day = 86400 * 10 ** 9 * 3 // 125
+    point = [(4, 0, 0x2, 0x100, 42, 5, b"\x00\x00")]
+    lying = _header() + _catalog([(day, day + 10)]) + _chunkset(_firehose(point))
+    window = (1793404800 * 10 ** 9, 1793404801 * 10 ** 9)
+    strings = ul.Strings(lambda rel: None)
+    assert [e["thread"] for e in ul.events(lying, boots, strings)] == [42]
+    notes = []
+    assert list(ul.events(lying, boots, strings, notes, window=window)) == []
+    assert any("1 chunkset(s) not read" in n for n in notes)
+    mismatched = _header() + _catalog([(day, day + 10), (day, day + 10)]) + _chunkset(_firehose(point))
+    assert [e["thread"] for e in ul.events(mismatched, boots, strings, window=window)] == [42]

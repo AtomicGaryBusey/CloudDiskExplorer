@@ -1907,7 +1907,7 @@ macOS unified logs (macOS 10.12 and later): every event of the `.tracev3` files,
 Data volume, or macOS as it boots.
 
 ```
-cdexp unified-log [-v LABEL] [--path FOLDER] [--after TIME] [--before TIME] [--grep REGEX] [--process TEXT]
+cdexp unified-log [-v LABEL] [--path FOLDER] [--after TIME] [--before TIME] [--fast] [--grep REGEX] [--process TEXT]
                   [--subsystem NAME] [--kind KIND]... [--level LEVEL]... [--format csv|json] [-o FILE] DISK
 ```
 
@@ -1917,9 +1917,12 @@ It reads `/private/var/db/diagnostics` (Persist, Special, Signpost, HighVolume a
 `activity`, `signpost`, `statedump`, `simpledump`, `loss`), `level` (Default, Info, Debug, Error, Fault), `process`
 and `pid`, `euid`, `subsystem`, `category`, `message`, `sender` (the library that logged it), `thread`,
 `activity` and `parent`, the signpost's `signpost_name`, `signpost_type`, `signpost_scope` and `signpost_id`, the
-`format` string, the `boot` and the `file`. The filters are applied as the events are read; with `--after` or
-`--before`, the parts of the logs wholly outside the window are not even decompressed (a 25-second window of a VM's
-450 MB of logs: 6 s, against 6 minutes for all of them). Rows come in each file's order (Persist, Special,
+`format` string, the `boot` and the `file`. The filters are applied to each event as it is read, by its own time.
+Reading all of a VM's 450 MB of logs takes about 6 minutes. With `--fast` and a time window, the parts of the logs
+their catalogs date wholly outside the window are not even decompressed (that 25-second window in 6 s, the same
+events). That trusts the catalogs' dates, which anyone who edits a file can change, so it is not the default: each
+file's note says how many parts were skipped, and a catalog whose dates do not match the parts that follow it is
+not used to skip any. Rows come in each file's order (Persist, Special,
 Signpost, HighVolume, then the live file), not merged by time as `log show` does.
 
 The format was read from Joachim Metz's dtformats and Mandiant's macos-UnifiedLogs (documentation; no code copied)

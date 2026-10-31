@@ -1069,26 +1069,41 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
     """Every event of a tracev3 file, in file order, as dicts: time (ns, UTC; None where no timesync record covers
     it), mach (continuous time), boot, kind (log, activity, signpost, statedump, simpledump, loss), level, pid, euid,
     process, sender, subsystem, category, thread, activity, message, format, and for signposts signpost_id,
-    signpost_name, signpost_type, signpost_scope."""
+    signpost_name, signpost_type, signpost_scope.
+
+    `window` (after, before), for --fast only: a chunkset the catalog says is wholly outside it is not decompressed.
+    That trusts the catalog's times, which anyone who edits the file can change, so the skipped chunksets are named
+    in `notes`, and a catalog listing a different number of times than chunksets follow it is not trusted at all."""
     notes = notes if notes is not None else []
     header, sets, oversize = None, [], {}
     margin = 2_000_000_000              # a chunkset is skipped only when wholly 2 s outside the window
-    for tag, _subtag, at, size in chunks(data):
+    listed = list(chunks(data))
+    following, current = {}, None       # each catalog's offset: how many chunksets follow it
+    for tag, _subtag, at, _size in listed:
+        if tag == CATALOG:
+            current = at
+            following[at] = 0
+        elif tag == CHUNKSET and current is not None:
+            following[current] += 1
+    skipped = []
+    for tag, _subtag, at, size in listed:
         if tag == HEADER:
             header = read_header(data, at, size)
         elif tag == CATALOG:
             catalog = read_catalog(data, at, size)
             sets.append((catalog, []))
             seen = 0
+            trusted = len(catalog.spans) == following.get(at)
         elif tag == CHUNKSET and sets:
             span = catalog.spans[seen] if seen < len(catalog.spans) else None
             seen += 1
-            if window is not None and span is not None and header is not None:
+            if window is not None and trusted and span is not None and header is not None:
                 first, last = (wall_ns(boots, header.boot_uuid, t) for t in span)
                 after, before = window
                 if first is not None and last is not None and (
                         after is not None and last < after - margin or before is not None and first > before + margin):
-                    continue                    # wholly outside the window: not decompressed
+                    skipped.append(at - 16)     # wholly outside the window by the catalog: not decompressed
+                    continue
             try:
                 inner = decompress(data, at, size)
             except Exception as exc:
@@ -1108,6 +1123,9 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
             except LogError as exc:             # a damaged chunk: the chunks before it are kept
                 notes.append(f"the chunkset at {at - 16} is damaged: {exc}")
     boot = header.boot_uuid if header else None
+    if skipped:
+        notes.append(f"--fast: {len(skipped)} chunkset(s) not read, outside the window by their catalog's times (at "
+                     f"{', '.join(map(str, skipped[:5]))}{', ...' if len(skipped) > 5 else ''})")
 
     def base(proc_id, mach, catalog):
         process = catalog.processes.get(proc_id)

@@ -634,7 +634,8 @@ the owner on 2026-10-27.
   chosen by the owner over Mandiant's Rust tool as an external program). Checked against `log show` on the archive
   macOS collected from the cdexp-macOS VM: every event of two minutes on different days and boots. Left: Apple's
   decoders beyond those seen (a value with none is shown as its number), location's custom state dumps, merging
-  events across files by time, and speed without a time window (6 minutes for the VM's 450 MB). Reference: `log
+  events across files by time, and speed (6 minutes for the VM's 450 MB; `--fast` skips by the catalogs' dates,
+  which can be edited, so it is opt-in). Reference: `log
   show` on that archive in narrow windows only (the whole VM exports to 40 GB of ndjson).
 - **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
   free-space byte scan. There is no indexed full-text search over file *contents*, run where the disk lives (the
