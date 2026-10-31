@@ -63,7 +63,7 @@ def relative_candidate(source: str, rel: str) -> str | None:
         return urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel))))
     if "://" in source:    # gcp://, ebs://: no folder of sibling files
         return None
-    return normpath(join(dirname(source), rel))
+    return os.path.normpath(os.path.join(os.path.dirname(source), rel))    # a Windows path's folder too
 
 
 def file_name(path: str) -> str | None:

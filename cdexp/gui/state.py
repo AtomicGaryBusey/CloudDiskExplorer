@@ -235,7 +235,7 @@ class DiskView(io.RawIOBase):
             if isinstance(disk, RemoteDisk):  # get_page is thread-safe; only the position isn't
                 page, offset = divmod(self._pos, disk.page)
                 piece = disk.get_page(page)[offset: offset + n]
-            elif isinstance(disk, io.FileIO):
+            elif isinstance(disk, io.FileIO) and hasattr(os, "pread"):     # Windows has none: locked below
                 piece = os.pread(disk.fileno(), n, self._pos)
             else:
                 # Composite disks (Storage Spaces) keep one position; serialize their reads.

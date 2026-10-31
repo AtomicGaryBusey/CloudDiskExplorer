@@ -21,6 +21,7 @@ Directories that have no entry of their own are made up from the paths below the
 from __future__ import annotations
 
 import io
+import os
 import stat
 import struct
 import zlib
@@ -512,8 +513,9 @@ def source_name(fh) -> str | None:
     for attr in ("path", "url", "name"):
         value = getattr(root, attr, None)
         if isinstance(value, str) and value:
-            value = value.split("?", 1)[0].rstrip("/")
-            return value.rsplit("/", 1)[-1] or None
+            if "://" in value:
+                return value.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1] or None
+            return os.path.basename(value.rstrip(os.sep + "/")) or None      # a Windows path's name too
     return None
 
 

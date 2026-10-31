@@ -360,7 +360,7 @@ def local_band_opener(bundle: str):
         if not os.path.realpath(path).startswith(root + os.sep):
             raise SparseError(f"{path} is outside the sparse bundle (a symbolic link in it?)")
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         except FileNotFoundError:
             return None
         except OSError as exc:

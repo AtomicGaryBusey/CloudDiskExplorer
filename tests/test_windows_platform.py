@@ -279,3 +279,67 @@ def test_a_punched_hole_is_given_back_and_reads_as_zeros(tmp_path):
     data = path.read_bytes()
     assert all(data[k << 22:(k << 22) + 4096] == b"x" * 4096 for k in range(16))
     assert data.count(b"x") == 16 * 4096
+
+
+def test_the_gui_reads_a_local_image_without_os_pread(tmp_path, monkeypatch):
+    # Windows has no os.pread: every GUI read of a local raw image failed (502, "module 'os' has no attribute
+    # 'pread'"). Found by the Windows suite run at 4304e13.
+    from cdexp.disk import LocalDisk
+    from cdexp.gui.state import DiskView
+
+    image = tmp_path / "raw.img"
+    image.write_bytes(bytes(range(256)) * 64)
+    monkeypatch.delattr(os, "pread", raising=False)
+    view = DiskView(LocalDisk(str(image)))
+    view.seek(1000)
+    assert view.read(300) == (bytes(range(256)) * 64)[1000:1300]
+
+
+def test_a_parent_beside_a_child_is_found_on_a_windows_path(monkeypatch):
+    # posixpath's dirname of C:\imgs\child.vmdk is "": the parent was looked for in the current folder, and VMDK,
+    # qcow2, VHD, VHDX and VDI chains given as Windows paths did not open
+    import ntpath
+    import types
+
+    from cdexp import vhd
+
+    monkeypatch.setattr(vhd, "os", types.SimpleNamespace(path=ntpath))
+    assert vhd.relative_candidate(r"C:\Users\AGB\imgs\child.vmdk", "base.vmdk") == r"C:\Users\AGB\imgs\base.vmdk"
+    assert vhd.relative_candidate(r"C:\imgs\snap\child.vhdx", "..\\base.vhdx") == r"C:\imgs\base.vhdx"
+    assert vhd.relative_candidate("https://h/c/d/child.vhd?sig=x", "base.vhd") == "https://h/c/d/base.vhd?sig=x"
+
+
+def test_a_bare_compressed_file_is_named_from_a_windows_path(monkeypatch):
+    # notes.txt.zst given as C:\...\notes.txt.zst listed its member as "\Users\...\notes.txt"
+    import ntpath
+    import types
+
+    from cdexp import archive
+
+    monkeypatch.setattr(archive, "os", types.SimpleNamespace(path=ntpath, sep="\\"))
+    assert archive.source_name(types.SimpleNamespace(path=r"C:\Users\AGB\fixtures\notes.txt.zst")) == "notes.txt.zst"
+    assert archive.source_name(types.SimpleNamespace(url="https://h/c/random.bin.xz?sig=x")) == "random.bin.xz"
+
+
+def test_bundles_open_where_there_is_no_o_nofollow(tmp_path, monkeypatch):
+    # os.O_NOFOLLOW does not exist on Windows: opening any band of a local Parallels or sparse bundle raised
+    # AttributeError. The realpath check before the open still refuses a link out of the bundle.
+    from cdexp import parallels
+
+    (tmp_path / "b.hdd").mkdir()
+    (tmp_path / "b.hdd" / "band").write_bytes(b"data")
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    opener = parallels.local_opener(str(tmp_path / "b.hdd"))
+    with opener(str(tmp_path / "b.hdd" / "band")) as f:
+        assert f.read() == b"data"
+
+
+def test_a_refused_connection_is_described_in_windows_words():
+    import requests
+
+    from cdexp import blob
+
+    exc = requests.ConnectionError("HTTPConnectionPool(host='127.0.0.1', port=9): Max retries exceeded (Caused by "
+                                   "NewConnectionError('[WinError 10061] No connection could be made because the "
+                                   "target machine actively refused it'))")
+    assert blob._plain_failure(exc, "127.0.0.1") == "127.0.0.1 refused the connection"

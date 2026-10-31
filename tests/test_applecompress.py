@@ -90,17 +90,22 @@ def test_without_the_library_nothing_changes(monkeypatch):
 def test_an_lzfse_block_that_does_not_advance_is_refused_not_looped_on():
     """A crafted bvx2 header of size 0 with nothing in it kept the block walk at the same place forever (the DMG reader
     walks it too). Found by an automated security review, 2026-10-20."""
-    import signal
+    import threading
 
     from cdexp.udif import UdifError, _lzfse_raw_size
 
     stuck = b"bvx2" + bytes(4) + bytes(24) + b"bvx$"
-    previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("looped")))
-    signal.alarm(5)
-    try:
-        with pytest.raises(UdifError, match="does not advance"):
+    outcome = {}
+
+    def walk():     # in a thread joined with a time limit: a loop fails the test on every OS (no SIGALRM on Windows)
+        try:
             _lzfse_raw_size(stuck)
-        assert applecompress.lzfse(stuck, 65536) is None
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
+        except UdifError as exc:
+            outcome["refused"] = str(exc)
+        outcome["lzfse"] = applecompress.lzfse(stuck, 65536)
+
+    thread = threading.Thread(target=walk, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), "looped"
+    assert "does not advance" in outcome.get("refused", "") and outcome["lzfse"] is None

@@ -252,7 +252,7 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
     if "NameResolutionError" in text or "Failed to resolve" in text or "nodename nor servname" in text \
             or "Name or service not known" in text or "getaddrinfo failed" in text:
         return f"cannot resolve host {host} (check the URL, the network or DNS)"
-    if "Connection refused" in text or "ConnectionRefusedError" in text:
+    if "Connection refused" in text or "ConnectionRefusedError" in text or "WinError 10061" in text:
         return f"{host} refused the connection"
     if "Connection reset" in text or "ConnectionResetError" in text or "Connection aborted" in text:
         return f"{host} reset the connection (it will be tried again; a network or server problem)"
