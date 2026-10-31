@@ -320,7 +320,8 @@ def _open_fat_deleted(fs, entry, raw: bytes):
     if state == fatdeleted.EMPTY:
         return io.BytesIO(b"")
     if state == fatdeleted.READABLE:
-        return RunlistStream(fs.data_stream, [(candidates[0] - 2, -(-size // fs.cluster_size))], size, fs.cluster_size)
+        first = candidates[0] if len(candidates) == 1 else fatdeleted.narrowed(fs, candidates, size)[0]
+        return RunlistStream(fs.data_stream, [(first - 2, -(-size // fs.cluster_size))], size, fs.cluster_size)
     if state == fatdeleted.AMBIGUOUS:
         places = ", ".join(f"{c} (byte {fatdeleted.cluster_offset(fs, c)})" for c in candidates[:8])
         raise ContentsUnavailable(f"deleted file {entry['path']}: the high 16 bits of its first cluster are 0, as "

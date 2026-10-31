@@ -69,22 +69,17 @@ def test_windows_clears_fat32s_high_cluster_bits(env, windows, capsysbinary):
     assert before[at] == ord("A") and after[at] == 0xE5
     assert struct.unpack_from("<HH", before, at + 20)[0] == 1 and struct.unpack_from("<H", after, at + 20)[0] == 0
     image = windows / "windel-FAT32.vhd"
-    with pytest.raises(SystemExit):
-        cli.main(["cat", str(image), "/A long deleted name.txt"])
-    err = _err(capsysbinary)
-    assert "starts at one of 2 clusters (16391" in err and "81927" in err
-    cli.main(["stat", str(image), "/A long deleted name.txt"])
-    out = _out(capsysbinary)
-    assert "candidates 16391, 81927" in out and "not readable: the first cluster is one of the candidates" in out
-    # The second candidate holds it, as `cdexp read` shows: the place the 'before' entry named.
-    cli.main(["stat", str(image), "/A long deleted name.txt"])
-    capsysbinary.readouterr()
     part = struct.unpack_from("<I", after, 446 + 8)[0] * 512
     bps, spc, reserved, nfats = struct.unpack_from("<HBHB", after, part + 11)
     fat_size, = struct.unpack_from("<I", after, part + 36)
     offset = (reserved + nfats * fat_size) * bps + (81927 - 2) * bps * spc
     cli.main(["read", "-v", "0", str(image), str(offset), str(len(LONG))])
-    assert capsysbinary.readouterr().out == LONG
+    assert capsysbinary.readouterr().out == LONG         # the second candidate holds it: the place 'before' named
+    # It starts at 16391 or 81927. 16391 is blank (never written on this new disk): 81927 is inferred, and said so.
+    assert _cat(image, "/A long deleted name.txt", capsysbinary) == LONG
+    cli.main(["stat", str(image), "/A long deleted name.txt"])
+    out = _out(capsysbinary)
+    assert "candidates 16391, 81927" in out and "inferred: the only one of 2 candidates" in out and "1 only zeros" in out
     # A deleted directory's own "." entry keeps all 32 bits: its contents are found.
     assert _cat(image, "/Gone dir/inner file.txt", capsysbinary) == b"inside"
     cli.main(["stat", str(image), "/Gone dir"])
@@ -163,10 +158,11 @@ def test_gui_recovery_fields_and_the_orphan_analysis(server, windows):
     assert server.wait_job(job["id"])["status"] == "done"
     entry = server.json("GET", vol_url("w", "0", "entry", path="/A long deleted name.txt"))
     recovery = entry["fat_recovery"]
-    assert entry["deleted"] and recovery["short_name"] == "ALONGD~1.TXT" and recovery["cluster"] is None
-    assert recovery["cluster_candidates"] == [16391, 81927] and recovery["contents"] == fatdeleted.AMBIGUOUS
+    assert entry["deleted"] and recovery["short_name"] == "ALONGD~1.TXT" and recovery["cluster"] == 81927
+    assert recovery["cluster_candidates"] == [16391, 81927] and recovery["contents"] == fatdeleted.READABLE
+    assert recovery["cluster_from"].startswith("inferred: the only one of 2 candidates")
     response, raw = server.request("GET", vol_url("w", "0", "download", path="/A long deleted name.txt"))
-    assert response.status == 502 and b"one of 2 clusters" in raw
+    assert response.status == 200 and raw == LONG
     server.json("POST", "/api/disks", {"name": "o", "url": str(windows / "winorph.vhd")}, expect=201)
     job = server.json("POST", vol_url("o", "0", "index"), {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"

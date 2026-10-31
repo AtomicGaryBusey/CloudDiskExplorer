@@ -13,8 +13,9 @@ clusters are reused:
   those clusters are still free (a cluster in use again belongs to another file).
 - on FAT32, Windows also clears the high 16 bits of the first cluster (seen on Windows 11: an entry at cluster 81927
   kept only 16391). On a volume of more than 65535 clusters the first cluster is then one of several, 65536 apart: a
-  deleted directory's own "." entry still holds all 32 bits and settles it, a file's cannot be settled and is not
-  read.
+  deleted directory's own "." entry still holds all 32 bits and settles it. A file's is inferred when exactly one
+  candidate has its whole run free and a first cluster that is not blank (narrowed(); on a Windows 11 FAT32 VHDX
+  the others were inside a live file's chain or never written); otherwise it is not read.
 - a deleted directory's first cluster, which holds its own entries (deleted too: a directory is emptied before it is
   removed) behind "." and ".." entries naming that cluster and its parent's.
 
@@ -32,6 +33,7 @@ ATTR_LONG_NAME = 0x0F
 ATTR_VOLUME_ID, ATTR_DIRECTORY = 0x08, 0x10
 MAX_DIRECTORY = 2 << 20      # bytes: 65536 entries of 32, FAT's own limit for one directory
 MAX_CANDIDATES = 4096        # FAT32's 2^28 clusters, 65536 apart
+MAX_READ_CANDIDATES = 64     # free candidates whose first cluster is read to narrow them down
 NAME_FROM_LONG, NAME_FROM_SHORT = "long name", "8.3 name"
 # Bytes an 8.3 name may begin with (FAT specification 6.1: upper-case letters, digits, these symbols, and 0x80 and up;
 # 0xE5 is stored as 0x05)
@@ -156,6 +158,8 @@ class Deleted:
             found = [c for c in self.candidates if _dot_names(fs, c)]
             if len(found) == 1:
                 self.cluster, self.cluster_from = found[0], "its own \".\" entry, which keeps all 32 bits"
+        elif self.cluster is None and size:
+            self.cluster, self.cluster_from = narrowed(fs, self.candidates, size)
         crt_tenth, crt_time, crt_date, acc_date = struct.unpack_from("<BHHH", slot, 13)
         wrt_time, wrt_date = struct.unpack_from("<HH", slot, 22)
 
@@ -212,11 +216,34 @@ class Deleted:
         yield from directory_entries(self.fs, self.cluster)
 
 
+def _blank(fs, cluster: int) -> bool:
+    """Whether a cluster holds only zeros: never written on a new or freshly made disk (a file rarely starts so)."""
+    fs.fh.seek(cluster_offset(fs, cluster))
+    return not any(fs.fh.read(fs.cluster_size))
+
+
+def narrowed(fs, candidates: list[int], size: int) -> tuple[int | None, str | None]:
+    """(first cluster, how it was chosen) of a file whose first cluster is one of several: the only candidate whose
+    whole run is free in the FAT and whose first cluster is not blank, or (None, None) when not exactly one is. An
+    inference: a file whose first cluster was zeros, beside a free run of another deleted file's bytes, would be
+    placed wrong, so the choice is said and the other candidates stay listed."""
+    needed = -(-size // fs.cluster_size)
+    free = [c for c in candidates if run_is_free(fs, c, needed)]
+    if not free or len(free) > MAX_READ_CANDIDATES:
+        return None, None
+    written = [c for c in free if not _blank(fs, c)]
+    if len(written) != 1:
+        return None, None
+    return written[0], (f"inferred: the only one of {len(candidates)} candidates whose clusters are free and whose "
+                        f"first cluster is not blank ({len(candidates) - len(free)} in use by other files, "
+                        f"{len(free) - 1} only zeros)")
+
+
 def contents_state(fs, candidates: list[int], size: int) -> str:
     if size == 0:
         return EMPTY
     if len(candidates) > 1:
-        return AMBIGUOUS
+        return READABLE if narrowed(fs, candidates, size)[0] is not None else AMBIGUOUS
     if cluster_offset(fs, candidates[0]) is None:
         return OUTSIDE
     needed = -(-size // fs.cluster_size)

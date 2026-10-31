@@ -59,8 +59,9 @@ VSS_READER = "2"
 EXFAT_READER = "2"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
-# (centiseconds had gone through a float).
-FAT_READER = "3"
+# (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
+# is free and not blank (fatdeleted.narrowed).
+FAT_READER = "4"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "1"

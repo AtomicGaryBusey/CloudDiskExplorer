@@ -839,9 +839,12 @@ FAT; the rest of the entry stays until the slot is reused. The index lists such 
   only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
   fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
 - **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
-  volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart: `stat` lists
-  them, `cat` refuses with their byte offsets, and [`read`](#read) shows what is there. A deleted directory is not
-  affected: its own `.` entry keeps all 32 bits.
+  volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart. When exactly
+  one of them has its whole run free in the FAT and a first cluster that is not all zeros (zeros: never written, on
+  a new disk), the file is read from there, and `stat` says the cluster was inferred and lists the others. That is
+  an inference: a file whose first cluster was zeros, beside another deleted file's bytes, would be placed wrong.
+  Otherwise `stat` lists them, `cat` refuses with their byte offsets, and [`read`](#read) shows what is there. A
+  deleted directory is not affected: its own `.` entry keeps all 32 bits.
 - **Deleted directories** are entered when their first cluster is free and still begins with a `.` entry naming it
   (only that first cluster: the rest of the chain is gone). Windows leaves the entries inside such a directory
   unmarked when it deletes a tree; they are listed as deleted, with their first characters.
