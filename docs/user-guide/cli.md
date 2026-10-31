@@ -1938,6 +1938,52 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### fsevents
+
+macOS FSEvents: the file-system change history `fseventsd` keeps in each volume's `/.fseventsd` folder. Names of
+files long deleted are often only here. Open the Data volume for the user's files (macOS as it boots shows the system
+volume's), or an external drive's volume: macOS keeps a history on the volumes it mounts, and `fsevents` reads one on
+any file system. Page files reach the disk when a page fills and at a clean shutdown: after a power cut, the VM's
+`/.fseventsd` held only its `fseventsd-uuid`.
+
+```
+cdexp fsevents [-v LABEL] [--path FOLDER] [--grep TEXT] [--flag FLAG]... [--format csv|json] [-o FILE] DISK
+```
+
+One row per record, in event ID order: `event_id`, `path` (from the volume's root), `flags`, `kind` (`file`,
+`folder`, `symlink`, and `(hard link)` for an item with more than one name), `node` (the inode; APFS's file ID),
+`rename_pair`, `previous_page_written`, `page_written`, `page_file`, `flags_hex` and `version` (the page's, `1SLD`,
+`2SLD` or `3SLD`). `--grep` keeps the paths holding a text (any case); `--flag` the records with any of the flags
+named (repeatable); `--path` reads another folder of page files, such as a copy kept on the volume.
+
+What a record is:
+
+- **One path, one page.** A record holds every change to one path while its page was open, its flags ORed together,
+  under the event ID of the last change. A file created, written and renamed away is one record: `created, renamed,
+  modified`. The order of those changes is not kept.
+- **The flags**, as Apple's FSEvents API reports them: `created`, `removed`, `renamed` (on both names), `modified`
+  (contents written), `inode-metadata` (such as times set), `mode-or-owner` (chmod, chown), `xattr-modified`,
+  `xattr-removed`, `finder-info`, `cloned` (an APFS clone, both sides), `mount-or-unmount` (on the volume's root, at
+  each boot). A bit with no name is shown as its value (`0x20000000`, on the record ending each session's
+  shutdown file).
+- **No times.** `page_written` is when the record's page file was written (its modification time): the changes came
+  before it. `previous_page_written` is when the page file before it was: the changes came after it, or a few
+  seconds before, while that page was still being written. Both are the files' own times, which anyone able to write
+  the volume can change. A page file holds hours or days of changes on a quiet machine.
+- **`rename_pair`** is the other name of a rename, where its two records are adjacent: both renamed, the same node,
+  event IDs one apart. In the VM's test the lower event ID's was the old name. Most renames are not paired: their
+  records took later changes.
+- The notes give the folder's `fseventsd-uuid`, which names the history the event IDs belong to.
+
+Checked on a macOS 27.0.1 VM against Apple's own API: replaying the volume's history with
+`FSEventStreamCreate` (since event 0, file events), the API gave 63,674 of the same event IDs, with the same paths and
+file IDs, and flags agreeing with these names for all but one (a Finder-info change, which the API also calls an
+extended attribute change). A second run told apart the bits the API reports as one (`mode-or-owner`,
+`xattr-modified` and `xattr-removed`). Each of 1,755 creations whose file was still there, at the same path, had a
+creation time before its `page_written`; some were up to 15 seconds before their `previous_page_written`. The VM
+wrote only `1SLD` and `3SLD` pages; `2SLD` (older macOS) is read as others describe it, with no sample. The program
+that replays the history is `tools/oracles/fsevents-history.c`.
+
 ### quarantine
 
 macOS quarantine: where downloaded files came from. Open the Data volume, or macOS as it boots.

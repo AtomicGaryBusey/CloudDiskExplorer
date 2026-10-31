@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_fsevents(args):
+    """macOS FSEvents (see ops.run_fsevents)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_fsevents(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_quarantine(args):
     """macOS quarantine (see ops.run_quarantine)."""
     from . import ops
@@ -5043,6 +5052,12 @@ def gcloud_or_none(call):
 
 # -- argument parsing ------------------------------------------------------------------------
 
+def fsevents_flags() -> list[str]:
+    from .fsevents import FLAG_NAMES
+
+    return FLAG_NAMES
+
+
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
@@ -5506,6 +5521,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                                                  "(repeatable)")
     p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
                    help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("fsevents", cmd_fsevents, "macOS FSEvents (/.fseventsd): the volume's file-system change "
+                                                 "history, each path's creations, removals, renames and changes "
+                                                 "(deleted files' names too), dated by its page files")
+    p.add_argument("--path", metavar="FOLDER", help="the FSEvents folder (default /.fseventsd)")
+    p.add_argument("--grep", metavar="TEXT", help="only paths holding this (any case)")
+    p.add_argument("--flag", dest="flags", action="append", choices=fsevents_flags(),
+                   help="only records with this flag (repeatable: any of them)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("quarantine", cmd_quarantine, "macOS quarantine: where downloaded files came from (their "

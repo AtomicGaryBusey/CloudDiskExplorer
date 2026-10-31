@@ -242,6 +242,7 @@ export type AnalysisKind =
   | "tcc"
   | "biome"
   | "quarantine"
+  | "fsevents"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

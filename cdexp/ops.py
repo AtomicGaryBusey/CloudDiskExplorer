@@ -2297,6 +2297,86 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+FSEVENTS_COLUMNS = ["event_id", "path", "flags", "kind", "node", "rename_pair", "previous_page_written",
+                    "page_written", "page_file", "flags_hex", "version"]
+
+
+def run_fsevents(session, opts, log) -> Result:
+    """macOS FSEvents (fsevents.py): every record of the volume's /.fseventsd page files, in event ID order, each
+    dated by the page files around it."""
+    from . import files, fsevents
+
+    index = session.index
+    folder = (getattr(opts, "path", None) or fsevents.FOLDER).rstrip("/") or "/"
+    grep = (getattr(opts, "grep", None) or "").lower()
+    wanted = set(getattr(opts, "flags", None) or [])
+    unknown = wanted - set(fsevents.FLAG_NAMES)
+    if unknown:
+        raise ValueError(f"no such flag: {', '.join(sorted(unknown))} (flags: {', '.join(fsevents.FLAG_NAMES)})")
+    pages = sorted((r for r in index.db.execute(
+        "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?"
+        + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)) if fsevents.NAME.match(r["name"])),
+        key=lambda r: int(r["name"], 16))
+    log(f"reading {len(pages)} FSEvents page file(s) in {folder}")
+
+    def rows(result):
+        counts: Counter = Counter()
+        notes, found = [], []
+        before = None
+        for row in pages:
+            told: list = []
+            try:
+                if (row["size"] or 0) > fsevents.MAX_FILE:
+                    raise ValueError(f"{row['size']} bytes, larger than {fsevents.MAX_FILE}")
+                data = fsevents.decompress(b"".join(files.stream(session.volume, session.disk, row)), told)
+                for r in fsevents.records(data, told):
+                    counts[r["version"]] += 1
+                    found.append({**r, "page_file": row["name"], "after": before, "written": row["mtime"]})
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+            notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+            before = row["mtime"]
+        found.sort(key=lambda r: r["event_id"])
+        pairs = fsevents.renames(found)
+        by_id = {r["event_id"]: r for r in found} if pairs else {}
+        shown = 0
+        for r in found:
+            path = cli._printable(fsevents.path_text(r["path"]))
+            names = fsevents.flag_names(r["flags"])
+            if grep and grep not in path.lower() or wanted and not wanted.intersection(names):
+                continue
+            shown += 1
+            pair = pairs.get(r["event_id"])
+            yield {"event_id": r["event_id"], "path": path, "flags": ", ".join(names),
+                   "kind": fsevents.kind(r["flags"]), "node": r["node"],
+                   "rename_pair": cli._printable(fsevents.path_text(by_id[pair]["path"])) if pair else None,
+                   "previous_page_written": _ns_text(r["after"]), "page_written": _ns_text(r["written"]),
+                   "page_file": r["page_file"], "flags_hex": f"{r['flags']:08x}", "version": r["version"]}
+        uuid = next((r for r in index.lookup_all(folder.rstrip("/") + "/fseventsd-uuid",
+                                                 case_insensitive=session.case_insensitive)
+                     if r["kind"] == "file" and not r["deleted"]), None)
+        result.summary.update(page_files=len(pages), records=len(found), shown=shown, renames_paired=len(pairs) // 2,
+                              **{f"pages_{v}": counts[v] for v in sorted(counts)})
+        if uuid is not None and (uuid["size"] or 0) <= 4096:
+            text = b"".join(files.stream(session.volume, session.disk, uuid)).decode("ascii", "replace").strip()
+            result.notes.append(f"fseventsd-uuid: {cli._printable(text)} (names the history these event IDs "
+                                "belong to)")
+        result.notes.append(
+            "a record is one path's changes while its page was open, flags ORed together, under the last change's "
+            "event ID; FSEvents keeps no times: page_written is when the record's page file was last written (its "
+            "modification time: on a macOS 27 VM, every creation that could be checked came before it), "
+            "previous_page_written when the page file before it was (changes came after it, or some seconds "
+            "before, while that page was being written: up to 15 on the VM); anyone able to write the volume can "
+            "change both; paths are relative to this volume's root; rename_pair is the other name of a rename "
+            "whose two records are adjacent (in a macOS 27 VM's test, the lower event ID's was the old name)")
+        if not pages:
+            result.notes.append(f"no FSEvents page files in {folder} (each volume macOS mounts keeps its own: open "
+                                "the Data volume for the user's files, or an external drive's volume)")
+        result.notes.extend(notes)
+
+    return _simple_result("fsevents", FSEVENTS_COLUMNS, rows)
+
+
 TCC_COLUMNS = ["database", "scope", "user", "table", "service", "what", "client", "client_type", "access", "reason",
                "last_modified", "last_reminded", "expired_at", "indirect_object", "requirement", "policy",
                "auth_version", "flags"]

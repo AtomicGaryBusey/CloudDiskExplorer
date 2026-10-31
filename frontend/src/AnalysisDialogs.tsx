@@ -93,6 +93,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   tcc: "Privacy grants (TCC)",
   biome: "Biome streams",
   quarantine: "Downloads (quarantine)",
+  fsevents: "FSEvents",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -159,6 +160,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
@@ -356,6 +358,8 @@ export function AnalysisDialog({
   const [grep, setGrep] = useState("");
   const [ulProcess, setUlProcess] = useState("");
   const [ulSubsystem, setUlSubsystem] = useState("");
+  const [fsePath, setFsePath] = useState("");
+  const [fseFlags, setFseFlags] = useState<string[]>([]);
   const [zipOffset, setZipOffset] = useState("");
   const [zipLength, setZipLength] = useState("");
   const [indexStores, setIndexStores] = useState<string[]>([]);
@@ -424,6 +428,8 @@ export function AnalysisDialog({
     setGrep("");
     setUlProcess("");
     setUlSubsystem("");
+    setFsePath("");
+    setFseFlags([]);
     setZipOffset("");
     setZipLength("");
     setIndexStores([]);
@@ -609,6 +615,9 @@ export function AnalysisDialog({
         return {};
       case "quarantine":
         return loadedFiles ? { all: true } : {};
+      case "fsevents":
+        return { ...(fsePath.trim() ? { path: fsePath.trim() } : {}), ...(grep.trim() ? { grep: grep.trim() } : {}),
+                 ...(fseFlags.length ? { flags: fseFlags } : {}) };
       case "biome":
         return lines(names).length ? { streams: lines(names) } : {};
       case "explorer":
@@ -1015,6 +1024,25 @@ export function AnalysisDialog({
               {kind === "quarantine" && (
                 <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
                           label="Every file macOS marked, not only downloads (--all; sandboxed apps' files are marked too)" />
+              )}
+              {kind === "fsevents" && (
+                <>
+                  <Field label="Paths holding (--grep)" hint="Plain text, any case">
+                    <Input className="mono" value={grep} placeholder="/Users/" onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Field label="Flags (--flag)" hint="None ticked: every record; ticked: records with any of them">
+                    <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                      {["created", "removed", "renamed", "modified", "inode-metadata", "mode-or-owner", "xattr-modified",
+                        "xattr-removed", "finder-info", "cloned", "mount-or-unmount"].map((k) => (
+                        <Checkbox key={k} label={k} checked={fseFlags.includes(k)}
+                                  onChange={(_, d) => setFseFlags(toggle(fseFlags, k, !!d.checked))} />
+                      ))}
+                    </div>
+                  </Field>
+                  <Field label="Folder (--path)" hint="Empty: /.fseventsd, the volume's own">
+                    <Input className="mono" value={fsePath} placeholder="/.fseventsd" onChange={(_, d) => setFsePath(d.value)} />
+                  </Field>
+                </>
               )}
               {kind === "biome" && (
                 <Field label="Streams (--stream)" hint="One per line, such as App.InFocus or App.WebUsage; empty: every stream">

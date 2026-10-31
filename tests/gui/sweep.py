@@ -303,6 +303,11 @@ class Sweep:
             if name.startswith("Event logs"):
                 self.record("analyses", "Event logs offers carving chunks from free space (--free)",
                             page.get_by_text(re.compile(r"\(--free: reads all of it\)")).count() == 1)
+            if name.startswith("FSEvents"):
+                self.record("analyses", "FSEvents offers each flag to filter by (--flag)",
+                            all(page.get_by_role("checkbox", name=f).count() == 1 for f in (
+                                "created", "removed", "renamed", "modified", "inode-metadata", "mode-or-owner",
+                                "xattr-modified", "xattr-removed", "finder-info", "cloned", "mount-or-unmount")))
             if name.startswith("Check timestamps"):
                 self.record("analyses", "Check timestamps offers the records check, which needs no log",
                             page.get_by_role("checkbox", name="records").count() == 1)
