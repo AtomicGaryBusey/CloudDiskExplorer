@@ -82,6 +82,57 @@ def test_safe_destination_does_not_overwrite_existing_files(tmp_path):
     assert path.name == "x (ref 5).log"
 
 
+def test_safe_destination_says_why_a_name_changed(tmp_path):
+    # the Windows session's run of 2026-10-30: a renamed output showed only its new name; the manifest's notes now say
+    # why (provenance: an examiner must be able to tell the copy of /case/A.txt from that of /case/a.txt)
+    from cdexp.files import safe_destination
+
+    taken: dict = {}
+
+    def placed(path, windows=False, **entry):
+        why: list = []
+        out = safe_destination(tmp_path, {**_entry(path), **entry}, taken, windows=windows, why=why)
+        return out, why
+
+    assert placed("/plain.txt") == (tmp_path.resolve() / "plain.txt", [])
+    _, why = placed("/a/b\\c\x00d")
+    assert why == ["renamed: 'b\\\\c\\x00d': control characters, / or \\ replaced with _"]
+    _, why = placed("/dev/CON.txt", windows=True)
+    assert why == ["renamed: 'CON.txt': CON is a reserved device name on Windows"]
+    _, why = placed("/x/notes. ", windows=True)
+    assert why == ["renamed: 'notes. ': Windows drops a name's trailing dots and spaces"]
+    _, why = placed("/x/a?b", windows=True)
+    assert why == ['renamed: \'a?b\': characters Windows does not allow in a name (< > : " | ? *) replaced with _']
+    _, why = placed("/..")
+    assert why == ["renamed: '..' is not a file name"]
+
+    placed("/Windows/notes.txt", ref=10)
+    out, why = placed("/Windows/notes.txt", ref=99, deleted=1)
+    assert out.name == "notes (deleted, ref 99).txt"
+    assert why == ["renamed: /Windows/notes.txt has the same output name (a deleted file and its replacement, or one "
+                   "file's names)"]
+
+    first, _ = placed("/case/a.txt", ref=1)
+    first.parent.mkdir(parents=True)
+    first.write_text("written", encoding="utf-8")
+    second, why = placed("/case/A.txt", ref=2)
+    if (tmp_path / "case" / "A.txt").exists():         # a case-insensitive output folder (macOS, Windows)
+        assert second.name == "A (ref 2).txt" and why == [
+            "renamed: case collision with /case/a.txt (the output folder does not tell case apart)"]
+    else:
+        assert second.name == "A.txt" and why == []
+
+    (tmp_path / "earlier.log").write_text("an earlier export", encoding="utf-8")
+    _, why = placed("/earlier.log", ref=5)
+    assert why == ["renamed: a file of that name was already in the output folder"]
+
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "user").write_text("a file", encoding="utf-8")
+    out, why = placed("/home/user/x.txt")
+    assert out.parent.name == "user (dir)" and why == [
+        "renamed: folder 'user' written as 'user (dir)' (a file in the output folder has its name)"]
+
+
 def test_target_patterns():
     from cdexp.targets import compile_pattern
 

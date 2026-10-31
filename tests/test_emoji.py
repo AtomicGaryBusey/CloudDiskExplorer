@@ -158,3 +158,15 @@ def test_gui_lists_reads_and_downloads(saved, server):  # noqa: F811
     assert lone["name"] == LONE[1:]
     for body in server.bodies:
         json.loads(body) if body[:1] in (b"[", b"{") else None  # every JSON reply parses
+
+
+def test_half_a_surrogate_pair_reads_the_same_everywhere():
+    # the Windows session's run of 2026-10-30: the index, listings and the manifest showed \uD83D, cli._printable
+    # \ud83d, and a name typed back as _printable showed it did not open (unescape took upper case only)
+    from cdexp.cli import _printable
+    from cdexp.names import escape_lone_surrogates, unescape_lone_surrogates
+
+    raw = "lone-\ud83dSURRX.txt"
+    assert _printable(raw) == escape_lone_surrogates(raw) == "lone-\\uD83DSURRX.txt"
+    assert unescape_lone_surrogates("lone-\\ud83dSURRX.txt") == unescape_lone_surrogates("lone-\\uD83DSURRX.txt") == raw
+    assert _printable("‮­") == "\\u202e\\xad"                     # other escapes unchanged

@@ -178,7 +178,17 @@ def test_reads_stay_in_the_window():
     assert not any("not read" in n for n in p.notes)
     Counting.most = 0                             # a count of 4 GiB on Make: ExifRead reads it, up to the window
     huge = _damaged()["huge count"] + b"\1" * (exif.MAX_EXIF_READ + 1000)
+    import tracemalloc
+
+    tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    held = tracemalloc.get_traced_memory()[0]
     p = exif.read(Counting(huge), len(huge))
+    peak = tracemalloc.get_traced_memory()[1] - held      # what the read itself took
+    if not tracing:
+        tracemalloc.stop()
+    assert peak < 4 * exif.MAX_EXIF_READ, peak    # the read is sized by the window, not the count (4.1 GB before)
     assert Counting.most <= exif.MAX_EXIF_READ
     assert len(p.make or "") <= exif.MAX_EXIF_TEXT
     none = exif.read(io.BytesIO(b"\0" * (exif.MAX_EXIF_READ + 1)), exif.MAX_EXIF_READ + 1)

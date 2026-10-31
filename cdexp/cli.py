@@ -202,7 +202,7 @@ def load_keys(disk: str) -> dict:
 
 
 def save_key(disk: str, label: str, key: dict) -> Path:
-    """Save a verified key (mode 0600). Bytes values are stored as {"base64": ...} so they round-trip."""
+    """Save a verified key, readable only by this user (private.py). Bytes values are stored as {"base64": ...} so they round-trip."""
     from .azure import write_secret
 
     path = _keys_file(disk)
@@ -1393,7 +1393,8 @@ def _printable(name: str) -> str:
     """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly.
 
     A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession, a flag)
-    and is kept; anywhere else it is escaped like any invisible character."""
+    and is kept; anywhere else it is escaped like any invisible character. Half of a surrogate pair is written as
+    the index stores it (\\uD83D, names.py), so a name reads the same in a listing, a manifest and a message."""
     out = []
     for i, c in enumerate(name):
         if c.isprintable() or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
@@ -1401,7 +1402,8 @@ def _printable(name: str) -> str:
             out.append(c)
         else:
             n = ord(c)
-            out.append(f"\\x{n:02x}" if n <= 0xFF else f"\\u{n:04x}" if n <= 0xFFFF else f"\\U{n:08x}")
+            out.append(f"\\x{n:02x}" if n <= 0xFF else f"\\u{n:04X}" if 0xD800 <= n <= 0xDFFF
+                       else f"\\u{n:04x}" if n <= 0xFFFF else f"\\U{n:08x}")
     return "".join(out)
 
 
@@ -3212,7 +3214,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
     start = time.perf_counter()
-    taken: set = set()
+    taken: dict = {}        # each output path: the path in the evidence it holds
     entries = [entry for entry, stream in targets if not stream]
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
@@ -3225,7 +3227,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             if stream:
                 # Streams (and $EA, a directory's $DATA) are written next to their file as "name[stream]".
                 target["path"] = f"{entry['path']}[{files.target_suffix(stream)}]"
-            destination = files.safe_destination(out_dir, target, taken)
+            renamed: list[str] = []
+            destination = files.safe_destination(out_dir, target, taken, why=renamed)
             destination.parent.mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)
@@ -3250,9 +3253,11 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                          _time(entry["ctime"]), _time(entry["atime"]),
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
-                         note, result.get("notes", "")])
+                         note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
+        for reason in renamed:
+            log(f"  note: {_printable(shown)}: {_printable(reason)}, written as {_printable(destination.name)}")
         if not stream:
             try:
                 efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
@@ -3307,7 +3312,7 @@ def _unlock_archive(args, disk, vol) -> None:
     key = {"password": passwords[0]} if len(passwords) == 1 else {"password": passwords[0], "passwords": passwords}
     path = save_key(args.disk, args.volume, key)
     log(f"password checked: {checked}")
-    log(f"password saved to {path} (mode 0600)")
+    log(f"password saved to {path} ({private.SAID})")
     disk.close()
 
 
@@ -3325,7 +3330,7 @@ def _unlock_apfs(args, disk, vol) -> None:
             raise SystemExit(f"volume {args.volume}: {exc}")
         path = save_key(args.disk, args.volume, {"password": password})
         log(f"unlocked: {fs.describe()}")
-        log(f"password saved to {path} (mode 0600)")
+        log(f"password saved to {path} ({private.SAID})")
         disk.close()
         return
     raise SystemExit(f"volume {args.volume}: the password does not unlock this APFS volume")
@@ -3376,7 +3381,7 @@ def _unlock_image(args, source: str) -> None:
             finally:
                 disk.close()
             saved = "private key" if "keyfile" in key else "password"
-            log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+            log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} ({private.SAID})")
             return
         raise SystemExit(f"{what}: {problem}")
 
@@ -3406,7 +3411,7 @@ def _unlock_image(args, source: str) -> None:
         finally:
             disk.close()
         saved = "private key" if "keyfile" in key else "password"
-        log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+        log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} ({private.SAID})")
         return
     raise SystemExit(f"encrypted Apple disk image: {problem}")
 
@@ -3523,7 +3528,7 @@ def cmd_unlock(args):
         known[args.volume] = f"{vol.encryption}:{fs_type}"
         layout.write_text(json.dumps(known), encoding="utf-8")
     log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
-    log(f"key saved to {path} (mode 0600)")
+    log(f"key saved to {path} ({private.SAID})")
     disk.close()
 
 
@@ -4994,7 +4999,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_remove)
 
     p = sub.add_parser("add", help="save a disk source (URL, ebs://, optical:, spaces:, or image path) under a short "
-                                   "name (stored with 0600 permissions)")
+                                   "name (stored readable only by you: mode 0600, or on Windows an access list for you, SYSTEM and Administrators)")
     p.add_argument("name")
     p.add_argument("url", help="a URL, ebs://SNAPSHOT?region=R&profile=P, optical:DATA+DESCRIPTOR[#TRACK], "
                                 "spaces:A+B#SPACE, or a local image path; '-' reads it from stdin, @FILE from a file")

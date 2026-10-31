@@ -2939,8 +2939,9 @@ Behavior:
 - **Sparse output.** Runs of zeros of 64 KiB or more are left as holes in the output file instead of
   being written, so a sparse or mostly empty file does not fill the output disk. The file reads back the
   same, and the hashes are those of every byte.
-- **Permissions.** Output directories and files are created private to you (mode 0700 and 0600),
-  because Cloud Disk Explorer runs with umask 077. See [Files, keys and caches](#files-keys-and-caches).
+- **Permissions.** Output files are created private to you: mode 0600 (directories 0700), because Cloud Disk
+  Explorer runs with umask 077; on Windows, an access list for you, SYSTEM and Administrators. The folder you
+  export into keeps its own permissions. See [Files, keys and caches](#files-keys-and-caches).
 
 Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
 
@@ -4877,6 +4878,13 @@ Every `cdexp` command (including `gui`) sets the process umask to 077 before it 
 So every file and directory Cloud Disk Explorer creates (configuration, caches, indexes, audit logs, saved keys,
 and the files and directories that `cp`, `collect` and GUI exports write) is readable only by you:
 mode 0600 for files and 0700 for directories. Directories that already existed keep their mode.
+
+On Windows a mode means nothing, and a new file would take its folder's access list. There each of these files and
+folders gets an access list of its own, inherited from nothing: full control for you (your account's SID), SYSTEM and
+Administrators, and nobody else. The configuration and cache folders get it once (what is made in them inherits it);
+saved keys, URLs, tokens and custody records are created with it, and are **not saved** where it cannot be set (a FAT or
+exFAT drive): keep `CDEXP_CONFIG` and `CDEXP_CACHE` on NTFS. Exported files get it too; the folder exported into keeps
+its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](../platforms.md).
 
 ### Configuration (`$CDEXP_CONFIG`)
 

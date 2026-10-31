@@ -30,7 +30,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | A request body left unread when the server closes the connection | the client reads the reply | as macOS | the connection is reset, and the client can lose the reply (`WinError 10053/10054` instead of a 401): the GUI server reads a body of up to 1 MiB before an early error reply (half a second at most) | `gui/server._drain` | handled |
 | A sparse bundle named by its `Info.plist` | `/` | `/` | `\`: separators are normalised before the check | `applesparse.is_sparse_bundle` | handled |
 | Calls into Windows' own libraries (`ctypes`) | — | — | every function declares `argtypes` and `restype`: a handle or pointer left to ctypes' default `int` conversion overflows on 64-bit Windows (9c3c2f0 stopped every command this way; the Mac cannot catch it, since the code loads only on Windows) | `private._api`, `sparse.mark_sparse`, `tests/portable.allocated` | handled |
-| Memory | committed lazily | lazily (overcommit) | committed up front: a large reservation counts in full even if never touched (one test's LZMA encoder took 16 GB this way) | (tests) | handled in tests |
+| Memory | committed lazily | lazily (overcommit) | committed up front: a large reservation counts in full even if never touched (one test's LZMA encoder took 16 GB this way; `io.BufferedReader.read(n)` allocates n first, so a parser asking for a crafted count took 4.1 GB reading one photo's EXIF: reads are capped at the window now) | `exif._Buffered`; tests | handled |
 
 ## Python and its libraries
 

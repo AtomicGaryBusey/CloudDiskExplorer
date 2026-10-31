@@ -24,7 +24,7 @@ def escape_lone_surrogates(name: str) -> str:
     return _LONE.sub(lambda m: f"\\u{ord(m.group()):04X}", name) if _LONE.search(name) else name
 
 
-_ESCAPED = re.compile(r"\\u(D[89A-F][0-9A-F]{2})")
+_ESCAPED = re.compile(r"\\u([Dd][89A-Fa-f][0-9A-Fa-f]{2})")    # either case: as stored, or as typed
 
 
 def unescape_lone_surrogates(name: str) -> str:

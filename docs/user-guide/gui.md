@@ -289,7 +289,7 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
 A `gcp://` source cannot be added here: it is created by `cdexp gcp open` or the
 [Google Cloud view](#google-cloud-view), which hold the reader VM's token.
 
-The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json` with mode 0600, and only
+The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json`, readable only by you (mode 0600; an access list on Windows), and only
 ever shows it back without its query string. A file given with `@` must contain exactly one `http://`
 or `https://` URL; its contents are never shown, even in error messages.
 
@@ -453,11 +453,11 @@ Then choose a **Key source**:
 An archive whose file list is encrypted (a 7z made with "encrypt file names") shows "Archive, locked"; one with
 encrypted members is browsable, its description counts the encrypted members, and **Password…** in the disk
 overview gives the password. Both open the **Archive password** dialog: one password field, checked on an
-encrypted member (or the file list) as `cdexp unlock --password-file` checks it, then saved with 0600
+encrypted member (or the file list) as `cdexp unlock --password-file` checks it, then saved readable only by you
 permissions. A wrong password is refused with the check that failed.
 
 Cloud Disk Explorer verifies the key exactly as `cdexp unlock` does: it unlocks the volume and looks for a
-filesystem inside. It saves the key (mode 0600, in the same key file the CLI uses) only if the key
+filesystem inside. It saves the key (readable only by you, in the same key file the CLI uses) only if the key
 works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong
 key is reported ("the key did not unlock this LUKS volume") and nothing is saved. Keys are never
 shown again, and are never included in any response, error message or log.
@@ -515,10 +515,10 @@ with range support); only the parts you browse are read.
   partition is marked `(APFS container)`; the volume's name is in its description). These need the
   optional `[apple]` install extra. An encrypted DMG, sparse image or sparse bundle shows as locked: enter its
   password in the **Image password** field on the disk's page and choose **Unlock**. Cloud Disk Explorer checks it
-  against the image, saves it with 0600 permissions (as `cdexp unlock NAME -v image` does) and opens the disk. Five
+  against the image, saves it readable only by you (as `cdexp unlock NAME -v image` does) and opens the disk. Five
   wrong passwords in a minute make it wait. A sparse bundle is added by its folder (or its `Info.plist`). An
   encrypted APFS volume (FileVault) shows `FileVault, locked` with its password hint; Unlock… asks for its password
-  or recovery key, checks it against the volume's keybag and saves it (0600).
+  or recovery key, checks it against the volume's keybag and saves it, readable only by you.
 - **Extended attributes** on HFS+ and APFS (`com.apple.quarantine`, `com.apple.metadata:kMDItemWhereFroms`, the
   resource fork as `com.apple.ResourceFork`, ...) are listed in a file's properties under **Extended attributes**,
   each with a download button, found by a search, and exported as `NAME[STREAM]`. Properties shows the POSIX
@@ -726,7 +726,7 @@ your browser, and other processes from using it:
 | Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
 | Session token | A random token is created each run. Every API request must send it in the `X-Cdexp-Token` header. The token is never accepted in a URL query string. |
 | Unlock keys | Unlock keys are verified and saved like `cdexp unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
-| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$CDEXP_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
+| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$CDEXP_CONFIG/gui/` (directory mode 0700, file mode 0600; on Windows an access list for you, SYSTEM and Administrators), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
 | Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. Only the two download routes (a file, and an analysis result) accept a ticket in place of the token. |
 | No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |

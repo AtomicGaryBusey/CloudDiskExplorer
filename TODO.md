@@ -28,15 +28,14 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 
-- Manifest rename reasons: an export output renamed for a case collision, a reserved name (CON) or illegal
-  characters should say so in `cdexp-manifest.csv`'s notes ("renamed: case collision with /case/a.txt"), not only show
-  the new name in `output`. Provenance.
-- Two escapers disagree on case: a lone surrogate is `\uD83D` in ls output and the manifest but `\ud83d` from
-  `_printable` (cli.py). Unify.
-- `add` says the saved URL is "stored with 0600 permissions"; on Windows the file inherits the profile's ACL (user,
-  SYSTEM, Administrators). Say what each platform does.
-- Windows full-suite memory: a run on a 31 GB machine was stopped at 79% for low memory; find the test that drives it
-  (a read_bytes() of a multi-GiB fixture would be the first suspect).
+- Windows full-suite memory: resolved. test_aff's LZMA encoder (16.6 GB committed up front, a test fix in 8532d3b);
+  test_exif's 4.1 GB was cdexp's own: io.BufferedReader.read(n) allocates n, and ExifRead asked for a crafted 4 GiB
+  count (reads now capped at the window, exif._Buffered); test_secreview_refs held a 2 GiB volume twice (now written
+  block by block). Each test's peak is now under 10 MB.
+
+Done 2026-10-30: manifest rename reasons (each output renamed says why in `notes`, and which file it clashed with),
+lone surrogates written `\uD83D` everywhere (cli._printable and the GUI as the index stores them; typed back in either
+case), and the messages and docs on private files say what each platform does (private.py).
 
 ## Upstream reports to consider
 

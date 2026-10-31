@@ -366,7 +366,7 @@ def _refs_volume(path):
     return next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "refs")
 
 
-def test_check_volume_survives_a_bad_superblock_copy_and_a_bad_time(upgrade_image):
+def test_check_volume_survives_a_bad_superblock_copy_and_a_bad_time(upgrade_image, tmp_path):
     """refs-02 (c, d): a superblock copy's checkpoint offset outside it, and a volume-information time past 9999,
     each ended check-volume with a traceback (and so hid every other finding)."""
     vol = _refs_volume(upgrade_image)
@@ -376,15 +376,26 @@ def test_check_volume_survives_a_bad_superblock_copy_and_a_bad_time(upgrade_imag
         if bytes(key)[:8] == struct.pack("<Q", 0x520):
             created = check._record(bytes(value))["created"]
     assert created
+    # the volume alone, as a raw image, written block by block (held whole, and copied once, it took 4.1 GB)
+    stamp, block = struct.pack("<Q", created), 1 << 20
+    replaced, tail = 0, b""
     vol.fh.seek(0)
-    data = bytearray(vol.fh.read(vol.size))             # the volume alone, as a raw image
-    stamp = struct.pack("<Q", created)
-    assert data.count(stamp) >= 1
-    data = data.replace(stamp, b"\xff" * 8)
+    with open(tmp_path / "volume.img", "wb") as out:
+        for at in range(0, vol.size, block):
+            data = vol.fh.read(min(block, vol.size - at))
+            assert stamp not in tail + data[:7]          # none across two blocks, where it would be missed
+            tail = data[-7:]
+            replaced += data.count(stamp)
+            fixturecopy.copyfileobj(io.BytesIO(data.replace(stamp, b"\xff" * 8)), out)
+    assert replaced >= 1
     copy = (store.boot.clusters - 2) * store.cluster
-    assert data[copy:copy + 4] == b"SUPB"
-    struct.pack_into("<II", data, copy + 0x70, 0xFFFFFF00, 2)
-    coverage, findings = check.run(RefsFS(io.BytesIO(bytes(data))))
+    with open(tmp_path / "volume.img", "r+b") as image:
+        image.seek(copy)
+        assert image.read(4) == b"SUPB"
+        image.seek(copy + 0x70)
+        image.write(struct.pack("<II", 0xFFFFFF00, 2))
+    with open(tmp_path / "volume.img", "rb") as image:
+        coverage, findings = check.run(RefsFS(image))
     assert "not a valid time" in coverage["volume information"]
     assert any(f["check"] == "superblock" and "different checkpoints" in f["detail"] for f in findings)
     assert "allocation" in coverage

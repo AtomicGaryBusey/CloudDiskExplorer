@@ -166,6 +166,17 @@ class _Window(io.RawIOBase):
         return len(data)
 
 
+class _Buffered(io.BufferedReader):
+    """A buffered _Window whose reads ask for no more than the window holds. BufferedReader.read(n) allocates n bytes
+    before it reads, and ExifRead asks for a tag's count: a crafted count of 4 GiB made 4.1 GB (committed in full on
+    Windows, where the suite measured it)."""
+
+    def read(self, size=-1):
+        if size is not None and size >= 0:
+            size = min(size, max(0, self.raw.limit - self.tell()))
+        return super().read(size)
+
+
 def _text(tag) -> str | None:
     if tag is None:
         return None
@@ -313,7 +324,7 @@ def read(fh, size: int | None = None) -> Photo:
     try:
         fh.seek(0)
         head = fh.read(6)
-        tags = exifread.process_file(io.BufferedReader(_Window(fh, limit), 65536), details=False,
+        tags = exifread.process_file(_Buffered(_Window(fh, limit), 65536), details=False,
                                      extract_thumbnail=False)
     except Exception as exc:   # ExifRead on a damaged file: struct, index, value, recursion, memory errors ...
         photo.notes.append(f"EXIF not read{window}: {type(exc).__name__}: {str(exc)[:200]}")

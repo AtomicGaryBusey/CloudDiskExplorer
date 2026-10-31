@@ -1015,24 +1015,35 @@ def _safe_component(name: str, windows: bool = False) -> str:
     return name
 
 
-def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = None) -> Path:
+def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
 
     Names come from the evidence and may be hostile ("..", slashes, control characters), so each
     component is sanitized. Different entries can share a path (a deleted file and its live
     replacement, hard links, orphans), so a path already written in this export, or already on
     disk, gets a suffix instead of being overwritten: " (deleted, ref N)" / " (ref N)", then a counter.
-    `taken` collects the paths written so far in this export.
+    `taken` collects the paths written so far in this export: a set, or a dict that also keeps each one's path in the
+    evidence (then a name clash says which file it clashed with). `why` collects why the output name differs from
+    the evidence's, for the manifest's notes.
     """
     root = Path(out_dir).resolve()
     if windows is None:
         windows = os.name == "nt"
-    parts = [_safe_component(p, windows) for p in str(entry["path"]).split("/") if p]
+    original = [p for p in str(entry["path"]).split("/") if p]
+    parts = [_safe_component(p, windows) for p in original]
+    if why is not None:
+        why.extend(_component_reason(before, windows) for before, after in zip(original, parts) if before != after)
     if not parts:
         parts = ["_"]
-    parts = _directory_parts(root, parts)
+    placed = _directory_parts(root, parts)
+    if why is not None:
+        why.extend(f"renamed: folder {before!r} written as {after!r} (a file in the output folder has its name)"
+                   for before, after in zip(parts[:-1], placed[:-1]) if before != after)
+    parts = placed
     candidate = root.joinpath(*parts)
     if candidate in taken or candidate.exists():
+        if why is not None:
+            why.append(_clash_reason(candidate, str(entry["path"]), taken))
         stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
         label = f"{'deleted, ' if entry['deleted'] else ''}ref {entry['ref']}" if entry["ref"] is not None else (
             "deleted" if entry["deleted"] else "")
@@ -1046,8 +1057,45 @@ def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = No
             n += 1
     if not candidate.resolve().is_relative_to(root):  # defense in depth against symlinked dirs
         raise ValueError(f"refusing to write outside {root}: {entry['path']}")
-    taken.add(candidate)
+    if isinstance(taken, dict):
+        taken[candidate] = str(entry["path"])
+    else:
+        taken.add(candidate)
     return candidate
+
+
+def _component_reason(name: str, windows: bool) -> str:
+    """Why a name from the evidence was changed for the output folder (_safe_component)."""
+    if name in ("", ".", ".."):
+        return f"renamed: {name!r} is not a file name"
+    why = []
+    if _UNSAFE.search(name):
+        why.append("control characters, / or \\ replaced with _")
+    if windows and _WINDOWS_UNSAFE.search(name):
+        why.append('characters Windows does not allow in a name (< > : " | ? *) replaced with _')
+    if windows and name != name.rstrip(". "):
+        why.append("Windows drops a name's trailing dots and spaces")
+    if windows and _WINDOWS_RESERVED.match(_WINDOWS_UNSAFE.sub("_", name).rstrip(". ")):
+        why.append(f"{name.split('.')[0]} is a reserved device name on Windows")
+    return f"renamed: {name!r}: " + ", ".join(why or ["not a name the output folder takes"])
+
+
+def _clash_reason(candidate: Path, path: str, taken) -> str:
+    """Why `path` cannot have the output name `candidate`: another file of this export has it (named when `taken`
+    is a dict), in another case where the output folder does not tell case apart, or it was there already."""
+    other = taken.get(candidate) if isinstance(taken, dict) else None
+    if other is None and isinstance(taken, dict) and candidate not in taken:
+        folded = str(candidate).casefold()
+        other = next((was for written, was in taken.items() if str(written).casefold() == folded), None)
+    if other is not None and not other.startswith("/"):          # not a file of the evidence: the manifest
+        return f"renamed: that output name is {other}'s"
+    if other is not None and other != path and other.casefold() == path.casefold():
+        return f"renamed: case collision with {other} (the output folder does not tell case apart)"
+    if other is not None:
+        return f"renamed: {other} has the same output name (a deleted file and its replacement, or one file's names)"
+    if candidate in taken:
+        return "renamed: another file of this export has the same output name"
+    return "renamed: a file of that name was already in the output folder"
 
 
 def _directory_parts(root: Path, parts: list[str]) -> list[str]:

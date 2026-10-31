@@ -387,3 +387,17 @@ def test_efs_tail_keeps_the_whole_last_block():
     tail = files.efs_tail(volume, {"size": 1000, "ref": 40})
     assert tail == bytes(disk[2 * cluster + 1000 : 2 * cluster + 1024])  # up to the 512-byte boundary
     assert files.efs_tail(volume, {"size": 1024, "ref": 40}) == b""
+
+
+def test_a_renamed_export_says_why_in_the_manifest(env, multi_image):
+    # the Windows session's run of 2026-10-30: only the new name showed that an output was renamed
+    import csv
+
+    out = env / "out"
+    for _ in range(2):
+        cli.main(["cp", str(multi_image), "-v", "0", "/known.txt", "-o", str(out)])
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert [Path(r["output"]).name for r in rows] == ["known.txt", f"known (ref {rows[1]['ref']}).txt"]
+    assert "renamed" not in rows[0]["notes"]
+    assert rows[1]["notes"].startswith("renamed: a file of that name was already in the output folder")

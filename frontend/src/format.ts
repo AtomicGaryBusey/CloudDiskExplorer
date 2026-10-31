@@ -106,7 +106,9 @@ export function printable(name: string): string {
     const joiner = cp === 0x200d && isEmoji(chars[i - 1]) && isEmoji(chars[i + 1]);
     if (joiner || ch === " " || !NOT_PRINTABLE.test(ch)) { out += ch; continue; }
     const hex = cp.toString(16);
-    out += cp <= 0xff ? `\\x${hex.padStart(2, "0")}` : cp <= 0xffff ? `\\u${hex.padStart(4, "0")}` : `\\U${hex.padStart(8, "0")}`;
+    out += cp <= 0xff ? `\\x${hex.padStart(2, "0")}`
+      : cp >= 0xd800 && cp <= 0xdfff ? `\\u${hex.toUpperCase()}`     // half a surrogate pair: as the index stores it
+      : cp <= 0xffff ? `\\u${hex.padStart(4, "0")}` : `\\U${hex.padStart(8, "0")}`;
   }
   return out;
 }

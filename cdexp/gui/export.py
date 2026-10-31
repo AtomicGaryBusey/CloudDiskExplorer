@@ -13,7 +13,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import files
+from .. import files, private
 from ..blob import redact
 from ..cli import _time
 from ..files import safe_destination
@@ -68,7 +68,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     disk_state = state.disk_state
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / "cdexp-manifest.csv"
-    taken = {manifest_path.resolve()}  # a file named cdexp-manifest.csv on the disk must not clobber it
+    # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
+    taken = {manifest_path.resolve(): "cdexp's own manifest"}
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
     wanted = [entry for entry in targets
@@ -105,11 +106,12 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             try:
                 suffix = files.target_suffix(stream)
                 named = {**dict(entry), "path": f"{entry['path']}[{suffix}]"} if stream else entry
-                destination = safe_destination(output, named, taken)
+                renamed: list[str] = []
+                destination = safe_destination(output, named, taken, why=renamed)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with state.fs_lock:
                     volume = state.open_volume()
-                    with open(destination, "xb") as out:  # "x": never overwrite, even if raced
+                    with private.create(destination) as out:  # never overwrite, even if raced; private on Windows too
                         created = destination
                         result = files.extract(volume, disk_state.disk, entry, out,
                                                size=size_of(entry) if stream and stream not in
@@ -129,7 +131,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                              result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                              _time(entry["ctime"]), _time(entry["atime"]),
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
-                             entry["ref"], command, result.get("notes", "")])
+                             entry["ref"], command, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
             if stream:
                 manifest.flush()
                 continue

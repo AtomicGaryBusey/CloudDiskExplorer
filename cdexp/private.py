@@ -18,6 +18,11 @@ _TRUSTEE = re.compile(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)")     # the SID of
 _DENY_OR_OTHER = re.compile(r"\((?!A;)")
 
 
+# How a private file is kept so, in cdexp's messages
+SAID = ("only you can read it: an access list for you, SYSTEM and Administrators" if sys.platform == "win32"
+        else "mode 0600")
+
+
 def is_private(sddl: str | None, user: str) -> bool:
     """Whether an access list (SDDL) is protected and allows only `user` (a SID string), SYSTEM and Administrators."""
     if not sddl or not sddl.startswith("D:P"):
