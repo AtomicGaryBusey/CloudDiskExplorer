@@ -9,7 +9,6 @@ the times the logged bytes write fall between the step before and the step itsel
 import csv
 import io
 import json
-import lzma
 import random
 
 import pytest
@@ -19,6 +18,7 @@ from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
 from test_vhdx import windows  # noqa: F401 (fixture)
+import fixturecopy
 
 STEPS = json.loads((FIXTURES / "ntfs-logfile.json").read_text(encoding="utf-8"))["steps"]
 ROOT = 5
@@ -40,7 +40,7 @@ def window(step: int) -> tuple[int, int]:
 @pytest.fixture(scope="module")
 def decoded(tmp_path_factory):
     path = tmp_path_factory.mktemp("logfile") / "ntfs-logfile.vhd"
-    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
     volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
     fs = volume.fs
     log = logfile.read(fs.mft.get("$LogFile").open().read())
@@ -171,7 +171,7 @@ def test_cli_lists_one_record(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     path = tmp_path / "ntfs-logfile.vhd"
-    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
     cli.main(["logfile", "--record", "41", str(path)])
     rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
     assert rows and {r["record"] for r in rows} == {"41"}
@@ -240,7 +240,7 @@ def test_lfs_2_0_newest_records_are_in_the_fast_pages(windows):
 @pytest.fixture(scope="module")
 def raw_log(tmp_path_factory):
     path = tmp_path_factory.mktemp("logfile-raw") / "ntfs-logfile.vhd"
-    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
     volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
     return volume.fs.mft.get("$LogFile").open().read()
 

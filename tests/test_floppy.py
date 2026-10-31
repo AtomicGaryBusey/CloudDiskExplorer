@@ -6,7 +6,6 @@ volume through the same path as any raw image; the volume label is not listed as
 (ImageDisk, TeleDisk, HFE and others) are not supported yet (TODO.md).
 """
 
-import gzip
 import hashlib
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from cdexp import cli, files, index
 from cdexp.disk import get_volume, volumes
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -26,7 +26,7 @@ CONTENT = {"/README.TXT": b"hello from a floppy\r\n", "/A long file name.txt": b
 
 def _image(tmp_path, size: int, suffix: str = ".img"):
     path = tmp_path / f"floppy-{size}{suffix}"
-    path.write_bytes(gzip.decompress((FIXTURES / f"floppy-{size}.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / f"floppy-{size}.img.gz", path)
     return path
 
 

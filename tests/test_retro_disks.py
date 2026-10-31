@@ -1,7 +1,6 @@
 """Amiga (ADF: OFS, FFS) and Commodore 1541 (D64) disks (cdexp/archive/retro.py), on images made by amitools'
 xdftool and VICE's c1541 (tests/fixtures/make-retro-disks.py; retro.json: each file's SHA-256)."""
 
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +12,7 @@ from cdexp.archive import ArchiveError, open_archive, recognize
 from cdexp.disk import get_volume
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 HERE = Path(__file__).parent / "fixtures" / "retro"
 MANIFEST = json.loads((HERE / "retro.json").read_text(encoding="utf-8"))
@@ -22,7 +22,7 @@ MANIFEST = json.loads((HERE / "retro.json").read_text(encoding="utf-8"))
 def images(tmp_path_factory):
     out = tmp_path_factory.mktemp("retro")
     for name in MANIFEST:
-        (out / name).write_bytes(gzip.decompress((HERE / f"{name}.gz").read_bytes()))
+        fixturecopy.unpack(HERE / f"{name}.gz", (out / name))
     return out
 
 

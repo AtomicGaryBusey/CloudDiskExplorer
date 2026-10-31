@@ -356,7 +356,7 @@ UPGRADE = Path(__file__).parent / "fixtures" / "refs-upgrade"
 @pytest.fixture
 def upgrade_image(tmp_path):
     path = tmp_path / "stage0.vhd"
-    path.write_bytes(lzma.decompress((UPGRADE / "stage0-formatted.vhd.xz").read_bytes()))
+    fixturecopy.unpack(UPGRADE / "stage0-formatted.vhd.xz", path)
     return path
 
 

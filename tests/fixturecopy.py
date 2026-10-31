@@ -43,3 +43,15 @@ def gunzip(name: str, destination):
     with gzip.open(Path(__file__).parent / "fixtures" / name) as src, open(destination, "wb") as dst:
         copyfileobj(src, dst)
     return destination
+
+
+def unpack(source, destination):
+    """A .gz or .xz fixture decompressed, streamed and sparse, to `destination` (decompressed whole in memory, a
+    480 MB image took about 1 GB, charged in full on Windows)."""
+    import gzip
+    import lzma
+
+    opener = lzma.open if str(source).endswith(".xz") else gzip.open
+    with opener(source) as src, open(destination, "wb") as dst:
+        copyfileobj(src, dst)
+    return destination

@@ -2,7 +2,6 @@
 for byte as qemu-img convert reads it: versions 2 and 3, clusters of 4 KiB to 2 MiB, compressed and zero clusters,
 a backing chain over qcow2 and over a raw file, an internal snapshot; zstd-compressed clusters are refused."""
 
-import gzip
 import hashlib
 import io
 import json
@@ -15,6 +14,7 @@ import pytest
 
 from cdexp import cli, qcow
 from test_gui import env, server  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 READ = ["v3", "v2", "packed", "base", "child", "grandchild", "onraw", "snap"]
@@ -203,7 +203,7 @@ LUKS = json.loads((FIXTURES / "qcow-luks.json").read_text())
 
 def _luks_image(tmp_path) -> Path:
     path = tmp_path / "luks.qcow2"
-    path.write_bytes(gzip.decompress((FIXTURES / "qcow-luks.qcow2.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "qcow-luks.qcow2.gz", path)
     return path
 
 

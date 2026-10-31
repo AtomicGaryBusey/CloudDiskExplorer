@@ -14,6 +14,7 @@ import hivewriter as hw
 from cdexp import cli, files, zoneofrecord as z
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 from test_registry import XP_CENTRAL, _system
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NS = 1_000_000_000
@@ -209,10 +210,9 @@ def test_macos_inverted_offsets():
 
 
 def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, capsys):
-    import gzip
 
     image = tmp_path / "mac-exfat.img"
-    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / "exfat-deleted-dirs.img.gz").read_bytes()))
+    fixturecopy.unpack(Path(__file__).parent / "fixtures" / "exfat-deleted-dirs.img.gz", image)
     server.json("POST", "/api/disks", {"name": "m", "url": str(image)}, expect=201)
     job = server.json("POST", vol_url("m", "0", "index"), {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"

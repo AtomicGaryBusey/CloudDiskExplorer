@@ -6,7 +6,6 @@ upgrade rewrites the boot record's version but not the backup boot record's, and
 backup of the volume information."""
 
 import json
-import lzma
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ from cdexp.disk import volumes
 from cdexp.refs.check import run
 from cdexp.refs.fs import ROOT
 from test_gui import env, server  # noqa: F401 (fixtures)
+import fixturecopy
 
 HERE = Path(__file__).parent / "fixtures" / "refs-upgrade"
 STAGES = ("stage0-formatted", "stage1-remounted", "stage2-upgraded")
@@ -27,7 +27,7 @@ def stages(tmp_path_factory):
     paths = {}
     for name in STAGES:
         paths[name] = out / f"{name}.vhd"
-        paths[name].write_bytes(lzma.decompress((HERE / f"{name}.vhd.xz").read_bytes()))
+        fixturecopy.unpack(HERE / f"{name}.vhd.xz", paths[name])
     return paths
 
 

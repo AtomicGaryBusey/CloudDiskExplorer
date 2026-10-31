@@ -6,7 +6,6 @@ the data of one file (diary_#1d.txt); all else zeros. Its current tree shows ten
 the earlier versions of the root and of five folders name the rest, which the same scenario's USB stick (rm#2) holds
 byte for byte (docs/research-log.md)."""
 
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +14,7 @@ import pytest
 
 from cdexp import cli, udfhistory
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DIARY_SHA256 = "54a73cf3ad1e0239ccb2bdf9809952f72e0cc2edbd5b46e9f7a8397b7fca8c4a"   # the same file on rm#2
@@ -23,7 +23,7 @@ DIARY_SHA256 = "54a73cf3ad1e0239ccb2bdf9809952f72e0cc2edbd5b46e9f7a8397b7fca8c4a
 @pytest.fixture
 def disc(tmp_path):
     path = tmp_path / "rm3-udf.img"
-    path.write_bytes(gzip.decompress((FIXTURES / "udf-history-rm3.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "udf-history-rm3.img.gz", path)
     return path
 
 
@@ -87,7 +87,7 @@ def test_descriptor_checks():
 
 def test_other_file_systems_are_refused(env, tmp_path):
     image = tmp_path / "fat.img"
-    image.write_bytes(gzip.decompress((FIXTURES / "exfat-deleted-dirs.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "exfat-deleted-dirs.img.gz", image)
     with pytest.raises(SystemExit, match="UDF volumes only"):
         cli.main(["udf-history", str(image)])
 

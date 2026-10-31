@@ -1,7 +1,6 @@
 """Which file's data is at a byte offset (cdexp/owner.py; cdexp owner and the owner analysis)."""
 
 import argparse
-import gzip
 import json
 from pathlib import Path
 
@@ -9,13 +8,14 @@ import pytest
 
 from cdexp import cli, files, owner
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _image(tmp_path, name):
     path = tmp_path / name.replace(".gz", "")
-    path.write_bytes(gzip.decompress((FIXTURES / name).read_bytes()))
+    fixturecopy.unpack(FIXTURES / name, path)
     return path
 
 

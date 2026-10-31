@@ -14,6 +14,7 @@ import pytest
 
 from cdexp import cli, fatdeleted, files
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LONG = b"deleted contents " * 1000
@@ -379,10 +380,9 @@ def long_folder(tmp_path_factory):
     """winorph-long.vhd (make-fat-orphan-long-windows.ps1): Windows 11 deleted "Parent folder", whose "Child folder"
     held 20 empty files with long names and one with contents: 64 entries in clusters 6 and 8 to 12 of 512 bytes,
     with p.txt's data in cluster 7 between them."""
-    import lzma
 
     path = tmp_path_factory.mktemp("fatlong") / "winorph-long.vhd"
-    path.write_bytes(lzma.decompress((FIXTURES / "fat-orphan-long-windows.vhd.xz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "fat-orphan-long-windows.vhd.xz", path)
     return path
 
 

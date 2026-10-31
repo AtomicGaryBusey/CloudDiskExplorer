@@ -3,7 +3,6 @@ a SQLite handle left open before a delete, and os.kill(pid, 0) as a liveness pro
 tests fail on the old code on any platform; the last two tests run only on Windows, against the real thing."""
 
 import collections
-import gzip
 import io
 import os
 import sqlite3
@@ -17,6 +16,7 @@ from cdexp import cli, owner
 from cdexp.gui import analysis
 from test_gui import env  # noqa: F401 (fixture)
 from test_owner import _image, _session
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -116,7 +116,7 @@ def test_the_liveness_probe_sends_no_ctrl_c_on_windows():
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' ANSI code page for a redirected stdout")
 def test_ls_piped_on_windows_writes_utf8(tmp_path):
     image = tmp_path / "emoji.img"
-    image.write_bytes(gzip.decompress((FIXTURES / "emoji.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "emoji.img.gz", image)
     environ = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     environ["CDEXP_CACHE"], environ["CDEXP_CONFIG"] = str(tmp_path / "cache"), str(tmp_path / "config")
     result = subprocess.run([sys.executable, "-X", "utf8=0", "-m", "cdexp.cli", "ls", str(image), "/"],

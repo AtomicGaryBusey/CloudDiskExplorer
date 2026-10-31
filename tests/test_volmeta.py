@@ -17,6 +17,7 @@ import pytest
 from cdexp import cli, volmeta
 from cdexp.disk import get_volume, open_source
 from test_gui import LUKS_PASSPHRASE, env, luks_disk, luks_image, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EXPECTED = json.loads((FIXTURES / "volmeta.json").read_text(encoding="utf-8"))
@@ -313,7 +314,7 @@ def test_serials_as_windows_reads_them(tmp_path):
     the boot sector's bytes, not yet against Windows' own vol")."""
     expected = json.loads((FIXTURES / "serials-windows.json").read_text(encoding="utf-8"))
     path = tmp_path / "serials.vhd"
-    path.write_bytes(gzip.decompress((FIXTURES / "serials-windows.vhd.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "serials-windows.vhd.gz", path)
     for label in ("0", "1", "2"):
         meta = _meta(path, label)["fields"]
         assert {k: meta[k] for k in expected[label]} == expected[label], label

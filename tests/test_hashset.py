@@ -2,7 +2,6 @@
 three sets of three forms (an md5sum list, a hashdeep CSV, a database shaped as NSRL RDS v3's), the rest in none."""
 
 import csv
-import gzip
 import hashlib
 import io
 import json
@@ -13,6 +12,7 @@ import pytest
 
 from cdexp import cli, hashset
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -20,7 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.fixture
 def volume(tmp_path, env, capsysbinary):  # noqa: F811
     image = tmp_path / "ntfs.img"
-    image.write_bytes(gzip.decompress((FIXTURES / "ntfs-meta.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "ntfs-meta.img.gz", image)
     contents = {}
     for name in ("ea.txt", "owned.txt", "objid.txt"):
         cli.main(["cat", str(image), "/" + name])

@@ -367,7 +367,7 @@ def test_check_archive(tmp_path, capsys):
     (row,) = [m for m in report["members"] if m["status"] == "warning"]
     assert row["path"] == "/readme.txt" and "name 'README.TXT'" in row["detail"]
     floppy = tmp_path / "floppy.img"
-    floppy.write_bytes(gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes()))
+    fixturecopy.unpack(HERE.parent / "floppy-1440.img.gz", floppy)
     with pytest.raises(SystemExit, match="archives only"):
         cli.main(["check-archive", str(floppy)])
 

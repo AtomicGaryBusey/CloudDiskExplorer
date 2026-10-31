@@ -2,7 +2,6 @@
 a live directory now starts at their first cluster (a move, or the Recycle Bin), never counted as directory loops, and
 reachable by @ref in the GUI. The volume is macOS's own exFAT driver's (tests/fixtures/make-exfat-deleted-dirs.sh)."""
 
-import gzip
 import json
 from pathlib import Path
 from urllib.parse import unquote
@@ -13,6 +12,7 @@ from cdexp import cli
 from cdexp.disk import get_volume
 from cdexp.blob import LocalDisk
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -20,7 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.fixture
 def image(tmp_path):
     path = tmp_path / "exfat-deleted.img"
-    path.write_bytes(gzip.decompress((FIXTURES / "exfat-deleted-dirs.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "exfat-deleted-dirs.img.gz", path)
     return path
 
 

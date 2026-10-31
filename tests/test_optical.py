@@ -442,7 +442,7 @@ def test_rock_ridge_relocated_deep_directories(tmp_path):
     links them back with Rock Ridge (CL where they belong, RE on the moved one). The tree is listed as xorriso reads it:
     the deep directories at their real place, not as empty files there and again under /rr_moved."""
     path = tmp_path / "deep.iso"
-    path.write_bytes(gzip.decompress((FIXTURES / "iso-deep-relocated.iso.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "iso-deep-relocated.iso.gz", path)
     vol = volumes(LocalDisk(str(path)))[0]                                # the Rock Ridge tree
     entries = {e.path: e for e in vol.fs.entries()}
     want = set((FIXTURES / "iso-deep-relocated-files.txt").read_text().split("\n")) - {"", "/"}
@@ -459,7 +459,7 @@ def _deep_image(tmp_path, monkeypatch, method: str):
 
     monkeypatch.setattr(RockRidge, method, lambda self: False)
     path = tmp_path / "deep.iso"
-    path.write_bytes(gzip.decompress((FIXTURES / "iso-deep-relocated.iso.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "iso-deep-relocated.iso.gz", path)
     fs = volumes(LocalDisk(str(path)))[0].fs
     return {e.path: e for e in fs.entries()}, fs.problems
 

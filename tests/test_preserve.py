@@ -1,7 +1,6 @@
 """`cdexp azure preserve` (cdexp/preserve.py) without Azure: the Blob service is replaced by a fake that "copies"
 by serving a file, and the source and copy are real HTTP range servers."""
 
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +12,7 @@ from cdexp.blob import RemoteDisk
 
 from test_gui import env, server  # noqa: F401 (fixtures)
 import portable
+import fixturecopy
 
 FLOPPY = Path(__file__).parent / "fixtures" / "floppy-720.img.gz"
 
@@ -20,7 +20,7 @@ FLOPPY = Path(__file__).parent / "fixtures" / "floppy-720.img.gz"
 @pytest.fixture
 def floppy(tmp_path):
     path = tmp_path / "source.img"
-    path.write_bytes(gzip.decompress(FLOPPY.read_bytes()))
+    fixturecopy.unpack(FLOPPY, path)
     return path
 
 

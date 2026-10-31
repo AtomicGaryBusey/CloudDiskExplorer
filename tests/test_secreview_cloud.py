@@ -2,7 +2,6 @@
 redaction, cache identity, ETag binding, the GCP reader's mutual authentication and firewall ownership, Azure
 preserve --resume, custody records, and names bound to cloud state and saved keys. No network beyond 127.0.0.1."""
 
-import gzip
 import hashlib
 import http.client
 import http.server
@@ -22,6 +21,7 @@ from cdexp.blob import PAGE, RemoteDisk, RemoteError
 
 from test_gui import env, server  # noqa: F401 (fixtures)
 import portable
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -386,7 +386,7 @@ from test_preserve import FakeStorage  # noqa: E402
 @pytest.fixture
 def floppy(tmp_path):
     path = tmp_path / "source.img"
-    path.write_bytes(gzip.decompress((FIXTURES / "floppy-720.img.gz").read_bytes()))
+    fixturecopy.unpack(FIXTURES / "floppy-720.img.gz", path)
     return path
 
 
