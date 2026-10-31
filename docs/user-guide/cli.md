@@ -1901,6 +1901,28 @@ run is 0x00000000 here and 0x00041303 there. The stored hash matched the file fo
 tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
 machine first stored the task (the same moment for every built-in one).
 
+### quarantine
+
+macOS quarantine: where downloaded files came from. Open the Data volume, or macOS as it boots.
+
+```
+cdexp quarantine [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
+```
+
+It joins three records of a download: the file's `com.apple.quarantine` attribute (`flags` in hex, the time it was
+`quarantined`, the `agent` that wrote it, the `event` UUID), its `kMDItemWhereFroms` (`where_froms`: the download's
+URL and the page it was on) and `kMDItemDownloadedDate` (`downloaded`), and the event of that UUID in the user's
+`~/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2` (`event_time`, `event_agent`, `data_url`,
+`origin_url`, `origin_title`, `sender` for mail, `type`). One row per download (`kind` `download`: a file with an
+event or a where-from), and one per event no file on the volume carries (`event`: the file deleted, moved off the
+volume, or its attribute removed). `--all` adds every other file macOS marked (`marked`): sandboxed apps' own files
+carry the attribute too, with no event.
+
+Checked on a macOS 27.0.1 VM: Safari's two downloads matched their events by UUID, with the attribute's time equal to
+the event's; their URLs were only in `kMDItemWhereFroms` (Safari left the event's URL columns empty). The other
+4,822 marked files had no event (flags 0086, 0087, 0082 or 0081). `type` is named in the order of Apple's
+`LSQuarantine.h` type constants (0, a web download, seen for Safari's).
+
 ### biome
 
 macOS Biome (macOS 14 and later): the event streams macOS keeps of what was used and when. Biome took over

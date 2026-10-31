@@ -2027,6 +2027,107 @@ def run_tasks(session, opts, log) -> Result:
     return _simple_result("tasks", TASK_COLUMNS, rows)
 
 
+QUARANTINE_COLUMNS = ["kind", "user", "path", "quarantined", "agent", "flags", "event", "where_froms", "downloaded",
+                      "event_time", "event_agent", "data_url", "origin_url", "origin_title", "sender", "type",
+                      "created", "size", "note"]
+
+
+def run_quarantine(session, opts, log) -> Result:
+    """macOS quarantine (quarantine.py): each downloaded file's com.apple.quarantine and where-from attributes, joined
+    to its user's quarantine event; events no file names (deleted or moved); with `all`, every marked file."""
+    from . import browsers, files, quarantine
+
+    index = session.index
+    every = bool(getattr(opts, "all", False))
+
+    def attribute(row, name) -> bytes | None:
+        streams = json.loads(row["streams"] or "{}")
+        if name not in streams or (streams[name] or 0) > quarantine.MAX_ATTRIBUTE:
+            return None
+        return b"".join(files.stream(session.volume, session.disk, row, size=streams[name], ads=name))
+
+    def read(row, limit) -> bytes:
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    notes, by_user = [], {}
+    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ?",
+                                ("%" + quarantine.EVENTS_DB,)):
+        user = quarantine.user_of(row["path"])
+        told: list = []
+        try:
+            wal = next((r for r in index.lookup_all(row["path"] + "-wal", case_insensitive=session.case_insensitive)
+                        if r["kind"] == "file" and not r["deleted"]), None)
+            db = browsers.open_database(read(row, browsers.MAX_DATABASE),
+                                        read(wal, browsers.MAX_DATABASE) if wal is not None else None, told)
+            by_user[user] = quarantine.events(db, told) if db is not None else {}
+        except Exception as exc:
+            told.append(f"not read: {str(exc)[:200]}")
+        notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told
+                     if not t.startswith("write-ahead log applied"))
+    marked = list(index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams LIKE ?",
+                                   (f'%"{quarantine.ATTRIBUTE}"%',)))
+    log(f"reading {len(marked)} marked file(s) and {len(by_user)} quarantine event database(s)")
+
+    def rows(result):
+        counts = {"marked": len(marked), "downloads": 0, "events": sum(map(len, by_user.values())),
+                  "events_without_file": 0}
+        seen = set()
+        for row in marked:
+            try:
+                attr = quarantine.parse_attribute(attribute(row, quarantine.ATTRIBUTE) or b"")
+                froms = quarantine.where_froms(attribute(row, quarantine.WHERE_FROMS) or b"")
+                when = quarantine.downloaded(attribute(row, quarantine.DOWNLOADED) or b"")
+            except Exception as exc:
+                notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                continue
+            if attr is None:
+                notes.append(f"{cli._printable(row['path'])}: a {quarantine.ATTRIBUTE} value not in its usual form")
+                continue
+            download = bool(attr["event"] or froms)
+            if not download and not every:
+                continue
+            user = quarantine.user_of(row["path"])
+            event = by_user.get(user, {}).get(attr["event"]) if attr["event"] else None
+            if event is None and attr["event"]:
+                event = next((e[attr["event"]] for e in by_user.values() if attr["event"] in e), None)
+            note = None
+            if attr["event"]:
+                seen.add(attr["event"])
+                if event is None:
+                    note = "its quarantine event is not in the user's events database (cleared, or another machine's)"
+            counts["downloads"] += download
+            yield {"kind": "download" if download else "marked", "user": user, "path": row["path"],
+                   "quarantined": _ns_text(attr["time"]), "agent": attr["agent"], "flags": f"{attr['flags']:04x}",
+                   "event": attr["event"], "where_froms": " | ".join(froms) or None, "downloaded": _ns_text(when),
+                   **_quarantine_event(event), "created": _ns_text(row["btime"]), "size": row["size"], "note": note}
+        for user, found in sorted(by_user.items(), key=lambda item: item[0] or ""):
+            for uuid, event in sorted(found.items(), key=lambda item: item[1]["event_time"] or 0):
+                if uuid in seen:
+                    continue
+                counts["events_without_file"] += 1
+                yield {**{c: None for c in QUARANTINE_COLUMNS}, "kind": "event", "user": user, "event": uuid,
+                       **_quarantine_event(event),
+                       "note": "no file on this volume carries this event (deleted, moved off it, or renamed "
+                               "with its attribute removed)"}
+        result.summary.update(counts)
+        result.notes.append("times are UTC; quarantined is the attribute's (whole seconds), event_time the user's "
+                            "event's; where_froms is the download's URL and the page it was on (kMDItemWhereFroms); "
+                            "flags are the attribute's, in hex; without --all only downloads are listed (a file with "
+                            "an event or a where-from), not the files sandboxed apps wrote, which macOS marks too")
+        result.notes.extend(notes)
+
+    return _simple_result("quarantine", QUARANTINE_COLUMNS, rows)
+
+
+def _quarantine_event(event) -> dict:
+    keys = ("event_time", "event_agent", "data_url", "origin_url", "origin_title", "sender", "type")
+    if event is None:
+        return {k: None for k in keys}
+    return {**{k: event[k] for k in keys}, "event_time": _ns_text(event["event_time"])}
+
+
 BIOME_COLUMNS = ["stream", "owner", "time", "end", "app", "event", "detail", "state", "written", "crc_ok", "record",
                  "segment", "tombstone", "fields"]
 

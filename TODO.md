@@ -611,8 +611,8 @@ the owner on 2026-10-27.
   interprets almost none of them (TCC.db is read since 2026-10-31: `cdexp tcc`) — unlike Windows (registry, EVTX, prefetch, execution, USB, LNK, jump lists, shellbags,
   recycle bin) and Linux (logins, packages, text logs, journal). The biggest OS-coverage asymmetry: we read the Mac
   filesystems and decrypt FileVault, then stop at the files. Add analyzers, roughly in value order: ~~TCC.db (privacy
-  grants)~~ (done 2026-10-31, checked on the macOS 27.0.1 VM: a user's TCC.db is in a tccd container there), ~~KnowledgeC.db + Biome (app/usage activity)~~ (Biome done 2026-10-31: `cdexp biome`, checked on the macOS 27.0.1 VM, where knowledgeC.db held only 34 rows; KnowledgeC itself not read: worth it for macOS 13 and earlier images), quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
-  downloads and their source URLs), unified logs (`.tracev3`), FSEvents (`/.fseventsd`), Spotlight store (`store.db`),
+  grants)~~ (done 2026-10-31, checked on the macOS 27.0.1 VM: a user's TCC.db is in a tccd container there), ~~KnowledgeC.db + Biome (app/usage activity)~~ (Biome done 2026-10-31: `cdexp biome`, checked on the macOS 27.0.1 VM, where knowledgeC.db held only 34 rows; KnowledgeC itself not read: worth it for macOS 13 and earlier images), ~~quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
+  downloads and their source URLs)~~ (done 2026-10-31: `cdexp quarantine`, checked on the macOS 27.0.1 VM), unified logs (`.tracev3`), FSEvents (`/.fseventsd`), Spotlight store (`store.db`),
   launchd/login-items persistence, plist recent items and install history, `.DS_Store` (folder listings, including
   deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.

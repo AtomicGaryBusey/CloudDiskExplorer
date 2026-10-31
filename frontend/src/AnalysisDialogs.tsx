@@ -92,6 +92,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   tasks: "Scheduled tasks",
   tcc: "Privacy grants (TCC)",
   biome: "Biome streams",
+  quarantine: "Downloads (quarantine)",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
@@ -156,6 +157,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
+  { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
@@ -599,6 +601,8 @@ export function AnalysisDialog({
       case "tasks":
       case "tcc":
         return {};
+      case "quarantine":
+        return loadedFiles ? { all: true } : {};
       case "biome":
         return lines(names).length ? { streams: lines(names) } : {};
       case "explorer":
@@ -996,6 +1000,10 @@ export function AnalysisDialog({
                     ))}
                   </div>
                 </Field>
+              )}
+              {kind === "quarantine" && (
+                <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                          label="Every file macOS marked, not only downloads (--all; sandboxed apps' files are marked too)" />
               )}
               {kind === "biome" && (
                 <Field label="Streams (--stream)" hint="One per line, such as App.InFocus or App.WebUsage; empty: every stream">

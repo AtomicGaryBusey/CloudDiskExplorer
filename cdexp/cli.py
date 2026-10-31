@@ -2991,6 +2991,15 @@ def cmd_search_index(args):
     session.close()
 
 
+def cmd_quarantine(args):
+    """macOS quarantine (see ops.run_quarantine)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_quarantine(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_biome(args):
     """macOS Biome streams (see ops.run_biome)."""
     from . import ops
@@ -5470,6 +5479,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("quarantine", cmd_quarantine, "macOS quarantine: where downloaded files came from (their "
+                                                   "quarantine and where-from attributes, joined to the user's "
+                                                   "quarantine events), and events whose file is gone")
+    p.add_argument("--all", action="store_true",
+                   help="every file macOS marked, not only downloads (sandboxed apps' files are marked too)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("biome", cmd_biome, "macOS Biome streams (macOS 14 and later): what was used and when, the "
                                          "machine's and each user's: apps in focus, web usage, Safari visits, menu "
                                          "items, and every other stream's records decoded")

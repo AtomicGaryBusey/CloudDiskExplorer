@@ -215,7 +215,8 @@ with the Mac's own volume, leaving out what Time Machine changes in every copy (
 microseconds). Clones and sparse files read as macOS reads them. `cdexp collect` on a Mac's Data volume takes a macOS triage
 set (unified logs, FSEvents, accounts, launchd and login items, TCC, KnowledgeC and Biome, quarantine events and each
 download's source, browser and shell history), each path checked on macOS 27. `cdexp tcc` reads the privacy grants
-(TCC.db: Full Disk Access, camera, microphone, Automation, ... with each grant's code requirement decoded); `cdexp
+(TCC.db: Full Disk Access, camera, microphone, Automation, ... with each grant's code requirement decoded); `cdexp quarantine`
+gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
 biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
 

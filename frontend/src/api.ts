@@ -241,6 +241,7 @@ export type AnalysisKind =
   | "tasks"
   | "tcc"
   | "biome"
+  | "quarantine"
   | "explorer"
   | "sticky-notes"
   | "google-drive"
