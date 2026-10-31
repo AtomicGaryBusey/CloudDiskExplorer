@@ -9,6 +9,7 @@ with that BAT sector put back as it was: read without the log, a 64 KiB write at
 import hashlib
 import io
 import json
+import os
 import lzma
 import struct
 import tarfile
@@ -684,10 +685,11 @@ def test_parent_search_takes_only_file_names_from_locator_paths():
     found = vhd.parent_search("/cases/child.avhdx", "..\\..\\etc\\x.vhdx",
                               ["C:\\Windows\\..\\..\\etc\\passwd", "/etc/shadow", "\\\\?\\Volume{1}\\p.vhdx"],
                               ["/cases/vms", "https://acct.blob.core.windows.net/c/sub/?sv=1&sig=S"])
-    assert found == ["/etc/x.vhdx",   # a relative locator is resolved as before (here, two folders up)
-                     "/cases/passwd", "/cases/vms/passwd", "https://acct.blob.core.windows.net/c/sub/passwd?sv=1&sig=S",
-                     "/cases/shadow", "/cases/vms/shadow", "https://acct.blob.core.windows.net/c/sub/shadow?sv=1&sig=S",
-                     "/cases/p.vhdx", "/cases/vms/p.vhdx", "https://acct.blob.core.windows.net/c/sub/p.vhdx?sv=1&sig=S"]
+    here, there = (lambda n: os.path.normpath("/cases/" + n)), (lambda n: os.path.join("/cases/vms", n))   # local paths
+    assert found == [os.path.normpath("/etc/x.vhdx"),   # a relative locator is resolved as before (two folders up)
+                     here("passwd"), there("passwd"), "https://acct.blob.core.windows.net/c/sub/passwd?sv=1&sig=S",
+                     here("shadow"), there("shadow"), "https://acct.blob.core.windows.net/c/sub/shadow?sv=1&sig=S",
+                     here("p.vhdx"), there("p.vhdx"), "https://acct.blob.core.windows.net/c/sub/p.vhdx?sv=1&sig=S"]
     assert vhd.parent_search("ebs://snap-1", None, ["C:\\x\\p.vhdx"]) == []   # no folder of files to look in
 
 

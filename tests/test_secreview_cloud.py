@@ -21,6 +21,7 @@ from cdexp import blob, cli, gcp, preserve
 from cdexp.blob import PAGE, RemoteDisk, RemoteError
 
 from test_gui import env, server  # noqa: F401 (fixtures)
+import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -438,7 +439,7 @@ def test_custody_records_do_not_follow_a_planted_symlink(tmp_path):
     victim.write_text("keep me", encoding="utf-8")
     custody = tmp_path / "custody"
     custody.mkdir()
-    (custody / "y.custody.json").symlink_to(victim)
+    portable.symlink(custody / "y.custody.json", victim)
     written = preserve.save_custody({"ok": True}, custody, "y.custody.json")
     assert victim.read_text(encoding="utf-8") == "keep me"
     assert not written.is_symlink() and json.loads(written.read_text(encoding="utf-8")) == {"ok": True}

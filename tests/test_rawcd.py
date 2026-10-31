@@ -185,7 +185,7 @@ def test_cue_sessions_that_cannot_be_placed_are_refused(text, match):
 def test_cue_files_are_found_next_to_the_data_file():
     assert rawcd._sibling("https://h.example/c/disc%20(Track%2012).bin?sv=1&sig=x", "disc (Track 01).bin") == \
         "https://h.example/c/disc%20%28Track%2001%29.bin?sv=1&sig=x"
-    assert rawcd._sibling("/data/cd/track12.bin", "sub\\track01.bin") == "/data/cd/track01.bin"
+    assert rawcd._sibling("/data/cd/track12.bin", "sub\\track01.bin") == str(Path("/data/cd") / "track01.bin")
 
 
 def test_session_view_mirrors_the_descriptor_area():

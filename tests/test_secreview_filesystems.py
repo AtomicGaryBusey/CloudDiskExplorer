@@ -28,6 +28,7 @@ from cdexp.index import build_index
 from cdexp.names import unescape_lone_surrogates
 from cdexp.udf import UdfError, UdfFS, _tag
 from test_mftfast import _attr, _named_attr, file_name, make_record
+import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 QUIET = lambda *_: None  # noqa: E731
@@ -1253,7 +1254,7 @@ def test_exported_zeros_are_holes_and_the_bytes_and_hashes_are_unchanged(tmp_pat
     data = (tmp_path / "out.bin").read_bytes()
     assert data == b"".join(body)
     assert result["sha256"] == hashlib.sha256(data).hexdigest() and result["size"] == len(data)
-    assert (tmp_path / "out.bin").stat().st_blocks * 512 < 8 << 20     # the 65 MiB of zeros take no space
+    assert portable.allocated(tmp_path / "out.bin") < 8 << 20           # the 65 MiB of zeros take no space
 
     import io
     piped = io.BytesIO()                                # not a file: every byte is written

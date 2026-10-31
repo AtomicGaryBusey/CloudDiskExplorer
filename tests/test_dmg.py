@@ -33,6 +33,7 @@ from cdexp import applecrypt, applesparse, cli, files, index, udif  # noqa: E402
 from cdexp.disk import get_volume, volumes  # noqa: E402
 
 from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
+import portable  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 random.seed(5)
@@ -346,7 +347,7 @@ def test_sparse_bundle_files_must_be_regular_files_inside_it(sparse_dir, tmp_pat
     secret.write_bytes(b"not the bundle's" * 100)
     if kind == "symlink":
         (bundle / "bands" / "0").unlink()
-        (bundle / "bands" / "0").symlink_to(secret)
+        portable.symlink(bundle / "bands" / "0", secret)
         match = "not opened|outside the sparse bundle"
     elif kind == "fifo":
         (bundle / "bands" / "0").unlink()
@@ -355,7 +356,7 @@ def test_sparse_bundle_files_must_be_regular_files_inside_it(sparse_dir, tmp_pat
     else:
         outside = tmp_path / "elsewhere"
         shutil.move(str(bundle / "bands"), outside)
-        (bundle / "bands").symlink_to(outside)
+        portable.symlink(bundle / "bands", outside, directory=True)
         match = "outside the sparse bundle"
     disk = cli.open_any(str(bundle))
     with pytest.raises(applesparse.SparseError, match=match):

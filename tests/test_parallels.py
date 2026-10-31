@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, parallels
+import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE = json.loads((FIXTURES / "parallels-bundle.json").read_text())
@@ -178,7 +179,7 @@ def test_an_image_that_is_a_link_is_not_followed(tmp_path):
     secret = tmp_path / "examiner-file"
     secret.write_bytes(b"examiner's own data".ljust(16 * 512, b"\0"))
     folder = _write(tmp_path / "l.hdd", _descriptor(16, [(0, 16, [(G[0], "Plain", "p.hds")])], [(G[0], ZERO)]), {})
-    os.symlink(secret, folder / "p.hds")
+    portable.symlink(folder / "p.hds", secret)
     with pytest.raises(SystemExit, match="outside the bundle|symbolic link"):
         cli.open_any(str(folder))
 

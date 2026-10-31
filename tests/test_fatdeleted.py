@@ -198,18 +198,19 @@ def test_analyses_run_on_a_volume_at_an_offset(server, windows, tmp_path):
     assert response.status == 400 and b"ReFS" in raw
 
 
-def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, monkeypatch, capsysbinary):
+def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, tmp_path, capsysbinary):
     """FAT records local times with no zone. They are kept as that wall clock (as if UTC), whatever the zone of the
     machine indexing them: dissect.fat's naive datetimes were read in it, so the same image gave other times on
-    another machine."""
+    another machine. Each zone's index is built in its own process (TZ in POSIX form, which Windows' C runtime reads
+    too: time.tzset is not on Windows), which also says its own zone took."""
+    import json
     import os
-    import time
+    import subprocess
+    import sys
     from datetime import datetime, timezone
 
     from cdexp.gui.state import entry_json
-    from cdexp.index import build_index, open_index
-    from cdexp.blob import LocalDisk
-    from cdexp.disk import get_volume
+    from cdexp.index import open_index
 
     image = windows / "windel-FAT.vhd"
     data = image.read_bytes()
@@ -217,21 +218,22 @@ def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, monkeypatch,
     wtime, wdate = struct.unpack_from("<HH", data, entry + 22)
     wall = datetime(1980 + (wdate >> 9), (wdate >> 5) & 15, wdate & 31, wtime >> 11, (wtime >> 5) & 63,
                     (wtime & 31) * 2, tzinfo=timezone.utc)
-    seen = []
-    for zone in ("America/Los_Angeles", "Asia/Tokyo"):
-        monkeypatch.setenv("TZ", zone)
-        time.tzset()
-        db = tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"fat-times-{zone.replace('/', '-')}.sqlite"
-        try:
-            volume = get_volume(LocalDisk(str(image)), "0")
-            build_index(volume, None, db, log=lambda *_: None)
-            row = open_index(db).lookup("/keep.txt")
-            seen.append(row["mtime"])
-        finally:
-            tmp.unlink(missing_ok=True)
-    monkeypatch.delenv("TZ")
-    time.tzset()
+    build = ("import json, sys, time\n"
+             "from cdexp.blob import LocalDisk\nfrom cdexp.disk import get_volume\n"
+             "from cdexp.index import build_index, open_index\n"
+             "build_index(get_volume(LocalDisk(sys.argv[1]), '0'), None, sys.argv[2], log=lambda *_: None)\n"
+             "print(json.dumps([time.localtime(0).tm_hour, open_index(sys.argv[2]).lookup('/keep.txt')['mtime']]))\n")
+    seen, hours = [], []
+    for zone in ("PST8PDT", "JST-9"):
+        db = tmp_path / f"fat-times-{zone}.sqlite"
+        done = subprocess.run([sys.executable, "-c", build, str(image), str(db)], capture_output=True, text=True,
+                              env={**os.environ, "TZ": zone}, cwd=Path(__file__).parent.parent, check=True)
+        hour, mtime = json.loads(done.stdout)
+        hours.append(hour)
+        seen.append(mtime)
+    assert hours == [16, 9]                     # 1970-01-01 00:00 UTC in each zone: the zone did change
     assert seen[0] == seen[1] == int(wall.timestamp()) * 1_000_000_000
+    row = open_index(db).lookup("/keep.txt")
     assert entry_json(row, "fat")["local_times"] is True
     cli.main(["stat", str(image), "/keep.txt"])
     assert "FAT records the writer's local time with no zone" in capsysbinary.readouterr().out.decode()

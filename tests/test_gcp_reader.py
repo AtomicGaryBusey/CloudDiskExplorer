@@ -87,7 +87,10 @@ def test_only_evidence_devices(served):
         ok, _ = _request(port, "HEAD", "/disk/evidence-2", token=token)
         assert ok.status == 200 and ok.getheader("Content-Length") == "4096"
     finally:
-        second.unlink()
+        try:
+            second.unlink()
+        except PermissionError:     # Windows deletes no file the server holds open; the folder goes with the run
+            pass
 
 
 def test_ranges(served):

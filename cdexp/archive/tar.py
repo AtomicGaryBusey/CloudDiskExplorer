@@ -198,7 +198,14 @@ class TarFS(ArchiveFS):
             self.problems.append(f"the tar stream is damaged after offset {offset}: {exc}")
             return
         if block and block.strip(b"\0"):
-            self.problems.append(f"listing stopped at tar offset {offset}: not a valid header there")
+            why = "not a valid header there"
+            try:
+                # Python's tarfile from 3.13.6 and 3.12.12 ends the listing silently at a negative size: say so
+                if tarfile.nti(block[124:136]) < 0:
+                    why = "a header with a negative size"
+            except tarfile.TarError:
+                pass
+            self.problems.append(f"listing stopped at tar offset {offset}: {why}")
 
     def _member_at(self, ref: int) -> Member | None:
         tar = self.tar

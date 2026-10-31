@@ -69,7 +69,7 @@ def test_extended_attributes_are_exported(env, image):
     assert "PAYLOAD.BIN" in rows["/ea.txt::$EA"]["notes"]
     out2 = env / "out2"
     cli.main(["cp", str(image), "/", "-r", "--no-streams", "-o", str(out2)])
-    assert not list(out2.glob("*[$EA]"))
+    assert not [p for p in out2.iterdir() if p.name.endswith("[$EA]")]     # not glob: [$EA] is a character class
 
 
 def test_object_and_birth_ids(env, image, capsys):

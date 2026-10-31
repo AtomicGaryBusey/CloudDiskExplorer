@@ -166,8 +166,11 @@ def test_a_huge_declared_size_is_held_to_ranges(tmp_path):
 
 def test_an_lzma_page_asking_for_a_huge_dictionary_is_an_error(tmp_path):
     """The commit security review: an LZMA page's own header sets the decoder's dictionary (up to 1.5 GiB here)."""
-    page = lzma.compress(bytes(PAGE), format=lzma.FORMAT_ALONE,
-                         filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 1536 << 20}])
+    # compressed with a small dictionary, then its header made to ask for 1.5 GiB: the same first five bytes as a
+    # stream made with that dictionary, without the encoder's own allocation for it (Windows commits it all up
+    # front: 16 GB for this one call)
+    page = lzma.compress(bytes(PAGE), format=lzma.FORMAT_ALONE, filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20}])
+    page = page[:1] + struct.pack("<I", 1536 << 20) + page[5:]
     data = aff.MAGIC + _segment("pagesize", arg=PAGE) + _segment("imagesize", _quad(PAGE), 2) + \
         _segment("page0", page, aff.COMPRESSED | aff.ALG_LZMA)
     disk, _ = _open(tmp_path, data)

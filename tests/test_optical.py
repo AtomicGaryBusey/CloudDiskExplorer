@@ -234,7 +234,7 @@ def test_udf_named_streams_in_the_cli(windows_udf, env, tmp_path, capfdbinary): 
     # rule skips NTFS system files' streams; it once skipped these too).
     out = tmp_path / "out"
     cli.main(["cp", image, "/", "-r", "-o", str(out)])
-    exported = sorted(str(p.relative_to(out)) for p in out.rglob("*[[]*]"))
+    exported = sorted(p.relative_to(out).as_posix() for p in out.rglob("*[[]*]"))    # "\\" sorts after "["
     assert exported == ["[rootnote]", "hello.txt[note]", "random.bin[big]", "random.bin[empty]",
                         "sub/nested.txt[Zone.Identifier]", "sub/nested.txt[ström 🚀]", "sub[dirnote]"]
 

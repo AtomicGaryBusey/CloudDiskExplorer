@@ -74,7 +74,7 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
         with lock:
             if name not in devices:
                 try:
-                    fd = os.open(os.path.join(directory, PREFIX + name), os.O_RDONLY)
+                    fd = os.open(os.path.join(directory, PREFIX + name), os.O_RDONLY | getattr(os, "O_BINARY", 0))
                 except OSError:
                     return None
                 devices[name] = (fd, os.lseek(fd, 0, os.SEEK_END))
@@ -159,7 +159,12 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
             if end - start + 1 > MAX_RANGE:
                 self._reply(400, f"at most {MAX_RANGE} bytes per request\n".encode())
                 return
-            data = os.pread(fd, end - start + 1, start)
+            if hasattr(os, "pread"):
+                data = os.pread(fd, end - start + 1, start)
+            else:       # Windows, where the tests run it: one position per device, so one read at a time
+                with lock:
+                    os.lseek(fd, start, os.SEEK_SET)
+                    data = os.read(fd, end - start + 1)
             self._reply(206, data, {"Content-Range": f"bytes {start}-{start + len(data) - 1}/{size}",
                                     "Content-Type": "application/octet-stream"})
 

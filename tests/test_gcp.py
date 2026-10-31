@@ -5,6 +5,7 @@ with gcloud replaced."""
 import gzip
 import io
 import json
+import os
 import secrets
 import threading
 from pathlib import Path
@@ -64,7 +65,12 @@ def fake_cloud(env, image, monkeypatch):
     by_id.mkdir(exist_ok=True)
     for name in ("google-evidence", "google-evidence-2"):
         if not (by_id / name).exists():
-            (by_id / name).symlink_to(image)
+            try:
+                (by_id / name).symlink_to(image)
+            except OSError as exc:      # WinError 1314: no symbolic links without Developer Mode; a link will do
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                os.link(image, by_id / name)
     started, attached, released = [], [], []
 
     def start_reader(snapshot, zone, project, token, log, hours=8, spot=False):

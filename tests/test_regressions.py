@@ -341,7 +341,7 @@ def test_manifest_keeps_an_older_header(tmp_path):
     from cdexp import files
 
     path = tmp_path / "cdexp-manifest.csv"
-    path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8")  # written before `notes` existed
+    path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8", newline="")  # written before `notes` existed
     handle, write_row = files.open_manifest(path)
     with handle:
         write_row([str(i) for i in range(len(files.MANIFEST_COLUMNS))])

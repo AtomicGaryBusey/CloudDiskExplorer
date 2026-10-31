@@ -351,7 +351,7 @@ def test_export_uses_shared_safe_destination(tmp_path):
         dest = helper(out, entry(path), taken)
         assert dest.is_relative_to(root) and dest != root, path
         assert not any(part in ("..", ".") for part in dest.relative_to(root).parts), path
-        assert not any(c in str(dest.relative_to(root)) for c in "\\\x00\x07"), path
+        assert not any(c in dest.relative_to(root).as_posix() for c in "\\\x00\x07"), path   # a separator isn't one
 
     # A symlink planted in the output folder cannot redirect writes.
     (root / "evil").symlink_to(tmp_path)

@@ -159,10 +159,11 @@ class _CountingWrites:
         return self.f.write(data)
 
 
-def _allocated(path) -> int | None:
-    """Bytes allocated to `path`; None where the platform does not say (Windows has no st_blocks)."""
-    blocks = getattr(os.stat(path), "st_blocks", None)
-    return None if blocks is None else blocks * 512
+def _allocated(path) -> int:
+    """Bytes allocated to `path` (portable.allocated: GetCompressedFileSizeW on Windows)."""
+    import portable
+
+    return portable.allocated(path)
 
 
 def _extract_sparse_img(tmp_path):
