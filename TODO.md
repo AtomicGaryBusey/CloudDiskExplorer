@@ -38,6 +38,10 @@ hold one copy of their image, read through a view: 0.96-1.6 GB to 0.32-0.64 GB p
 lone surrogates written `\uD83D` everywhere (cli._printable and the GUI as the index stores them; typed back in either
 case), and the messages and docs on private files say what each platform does (private.py).
 
+- GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
+  1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
+  or a real focus race. Look when it recurs.
+
 ## Upstream reports to consider
 
 | Project | What | Evidence | Status |

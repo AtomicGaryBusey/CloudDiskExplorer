@@ -27,7 +27,7 @@ import {
   type UnlockResult,
   type VolumeInfo,
 } from "./api";
-import { formatBytes, printable } from "./format";
+import { formatBytes, printable, stampedFolder } from "./format";
 
 export function AddDiskDialog({
   open,
@@ -89,7 +89,7 @@ export function AddDiskDialog({
               <Field
                 label="SAS URL or path"
                 required
-                hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored with 0600 permissions and is never shown again."
+                hint="Paste the URL, or enter @/path/to/file.sas (on Windows @C:\\path\\to\\file.sas) to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored readable only by you (mode 0600; on Windows an access list for you, SYSTEM and Administrators) and is never shown again."
               >
                 <Input
                   type={showUrl ? "text" : "password"}
@@ -162,8 +162,7 @@ export function ExportDialog({
   useEffect(() => {
     if (request) {
       setStreams(true);
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      setOutput(`${home}/cdexp-export/${request.disk.replace(/[^\w.-]+/g, "_")}-${stamp}`);
+      setOutput(stampedFolder(home, request.disk));
       setDeleted(request.entries.some((e) => e.deleted));
       setError(null);
     }
@@ -369,21 +368,21 @@ export function UnlockDialog({
                 <span>
                   Volume <b className="mono">{request.volume.label}</b> on {request.disk} is a password-protected archive
                   (zip ZipCrypto or AES, 7z AES, RAR 3/4 or 5 AES). Cloud Disk Explorer checks the password on an encrypted member (or the
-                  encrypted file list), then saves it with 0600 permissions, as{" "}
+                  encrypted file list), then saves it readable only by you, as{" "}
                   <span className="mono">cdexp unlock --password-file</span> does. Decryption happens on this computer.
                 </span>
               ) : apfs ? (
                 <span>
                   Volume <b className="mono">{request.volume.label}</b> on {request.disk} is an encrypted APFS volume
                   (FileVault): {printable(request.volume.description)}. Enter its password, or the recovery key. Cloud Disk
-                  Explorer checks it against the volume&apos;s keybag, then saves it with 0600 permissions, as{" "}
+                  Explorer checks it against the volume&apos;s keybag, then saves it readable only by you, as{" "}
                   <span className="mono">cdexp unlock</span> does. Decryption happens on this computer.
                 </span>
               ) : (
               <span>
                 Volume <b className="mono">{request.volume.label}</b> on {request.disk} (
                 {formatBytes(request.volume.size)}) is {what}-encrypted. Cloud Disk Explorer checks that the key opens it, then saves
-                the key with 0600 permissions, as <span className="mono">cdexp unlock</span> does. Decryption happens on
+                the key readable only by you, as <span className="mono">cdexp unlock</span> does. Decryption happens on
                 this computer; only ciphertext is downloaded.
               </span>
               )}

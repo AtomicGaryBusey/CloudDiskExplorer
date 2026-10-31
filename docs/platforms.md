@@ -18,6 +18,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | Pages of zeros in the page cache | not written (holes) | as macOS | as macOS | `blob.PageStore.put_run` | handled |
 | **Positional reads** (`os.pread`) | yes | yes | no `os.pread`: a lock around seek and read instead (the GUI's disk views, the GCP reader) | `gui/state.py DiskView.read`, `gcp_reader.py` | handled |
 | **Paths given by the examiner** (a differencing disk's parent beside it, a compressed file's name) | `/` | `/` | `\` and drive letters: local paths go through `os.path`, URLs through `posixpath` | `vhd.relative_candidate`, `archive.source_name` | handled |
+| Folders the GUI suggests (an export's, an analysis's) | `/` | `/` | the home folder's own `\` (C:\Users\x\cdexp-export\...); the time in the name is UTC, marked Z | `format.stampedFolder` (frontend) | handled, untested on Windows |
 | Paths inside an image | always `/` | as macOS | as macOS; a `\` path gets a hint, not a translation | `cli._slash_hint` | handled |
 | **Symbolic-link guard** when opening a bundle's files (Parallels `.hdd`, sparse bundles) | `O_NOFOLLOW` plus a check that the real path stays in the bundle | as macOS | no `O_NOFOLLOW`: the real-path check alone | `parallels.local_opener`, `applesparse` | handled, untested on Windows |
 | Text files cdexp seeks in | `\n` | `\n` | text mode writes `\r\n`: a file whose byte offsets cdexp keeps (the GUI's stored results) is written with `newline="\n"` and read back in binary | `gui/analysis.StoredResult` | handled |

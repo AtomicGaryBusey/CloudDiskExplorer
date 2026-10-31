@@ -112,3 +112,13 @@ export function printable(name: string): string {
   }
   return out;
 }
+
+/** A new folder for an export or an analysis's files, under the examiner's home folder: joined with the separator
+ * that folder uses (C:\Users\x on Windows), and stamped with the UTC time, marked Z. */
+export function stampedFolder(home: string, disk: string, what?: string): string {
+  const sep = home.includes("\\") && !home.includes("/") ? "\\" : "/";
+  const iso = new Date().toISOString();
+  const stamp = `${iso.slice(0, 10)}T${iso.slice(11, 19).replace(/:/g, "-")}Z`;
+  const name = [disk.replace(/[^\w.-]+/g, "_"), what, stamp].filter(Boolean).join("-");
+  return [home.replace(/[\\/]+$/, ""), "cdexp-export", name].join(sep);
+}

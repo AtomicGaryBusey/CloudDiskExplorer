@@ -39,6 +39,7 @@ import {
 } from "@fluentui/react-icons";
 import { api, isLocked, type AnalysisKind, type CollectTarget, type DiskInfo, type Job } from "./api";
 import type { DiskState } from "./ExplorerTree";
+import { stampedFolder } from "./format";
 
 export interface AnalysisRequest {
   disk: string;
@@ -251,10 +252,6 @@ const lines = (text: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-const stampedFolder = (home: string, disk: string, what: string) => {
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  return `${home}/cdexp-export/${disk.replace(/[^\w.-]+/g, "_")}-${what}-${stamp}`;
-};
 
 export function AnalysisDialog({
   request,

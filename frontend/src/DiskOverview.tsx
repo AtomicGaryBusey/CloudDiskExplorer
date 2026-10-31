@@ -204,7 +204,7 @@ function ImageUnlock({ name, message, onUnlocked }: { name: string; message: str
         </MessageBarBody>
       </MessageBar>
       <p>
-        Cloud Disk Explorer checks the password against the image, then saves it with 0600 permissions, as{" "}
+        Cloud Disk Explorer checks the password against the image, then saves it readable only by you, as{" "}
         <span className="mono">cdexp unlock {printable(name)} -v image</span> does. Decryption happens on this computer.
       </p>
       <form
