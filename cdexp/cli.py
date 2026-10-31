@@ -2991,6 +2991,15 @@ def cmd_search_index(args):
     session.close()
 
 
+def cmd_biome(args):
+    """macOS Biome streams (see ops.run_biome)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_biome(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_tcc(args):
     """macOS privacy grants (see ops.run_tcc)."""
     from . import ops
@@ -5461,6 +5470,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("biome", cmd_biome, "macOS Biome streams (macOS 14 and later): what was used and when, the "
+                                         "machine's and each user's: apps in focus, web usage, Safari visits, menu "
+                                         "items, and every other stream's records decoded")
+    p.add_argument("--stream", dest="streams", action="append", metavar="NAME",
+                   help="only this stream (repeatable), such as App.InFocus or App.WebUsage")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("tcc", cmd_tcc, "macOS privacy grants (TCC.db): which apps the system or a user allowed or "
                                      "denied Full Disk Access, the camera, the microphone, the screen, control of "
                                      "other apps and so on, when, and the code requirement each grant names")

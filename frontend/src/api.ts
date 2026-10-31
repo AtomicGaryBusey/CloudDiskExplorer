@@ -240,6 +240,7 @@ export type AnalysisKind =
   | "srum"
   | "tasks"
   | "tcc"
+  | "biome"
   | "explorer"
   | "sticky-notes"
   | "google-drive"

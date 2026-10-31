@@ -2027,6 +2027,62 @@ def run_tasks(session, opts, log) -> Result:
     return _simple_result("tasks", TASK_COLUMNS, rows)
 
 
+BIOME_COLUMNS = ["stream", "owner", "time", "end", "app", "event", "detail", "state", "written", "crc_ok", "record",
+                 "segment", "tombstone", "fields"]
+
+
+def run_biome(session, opts, log) -> Result:
+    """macOS Biome streams (biome.py): each record of every stream's SEGB segments, the machine's and each user's,
+    decoded as protobuf, with app focus, web usage, Safari visits and menu items named."""
+    from . import biome, files
+
+    index = session.index
+    wanted = {s.lower() for s in (getattr(opts, "streams", None) or [])}
+    found = []
+    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                "(path LIKE '%/Biome/streams/%' OR path LIKE '/private/var/db/biome/streams/%')"):
+        where = biome.place(row["path"])
+        if where is not None and (not wanted or where[0].lower() in wanted):
+            found.append((where, row))
+    found.sort(key=lambda item: (item[0][1], item[0][0], item[1]["path"]))
+    log(f"reading {len(found)} Biome segment(s) of {len({w[:2] for w, _ in found})} stream(s)")
+
+    def rows(result):
+        counts: Counter = Counter()
+        notes, streams = [], set()
+        for (stream, owner, _scope, tombstone), row in found:
+            told: list = []
+            try:
+                if (row["size"] or 0) > biome.MAX_SEGMENT:
+                    raise ValueError(f"{row['size']} bytes, larger than {biome.MAX_SEGMENT}")
+                data = b"".join(files.stream(session.volume, session.disk, row))
+                for e in biome.events(data, stream, told):
+                    streams.add((owner, stream))
+                    counts["records"] += 1
+                    counts["deleted"] += e["state"] == "deleted"
+                    cleared = e["fields"] is None and (e["detail"] or "").endswith("cleared: zeros)")
+                    counts["cleared"] += cleared
+                    counts["crc_failed"] += not e["crc_ok"] and not cleared
+                    yield {**e, "stream": stream, "owner": owner, "segment": row["path"], "tombstone": tombstone,
+                           "time": _ns_text(e["time"]), "end": _ns_text(e["end"]),
+                           "written": _ns_text(e["written"])}
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+            notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+        result.summary.update(segments=len(found), streams=len(streams), **counts)
+        result.notes.append("times are UTC; time, end, app, event and detail are named for App.InFocus, "
+                            "_DKEvent.App.InFocus, App.WebUsage, _DKEvent.Safari.History and App.MenuItem (fields read "
+                            "against what a macOS 27 VM did); every record's protobuf is in fields, decoded without a "
+                            "schema (field: value; a double there is often a Cocoa time, seconds from 2001, and some "
+                            "streams keep Unix seconds); written is when Biome wrote the record")
+        if not found:
+            result.notes.append("no Biome segments found (macOS 14 and later keep them in ~/Library/Biome/streams and "
+                                "/private/var/db/biome/streams: open the Data volume, or macOS as it boots)")
+        result.notes.extend(notes)
+
+    return _simple_result("biome", BIOME_COLUMNS, rows)
+
+
 TCC_COLUMNS = ["database", "scope", "user", "table", "service", "what", "client", "client_type", "access", "reason",
                "last_modified", "last_reminded", "expired_at", "indirect_object", "requirement", "policy",
                "auth_version", "flags"]

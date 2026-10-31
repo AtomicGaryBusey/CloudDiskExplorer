@@ -215,7 +215,8 @@ with the Mac's own volume, leaving out what Time Machine changes in every copy (
 microseconds). Clones and sparse files read as macOS reads them. `cdexp collect` on a Mac's Data volume takes a macOS triage
 set (unified logs, FSEvents, accounts, launchd and login items, TCC, KnowledgeC and Biome, quarantine events and each
 download's source, browser and shell history), each path checked on macOS 27. `cdexp tcc` reads the privacy grants
-(TCC.db: Full Disk Access, camera, microphone, Automation, ... with each grant's code requirement decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
+(TCC.db: Full Disk Access, camera, microphone, Automation, ... with each grant's code requirement decoded); `cdexp
+biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
@@ -556,6 +557,8 @@ listed here.
 | [The SQLite database file format](https://www.sqlite.org/fileformat2.html) (sqlite.org) | Pages, cells, records, serial types, the freelist and the write-ahead log's frames, which `sqlitecarve.py` reads without SQLite for `google-drive` | Documentation |
 | [Forensics Wiki: Sticky Notes](https://forensics.wiki/sticky_notes) and SANS's "Digital Forensics: Stuck on Stickies" | The layout of StickyNotes.snt (a storage per note, streams 0 and 3, the Metafile naming the notes) and that a deleted note's text stays in the file, which `sticky-notes` reads | Documentation |
 | [libyal libesedb](https://github.com/libyal/libesedb)'s `esedbtools/windows_search.c` by Joachim Metz (LGPL-3.0) | How Windows Search scrambles and compresses its indexed text (the XOR mask, the value types), which `search-index` reimplements | Documentation |
+| [ccl-segb](https://github.com/cclgroupltd/ccl-segb) by Alex Caithness (CCL Forensics) | The SEGB segment layouts (versions 1 and 2) `biome` reads macOS Biome streams from (written from that description; no code copied; version 2 checked on a macOS 27 VM's streams) | MIT; used as documentation |
+| Public research on TCC (the `auth_value` and `auth_reason` codes) and Apple's `csreq` tool | The meanings `tcc` gives a grant's access and reason (Apple documents neither), and the text form its code requirements are checked against | Documentation; verification |
 | [libyal libpff](https://github.com/libyal/libpff)'s "Personal Folder File (PFF) format" by Joachim Metz | The layout of the OST version 36 (4 KiB pages and their footers, compressed blocks and their 24-byte footers, node B-tree entries) that `mail`'s unused-space scan reads | Documentation |
 | Microsoft's [[MS-CFB] Compound File Binary File Format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/MS-CFB/53989ce4-7b05-4f8d-829b-d08d6148375b) | The compound file structure (header, FAT, DIFAT, directory, mini stream) `doc-meta` reads itself where dissect.ole cannot open a file | Documentation |
 | Microsoft's [[MS-OLEPS] Object Linking and Embedding Property Set Data Structures](https://learn.microsoft.com/en-us/openspecs/windows_protocols/MS-OLEPS/bf7aeae8-c47a-4939-9f45-700158dac3bc) | The SummaryInformation and DocumentSummaryInformation property sets `doc-meta` decodes | Documentation |

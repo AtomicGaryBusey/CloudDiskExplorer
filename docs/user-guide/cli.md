@@ -1901,6 +1901,41 @@ run is 0x00000000 here and 0x00041303 there. The stored hash matched the file fo
 tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
 machine first stored the task (the same moment for every built-in one).
 
+### biome
+
+macOS Biome (macOS 14 and later): the event streams macOS keeps of what was used and when. Biome took over
+KnowledgeC's app usage (on a macOS 27 VM, `knowledgeC.db` held only 34 rows). Open the Data volume, or macOS as it
+boots.
+
+```
+cdexp biome [-v LABEL] [--stream NAME]... [--format csv|json] [-o FILE] DISK
+```
+
+It reads every stream's SEGB segments, the machine's (`/private/var/db/biome/streams`) and each user's
+(`~/Library/Biome/streams`), retired ones (`local/tombstone`) too, in either SEGB layout (version 2 from macOS 14;
+version 1 as described by CCL's ccl-segb, with no real sample checked). One row per record: `stream`, `owner`
+(`system` or the user's folder), `state` (`written`; `deleted`, whose bytes Biome cleared), `written` (when Biome
+wrote it), `crc_ok`, the segment and record, and `fields`: the record's protobuf decoded without a schema
+(`[[field, value], ...]`; a double is often a Cocoa time, seconds from 2001; some streams keep Unix seconds). For
+these streams `time`, `end`, `app`, `event` and `detail` are named:
+
+| Stream | event | detail |
+|---|---|---|
+| `App.InFocus` (a user's) | `came into focus`, `left focus` | the app's version (build) |
+| `_DKEvent.App.InFocus` (the machine's) | `in focus`, from `time` to `end` | |
+| `App.WebUsage` | `active`, `inactive`, `left` (inferred, see below) | the URL |
+| `_DKEvent.Safari.History` | `visit` | the URL |
+| `App.MenuItem` | `menu item` | the menu item's title |
+
+`--stream` (repeatable, any case) reads only those streams.
+
+Checked on a macOS 27.0.1 VM (Parallels): 1,618 records of 46 streams, every CRC good but those of the four deleted
+records (their bytes cleared). 55 of the machine's 64 focus intervals match the user stream's came/left pairs within a
+second (the rest `loginwindow`, outside the user's session, or a few seconds apart). Every `App.WebUsage` page load is
+within 0.15 s of the visit in Safari's `History.db` (`browser-history`); its states are named from that VM: 3
+`active` (a page loaded, or the browser back in focus), 1 `left` (the next page began), 2 `inactive` (three of four
+within 10 ms of Safari leaving focus). Apple documents none of this.
+
 ### tcc
 
 macOS privacy grants (TCC, "Transparency, Consent and Control"): which apps and programs the system or a user
