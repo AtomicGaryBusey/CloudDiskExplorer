@@ -10,6 +10,11 @@
   security review of the upstream fix). A distance of 1 to 7 is refused too: it reaches into the 8-byte group being
   written, and Apple's encoder wrote none in about 3 million distances.
 
+Version 12 ("ZBM\x0c", which macOS 27's logd writes in unified log chunksets; libcompression decodes it, its encoder
+writes 9) differs in one thing: nibble 0xF is a 16th token of the map (the 17-byte map holds 13 entries of 10 bits),
+not a repeat count, so every token is one group of 8. Worked out against libcompression, which decodes every chunkset
+of a macOS 27.0.1 VM's logs the same.
+
 Checked against macOS's own libcompression (COMPRESSION_LZBITMAP) on 3,000 streams its encoder wrote: dissect.util's
 decoder raised on 223 and decoded 133 wrong; this one decodes all of them. Reported upstream with a fix staged
 (docs/upstream/issue-drafts/dissect.util-lzbitmap-chunk-end.md). `patch()` replaces
@@ -42,8 +47,11 @@ def decompress(src: bytes | BinaryIO) -> bytes:
     if not hasattr(src, "read"):
         src = io.BytesIO(src)
 
-    if src.read(4) != b"ZBM\x09":
+    magic = src.read(4)
+    if magic not in (b"ZBM\x09", b"ZBM\x0c"):
         raise ValueError("Not a valid LZBITMAP stream")
+    # Version 12 (macOS 27's unified logs): 0xF is a 16th token, not a repeat count; nothing else differs
+    tokens_in_map = 16 if magic == b"ZBM\x0c" else 15
 
     dst = bytearray()
 
@@ -78,7 +86,7 @@ def decompress(src: bytes | BinaryIO) -> bytes:
             # Build the bitmap/token map
             token_map = []
             bits = int.from_bytes(buf[-17:], "little")
-            for i in range(0xF):
+            for i in range(tokens_in_map):
                 if i < 3:
                     token_map.append((None, i))
                 else:
@@ -97,11 +105,12 @@ def decompress(src: bytes | BinaryIO) -> bytes:
                     # The tokens ended before the chunk did: not the data, but part of it
                     raise ValueError("LZBITMAP chunk ends before its uncompressed size")
 
-                if idx == 0xF:
+                if tokens_in_map == 16:
+                    repeat = 1                    # version 12: every nibble a token of its own
+                elif idx == 0xF:
                     # 0xF indicates a repeat count
                     raise ValueError("Invalid token index in LZBITMAP stream")
-
-                if (repeat := next(tokens, None)) is None:
+                elif (repeat := next(tokens, None)) is None:
                     # The last token of the chunk, with nothing after it
                     prev_token = None
                     repeat = 1

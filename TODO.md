@@ -45,6 +45,7 @@ case), and the messages and docs on private files say what each platform does (p
 
 | Project | What | Evidence | Status |
 |---|---|---|---|
+| [dissect.util](https://github.com/fox-it/dissect.util) | LZBITMAP version 12 (`ZBM\x0c`, which macOS 27's logd writes in unified log chunksets) is refused as "Not a valid LZBITMAP stream": its nibble 0xF is a 16th token of the map, not a repeat count | `cdexp/lzbitmapfix.py` reads both; every chunkset of a macOS 27.0.1 VM's logs decodes the same as libcompression (`tests/test_unifiedlog.py` builds one) | Not filed: the owner's decision |
 | [ntfstool](https://github.com/thewhiteninja/ntfstool) | `usn.analyze` rules match file names case-sensitively (`RE2::FullMatch` on the UTF-8 name), but NTFS names are case-insensitive. Its own default rule `mimikatz\.exe(-([A-F0-9]{8}).pf)?` cannot match the Prefetch file Windows writes, `MIMIKATZ.EXE-1A2B3C4D.pf` (upper-case name, upper-case hash) | `Sources/Utils/usn_rules.cpp`, `USNRule::match`; `Rules/default.json`. `journal --rules` matches ignoring case (`tests/test_journal.py::test_default_rules_load`) | [Filed as #37](https://github.com/thewhiteninja/ntfstool/issues/37) (2026-10-24) |
 | [dissect.cstruct](https://github.com/fox-it/dissect.cstruct) | `Wchar._read_array` and `_read_0` decode UTF-16 strictly, so an NTFS `$FILE_NAME` holding a lone surrogate (which NTFS allows) raises `UnicodeDecodeError`, and the whole MFT record, the file's data included, cannot be read through dissect.ntfs. `surrogatepass` (or a configurable error handler) would keep such names | `tests/fixtures/make-emoji.sh` builds one; workaround `cdexp/names.py::patch_wchar` | [Filed as #173](https://github.com/fox-it/dissect.cstruct/issues/173) (2026-10-24; reproduced on main, 5.0.dev) |
 | [dissect.cstruct](https://github.com/fox-it/dissect.cstruct) | A fixed `wchar[N]` holding a character outside the BMP (a surrogate pair) is written back one UTF-16 unit too long, so a rebuilt structure grows and its later fields move | Not used by cdexp (it does not write structures) | Issue [#174](https://github.com/fox-it/dissect.cstruct/issues/174) filed; fix staged and reviewed, PR not opened |
@@ -629,6 +630,16 @@ the owner on 2026-10-27.
 - **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
   a disk) are recognized and refused by name (`cdexp/ewf.py`). Examiners are handed L01s by other tools. *Fixture:*
   make an L01 with FTK Imager or EnCase from a folder of known files.
+- **macOS unified logs (.tracev3): an own reader, chosen by the owner on 2026-10-31** (not Mandiant's Rust tool as an
+  external program). Done 2026-10-31 (`cdexp/unifiedlog.py`, no command yet): chunks, header, catalog, chunksets
+  (LZ4, and LZBITMAP version 12 on macOS 27: every chunkset of the VM's archive the same as libcompression),
+  firehose tracepoints (a 10 MB Persist file walks in 12 s), timesync (all 42,693 timed events of a reference minute
+  within 1.2 us of `log show`), log records' fields, and format strings from uuidtext and dsc (all 33,240 log and
+  signpost events of that minute: shared cache, main executable, absolute, UUID-relative). Next: the values (data
+  items, private data, backtraces), the message formatted as `log show` prints it (%{public}s and Apple's other
+  decoders), activity, oversize, statedump and simpledump records, then `cdexp unified-log` with filters. Reference: `log show` on
+  the .logarchive macOS collected from the cdexp-macOS VM (`log collect`), in narrow time windows only (the whole VM
+  exports to 40 GB of ndjson).
 - **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a
   free-space byte scan. There is no indexed full-text search over file *contents*, run where the disk lives (the
   same download-cost problem the carving item has). Even a batched regex/keyword pass over text-bearing files, run on

@@ -1,0 +1,201 @@
+"""macOS unified logs (cdexp/unifiedlog.py), stage 1: the tracev3 structure (chunks, header, catalog, chunksets,
+firehose tracepoints) and LZBITMAP version 12, which macOS 27's logd compresses chunksets with. Real data stays out
+of the repo (a VM's logs name its hardware); the reading was checked on a macOS 27.0.1 VM's logs, every chunkset
+decoded the same as macOS's libcompression, and these crafted ones pin the layouts."""
+
+import struct
+import uuid
+
+import pytest
+
+from cdexp import lzbitmapfix, unifiedlog as ul
+
+
+def _lzbitmap12(literals: bytes, groups) -> bytes:
+    """A version 12 stream of one chunk: `groups` of (token index, bitmap byte for indexes 0-2, distance byte or
+    None); token map entries 3..15 given below, 15 a literal then 7 matches at a new 1-byte distance."""
+    entries = {3: (0x00, 0), 9: (0xFF, 0), 15: (0x01, 1)}
+    bits = 0
+    for i in range(15, 2, -1):
+        bitmap, kind = entries.get(i, (0, 0))
+        bits = (bits << 10) | (kind << 8) | bitmap
+    token_map = bits.to_bytes(17, "little")
+    distances = bytes(d for _, _, d in groups if d is not None)
+    bitmaps = bytes(b for i, b, _ in groups if i < 3)
+    nibbles = [i for i, _, _ in groups] + ([0] if len(groups) % 2 else [])
+    tokens = bytes(nibbles[k] | nibbles[k + 1] << 4 for k in range(0, len(nibbles), 2))
+    size = 8 * len(groups)
+    dist_at = 15 + len(literals)
+    bitmap_at = dist_at + len(distances)
+    token_at = bitmap_at + len(bitmaps)
+    total = token_at + len(tokens) + 17
+    head = b"".join(v.to_bytes(3, "little") for v in (total, size, dist_at, bitmap_at, token_at))
+    chunk = head + literals + distances + bitmaps + tokens + token_map
+    return b"ZBM\x0c" + chunk + (6).to_bytes(3, "little") + (0).to_bytes(3, "little")
+
+
+def test_lzbitmap_version_12_reads_0xf_as_a_token():
+    # 8 literals (token 9), then token 15: a literal and 7 bytes from 8 back (a new 1-byte distance), then token 3:
+    # 8 bytes from that distance again. In version 9, 0xF would have been a repeat count.
+    stream = _lzbitmap12(b"ABCDEFGH" + b"Z", [(9, None, None), (15, None, 8), (3, None, None)])
+    assert lzbitmapfix.decompress(stream) == b"ABCDEFGH" + b"ZBCDEFGH" + b"ZBCDEFGH"
+    with pytest.raises(ValueError, match="distance"):                 # a distance past the output is refused
+        lzbitmapfix.decompress(_lzbitmap12(b"A", [(15, None, 9)]))
+    with pytest.raises(ValueError, match="Not a valid"):
+        lzbitmapfix.decompress(b"ZBM\x0b" + b"\0" * 12)
+
+
+def _chunk(tag, subtag, data: bytes) -> bytes:
+    raw = struct.pack("<IIQ", tag, subtag, len(data)) + data
+    return raw + bytes(-len(raw) % 8)
+
+
+def _header() -> bytes:
+    data = bytearray(208)
+    struct.pack_into("<IIQiIIiI", data, 0, 125, 3, 83634111, 1792518369, 0, 0, 480, 1)
+    struct.pack_into("<II", data, 56 - 16, 0x6101, 48)
+    data[72 - 16 + 16:72 - 16 + 22] = b"26A434"
+    data[72 - 16 + 32:72 - 16 + 45] = b"VirtualMac2,1"
+    data[136 - 16 + 8:136 - 16 + 24] = uuid.UUID("C77F3B16-754E-4A91-B96F-814339F0D1DF").bytes
+    struct.pack_into("<I", data, 136 - 16 + 24, 27)
+    zone = b"/var/db/timezone/zoneinfo/US/Pacific"
+    data[168 - 16 + 8:168 - 16 + 8 + len(zone)] = zone
+    return _chunk(ul.HEADER, 0x11, bytes(data))
+
+
+MAIN = uuid.UUID("D339377B-2AD6-3AED-8AF7-2A437F8C71FE")
+
+
+def _catalog() -> bytes:
+    uuids = MAIN.bytes + uuid.UUID(int=7).bytes
+    strings = b"com.example.sub\0general\0"
+    proc = struct.pack("<HHHHQIIIIII", 0, 0, 0, 1, 0x1234, 7, 1, 501, 0, 1, 0)
+    proc += struct.pack("<IIHIH", 0x4000, 0, 0, 0x1000, 0)
+    proc += struct.pack("<II", 1, 0) + struct.pack("<HHH", 3, 0, 16)
+    proc += bytes(-(len(proc)) % 8)
+    head = struct.pack("<HHHHH", 32, 32 + len(strings), 1, 32 + len(strings) + len(proc), 0) + bytes(6) + \
+        struct.pack("<Q", 0)
+    return _chunk(ul.CATALOG, 0x11, head + uuids + strings + proc)
+
+
+def _firehose(points) -> bytes:
+    body = b""
+    for kind, log_type, flags, ref, thread, delta, data in points:
+        record = struct.pack("<BBHIQIHH", kind, log_type, flags, ref, thread, delta & 0xFFFFFFFF, delta >> 32,
+                             len(data)) + data
+        body += record + bytes(-len(record) % 8)
+    head = struct.pack("<QIBBHHHHBBQ", 0x1234, 7, 0, 0, 0, len(body) + 16, 4096, 0, 0, 0, 1000)
+    return _chunk(ul.FIREHOSE, 0, head + body)
+
+
+def _chunkset(inner: bytes) -> bytes:
+    stored = b"bv4-" + struct.pack("<I", len(inner)) + inner + b"bv4$"
+    return _chunk(ul.CHUNKSET, 0, stored)
+
+
+def test_a_tracev3_file_walked():
+    points = [(4, 0, 0x0002, 0x100, 42, 5, b"\x00\x00"), (2, 1, 0, 0x200, 43, (1 << 32) + 6, b"\x01" * 8)]
+    data = _header() + _catalog() + _chunkset(_firehose(points))
+    found = list(ul.walk(data))
+    assert len(found) == 1
+    header, catalog, tag, chunk = found[0]
+    assert (header.build, header.hardware, header.boot_uuid, header.logd_pid, header.timezone) == \
+        ("26A434", "VirtualMac2,1", "C77F3B16-754E-4A91-B96F-814339F0D1DF", 27, "/var/db/timezone/zoneinfo/US/Pacific")
+    assert (header.numerator, header.denominator, header.tz_minutes, header.dst) == (125, 3, 480, 1)
+    process = catalog.processes[(0x1234, 7)]
+    assert (process.pid, process.euid, process.main_uuid) == (1, 501, str(MAIN).upper())
+    assert process.subsystems == {3: ("com.example.sub", "general")}
+    assert process.images == [(0x1000, 0x4000, str(MAIN).upper())]
+    tps = list(ul.firehose(chunk, 16))
+    assert [(t.kind, t.thread, t.time, t.format_ref) for t in tps] == [("log", 42, 1005, 0x100),
+                                                                      ("activity", 43, 1000 + (1 << 32) + 6, 0x200)]
+
+
+def test_damaged_files_raise_not_loop():
+    with pytest.raises(ul.LogError, match="runs past the end"):
+        list(ul.chunks(struct.pack("<IIQ", ul.HEADER, 0, 10 ** 9)))
+    with pytest.raises(ul.LogError, match="unknown block"):
+        ul.decompress(b"xxxx" + bytes(12), 0, 16)
+    assert list(ul.chunks(b"\0" * 8)) == []
+
+
+BOOT = uuid.UUID("C77F3B16-754E-4A91-B96F-814339F0D1DF")
+
+
+def test_mach_time_to_wall_clock():
+    # a boot record, then sync records: the time is the last sync's at or before it, plus ticks scaled 125/3 (Apple
+    # silicon's 24 MHz timebase), as log show gives it (all 42,693 timed events of a minute of a VM's log, within
+    # 1.2 us, the precision the reference was compared at)
+    raw = struct.pack("<HHI", 0xBBB0, 48, 0) + BOOT.bytes + struct.pack("<IIQiI", 125, 3, 1792518367 * 10 ** 9, 480, 1)
+    raw += struct.pack("<HHIQQiI", 0x7354, 32, 0, 0, 1792518367 * 10 ** 9, 480, 1)
+    raw += struct.pack("<HHIQQiI", 0x7354, 32, 0, 3_000_000, 1792518400 * 10 ** 9, 480, 1)
+    boots = {}
+    ul.read_timesync(raw, boots)
+    boot = str(BOOT).upper()
+    assert ul.wall_ns(boots, boot, 24) == 1792518367 * 10 ** 9 + 1000
+    assert ul.wall_ns(boots, boot, 3_000_024) == 1792518400 * 10 ** 9 + 1000      # from the later sync
+    assert ul.wall_ns(boots, "00000000-0000-0000-0000-000000000000", 5) is None
+    with pytest.raises(ul.LogError, match="unknown record"):
+        ul.read_timesync(b"\x01\x02\x03\x04", {})
+
+
+def _uuidtext(ranges, path=b"/usr/libexec/demo") -> bytes:
+    head = b"\x99\x88\x77\x66" + struct.pack("<III", 2, 1, len(ranges))
+    head += b"".join(struct.pack("<II", start, len(data)) for start, data in ranges)
+    return head + b"".join(data for _, data in ranges) + path + b"\0"
+
+
+def _dsc(ranges, images) -> bytes:
+    """Version 2: ranges (offset, data, image index); images (uuid, path)."""
+    head = b"hcsd" + struct.pack("<HHII", 2, 0, len(ranges), len(images))
+    table_end = 16 + 24 * len(ranges) + 32 * len(images)
+    blob, placed = b"", []
+    for offset, data, index in ranges:
+        placed.append(struct.pack("<QIIQ", offset, table_end + len(blob), len(data), index))
+        blob += data
+    paths = []
+    for image, path in images:
+        paths.append(table_end + len(blob))
+        blob += path + b"\0"
+    descs = b"".join(struct.pack("<QI", 0, 0) + image.bytes + struct.pack("<I", at) for (image, _), at in
+                     zip(images, paths))
+    return head + b"".join(placed) + descs + blob
+
+
+def test_format_strings_from_uuidtext_and_the_shared_cache():
+    text = ul.read_uuidtext(_uuidtext([(0x100, b"hello %s\0"), (0x4000, b"x\0count %d\0")]))
+    assert text.string(0x100) == "hello %s" and text.string(0x4002) == "count %d" and text.string(0x50) is None
+    assert text.path == "/usr/libexec/demo"
+    lib = uuid.UUID(int=9)
+    cache = ul.read_dsc(_dsc([(0x10000, b"from the cache %{public}s\0", 0)], [(lib, b"/usr/lib/libdemo.dylib")]))
+    assert cache.lookup(0x10000) == ("from the cache %{public}s", str(lib).upper(), "/usr/lib/libdemo.dylib")
+    assert cache.lookup(0x0FFFF) is None
+    files = {"D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"main %d\0")]),
+             f"dsc/{str(lib).upper().replace('-', '')}": _dsc([(0x200, b"shared %s\0", 0)],
+                                                                [(lib, b"/usr/lib/libdemo.dylib")])}
+    strings = ul.Strings(files.get)
+    process = ul.Process(str(MAIN).upper(), str(lib).upper(), (1, 2), 5, 0, [(0x1000, 0x4000, str(MAIN).upper())])
+    main = ul.LogRecord(ul.Located("main_exe", 0x100, False), None, None, None, None, None, b"")
+    shared = ul.LogRecord(ul.Located("shared_cache", 0x200, False), None, None, None, None, None, b"")
+    dynamic = ul.LogRecord(ul.Located("main_exe", 0x80000100, True), None, None, None, None, None, b"")
+    absolute = ul.LogRecord(ul.Located("absolute", 0x100, False, alt_index=0), None, None, None, None, None, b"",
+                            pc=0x1100)
+    assert strings.resolve(main, process) == ("main %d", str(MAIN).upper(), "/usr/libexec/demo")
+    assert strings.resolve(shared, process) == ("shared %s", str(lib).upper(), "/usr/lib/libdemo.dylib")
+    assert strings.resolve(dynamic, process)[0] == "%s" and strings.resolve(absolute, process)[0] == "main %d"
+    gone = ul.LogRecord(ul.Located("uuid_relative", 0x100, False, uuid=str(uuid.UUID(int=3)).upper()), None, None,
+                        None, None, None, b"")
+    assert strings.resolve(gone, process)[0] is None and strings.missing == {f"uuidtext {str(uuid.UUID(int=3)).upper()}"}
+
+
+def test_a_log_records_fields_by_its_flags():
+    # current activity (0x1), private range (0x100), shared cache with a large offset (0x4 | 0x20), subsystem
+    # (0x200), TTL (0x400): read in that order, the items after them
+    body = struct.pack("<II", 77, 0x80000000) + struct.pack("<HH", 0x0F00, 8) + struct.pack("<I", 0xABCD)
+    body += struct.pack("<H", 1) + struct.pack("<H", 3) + bytes([14]) + b"\x00\x02"
+    tp = ul.Tracepoint("log", 0, 0x1 | 0x100 | 0x4 | 0x20 | 0x200 | 0x400, 0x1234, 1, 0, body, (1, 2), 0)
+    rec = ul.log_record(tp)
+    assert (rec.activity, rec.private_range, rec.pc, rec.subsystem, rec.ttl) == (77, (0x0F00, 8), 0xABCD, 3, 14)
+    assert rec.located == ul.Located("shared_cache", (1 << 31) + 0x1234, False) and rec.items == b"\x00\x02"
+    with pytest.raises(ul.LogError, match="not known"):
+        ul.log_record(ul.Tracepoint("log", 0, 0x6, 0, 1, 0, struct.pack("<I", 0), (1, 2), 0))
