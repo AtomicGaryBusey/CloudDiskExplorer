@@ -974,9 +974,9 @@ export function AnalysisDialog({
                 </>
               )}
               {kind === "execution" && (
-                <Field label="Sources (--source)" hint="None ticked: all three">
+                <Field label="Sources (--source)" hint="None ticked: all four">
                   <div style={{ display: "flex", gap: 12 }}>
-                    {["userassist", "shimcache", "amcache"].map((k) => (
+                    {["userassist", "shimcache", "amcache", "bam"].map((k) => (
                       <Checkbox key={k} label={k} checked={sources.includes(k)}
                                 onChange={(_, d) => setSources(toggle(sources, k, !!d.checked))} />
                     ))}

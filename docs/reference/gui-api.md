@@ -532,11 +532,11 @@ when the key file was written, `false` when the key is in memory only (always so
 
 | Field | Volume | Value |
 |---|---|---|
-| `password` | archive (zip, 7z, RAR) | The archive's password: a non-empty string of at most 1024 characters, given alone (`cdexp unlock --password-file`). Response `{"unlocked": true, "encryption": "archive", "fs_type": "archive"}` |
+| `password` | archive (zip, 7z, RAR), encrypted APFS | The archive's password, or the APFS volume's password or recovery key: a non-empty string of at most 1024 characters, given alone (`cdexp unlock --password-file`). Response `{"unlocked": true, "encryption": "archive", "fs_type": "archive"}` (`"apfs"` for an APFS volume) |
 | `header` | LUKS | `LABEL:/PATH` of a detached LUKS header on another volume of the disk (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault` |
 | `recovery_password` | BitLocker | The recovery password: a non-empty string of at most 1024 characters |
 | `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
-| `passphrase` | LUKS | A non-empty string of at most 1024 characters |
+| `passphrase` | LUKS, encrypted APFS | A non-empty string of at most 1024 characters. On an APFS volume, given alone, it is taken as `password` |
 | `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
 | `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `cdexp unlock --keyvault` |
 | `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `cdexp azure open` for this disk name. |

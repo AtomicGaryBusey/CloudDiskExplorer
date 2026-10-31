@@ -203,9 +203,8 @@ def shimcache(data: bytes) -> tuple[str, list[dict]]:
 
 def shimcache_values(system) -> tuple[list[tuple[str, bytes]], list[str]]:
     """([(key path, AppCompatCache data)], notes) from the current control set of a SYSTEM hive."""
-    try:
-        current = int({v.name.lower(): v.value for v in system.open("Select").values()}["current"])
-    except Exception:
+    current = _current_control_set(system)
+    if current is None:
         return [], ["the SYSTEM hive has no Select\\Current value: Shimcache not read"]
     found = []
     for sub in ("AppCompatCache", "AppCompatibility"):
@@ -217,6 +216,68 @@ def shimcache_values(system) -> tuple[list[tuple[str, bytes]], list[str]]:
         if isinstance(data, (bytes, bytearray)):
             found.append((path, bytes(data)))
     return found, [] if found else [f"no AppCompatCache value in ControlSet{current:03}"]
+
+
+# -- BAM and DAM -----------------------------------------------------------------------------------------
+
+# The Background (and Desktop) Activity Moderator's keys in a control set: Windows 10 1709-1803 kept them under
+# UserSettings, later builds under State\UserSettings. Each user's SID is a key; each program a value, named by its
+# path (\Device\HarddiskVolumeN\...) or packaged app ID, whose data starts with the FILETIME it last ran. On Windows 11
+# (build 26200, checked in a VM) the data is 24 bytes: that FILETIME, 8 zero bytes, a 32-bit 1 for a packaged app and
+# 0 for a path, and a 32-bit 2. Each key also holds Version and SequenceNumber, which are no program. DAM keeps
+# entries only on Modern Standby devices and was not seen on a machine here: it is read the same way.
+BAM_KEYS = [(service, sub) for service in ("bam", "dam") for sub in ("State\\UserSettings", "UserSettings")]
+BAM_CONTROL = {"version", "sequencenumber"}
+
+
+def _current_control_set(system) -> int | None:
+    try:
+        return int({v.name.lower(): v.value for v in system.open("Select").values()}["current"])
+    except Exception:
+        return None
+
+
+def bam(system) -> tuple[list[dict], list[str]]:
+    """(entries, notes) of a SYSTEM hive's BAM and DAM keys, in its current control set: each program's last run per
+    user SID."""
+    current = _current_control_set(system)
+    if current is None:
+        return [], ["the SYSTEM hive has no Select\\Current value: BAM not read"]
+    entries, notes, found = [], [], False
+    for service, sub in BAM_KEYS:
+        path = f"ControlSet{current:03}\\Services\\{service}\\{sub}"
+        try:
+            users = list(system.open(path).subkeys())
+        except Exception:
+            continue
+        found = True
+        for user in users:
+            try:
+                values = list(user.values())
+            except Exception:
+                notes.append(f"{path}\\{user.name}: its values cannot be read")
+                continue
+            for value in values:
+                if value.name.lower() in BAM_CONTROL:
+                    continue
+                if len(entries) >= MAX_ENTRIES:
+                    notes.append(f"more than {MAX_ENTRIES} BAM and DAM values: only the first {MAX_ENTRIES} listed")
+                    return entries, notes
+                try:
+                    data = value.value
+                except Exception:
+                    notes.append(f"{path}\\{user.name}: value {value.name!r} cannot be read")
+                    continue
+                if not isinstance(data, (bytes, bytearray)) or len(data) < 8:
+                    notes.append(f"{path}\\{user.name}: value {value.name!r} is not a BAM entry")
+                    continue
+                entries.append({"service": service.upper(), "sid": user.name, "path": value.name,
+                                "last_run": filetime(struct.unpack_from("<Q", data)[0]),
+                                "packaged": len(data) >= 20 and struct.unpack_from("<I", data, 16)[0] == 1,
+                                "key": f"{path}\\{user.name}"})
+    if not found:
+        notes.append(f"no BAM key in ControlSet{current:03} (Windows 10 1709 and later keep one)")
+    return entries, notes
 
 
 # -- Amcache ----------------------------------------------------------------------------------------------

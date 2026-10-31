@@ -491,6 +491,62 @@ def _system(cache, xp=False):
     return hw.hive(root)
 
 
+SID = "S-1-5-21-1922950831-2885433235-3376031405-1001"
+
+
+def _bam_entry(when, packaged):
+    """A BAM value as Windows 11 (build 26200) writes it, seen in a VM: FILETIME, 8 zero bytes, 1 for a packaged app
+    (0 for a path), 2."""
+    return struct.pack("<QQII", when, 0, 1 if packaged else 0, 2)
+
+
+def _bam_system():
+    root = hw.Key("SYSTEM")
+    root.key("Select").value("Current", hw.REG_DWORD, 1)
+    services = root.key("ControlSet001").key("Services")
+    bam = services.key("bam")
+    user = bam.key("State").key("UserSettings").key(SID)
+    user.value("Version", hw.REG_DWORD, 1)
+    user.value("SequenceNumber", hw.REG_DWORD, 5)
+    user.value("\\Device\\HarddiskVolume4\\Tools\\nc.exe", hw.REG_BINARY, _bam_entry(T0, False))
+    user.value("Microsoft.WindowsCalculator_8wekyb3d8bbwe", hw.REG_BINARY, _bam_entry(T0 + NS, True))
+    user.value("\\Device\\HarddiskVolume4\\short.exe", hw.REG_BINARY, b"\1\2\3")              # damaged: said
+    old = bam.key("UserSettings").key("S-1-5-18")                             # Windows 10 1709-1803
+    old.value("\\Device\\HarddiskVolume2\\Windows\\old.exe", hw.REG_BINARY, struct.pack("<QQ", T0 + 2 * NS, 0))
+    services.key("dam").key("State").key("UserSettings").key(SID) \
+        .value("\\Device\\HarddiskVolume4\\Windows\\explorer.exe", hw.REG_BINARY, _bam_entry(T0 + 3 * NS, False))
+    return hw.hive(root)
+
+
+def test_bam_and_dam_both_layouts():
+    from cdexp import registry
+
+    hive = registry.open_hive(_bam_system())[0]
+    entries, notes = execution.bam(hive)
+    assert [(e["service"], e["sid"], e["path"], e["packaged"]) for e in entries] == [
+        ("BAM", SID, "\\Device\\HarddiskVolume4\\Tools\\nc.exe", False),
+        ("BAM", SID, "Microsoft.WindowsCalculator_8wekyb3d8bbwe", True),
+        ("BAM", "S-1-5-18", "\\Device\\HarddiskVolume2\\Windows\\old.exe", False),
+        ("DAM", SID, "\\Device\\HarddiskVolume4\\Windows\\explorer.exe", False)]
+    assert entries[0]["last_run"] == (T0 - EPOCH) * 100 and entries[1]["last_run"] == (T0 + NS - EPOCH) * 100
+    assert entries[0]["key"] == f"ControlSet001\\Services\\bam\\State\\UserSettings\\{SID}"
+    assert notes == [f"ControlSet001\\Services\\bam\\State\\UserSettings\\{SID}: value "
+                     "'\\\\Device\\\\HarddiskVolume4\\\\short.exe' is not a BAM entry"]
+    assert execution.bam(registry.open_hive(_system(_win10_cache(["C:\\x.exe"])))[0]) == (
+        [], ["no BAM key in ControlSet002 (Windows 10 1709 and later keep one)"])
+
+
+def test_the_bam_source(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/Windows/System32/config/SYSTEM": _bam_system()})
+    result = ops.run_execution(session, types.SimpleNamespace(sources=["bam"]), lambda m: None)
+    found = list(result.rows)
+    assert result.summary == {"bam": 4, "problems": 1}
+    calc = next(r for r in found if "Calculator" in r["path"])
+    assert calc["user"] == SID and calc["time_is"] == "last run" and calc["time"] == _iso(T0 + NS)
+    assert calc["note"] == "a packaged app" and calc["artifact"] == "/Windows/System32/config/SYSTEM"
+    assert next(r for r in found if r["path"].endswith("explorer.exe"))["note"] == "DAM (Desktop Activity Moderator)"
+
+
 def test_the_execution_command(tmp_path, monkeypatch):
     contents = {"/Documents and Settings/Mr. Evil/NTUSER.DAT": _ntuser(xp=True),
                 "/Users/borch/NTUSER.DAT": _ntuser(),
@@ -500,7 +556,7 @@ def test_the_execution_command(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, contents)
     result = ops.run_execution(session, types.SimpleNamespace(sources=None), lambda m: None)
     found = list(result.rows)
-    assert result.summary == {"userassist": 3, "shimcache": 2, "amcache": 2, "problems": 1}
+    assert result.summary == {"userassist": 3, "shimcache": 2, "amcache": 2, "bam": 0, "problems": 2}   # XP: no BAM
     evil = next(r for r in found if r["user"] == "Mr. Evil")
     assert evil["run_count"] == 4 and evil["time_is"] == "last run" and evil["time"] == _iso(T0)
     shim = [r for r in found if r["source"] == "shimcache"]

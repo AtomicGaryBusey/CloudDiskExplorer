@@ -615,8 +615,8 @@ the owner on 2026-10-27.
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: **SRUM** (`SRUDB.dat` — per-app network bytes and resource use, often the only on-disk
-  record of how much data left a host; an ESE database, and `dissect.database` already reads ESE), **BAM/DAM** (last
-  run per user, SYSTEM hive), **ActivitiesCache.db** (Windows Timeline), **RecentDocs / RunMRU / typed paths**
+  record of how much data left a host; an ESE database, and `dissect.database` already reads ESE), ~~BAM/DAM~~
+  (done 2026-10-30: `execution --source bam`, checked against a Windows 11 VM), **ActivitiesCache.db** (Windows Timeline), **RecentDocs / RunMRU / typed paths**
   (NTUSER), and **Scheduled Tasks** (`\Windows\System32\Tasks` XML plus the registry mirror). *Fixture:* the
   existing Windows 11 (Personal) VM.
 - **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
@@ -643,9 +643,17 @@ the owner on 2026-10-27.
 
 ### Verification passes (find the gaps, do not assume them)
 
-- **Interface parity (CLI ↔ REST/GUI ↔ MCP).** The MCP server is built on the GUI's REST API; audit that every
-  analysis and option reachable from the CLI is also reachable from the REST API and the MCP tools, and the reverse,
-  and record the mismatches. Analogous to the volume-layer verification pass above.
+- **Interface parity (CLI ↔ REST/GUI ↔ MCP).** Audited 2026-10-30 (read-only, code at a1552d2): all 46 analyses
+  reach REST. Found:
+  - ~~MCP's APFS/FileVault unlock~~: `cdexp_unlock` sent `passphrase`, which REST answered 409 not_encrypted on APFS
+    (reproduced). Fixed 2026-10-30 in REST: a lone `passphrase` on an APFS volume is taken as its password.
+  - CLI options REST drops: `find --exclude` repeated (REST takes one), `azure preserve --subscription/--custody-dir`,
+    `aws`/`gcp preserve --custody-dir`, `unlock --password-file` with several passwords, `cat --ea` past 4 KiB,
+    `hashsets add/remove`. `check-archive --all` defaults to true over REST, false on the CLI.
+  - MCP lacks: `GET /api/collect-targets`, `DELETE /api/jobs`, export `streams:false`, diff `root_a/root_b`,
+    check-archive `all`, collect `max_size`, unlock `header` (detached LUKS header).
+  - docs/reference/gui-api.md: its parity table leaves out read, volinfo, zone, timezone, accounts, network, usb,
+    system, reg and hashsets; its analyses table 12 kinds; the APFS `password` field is documented as archives only.
 
 
 ## ReFS

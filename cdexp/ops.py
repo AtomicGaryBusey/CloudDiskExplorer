@@ -2451,12 +2451,13 @@ def run_prefetch(session, opts, log) -> Result:
 
 EXECUTION_COLUMNS = ["source", "path", "time", "time_is", "run_count", "focus_count", "focus_time_ms", "position",
                      "sha1", "size", "link_date", "user", "artifact", "key", "note"]
-EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
 
 
 def run_execution(session, opts, log) -> Result:
     """Program execution evidence in the registry (execution.py): UserAssist from every NTUSER.DAT, the Shimcache
-    from every SYSTEM hive (in its order), and Amcache.hve's files; hives are read with their logs replayed."""
+    from every SYSTEM hive (in its order), Amcache.hve's files, and the BAM and DAM of every SYSTEM hive; hives are read
+    with their logs replayed."""
     from . import execution, timezone
 
     index, volume, disk = session.index, session.volume, session.disk
@@ -2528,9 +2529,20 @@ def run_execution(session, opts, log) -> Result:
                     yield row("amcache", e["path"], time=when(e["written"]), time_is="key written", sha1=e["sha1"],
                               size=e["size"], link_date=e["link_date"], artifact=hive_row["path"], key=e["key"],
                               note=f"product {e['product']}" if e["product"] else None)
+        if "bam" in sources:
+            hives, more = timezone.config_hives(index, "system")
+            log(f"reading BAM and DAM from {len(hives)} SYSTEM hive(s)")
+            for hive_row in hives:
+                for e in hive_of(hive_row, execution.bam) or ():
+                    note = "DAM (Desktop Activity Moderator)" if e["service"] == "DAM" else None
+                    note = "; ".join(filter(None, [note, "a packaged app" if e["packaged"] else None])) or None
+                    yield row("bam", e["path"], time=when(e["last_run"]), time_is="last run", user=e["sid"],
+                              artifact=hive_row["path"], key=e["key"], note=note)
         result.summary.update(counts, problems=len(problems))
         result.notes.append("times are UTC; a Shimcache time is the file's last-modified time, not a run time, and "
-                            "position 0 is the most recent entry; UserAssist counts what Explorer started")
+                            "position 0 is the most recent entry; UserAssist counts what Explorer started; a BAM "
+                            "path names a volume as Windows numbered it (\\Device\\HarddiskVolumeN), and its user is "
+                            "a SID (cdexp accounts names them)")
         result.notes.extend(informed)
         result.notes.extend(problems)
 

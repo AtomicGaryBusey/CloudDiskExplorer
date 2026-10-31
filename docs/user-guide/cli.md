@@ -2795,13 +2795,13 @@ to eight), the Tor Browser installer among them, and files of more than 64 KiB d
 
 ### execution
 
-List the program execution evidence in the registry: UserAssist, the Shimcache and Amcache.
+List the program execution evidence in the registry: UserAssist, the Shimcache, Amcache, and BAM/DAM.
 
 ```
-cdexp execution [-v LABEL] [--source userassist|shimcache|amcache ...] [--format csv|json] [-o FILE] DISK
+cdexp execution [-v LABEL] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
 ```
 
-`--source` can be given more than once; the default is all three. Hives are read with their transaction logs
+`--source` can be given more than once; the default is all four. Hives are read with their transaction logs
 replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
 and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact` (the hive), `key` and `note`.
 
@@ -2818,12 +2818,22 @@ and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact`
   `Root\File` keys: the path, the SHA-1 of the file's first 31,457,280 bytes (its leading `0000` removed), the size,
   the PE link date, and `time` the key's last write. With no `Amcache.hve` on the volume (usual on Windows 7 and
   earlier) a note says so, and names Windows 7's `RecentFileCache.bcf` when it is there (not read).
+- **BAM and DAM** (the Background and Desktop Activity Moderators, in the SYSTEM hive's current control set:
+  `Services\bam\State\UserSettings\SID`, or `Services\bam\UserSettings\SID` on Windows 10 1709 to 1803, and the same
+  under `dam`): each program's last run, per user. `path` is the program as Windows names it, a device path
+  (`\Device\HarddiskVolume4\Windows\explorer.exe`, its volume as Windows numbered it, not a drive letter) or a
+  packaged app's ID (`note` says "a packaged app"); `user` is the account's SID (`cdexp accounts` names local ones);
+  `time` is the last run. Windows 10 1709 and later keep them (the VM checked held entries over a year old). DAM keeps entries
+  only on Modern Standby devices; `note` marks them.
 
 The Shimcache parser is ported from dissect.target's, with Windows XP, 7 32-bit and 8.0 added. Verified on NIST's
 Hacking Case: Mr. Evil's UserAssist (122 entries, among them Cain, Ethereal, NetStumbler, Look@LAN, WinPcap and mIRC,
 with run counts that match the prefetch files) and its XP Shimcache (74 entries, Ethereal and Cain at positions 4 and
 5); and on the Africa DFIR CTF 2021 Windows 10 image: UserAssist version 5, a Windows 10 Shimcache of 532 entries
-(the Tor Browser installer, bettercap) and 287 Amcache files with their SHA-1.
+(the Tor Browser installer, bettercap) and 287 Amcache files with their SHA-1. BAM was checked on a Windows 11 (build
+26200) VM: its SYSTEM hive, copied with its logs, gave the same 61 entries (paths and packaged apps, three accounts) as
+Windows' own registry API, at the same times except five programs that ran again between the two reads. DAM was not
+seen on a machine here (none is Modern Standby); it is read the same way.
 
 ### owner
 

@@ -512,7 +512,10 @@ class App:
         self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
         label = label.partition("@snap")[0]   # an APFS snapshot's key is its volume's
         body, save = _save_flag(body)
-        if "password" in body:   # an archive's password (zip, 7z), as `cdexp unlock --password-file`
+        info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
+        if set(body) == {"passphrase"} and info and info.get("encryption") == "apfs":
+            body = {"password": body["passphrase"]}   # an APFS password is a passphrase too (as the MCP server sends it)
+        if "password" in body:   # an archive's or APFS volume's password, as `cdexp unlock --password-file`
             password = body["password"]
             if set(body) != {"password"} or not isinstance(password, str) or not password or len(password) > MAX_KEY_TEXT:
                 raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, "

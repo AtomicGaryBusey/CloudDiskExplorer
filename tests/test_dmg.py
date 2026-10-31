@@ -673,7 +673,9 @@ def test_gui_unlocks_an_encrypted_apfs_volume(apfs_encrypted, env, server):  # n
     base = f"/api/disks/gui-mac/volumes/{sealed['label']}"
     assert server.json("GET", f"{base}/ls?path=/", expect=423)["code"] == "locked"
     assert server.json("POST", f"{base}/unlock", {"password": "wrong-guess"}, expect=422)["code"] == "bad_key"
-    assert server.json("POST", f"{base}/unlock", {"password": APFS_ENC["password"]})["encryption"] == "apfs"
+    # as `passphrase` too, as the MCP server's cdexp_unlock sends it (it answered 409 not_encrypted)
+    assert server.json("POST", f"{base}/unlock", {"passphrase": "wrong-guess"}, expect=422)["code"] == "bad_key"
+    assert server.json("POST", f"{base}/unlock", {"passphrase": APFS_ENC["password"]})["encryption"] == "apfs"
     vols = server.json("GET", "/api/disks/gui-mac")["volumes"]
     sealed = next(v for v in vols if "'ENC'" in v["description"])
     assert sealed["fs_type"] == "apfs" and not sealed["locked"] and "unlocked with the saved password" in sealed["description"]

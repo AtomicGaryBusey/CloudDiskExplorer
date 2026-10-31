@@ -5545,9 +5545,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("execution", cmd_execution, "program execution evidence in the registry: UserAssist (each "
-                                                 "NTUSER.DAT), the Shimcache (SYSTEM, in its order) and Amcache.hve")
-    p.add_argument("--source", dest="sources", action="append", choices=["userassist", "shimcache", "amcache"],
-                   help="only this source (repeatable; default all three)")
+                                                 "NTUSER.DAT), the Shimcache (SYSTEM, in its order), Amcache.hve, and BAM/DAM "
+                                                 "(SYSTEM: each program's last run per user)")
+    p.add_argument("--source", dest="sources", action="append", choices=["userassist", "shimcache", "amcache", "bam"],
+                   help="only this source (repeatable; default all four)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
