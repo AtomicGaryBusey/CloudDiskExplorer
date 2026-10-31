@@ -89,7 +89,7 @@ export function AddDiskDialog({
               <Field
                 label="SAS URL or path"
                 required
-                hint="Paste the URL, or enter @/path/to/file.sas (on Windows @C:\\path\\to\\file.sas) to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored readable only by you (mode 0600; on Windows an access list for you, SYSTEM and Administrators) and is never shown again."
+                hint="Paste the URL, or enter @/path/to/file.sas (on Windows @C:\path\to\file.sas) to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored readable only by you (mode 0600; on Windows an access list for you, SYSTEM and Administrators) and is never shown again."
               >
                 <Input
                   type={showUrl ? "text" : "password"}

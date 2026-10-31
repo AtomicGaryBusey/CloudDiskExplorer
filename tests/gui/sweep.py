@@ -1162,7 +1162,15 @@ def main() -> int:
     finally:
         sweep.stop_gui()
         if not args.keep:
-            shutil.rmtree(work, ignore_errors=True)
+            # Windows (Defender, the indexer) can hold a file the GUI has just closed for a moment: try again for a
+            # few seconds, and say so if the folder (up to 2 GB of images) is left behind
+            for _ in range(10):
+                shutil.rmtree(work, ignore_errors=True)
+                if not work.exists():
+                    break
+                time.sleep(1)
+            else:
+                print(f"sweep: could not remove {work}; delete it by hand", file=sys.stderr)
     sweep.sheets()
     (args.out / "report.json").write_text(json.dumps(sweep.results, indent=2), encoding="utf-8")
     failed = [r for r in sweep.results if not r["ok"]]
