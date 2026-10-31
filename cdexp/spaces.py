@@ -830,7 +830,8 @@ def _gf16(a: int, b: int) -> int:
 
 
 # The global parity of plain dual parity (no LRC) weights data unit i by these, by the number of data units D (woffko's
-# measurements of impulse pools; for D = 5 verified here on a 7-column Server 2025 space, every stripe consistent).
+# measurements of impulse pools; for D = 5 to 8 verified here on 7- to 10-column Server 2025 spaces, every stripe
+# consistent, and every pair of missing members read back as Windows wrote the files).
 # LRC weights the units of each group 1, 2, 3, ... instead (verified on a 17-column Server 2022 and an 11-column
 # Server 2025 space).
 _DUAL_COEFFICIENTS = {5: (9, 1, 8, 2, 11), 6: (13, 9, 4, 1, 12, 8), 7: (13, 9, 4, 1, 12, 8, 5),

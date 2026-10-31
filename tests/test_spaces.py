@@ -618,6 +618,33 @@ def test_two_missing_members_of_a_real_dual_parity_space_are_rebuilt(dual_stale)
         assert _files(disk) == want, pair
 
 
+# tests/fixtures/spaces-2025-dual8/9/10.tar.xz, from the dual8, dual9 and dual10 stages of seed-spaces-2025.ps1 on
+# Windows Server 2025: clean dual-parity spaces of 8, 9 and 10 columns (6, 7, 8 data units), NTFS, 12 files and
+# Windows' hashes. Windows gave each a write-back cache though asked for none (-WriteCacheSize 0), and most file data
+# is still in it; the stripes that reached the members check the global parity's weights: with them reversed, 5 to 8
+# stripes of each fail the check and every two-missing read below goes wrong.
+
+
+@pytest.fixture(scope="module", params=[8, 9, 10], ids=["dual8", "dual9", "dual10"])
+def clean_dual(request, tmp_path_factory):
+    return _unpack(tmp_path_factory, f"spaces-2025-dual{request.param}"), request.param
+
+
+def test_dual_parity_of_8_to_10_columns_reads_as_windows_wrote_it(clean_dual):
+    from cdexp import cli
+
+    d, n = clean_dual
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest.csv")}
+    spec = lambda members: "spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in members) + "#Dual"  # noqa: E731
+    disk = cli.open_any(spec(range(1, n + 1)))
+    assert f"{n} columns ({n - 2} data + 2 parity)" in disk.describe() and "SPCACHE" in disk.describe()
+    found = disk.compare_parity()
+    assert not found.ranges and found.global_parity.startswith("checked")
+    assert _files(disk) == want
+    for pair in ((1, 2), (2, 3), (n - 3, n - 2), (n - 1, n), (1, n)):
+        assert _files(cli.open_any(spec([i for i in range(1, n + 1) if i not in pair]))) == want, pair
+
+
 def test_lost_mirror_slabs_are_refused(mirror_pool):
     from cdexp import cli
 

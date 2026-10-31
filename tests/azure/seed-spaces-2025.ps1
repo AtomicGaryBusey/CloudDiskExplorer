@@ -20,8 +20,19 @@
 #            eleven members): which member missed the writes can be told from the global parity.
 #   cached - a simple and a two-way mirror space (one column each) with -WriteCacheSize 1GB, NTFS and files:
 #            whether Windows gives them a cache, and what it holds. manifest-<space>.csv as above.
+#   dual8, dual9, dual10 - a clean dual-parity space of 8, 9 or 10 columns (6, 7, 8 data units) with NTFS and files,
+#            asked for with no write-back cache so that every write reaches the members with its parity: checks the
+#            global parity's weights for those widths. manifest.csv as above.
+#   logwrap, logwrap-small - for Windows Server 2022 (the SPACELOG cache): a fixed 3-column parity space, no file
+#            system, with the default cache (logwrap) or a 64 MB one (logwrap-small, if Windows takes it). 64 KiB writes
+#            into distinct 512 KiB stripes, enough to fill the log once and a quarter (logwrap) or about three times
+#            (logwrap-small); then the first 500 offsets written again (stamp 8, not 7). Each write's first 4 KiB is
+#            stamped ("SPCT", 7 or 8, its block number), the rest zeros. wrap-check.csv: the SHA-256 of each 64 KiB as
+#            Windows reads it back at the end.
 # Every stage also writes extents-*.csv (Get-PhysicalExtent) and <Stage>.log facts (Get-VirtualDisk, pool version).
-param([string]$Dir = "C:\fixtures", [ValidateSet('wrap', 'stale', 'stale7', 'stale11', 'cached')][string]$Stage, [string]$Upload)
+param([string]$Dir = "C:\fixtures",
+      [ValidateSet('wrap', 'stale', 'stale7', 'stale11', 'cached', 'dual8', 'dual9', 'dual10', 'logwrap', 'logwrap-small')]
+      [string]$Stage, [string]$Upload)
 $ErrorActionPreference = "Stop"
 $work = Join-Path $Dir $Stage
 $pool = "cdexp-$Stage"
@@ -73,14 +84,15 @@ public static class Seed {
 }
 "@
 
-$count = @{ stale7 = 7; stale11 = 11 }[$Stage]
+$count = @{ stale7 = 7; stale11 = 11; dual8 = 8; dual9 = 9; dual10 = 10 }[$Stage]
 if (-not $count) { $count = 3 }
+$memberMB = if ($Stage -eq 'logwrap') { 16384 } else { 8192 }
 foreach ($i in 1..$count) {
-    Invoke-DiskPart "create vdisk file=`"$work\m$i.vhdx`" maximum=8192 type=expandable"
+    Invoke-DiskPart "create vdisk file=`"$work\m$i.vhdx`" maximum=$memberMB type=expandable"
     Attach $i
 }
 Start-Sleep 5
-$disks = Get-PhysicalDisk -CanPool $true | Where-Object { $_.Size -eq 8GB }
+$disks = Get-PhysicalDisk -CanPool $true | Where-Object { $_.Size -eq $memberMB * 1MB }
 if (@($disks).Count -ne $count) { throw "expected $count poolable disks: " + (Get-PhysicalDisk | Format-Table FriendlyName, Size, CanPool, CannotPoolReason | Out-String) }
 $sub = (Get-StorageSubSystem | Select-Object -First 1).FriendlyName
 New-StoragePool -FriendlyName $pool -StorageSubSystemFriendlyName $sub -PhysicalDisks $disks | Out-Null
@@ -198,6 +210,67 @@ if ($Stage -like 'stale*') {
     foreach ($i in 1..$count) { Detach $i }
     New-Item -ItemType Directory -Force "$work\returned" | Out-Null
     foreach ($i in 1..$count) { Move-Item "$work\m$i.vhdx" "$work\returned" }
+}
+
+if ($Stage -like 'dual*') {
+    $spec = @{ StoragePoolFriendlyName = $pool; FriendlyName = 'Dual'; ResiliencySettingName = 'Parity';
+               NumberOfColumns = $count; PhysicalDiskRedundancy = 2; ProvisioningType = 'Fixed'; Size = 2GB }
+    try { $vd = New-VirtualDisk @spec -WriteCacheSize 0 }
+    catch { "-WriteCacheSize 0 refused: $_"; $vd = New-VirtualDisk @spec }
+    Get-VirtualDisk Dual | Format-List NumberOfColumns, PhysicalDiskRedundancy, NumberOfGroups, Interleave, Size, WriteCacheSize | Out-String
+    $root = Formatted $vd 'Dual'
+    WriteFiles $root 0 'one'
+    WriteFiles $root 50 'two'
+    Manifest $root 'manifest.csv'
+    Extents Dual 'Dual'
+    Facts
+    Offline @('Dual')
+    foreach ($i in 1..$count) { Detach $i }
+}
+
+if ($Stage -like 'logwrap*') {
+    # Server 2022's cache log holds column cells; a 64 KiB write is one record of 64 KiB and a header sector
+    $spec = @{ StoragePoolFriendlyName = $pool; FriendlyName = 'Wrap'; ResiliencySettingName = 'Parity';
+               NumberOfColumns = 3; ProvisioningType = 'Fixed' }
+    if ($Stage -eq 'logwrap') { $vd = New-VirtualDisk @spec -Size 11GB; $writes = 20000 }
+    else {
+        try { $vd = New-VirtualDisk @spec -Size 2GB -WriteCacheSize 64MB }
+        catch { "-WriteCacheSize 64MB refused: $_"; $vd = New-VirtualDisk @spec -Size 2GB }
+        $writes = 3000
+    }
+    Facts
+    $disk = Online $vd
+    $fs = New-Object IO.FileStream("\\.\PhysicalDrive$($disk.Number)", [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite,
+        [IO.FileShare]::ReadWrite, 4096, [IO.FileOptions]::WriteThrough)
+    $magic = [Text.Encoding]::ASCII.GetBytes('SPCT')
+    $block = New-Object byte[] 65536
+    $offsets = foreach ($k in 0..($writes - 1)) { [long]$k * 512KB + ($k % 8) * 64KB }
+    $plan = @($offsets | ForEach-Object { , @($_, 7) }) + @($offsets[0..499] | ForEach-Object { , @($_, 8) })
+    $n = 0
+    foreach ($step in $plan) {
+        $at, $stamp = $step
+        [Array]::Clear($block, 0, $block.Length)
+        [Buffer]::BlockCopy($magic, 0, $block, 0, 4)
+        [Buffer]::BlockCopy([BitConverter]::GetBytes([int]$stamp), 0, $block, 4, 4)
+        [Buffer]::BlockCopy([BitConverter]::GetBytes([long]($at / 4096)), 0, $block, 8, 8)
+        $fs.Seek($at, 'Begin') | Out-Null
+        $fs.Write($block, 0, $block.Length)
+        $fs.Flush($true)
+        if (++$n % 2000 -eq 0) { Progress "$n of $($plan.Count) writes" }
+    }
+    Progress "writes done"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $back = New-Object byte[] 65536
+    $offsets | ForEach-Object {
+        $fs.Seek($_, 'Begin') | Out-Null
+        if ($fs.Read($back, 0, $back.Length) -ne $back.Length) { throw "short read back at $_" }
+        [pscustomobject]@{ offset = $_; length = $back.Length; sha256 = [BitConverter]::ToString($sha.ComputeHash($back)).Replace('-', '').ToLower() }
+    } | Export-Csv -NoTypeInformation -Path (Join-Path $work 'wrap-check.csv')
+    $fs.Close()
+    Extents Wrap 'Wrap'
+    Facts
+    Offline @('Wrap')
+    foreach ($i in 1..3) { Detach $i }
 }
 
 if ($Stage -eq 'cached') {
