@@ -1064,6 +1064,19 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
     return candidate
 
 
+def sidecar_target(out_dir: Path, entry, suffix: str, placed: dict, why: list) -> dict:
+    """The entry to place a stream's NAME[STREAM] file by: beside its file's output name where that file was renamed
+    in this export (`placed`: evidence path -> (output path, renamed)), so the pair stays together and never
+    pairs with an unrelated file of the file's own name already in the folder."""
+    where = placed.get(str(entry["path"]))
+    if where is None or not where[1]:
+        return {**dict(entry), "path": f"{entry['path']}[{suffix}]"}
+    output = where[0]
+    why.append(f"renamed: written beside its file's output name, {output.name}")
+    relative = output.relative_to(Path(out_dir).resolve()).as_posix()
+    return {**dict(entry), "path": f"/{relative}[{suffix}]"}
+
+
 def _component_reason(name: str, windows: bool) -> str:
     """Why a name from the evidence was changed for the output folder (_safe_component)."""
     if name in ("", ".", ".."):
@@ -1091,6 +1104,8 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
         return f"renamed: that output name is {other}'s"
     if other is not None and other != path and other.casefold() == path.casefold():
         return f"renamed: case collision with {other} (the output folder does not tell case apart)"
+    if other is not None and other != path:
+        return f"renamed: {other} has the same output name (two names that become one once made valid here)"
     if other is not None:
         return f"renamed: {other} has the same output name (a deleted file and its replacement, or one file's names)"
     if candidate in taken:

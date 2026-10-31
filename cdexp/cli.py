@@ -3215,6 +3215,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     total = 0
     start = time.perf_counter()
     taken: dict = {}        # each output path: the path in the evidence it holds
+    placed: dict = {}       # each file's evidence path: (its output path, whether it was renamed), for its streams
     entries = [entry for entry, stream in targets if not stream]
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
@@ -3223,12 +3224,14 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
         try:
+            renamed: list[str] = []
             target = dict(entry)
             if stream:
                 # Streams (and $EA, a directory's $DATA) are written next to their file as "name[stream]".
-                target["path"] = f"{entry['path']}[{files.target_suffix(stream)}]"
-            renamed: list[str] = []
+                target = files.sidecar_target(out_dir, entry, files.target_suffix(stream), placed, renamed)
             destination = files.safe_destination(out_dir, target, taken, why=renamed)
+            if not stream:
+                placed[str(entry["path"])] = (destination, bool(renamed))
             destination.parent.mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)

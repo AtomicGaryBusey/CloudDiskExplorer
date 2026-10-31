@@ -70,6 +70,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
     taken = {manifest_path.resolve(): "cdexp's own manifest"}
+    placed: dict = {}   # each file's evidence path: (its output path, whether it was renamed), for its streams
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
     wanted = [entry for entry in targets
@@ -104,10 +105,12 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             job.update(f"[{n}/{len(wanted)}] {shown}", done_bytes / total_bytes)
             created = None
             try:
-                suffix = files.target_suffix(stream)
-                named = {**dict(entry), "path": f"{entry['path']}[{suffix}]"} if stream else entry
                 renamed: list[str] = []
+                named = files.sidecar_target(output, entry, files.target_suffix(stream), placed, renamed) \
+                    if stream else entry
                 destination = safe_destination(output, named, taken, why=renamed)
+                if not stream:
+                    placed[str(entry["path"])] = (destination, bool(renamed))
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with state.fs_lock:
                     volume = state.open_volume()

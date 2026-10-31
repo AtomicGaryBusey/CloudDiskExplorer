@@ -478,3 +478,21 @@ def test_a_cl_entry_is_followed_only_to_a_relocated_directory(tmp_path, monkeypa
     entries, problems = _deep_image(tmp_path, monkeypatch, "relocated_record")
     assert entries["/a/b/c/d/e/f/g/h"].kind == "file" and "/rr_moved/h/i/j/k/deep.txt" in entries
     assert any("CL entry whose target is not a relocated directory" in p for p in problems)
+
+
+def test_a_stream_stays_beside_its_renamed_file(windows_udf, env, tmp_path, capfdbinary):  # noqa: F811
+    # the Windows session at 9f5b12d: with hello.txt already in the output folder the file became "hello (ref N).txt"
+    # but its stream "hello.txt[note]", pairing it with the unrelated file there
+    import csv
+
+    image = str(windows_udf["250"])
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "hello.txt").write_text("someone else's", encoding="utf-8")
+    cli.main(["cp", image, "/hello.txt", "-o", str(out)])
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
+        rows = {r["path"]: r for r in csv.DictReader(f)}
+    main, stream = Path(rows["/hello.txt"]["output"]), Path(rows["/hello.txt:note"]["output"])
+    assert main.name.startswith("hello (ref ") and stream.name == main.name + "[note]"
+    assert not (out / "hello.txt[note]").exists() and (out / "hello.txt").read_text(encoding="utf-8") == "someone else's"
+    assert rows["/hello.txt:note"]["notes"].startswith(f"renamed: written beside its file's output name, {main.name}")

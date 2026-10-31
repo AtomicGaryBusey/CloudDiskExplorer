@@ -112,6 +112,11 @@ def test_safe_destination_says_why_a_name_changed(tmp_path):
     assert why == ["renamed: /Windows/notes.txt has the same output name (a deleted file and its replacement, or one "
                    "file's names)"]
 
+    placed("/names/trailing ", ref=79, windows=True)             # two live names that become one once made valid
+    out, why = placed("/names/trailing.", ref=80, windows=True)
+    assert out.name == "trailing_ (ref 80)" and why[-1] == (
+        "renamed: /names/trailing  has the same output name (two names that become one once made valid here)")
+
     first, _ = placed("/case/a.txt", ref=1)
     first.parent.mkdir(parents=True)
     first.write_text("written", encoding="utf-8")
