@@ -47,7 +47,9 @@ def ole_date(raw) -> int | None:
     days = struct.unpack("<d", struct.pack("<q", raw))[0] if isinstance(raw, int) else float(raw)
     if not math.isfinite(days) or not 1 <= days <= 2_958_465:       # 1900-01-01 to 9999-12-31
         return None
-    return round((OLE_EPOCH + days * 86_400) * 1_000_000_000)
+    # to the microsecond: a double holds days to about 0.6 µs at these dates, and seconds × 1e9 would go past its
+    # 53 bits and print residue (.000000512)
+    return round((OLE_EPOCH + days * 86_400) * 1_000_000) * 1000
 
 
 def filetime(value) -> int | None:

@@ -83,6 +83,8 @@ def test_values_as_srum_stores_them():
     assert srum.ole_date(STAMP) == 1788155040 * 10 ** 9                       # 2026-08-31T05:44:00Z
     assert srum.ole_date(struct.unpack("<q", struct.pack("<d", float("nan")))[0]) is None
     assert srum.ole_date(0) is None and srum.ole_date(None) is None
+    # 2026-08-31T08:39:00Z: whole seconds, not .000000512 (a live Windows 11 SRUDB.dat printed 28% of its times so)
+    assert srum.ole_date(struct.unpack("<q", struct.pack("<d", 46265.36041666667))[0]) == 1788165540 * 10 ** 9
     assert srum.sid(SID) == "S-1-5-21-1922950831-2885433235-3376031405-1000"
     assert srum.sid(b"\x01\x05" + bytes(6)) is None and srum.sid(b"") is None   # five sub-authorities, none there
     assert srum.interface(LUID) == "Ethernet (LUID 0x6008000000000)"
