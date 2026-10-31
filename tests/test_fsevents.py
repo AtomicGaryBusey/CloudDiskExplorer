@@ -109,7 +109,8 @@ def _session(tmp_path, monkeypatch, contents, times):
 
 
 def test_the_fsevents_command(tmp_path, monkeypatch):
-    first, second, third = "/.fseventsd/0000000000149fe5", "/.fseventsd/000000000014d08c", "/.fseventsd/000000000014d08d"
+    first, second = "/.fseventsd/0000000000149fe5", "/.fseventsd/000000000014d08c"
+    third = "/.fseventsd/000000000014d08d"
     contents = {first: gzip.compress(_page([(b"Library/x", 1351681, 0x00800011, 5)])),
                 second: gzip.compress(_page(VM)), third: gzip.compress(_page(SHUTDOWN, b"1SLD")),
                 "/.fseventsd/fseventsd-uuid": b"9B6230CE-A652-488F-956C-6C96EA8DFDBA",

@@ -1938,6 +1938,42 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### persistence
+
+macOS persistence: what starts by itself, and what macOS recorded about it. Open the Data volume, or macOS as it
+boots.
+
+```
+cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
+```
+
+It reads four sources and joins them:
+
+- **launchd jobs**: the plists in `/Library/LaunchDaemons`, `/Library/LaunchAgents`, each user's
+  `~/Library/LaunchAgents` and root's: `label`, `program` (with its arguments, quoted as a shell would), `run_at_load`,
+  `keep_alive`, `schedule` (`StartInterval`, `StartCalendarInterval`, `WatchPaths`, `QueueDirectories`,
+  `StartOnMount`), and the plist's `created` and `modified` times. Apple's own, in `/System/Library` on the sealed
+  system volume, are counted and listed with `--all`.
+- **launchd's overrides** (`/private/var/db/com.apple.xpc.launchd/disabled.plist`, and `disabled.UID.plist` for a
+  user's agents), which `launchctl disable` and `enable` write and which win over a plist's own `Disabled` key:
+  `disabled` says which applied. An override of a job not listed (Apple's, such as `com.openssh.sshd`, the SSH server,
+  disabled on the VM) is a row of its own.
+- **Background Task Management** (macOS 13 and later), one store per account in
+  `/private/var/db/com.apple.backgroundtaskmanagement`: what Login Items & Extensions shows for each job
+  (`btm_state`: enabled or disabled, allowed or not, notified or not), its `btm_type`, `developer`, `team_id`, the
+  `executable` and its code `requirement`, and `last_used`, when it last ran. An agent in `/Library/LaunchAgents` has
+  a record per user who logged in. The system's daemons are in the store of uid -2. A record with no plist on the
+  volume is a row of its own, a `background item`: login items and apps, and jobs whose plist is gone (the record
+  stayed after its plist was deleted, on the VM; not checked across a restart), which the `note` points out.
+- The **login hook** and **logout hook** in root's `com.apple.loginwindow` preferences.
+
+Checked on a macOS 27.0.1 VM: every field of the 10 Background Task Management records (name, developer, team,
+type, flags, disposition, identifier, URL, executable, generation, last use, bundle, parent, grouped items) the same
+as `sfltool dumpbtm` printed it; the overrides as `launchctl print-disabled` listed them; a daemon, two agents (one a
+binary plist) and a login hook made there, read back. Types, flags and dispositions are named where `sfltool` named
+them on the VM (app, agent, daemon, developer, legacy; legacy and sandboxed; enabled, allowed, notified); other bits
+are given as numbers. Cron jobs, configuration profiles and the login items of macOS 12 and earlier are not read yet.
+
 ### fsevents
 
 macOS FSEvents: the file-system change history `fseventsd` keeps in each volume's `/.fseventsd` folder. Names of

@@ -243,6 +243,7 @@ export type AnalysisKind =
   | "biome"
   | "quarantine"
   | "fsevents"
+  | "persistence"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

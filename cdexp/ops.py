@@ -2297,6 +2297,223 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+PERSISTENCE_COLUMNS = ["kind", "scope", "user", "label", "program", "run_at_load", "keep_alive", "schedule", "disabled",
+                       "btm_user", "btm_state", "btm_type", "btm_flags", "developer", "team_id", "btm_name",
+                       "executable", "last_used", "requirement", "path", "created", "modified", "note"]
+
+
+def run_persistence(session, opts, log) -> Result:
+    """macOS persistence (persistence.py): launchd jobs joined to launchd's overrides and to Background Task
+    Management's records of them; BTM records with no plist here (login items, apps, removed jobs); overrides of
+    jobs not listed; login and logout hooks."""
+    from . import files, persistence as P, tcc
+
+    index = session.index
+    every = bool(getattr(opts, "all", False))
+    notes: list = []
+
+    def live(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                     if not r["deleted"]), None)
+
+    def read(row, limit) -> bytes:
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    def children(folder):
+        found = live(folder)
+        if found is None or found["kind"] != "dir":
+            return []
+        return [r for r in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND parent_path = ?"
+                                            + (" COLLATE NOCASE" if session.case_insensitive else ""), (found["path"],))
+                if r["kind"] == "file"]
+
+    def told(row, text):
+        notes.append(f"{cli._printable(row['path'])}: {cli._printable(text)}")
+
+    users, guids = {}, {}
+    for row in children("/private/var/db/dslocal/nodes/Default/users"):
+        if row["name"].endswith(".plist"):
+            try:
+                raw = read(row, P.MAX_BTM)          # an account's record holds its picture
+            except Exception as exc:
+                told(row, f"not read: {str(exc)[:200]}")
+                continue
+            record, p = tcc.user_record(raw), P.load_plist(raw)
+            if record:
+                users[record[0]] = record[1]
+                guid = p.get("generateduid", [None])[0] if isinstance(p, dict) else None
+                if isinstance(guid, str):
+                    guids[guid.upper()] = record[1]
+
+    jobs = []           # (kind, scope, user, row)
+    skipped = 0
+    for folder, kind, scope in P.FOLDERS:
+        rows = children(folder)
+        if scope == "Apple" and not every:
+            skipped += len(rows)
+            continue
+        jobs += [(kind, scope, None, r) for r in rows]
+    for home in index.db.execute("SELECT path, name FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                 "parent_path = '/Users'"):
+        jobs += [("launch agent", "user", home["name"], r) for r in children(home["path"] + "/Library/LaunchAgents")]
+    jobs += [("launch agent", "user", "root", r) for r in children("/private/var/root/Library/LaunchAgents")]
+
+    system_overrides, user_overrides = {}, {}
+    for row in children(P.OVERRIDES):
+        name = row["name"]
+        if not (name.startswith("disabled.") and name.endswith(".plist")):
+            continue
+        try:
+            found = P.overrides(read(row, P.MAX_PLIST))
+        except Exception as exc:
+            told(row, f"not read: {str(exc)[:200]}")
+            continue
+        middle = name[len("disabled."):-len(".plist")]
+        if not middle:
+            system_overrides = found
+        elif middle.lstrip("-").isdigit():
+            user_overrides[users.get(int(middle), f"uid {middle}")] = found
+
+    btm = []            # (user, record)
+    developers = 0
+    for row in children(P.BTM_FOLDER):
+        if not (row["name"].startswith("BackgroundItems-v") and row["name"].endswith(".btm")) or \
+                P.store_uuid(row["name"]) is None:
+            continue
+        uid = P.store_uid(row["name"])
+        uuid = P.store_uuid(row["name"])
+        owner = (users.get(uid, f"uid {uid}") if uid is not None else guids.get(uuid, f"account {uuid}"))
+        try:
+            for r in P.btm_records(read(row, P.MAX_BTM)):
+                if r["type"] == 0x20:
+                    developers += 1
+                    continue
+                btm.append((owner, r))
+        except Exception as exc:
+            told(row, f"not read: {str(exc)[:200]}")
+    log(f"reading {len(jobs)} launchd job(s), {len(btm)} background item record(s)")
+
+    def disabled_text(kind, scope, user, job) -> str | None:
+        label = job["label"] if job else None
+        if label is None:
+            return None
+        if kind == "launch daemon":
+            found = system_overrides.get(label)
+            if found is not None:
+                return ("disabled" if found else "enabled") + " (launchd override)"
+        else:
+            parts = [f"{'disabled' if o[label] else 'enabled'} for {u} (launchd override)"
+                     for u, o in sorted(user_overrides.items()) if label in o and (scope != "user" or u == user)]
+            if parts:
+                return "; ".join(parts)
+        if job["disabled_key"] is not None:
+            return ("disabled" if job["disabled_key"] else "enabled") + " (its Disabled key)"
+        return None
+
+    def btm_columns(owner, r) -> dict:
+        if r is None:
+            return {"btm_user": None, "btm_state": None, "btm_type": None, "btm_flags": None, "developer": None,
+                    "team_id": None, "btm_name": None, "executable": None, "last_used": None, "requirement": None}
+        return {"btm_user": owner, "btm_state": P.disposition(r["disposition"]), "btm_type": P.type_name(r["type"]),
+                "btm_flags": P.flag_names(r["flags"]), "developer": r["developer"] or r["container"],
+                "team_id": r["team_id"], "btm_name": r["name"], "executable": r["executable"],
+                "last_used": _ns_text(r["last_used"]), "requirement": r["requirement"]}
+
+    def rows(result):
+        counts: Counter = Counter()
+        by_path: dict = {}
+        for owner, r in btm:
+            if r["path"]:
+                by_path.setdefault(r["path"].lower() if session.case_insensitive else r["path"], []).append((owner, r))
+        used, labels = set(), set()
+        for kind, scope, user, row in sorted(jobs, key=lambda j: (j[1] != "system", j[1], j[2] or "", j[3]["path"])):
+            note = None
+            try:
+                job = P.job(read(row, P.MAX_PLIST))
+                if job is None:
+                    note = "not a launchd property list"
+            except Exception as exc:
+                job, note = None, f"not read: {str(exc)[:200]}"
+            if job and job["label"]:
+                labels.add(job["label"])
+            key = row["path"].lower() if session.case_insensitive else row["path"]
+            matched = by_path.get(key) or [(None, None)]
+            for owner, r in matched:
+                if r is not None:
+                    used.add(id(r))
+                counts[kind] += 1
+                yield {"kind": kind, "scope": scope, "user": user, "label": job and job["label"],
+                       "program": (job and job["program"]) or (r and r["executable"]),
+                       "run_at_load": job and job["run_at_load"], "keep_alive": job and _cell_text(job["keep_alive"]),
+                       "schedule": job and job["schedule"], "disabled": disabled_text(kind, scope, user, job),
+                       **btm_columns(owner, r), "path": row["path"], "created": _ns_text(row["btime"]),
+                       "modified": _ns_text(row["mtime"]), "note": note}
+        system_in_view = live("/System/Library/CoreServices/SystemVersion.plist") is not None
+        for owner, r in btm:
+            if id(r) in used:
+                continue
+            gone = bool(r["path"]) and (system_in_view or not r["path"].startswith("/System/")) and \
+                live(r["path"]) is None
+            if r["path"] and r["path"].startswith("/System/Library/Launch") and not every and not gone:
+                continue
+            counts["background item"] += 1
+            yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": "background item",
+                   "label": r["bundle_id"] or r["identifier"], "program": r["executable"] or r["arguments"],
+                   **btm_columns(owner, r), "path": r["path"], "modified": _ns_text(r["modified"]),
+                   "note": "not on this volume (removed, or on another volume: Background Task Management keeps the "
+                           "record)" if gone else None}
+        for domain, found in [("system", system_overrides)] + sorted(user_overrides.items()):
+            for label, off in sorted(found.items()):
+                if label in labels:
+                    continue
+                counts["override"] += 1
+                yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": "launchd override",
+                       "scope": "system" if domain == "system" else "user",
+                       "user": None if domain == "system" else domain, "label": label,
+                       "disabled": ("disabled" if off else "enabled") + " (launchd override)",
+                       "note": "no plist of this label listed here (Apple's are on the system volume)"}
+        hooks = live(P.LOGIN_HOOKS)
+        if hooks is not None and hooks["kind"] == "file":
+            try:
+                for name, program in P.login_hooks(read(hooks, P.MAX_PLIST)).items():
+                    counts["hook"] += 1
+                    yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": "login hook" if name == "LoginHook"
+                           else "logout hook", "scope": "system", "user": "root", "label": name, "program": program,
+                           "path": hooks["path"], "created": _ns_text(hooks["btime"]),
+                           "modified": _ns_text(hooks["mtime"])}
+            except Exception as exc:
+                told(hooks, f"not read: {str(exc)[:200]}")
+        result.summary.update(jobs=len(jobs), background_items=len(btm), developer_records=developers,
+                              apple_jobs_not_listed=skipped,
+                              **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
+        result.notes.append(
+            "times are UTC; one row per launchd job and per Background Task Management (BTM) record of it (an agent "
+            "in /Library/LaunchAgents has one per user); disabled is launchd's override (launchctl disable/enable) "
+            "where there is one, else the plist's Disabled key; btm_state is what Login Items & Extensions shows "
+            "(enabled or disabled, allowed or not, notified or not); last_used is when BTM last saw the job run; "
+            "BTM records with no plist here are listed as background items (login items, apps, and jobs whose plist "
+            "was removed)")
+        if skipped:
+            result.notes.append(f"{skipped} Apple job(s) in /System/Library not listed (on the sealed system volume; "
+                                "--all lists them)")
+        if not jobs and not btm:
+            result.notes.append("no launchd jobs or background items found (open the Data volume, or macOS as it "
+                                "boots)")
+        result.notes.extend(notes)
+
+    def printable(result):
+        for row in rows(result):
+            yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}
+
+    return _simple_result("persistence", PERSISTENCE_COLUMNS, printable)
+
+
+def _cell_text(value):
+    return None if value is None else str(value).lower() if isinstance(value, bool) else value
+
+
 FSEVENTS_COLUMNS = ["event_id", "path", "flags", "kind", "node", "rename_pair", "previous_page_written",
                     "page_written", "page_file", "flags_hex", "version"]
 

@@ -614,7 +614,10 @@ the owner on 2026-10-27.
   filesystems and decrypt FileVault, then stop at the files. Add analyzers, roughly in value order: ~~TCC.db (privacy
   grants)~~ (done 2026-10-31, checked on the macOS 27.0.1 VM: a user's TCC.db is in a tccd container there), ~~KnowledgeC.db + Biome (app/usage activity)~~ (Biome done 2026-10-31: `cdexp biome`, checked on the macOS 27.0.1 VM, where knowledgeC.db held only 34 rows; KnowledgeC itself not read: worth it for macOS 13 and earlier images), ~~quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
   downloads and their source URLs)~~ (done 2026-10-31: `cdexp quarantine`, checked on the macOS 27.0.1 VM), ~~unified logs (`.tracev3`)~~ (done 2026-10-31: `cdexp unified-log`), ~~FSEvents (`/.fseventsd`)~~ (done 2026-10-31: `cdexp fsevents`, flags checked against Apple's FSEvents API on the macOS 27.0.1 VM; 2SLD pages and an external drive's history not seen; the page header's second field not read), Spotlight store (`store.db`),
-  launchd/login-items persistence, plist recent items and install history, `.DS_Store` (folder listings, including
+  ~~launchd/login-items persistence~~ (done 2026-10-31: `cdexp persistence`, launchd jobs, overrides, Background Task
+  Management and login hooks, checked against `sfltool dumpbtm` on the macOS 27.0.1 VM; not yet: cron and periodic
+  (writing the VM's crontab was refused, "Operation not permitted", from `prlctl exec`), configuration profiles, macOS 12 and earlier's
+  `backgrounditems.btm`, and whether a removed job's record survives a restart), plist recent items and install history, `.DS_Store` (folder listings, including
   deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.

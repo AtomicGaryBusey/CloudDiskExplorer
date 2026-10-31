@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_persistence(args):
+    """macOS persistence (see ops.run_persistence)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_persistence(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_fsevents(args):
     """macOS FSEvents (see ops.run_fsevents)."""
     from . import ops
@@ -5521,6 +5530,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                                                  "(repeatable)")
     p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
                    help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("persistence", cmd_persistence, "macOS persistence: launchd jobs (daemons and agents), what "
+                                                       "launchd and Background Task Management recorded of each "
+                                                       "(disabled, allowed, last run), login items, removed jobs' "
+                                                       "records, and login hooks")
+    p.add_argument("--all", action="store_true", help="Apple's own jobs in /System/Library too")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("fsevents", cmd_fsevents, "macOS FSEvents (/.fseventsd): the volume's file-system change "

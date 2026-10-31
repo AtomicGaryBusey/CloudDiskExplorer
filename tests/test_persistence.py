@@ -1,0 +1,209 @@
+"""macOS persistence (cdexp/persistence.py; `cdexp persistence`). Built in the forms a macOS 27.0.1 VM held them:
+Background Task Management stores (keyed archives, records as `sfltool dumpbtm` printed them there: all 140 fields of
+its 10 records the same), launchd plists XML and binary, launchd's overrides as `launchctl disable`/`enable` wrote
+them, and root's login hook as `defaults write com.apple.loginwindow LoginHook` wrote it."""
+
+import plistlib
+import types
+
+import pytest
+
+from cdexp import files, ops, persistence as P
+
+from test_execution import _index
+
+COCOA = 978_307_200
+CLASSES = {"ItemRecord": ["ItemRecord", "NSObject"], "BTMUserStore": ["BTMUserStore", "NSObject"],
+           "BTMUserSettings": ["BTMUserSettings", "NSObject"], "NSArray": ["NSArray", "NSObject"],
+           "NSDate": ["NSDate", "NSObject"], "NSUUID": ["NSUUID", "NSObject"], "NSURL": ["NSURL", "NSObject"],
+           "NSMutableDictionary": ["NSMutableDictionary", "NSDictionary", "NSObject"]}
+
+
+def _archive(store: dict) -> bytes:
+    """An NSKeyedArchiver plist of nested ("Class", {fields}) tuples, lists, ("date", s), ("uuid", hex),
+    ("url", text) and plain values, as BTM writes its stores."""
+    objects, classes = ["$null"], {}
+
+    def cls(name):
+        if name not in classes:
+            objects.append({"$classname": name, "$classes": CLASSES[name]})
+            classes[name] = plistlib.UID(len(objects) - 1)
+        return classes[name]
+
+    def add(value):
+        if value is None:
+            return plistlib.UID(0)
+        n = len(objects)
+        objects.append(None)
+        if isinstance(value, list):
+            objects[n] = {"NS.objects": [add(v) for v in value], "$class": cls("NSArray")}
+        elif isinstance(value, tuple) and value[0] == "date":
+            objects[n] = {"NS.time": value[1], "$class": cls("NSDate")}
+        elif isinstance(value, tuple) and value[0] == "uuid":
+            objects[n] = {"NS.uuidbytes": bytes.fromhex(value[1]), "$class": cls("NSUUID")}
+        elif isinstance(value, tuple) and value[0] == "url":
+            objects[n] = {"NS.base": plistlib.UID(0), "NS.relative": add(value[1]), "$class": cls("NSURL")}
+        elif isinstance(value, tuple):
+            fields = {k: (add(v) if isinstance(v, (str, list, tuple)) or v is None else v)
+                      for k, v in value[1].items()}
+            objects[n] = {**fields, "$class": cls(value[0])}
+        else:
+            objects[n] = value
+        return plistlib.UID(n)
+
+    top = add(store)
+    return plistlib.dumps({"$version": 100000, "$archiver": "NSKeyedArchiver", "$top": {"userStore": top},
+                           "$objects": objects}, fmt=plistlib.FMT_BINARY)
+
+
+def _record(**kw):
+    base = {"associatedBundleIdentifiers": None, "bookmark": None, "bundleIdentifier": None, "container": None,
+            "designatedRequirement": None, "developerName": None, "disposition": 2, "executableModificationDate": 0.0,
+            "executablePath": None, "flags": 0, "generation": 0, "identifier": None, "items": [],
+            "lastUseDate": None, "lightweightRequirement": None, "modificationDate": 0.0, "name": None,
+            "programArguments": None, "sha256": None, "teamIdentifier": None, "type": 32, "url": None,
+            "uuid": ("uuid", "f3e16cb9b7b24f6cb557843d2b3bcc34")}
+    return ("ItemRecord", {**base, **kw})
+
+
+DAEMON = _record(container="Unknown Developer", designatedRequirement='identifier "com.apple.true" and anchor apple',
+                 disposition=11, executableModificationDate=811926637.0, executablePath="/usr/bin/true", flags=1,
+                 generation=2, identifier="16.org.cdexp.test.daemon", lastUseDate=("date", 815176201.006008),
+                 modificationDate=815176200.77126, name="true", programArguments=[], type=0x10010,
+                 url=("url", "file:///Library/LaunchDaemons/org.cdexp.test.daemon.plist"),
+                 uuid=("uuid", "55e932df85e14c179bd35e284369511a"))
+GONE = _record(container="Unknown Developer", disposition=3, executablePath="/tmp/.hidden/run", flags=1,
+               identifier="16.com.example.gone", name="run", type=0x10010,
+               url=("url", "file:///Library/LaunchDaemons/com.example.gone.plist"),
+               uuid=("uuid", "11111111222233334444555555555555"))
+CALCULATOR = _record(bundleIdentifier="com.apple.calculator", disposition=3, flags=64,
+                     identifier="2.com.apple.calculator",
+                     name="Calculator", type=2, url=("url", "file:///System/Applications/Calculator.app/"),
+                     designatedRequirement='identifier "com.apple.calculator" and anchor apple',
+                     uuid=("uuid", "d184d9e41eeb48359d2d7265420dc59e"))
+AGENT = _record(container="Parallels International GmbH", developerName="Parallels International GmbH", disposition=3,
+                executablePath="/Library/Parallels Guest Tools/prlcopypaste", flags=1,
+                identifier="8.com.parallels.copypaste",
+                name="prlcopypaste", teamIdentifier="4C6364ACXT", type=0x10008, lastUseDate=("date", 814241507.220733),
+                url=("url", "file:///Library/LaunchAgents/com.parallels.copypaste.plist"))
+GROUP = _record(identifier="Unknown Developer", items=["16.org.cdexp.test.daemon"])
+USER = "2698B0DD-1E52-4CC5-A9DB-A24E8584FF72"
+
+
+def _store(records, user):
+    return _archive(("BTMUserStore", {"records": records, "userIdentifier": user, "lastUsedDate": ("date", 815176212.9),
+                                      "userSettings": ("BTMUserSettings", {"generation": 2})}))
+
+
+XML_DAEMON = b"""<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>org.cdexp.test.daemon</string>
+<key>Program</key><string>/usr/bin/true</string>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><false/>
+</dict></plist>"""
+AGENT_PLIST = plistlib.dumps({"Label": "org.cdexp.test.binary",
+                              "ProgramArguments": ["/bin/sh", "-c", "/usr/bin/true # x"],
+                              "StartInterval": 3600, "RunAtLoad": True}, fmt=plistlib.FMT_BINARY)
+SHARED_AGENT = plistlib.dumps({"Label": "com.parallels.copypaste", "ProgramArguments": [
+    "/Library/Parallels Guest Tools/prlcopypaste"], "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}})
+
+
+def test_jobs_overrides_and_hooks():
+    assert P.job(XML_DAEMON) == {"label": "org.cdexp.test.daemon", "program": "/usr/bin/true", "run_at_load": True,
+                                 "keep_alive": False, "schedule": None, "disabled_key": None, "user_name": None}
+    agent = P.job(AGENT_PLIST)
+    assert agent["program"] == "/bin/sh -c '/usr/bin/true # x'" and agent["schedule"] == "StartInterval: 3600"
+    assert P.job(SHARED_AGENT)["keep_alive"] == "SuccessfulExit=false"
+    assert P.job(plistlib.dumps(["not", "a", "job"])) is None and P.job(b"junk") is None
+    assert P.overrides(plistlib.dumps({"org.cdexp.test.daemon": False, "com.openssh.sshd": True, "x": 1})) == \
+        {"org.cdexp.test.daemon": False, "com.openssh.sshd": True}
+    assert P.login_hooks(plistlib.dumps({"LoginHook": "/usr/bin/true", "oneTimeSSMigrationComplete": True})) == \
+        {"LoginHook": "/usr/bin/true"}
+
+
+def test_btm_records_as_sfltool_prints_them():
+    records = P.btm_records(_store([GROUP, DAEMON, CALCULATOR], "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE"))
+    daemon = records[1]
+    assert P.type_name(daemon["type"]) == "legacy daemon" and P.flag_names(daemon["flags"]) == "legacy"
+    assert P.disposition(daemon["disposition"]) == "enabled, allowed, notified"       # sfltool: (0xb)
+    assert P.disposition(2) == "disabled, allowed, not notified"
+    assert (daemon["uuid"], daemon["path"], daemon["executable"]) == \
+        ("55E932DF-85E1-4C17-9BD3-5E284369511A", "/Library/LaunchDaemons/org.cdexp.test.daemon.plist", "/usr/bin/true")
+    assert daemon["last_used"] == 1793483401006008000                       # sfltool: 2026-10-31 14:50:01-07:00
+    assert daemon["modified"] == 1793483400771260000                        # the plist's modification time
+    assert records[2]["path"] == "/System/Applications/Calculator.app" and P.flag_names(64) == "sandboxed"
+    assert records[0]["items"] == ["16.org.cdexp.test.daemon"] and P.type_name(32) == "developer"
+    assert P.type_name(0x10008) == "legacy agent" and P.type_name(0x4) == "type 0x4"
+    assert P.flag_names(0x41 | 0x100) == "legacy, sandboxed, 0x100" and P.disposition(0x13) == \
+        "enabled, allowed, not notified, 0x10"
+    assert P.store_uid("BackgroundItems-v18-FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE.btm") == -2
+    assert P.store_uid("BackgroundItems-v18-FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000.btm") == 0
+    assert P.store_uid(f"BackgroundItems-v18-{USER}.btm") is None
+    assert P.store_uuid(f"BackgroundItems-v18-{USER}.btm") == USER
+    with pytest.raises(ValueError, match="not a background items store"):
+        P.btm_records(plistlib.dumps({"$top": {}, "$objects": []}))
+
+
+def test_a_reference_loop_does_not_recurse():
+    loop = plistlib.dumps({"$top": {"root": plistlib.UID(1)}, "$objects": [
+        "$null", {"records": plistlib.UID(1), "$class": plistlib.UID(2)}, {"$classname": "BTMUserStore"}]},
+        fmt=plistlib.FMT_BINARY)
+    assert P.unarchive(loop) == {"records": None, "$class": "BTMUserStore"}
+
+
+def test_the_persistence_command(tmp_path, monkeypatch):
+    btm = "/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18-"
+    contents = {
+        "/Library/LaunchDaemons/org.cdexp.test.daemon.plist": XML_DAEMON,
+        "/Library/LaunchAgents/com.parallels.copypaste.plist": SHARED_AGENT,
+        "/Users/anone.moose/Library/LaunchAgents/org.cdexp.test.binary.plist": AGENT_PLIST,
+        "/Users/anone.moose/Library/LaunchAgents/x.plist": plistlib.dumps({"Label": "x\x1b[2Jy", "Program": "/a\nb"},
+                                                                       fmt=plistlib.FMT_BINARY),
+        btm + "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE.btm": _store([GROUP, DAEMON, GONE], "x"),
+        btm + USER + ".btm": _store([AGENT, CALCULATOR], USER),
+        "/private/var/db/com.apple.xpc.launchd/disabled.plist": plistlib.dumps({"org.cdexp.test.daemon": False,
+                                                                                 "com.openssh.sshd": False}),
+        "/private/var/db/com.apple.xpc.launchd/disabled.501.plist": plistlib.dumps({"org.cdexp.test.binary": True}),
+        "/private/var/db/dslocal/nodes/Default/users/anone.moose.plist": plistlib.dumps(
+            {"name": ["anone.moose"], "uid": ["501"], "generateduid": [USER]}),
+        P.LOGIN_HOOKS: plistlib.dumps({"LoginHook": "/usr/bin/true"}),
+        "/System/Library/LaunchDaemons/com.apple.x.plist": plistlib.dumps({"Label": "com.apple.x", "Program": "/x"})}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    result = ops.run_persistence(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    by = {(r["kind"], r["label"]): r for r in rows}
+    daemon = by[("launch daemon", "org.cdexp.test.daemon")]
+    assert (daemon["program"], daemon["run_at_load"], daemon["keep_alive"], daemon["disabled"]) == \
+        ("/usr/bin/true", True, "false", "enabled (launchd override)")
+    assert (daemon["btm_user"], daemon["btm_state"], daemon["btm_type"], daemon["developer"]) == \
+        ("uid -2", "enabled, allowed, notified", "legacy daemon", "Unknown Developer")
+    assert daemon["last_used"] == "2026-10-31T21:50:01.0060080Z"
+    shared = by[("launch agent", "com.parallels.copypaste")]
+    assert (shared["scope"], shared["btm_user"], shared["team_id"]) == ("all users", "anone.moose", "4C6364ACXT")
+    mine = by[("launch agent", "org.cdexp.test.binary")]
+    assert (mine["scope"], mine["user"], mine["disabled"], mine["btm_state"]) == \
+        ("user", "anone.moose", "disabled for anone.moose (launchd override)", None)
+    gone = by[("background item", "16.com.example.gone")]
+    assert gone["program"] == "/tmp/.hidden/run" and "not on this volume" in gone["note"]
+    calculator = by[("background item", "com.apple.calculator")]
+    assert calculator["btm_type"] == "app" and calculator["note"] is None    # the system volume is not in view
+    assert by[("launchd override", "com.openssh.sshd")]["disabled"] == "enabled (launchd override)"
+    assert by[("login hook", "LoginHook")]["program"] == "/usr/bin/true"
+    assert by[("launch agent", "x\\x1b[2Jy")]["program"] == "'/a\\x0ab'"        # control characters escaped
+    assert ("launch daemon", "com.apple.x") not in by and result.summary["apple_jobs_not_listed"] == 1
+    assert result.summary["developer_records"] == 1
+    every = list(ops.run_persistence(session, types.SimpleNamespace(all=True), lambda m: None).rows)
+    assert any(r["label"] == "com.apple.x" and r["scope"] == "Apple" for r in every)
+
+
+def test_cli_and_gui_registration():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    args = cli.build_parser().parse_args(["persistence", "--all", "d"])
+    assert args.func is cli.cmd_persistence and args.all is True
+    assert analysis.KINDS["persistence"][0] is None and "persistence" in server.FEATURES
+    assert analysis.Analyses._options("persistence", {"all": True}).all is True

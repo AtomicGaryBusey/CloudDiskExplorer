@@ -94,6 +94,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   biome: "Biome streams",
   quarantine: "Downloads (quarantine)",
   fsevents: "FSEvents",
+  persistence: "Persistence",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -160,6 +161,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, last run); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
@@ -614,6 +616,7 @@ export function AnalysisDialog({
       case "tcc":
         return {};
       case "quarantine":
+      case "persistence":
         return loadedFiles ? { all: true } : {};
       case "fsevents":
         return { ...(fsePath.trim() ? { path: fsePath.trim() } : {}), ...(grep.trim() ? { grep: grep.trim() } : {}),
@@ -1024,6 +1027,10 @@ export function AnalysisDialog({
               {kind === "quarantine" && (
                 <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
                           label="Every file macOS marked, not only downloads (--all; sandboxed apps' files are marked too)" />
+              )}
+              {kind === "persistence" && (
+                <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                          label="Apple's own jobs in /System/Library too (--all; hundreds, on the sealed system volume)" />
               )}
               {kind === "fsevents" && (
                 <>
