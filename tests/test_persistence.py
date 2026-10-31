@@ -16,7 +16,8 @@ COCOA = 978_307_200
 CLASSES = {"ItemRecord": ["ItemRecord", "NSObject"], "BTMUserStore": ["BTMUserStore", "NSObject"],
            "BTMUserSettings": ["BTMUserSettings", "NSObject"], "NSArray": ["NSArray", "NSObject"],
            "NSDate": ["NSDate", "NSObject"], "NSUUID": ["NSUUID", "NSObject"], "NSURL": ["NSURL", "NSObject"],
-           "NSMutableDictionary": ["NSMutableDictionary", "NSDictionary", "NSObject"]}
+           "NSMutableDictionary": ["NSMutableDictionary", "NSDictionary", "NSObject"],
+           "SFLListItems": ["SFLListItems", "NSObject"], "SFLListItem": ["SFLListItem", "NSObject"]}
 
 
 def _archive(store: dict) -> bytes:

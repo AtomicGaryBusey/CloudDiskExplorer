@@ -2297,6 +2297,69 @@ def run_biome(session, opts, log) -> Result:
     return _simple_result("biome", BIOME_COLUMNS, rows)
 
 
+RECENT_COLUMNS = ["user", "list", "position", "name", "target", "url", "target_created", "volume_name", "volume_uuid",
+                  "file_id", "hidden", "pinned", "list_modified", "source", "note"]
+
+
+def run_recent(session, opts, log) -> Result:
+    """macOS recent items (recent.py): each user's shared file lists (Recent Items, each app's Open Recent, the
+    Finder sidebar and tags) and the Finder's recent folders, each item's bookmark read without resolving it."""
+    from . import files, recent
+
+    index = session.index
+    sources = []
+    for home in index.db.execute("SELECT path, name FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                 "parent_path IN ('/Users', '/private/var')"):
+        if home["path"].startswith("/private/var") and home["name"] != "root":
+            continue
+        folder = f"{home['path']}/{recent.FOLDER}"
+        for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                    "(parent_path = ? OR parent_path LIKE ?)", (folder, folder + "/%")):
+            if row["name"].lower().endswith(recent.EXTENSIONS):
+                sources.append((home["name"], recent.list_name(row["path"][len(folder) + 1:]), row))
+        finder = next((r for r in index.lookup_all(f"{home['path']}/{recent.FINDER}",
+                                                   case_insensitive=session.case_insensitive)
+                       if r["kind"] == "file" and not r["deleted"]), None)
+        if finder is not None:
+            sources.append((home["name"], None, finder))
+    sources.sort(key=lambda s: (s[0], s[1] is None, s[1] or "", s[2]["path"]))
+    log(f"reading {len(sources)} recent item list(s)")
+
+    def rows(result):
+        counts: Counter = Counter()
+        notes = []
+        for user, name, row in sources:
+            try:
+                if (row["size"] or 0) > recent.MAX_LIST:
+                    raise ValueError(f"{row['size']} bytes, larger than {recent.MAX_LIST}")
+                raw = b"".join(files.stream(session.volume, session.disk, row))
+                items = recent.shared_list(raw) if name is not None else recent.finder(raw)
+            except Exception as exc:
+                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                continue
+            counts["lists"] += 1
+            for item in items:
+                counts["items"] += 1
+                out = {"user": user, "list": name or item["list"], "position": item["position"],
+                       "name": item["name"], "target": item["target"], "url": item["url"],
+                       "target_created": _ns_text(item["target_created"]), "volume_name": item["volume_name"],
+                       "volume_uuid": item["volume_uuid"], "file_id": item["file_id"], "hidden": item["hidden"],
+                       "pinned": item["pinned"], "list_modified": _ns_text(row["mtime"]), "source": row["path"],
+                       "note": item["bookmark_note"]}
+                yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in out.items()}
+        result.summary.update(counts)
+        result.notes.append(
+            "times are UTC; position 0 is the most recently used; items carry no time of their own: list_modified is "
+            "when the list file last changed; target, "
+            "target_created, volume and file_id are what the item's bookmark stored when it was added (read without "
+            "resolving it: the file may since have moved or gone)")
+        if not sources:
+            result.notes.append("no recent item lists found (open the Data volume, or macOS as it boots)")
+        result.notes.extend(notes)
+
+    return _simple_result("recent", RECENT_COLUMNS, rows)
+
+
 INSTALLS_COLUMNS = ["time", "kind", "name", "version", "process", "content_type", "packages", "package_file", "prefix",
                     "token", "path", "note"]
 

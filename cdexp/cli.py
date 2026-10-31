@@ -3000,6 +3000,15 @@ def cmd_unified_log(args):
     session.close()
 
 
+def cmd_recent(args):
+    """macOS recent items (see ops.run_recent)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_recent(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_installs(args):
     """macOS install history (see ops.run_installs)."""
     from . import ops
@@ -5539,6 +5548,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                                                  "(repeatable)")
     p.add_argument("--level", dest="levels", action="append", choices=["Default", "Info", "Debug", "Error", "Fault"],
                    help="only log events of these levels (repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("recent", cmd_recent, "macOS recent items: each user's recent apps, documents, servers and "
+                                           "folders, each app's Open Recent, the Finder sidebar and tags, with "
+                                           "where each item was (its bookmark, read without resolving it)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("installs", cmd_installs, "macOS install history: each install (InstallHistory.plist: "

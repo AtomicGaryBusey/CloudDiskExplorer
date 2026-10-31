@@ -245,6 +245,7 @@ export type AnalysisKind =
   | "fsevents"
   | "persistence"
   | "installs"
+  | "recent"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

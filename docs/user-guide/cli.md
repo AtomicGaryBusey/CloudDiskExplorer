@@ -1938,6 +1938,35 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+### recent
+
+macOS recent items: the lists each user's Mac keeps of recently used apps, documents, servers and folders. Open the
+Data volume, or macOS as it boots.
+
+```
+cdexp recent [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+One row per item, for each user (and root):
+
+- the shared file lists in `~/Library/Application Support/com.apple.sharedfilelist` (`.sfl2`, `.sfl3`, `.sfl4` on
+  macOS 27): `RecentApplications`, `RecentDocuments`, `RecentServers` and `RecentHosts` (the Apple menu's Recent
+  Items), `ApplicationRecentDocuments: BUNDLE-ID` (an app's File > Open Recent), `FavoriteVolumes` and
+  `FavoriteItems` (the Finder sidebar) and `ProjectsItems` (the Finder's tags);
+- the Finder's `Recent Folders` (Go menu) and its Go to Folder history, from `com.apple.finder.plist`.
+
+`position` 0 is the most recently used. Each item's bookmark is read without resolving it, so it says where the
+item was when it was added: `target` (the path), `target_created`, `volume_name`, `volume_uuid` and `file_id` (the
+inode), or a `url` for one that is not a file (AirDrop, a Finder tag, a server). Items have no time of their own;
+`list_modified` is when the list's file last changed. The sidebar's `FavoriteVolumes` keeps volumes long since
+ejected: on the VM, its backup disk, snapshots it mounted and three other Macintosh HD volumes, each with its UUID.
+
+Checked on the cdexp-macOS VM (macOS 27.0.1): all 34 bookmarks of its lists read the same as Foundation reads them
+without resolving them (`NSURL resourceValuesForKeys:fromBookmarkData:`; path, creation date, the volume's name,
+UUID, path, size and creation date; the program is `tools/oracles/bookmark-values.swift`). Its `RecentApplications`
+ran in the order of Biome's last app focus times, but for Calculator, a login item, first (most likely opened at
+login without being brought to the front). The Go to Folder keys were not used on the VM.
+
 ### installs
 
 macOS install history: what was installed, when and by what. Open the Data volume, or macOS as it boots.

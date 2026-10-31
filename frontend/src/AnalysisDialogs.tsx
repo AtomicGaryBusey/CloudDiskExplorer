@@ -96,6 +96,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   fsevents: "FSEvents",
   persistence: "Persistence",
   installs: "Install history",
+  recent: "Recent items",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -162,6 +163,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
   { group: "macOS", kind: "quarantine", label: "Downloads (quarantine)…", icon: <DocumentSearch16Regular />, hint: "cdexp quarantine: where downloaded files came from: their quarantine and where-from attributes joined to the user's quarantine events, and events whose file is gone" },
+  { group: "macOS", kind: "recent", label: "Recent items…", icon: <History16Regular />, hint: "cdexp recent: each user's recent apps, documents, servers and folders, each app's Open Recent, the Finder sidebar and tags, with where each item was" },
   { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time" },
   { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, last run); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
@@ -617,6 +619,7 @@ export function AnalysisDialog({
       case "tasks":
       case "tcc":
       case "installs":
+      case "recent":
         return {};
       case "quarantine":
       case "persistence":
