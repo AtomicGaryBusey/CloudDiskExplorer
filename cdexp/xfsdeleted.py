@@ -172,21 +172,40 @@ def free_extents(fs, geo: Geometry, notes: list) -> list[tuple[int, int]]:
                     if len(out) > MAX_FREE_EXTENTS:
                         notes.append(f"more than {MAX_FREE_EXTENTS} free extents: the rest not read (a block "
                                      "not among them is called reused)")
-                        return sorted(out)
+                        return _merged(out)
                 else:
                     most = (len(node) - head) // 12
                     for i in range(min(count, most)):
                         stack.append(struct.unpack_from(">I", node, head + 8 * most + 4 * i)[0])
         except Exception as exc:
             notes.append(f"allocation group {agno}: its free space not read ({str(exc)[:120]})")
-    return sorted(out)
+    return _merged(out)
 
 
-def block_state(extents, geo: Geometry, free: list[tuple[int, int]]) -> str:
+def _merged(extents: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sorted, disjoint (start, count) ranges: overlapping or touching records (a damaged or crafted tree) merged."""
+    out: list[list[int]] = []
+    for start, count in sorted(extents):
+        if out and start <= out[-1][0] + out[-1][1]:
+            out[-1][1] = max(out[-1][1], start + count - out[-1][0])
+        else:
+            out.append([start, count])
+    return [(s, n) for s, n in out]
+
+
+class FreeMap:
+    """The free extents, merged, with their starts for lookups (built once)."""
+
+    def __init__(self, free: list[tuple[int, int]]):
+        self.free = _merged(free)
+        self.starts = [s for s, _ in self.free]
+
+
+def block_state(extents, geo: Geometry, free: "FreeMap") -> str:
     """free (every block still free), reused (none), or partly free."""
     import bisect
 
-    starts = [s for s, _ in free]
+    starts, free = free.starts, free.free
     total = free_count = 0
     for _, fsb, count, _ in extents:
         ag, block = fsb >> geo.agblklog, fsb & ((1 << geo.agblklog) - 1)
@@ -197,6 +216,7 @@ def block_state(extents, geo: Geometry, free: list[tuple[int, int]]) -> str:
             s, n = free[i]
             free_count += max(0, min(hi, s + n) - max(lo, s))
             i += 1
+    free_count = min(free_count, total)
     if free_count == total:
         return "free"
     return "reused" if free_count == 0 else "partly free"

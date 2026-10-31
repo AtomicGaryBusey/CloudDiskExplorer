@@ -2325,7 +2325,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
             notes.append(f"more than {X.MAX_DELETED} deleted inodes: the rest not read")
             break
     log(f"{len(found)} deleted inode(s) with extents; reading the free space and directories")
-    free = X.free_extents(fs, geo, notes)
+    free = X.FreeMap(X.free_extents(fs, geo, notes))
     names: dict = {}            # inode -> [path]; low 32 bits -> [path] where the high bits were overwritten
     low_names: dict = {}
     loose: list = []
@@ -2340,7 +2340,11 @@ def run_xfs_deleted(session, opts, log) -> Result:
         except Exception:
             continue
         for at in range(0, len(data), geo.dir_block):
+            if len(loose) >= X.MAX_NAMES:
+                break
             for entry in X.freed_names(data[at:at + geo.dir_block], geo):
+                if len(loose) >= X.MAX_NAMES:
+                    break
                 path = (row["path"].rstrip("/") + "/" + cli._printable(
                     entry["name"].decode("utf-8", "surrogateescape")))
                 if entry["inode"] is not None:

@@ -86,6 +86,16 @@ def test_a_free_inode_without_extents_is_not_a_file():
     assert X.deleted_inode(bytes(raw), geo) is None
 
 
+def test_overlapping_free_records_are_merged():
+    geo = type("G", (), {"agblklog": 16, "agblocks": 20480})()
+    crafted = [(100, 50)] * 10_000 + [(120, 100), (300, 10)]          # the same extent many times, and overlaps
+    free = X.FreeMap(crafted)
+    assert free.free == [(100, 120), (300, 10)]
+    assert X.block_state([(0, 100, 120, False)], geo, free) == "free"
+    assert X.block_state([(0, 210, 100, False)], geo, free) == "partly free"
+    assert X.block_state([(0, 500, 5, False)], geo, free) == "reused"
+
+
 def test_other_file_systems_are_refused():
     from types import SimpleNamespace
 
