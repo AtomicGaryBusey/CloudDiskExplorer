@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import aws, cli, ebs, gcp
+import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BLOCK = 512 * 1024
@@ -119,7 +120,7 @@ def test_aws_preserve_copies_verifies_locks_and_records(aws_env):
     assert lock == {"SnapshotId": COPY, "LockMode": "governance", "LockDuration": 30}
     assert {"Key": "cdexp-sha256", "Value": v["sha256"]} in fake.snapshots[COPY]["Tags"]
     custody = Path(record["custody_file"])
-    assert oct(custody.stat().st_mode & 0o777) == "0o600"
+    portable.assert_private(custody)
     saved = json.loads(custody.read_text(encoding="utf-8"))
     assert saved["destination"]["snapshot"] == COPY and saved["destination"]["region"] == "us-west-2"
     assert saved["command"] == ("cdexp aws preserve ev --to-region us-west-2 --kms-key alias/evidence "

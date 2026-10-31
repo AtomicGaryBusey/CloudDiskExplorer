@@ -43,7 +43,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, applesparse, cli, files, parallels, zoneofrecord
+from .. import __version__, applesparse, cli, files, parallels, private, zoneofrecord
 from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
@@ -1950,14 +1950,14 @@ def write_launch_file(app: App) -> Path:
     process command line (which other local users can read).
     """
     directory = cli.CONFIG / "gui"
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private.mkdir(directory)
     directory.chmod(0o700)  # also tighten a directory that already existed
     path = directory / f"launch-{secrets.token_hex(8)}.html"
     target = json.dumps(session_url(app))
     page = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>"
             f"<title>Cloud Disk Explorer</title><script>location.replace({target});</script>"
             "<p>Opening Cloud Disk Explorer&hellip;</p>")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = private.open_new(path, os.O_WRONLY | os.O_EXCL)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(page)
     return path

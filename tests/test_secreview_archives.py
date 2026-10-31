@@ -8,7 +8,6 @@ import gzip
 import io
 import lzma
 import random
-import shutil
 import struct
 import subprocess
 import sys
@@ -21,10 +20,10 @@ import zlib
 
 import pytest
 
-from cdexp.archive import ArchiveError, locate, open_archive
+from cdexp.archive import ArchiveError, external, locate, open_archive
 from cdexp.archive.check import check
 
-BSDTAR = shutil.which("bsdtar")
+BSDTAR = external.bsdtar()   # tar.exe on Windows
 
 
 def _bounded(fn, seconds: float = 10.0):

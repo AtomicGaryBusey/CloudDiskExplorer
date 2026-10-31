@@ -12,6 +12,7 @@ import pytest
 from cdexp import cli, index
 from cdexp.blob import RemoteDisk, RemoteError, scrub
 import fixturecopy
+import portable
 
 
 @pytest.fixture
@@ -147,11 +148,15 @@ def test_cp_recursive_skips_deleted_without_flag(env, multi_image):
     assert not any(out.rglob("deleted*.txt"))
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_extracted_files_and_cache_are_private(env, multi_image):
+    # the umask on macOS and Linux; on Windows each exported file's access list, and the cache folder's, which what
+    # is cached inherits (cdexp/private.py)
     out = env / "out"
     cli.main(["cp", str(multi_image), "-v", "0", "/known.txt", "-o", str(out)])
-    assert stat_mod.S_IMODE((out / "known.txt").stat().st_mode) == 0o600
+    portable.assert_private(out / "known.txt")
+    if os.name == "nt":
+        portable.assert_private(env / "cache")
+        return
     for path in (env / "cache").rglob("*"):
         assert stat_mod.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
 

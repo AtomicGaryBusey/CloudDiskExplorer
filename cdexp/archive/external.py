@@ -62,13 +62,37 @@ def _feed_range(fh, start: int, size: int, sink) -> None:
         size -= len(block)
 
 
+def bsdtar() -> str | None:
+    """libarchive's bsdtar: "bsdtar" on the PATH (macOS, Linux packages), or on Windows the tar.exe Windows 10 and
+    later ship, taken from System32 by its full path (a tar.exe elsewhere on the PATH may be GNU tar, as Git's is, or
+    put there by someone else) and only when it says it is bsdtar."""
+    found = shutil.which("bsdtar")
+    if found or os.name != "nt":
+        return found
+    return _windows_tar()
+
+
+_WINDOWS_TAR: list = []     # the System32 tar.exe once looked at: [path or None]
+
+
+def _windows_tar() -> str | None:
+    if not _WINDOWS_TAR:
+        exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
+        try:
+            version = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+        _WINDOWS_TAR.append(exe if version.startswith("bsdtar") else None)
+    return _WINDOWS_TAR[0]
+
+
 def extract(fs, member):
     """The member's contents in a temporary file. libarchive shows "\\" in names written on Windows as "/" in some
     formats and not in others, so both spellings are tried."""
     names = [member.stored]
     if member.backslash and "\\" in member.stored:
         names.insert(0, member.stored.replace("\\", "/"))
-    tools = [t for t in (_extract, _extract_7zip) if t is not _extract or shutil.which("bsdtar")]
+    tools = [t for t in (_extract, _extract_7zip) if t is not _extract or bsdtar()]
     # A RAR volume set reaches bsdtar as one stream, its volumes end to end (libarchive reads sets that way);
     # 7-Zip, next, is given the volumes as separate files.
     first = None
@@ -114,7 +138,7 @@ def _extract_7zip(fs, member, name: str):
 def _extract(fs, member, name: str):
     if name.startswith("-"):
         raise ArchiveError("the member name looks like a command-line option; not passed to bsdtar")
-    exe = shutil.which("bsdtar")
+    exe = bsdtar()
     method = member.info.get("method", "this method")
     copy = None
     try:

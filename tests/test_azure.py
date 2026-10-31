@@ -1,9 +1,9 @@
-import os
 import json
 
 import pytest
 
 from cdexp import azure, cli
+import portable
 
 SUB = "00000000-0000-0000-0000-000000000000"
 DISK = f"/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.Compute/disks/web01-os"
@@ -50,12 +50,11 @@ def test_disk_requires_explicit_snapshot_flag(fake):
     assert fake.writes() == []
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_open_snapshot_saves_secret_privately(fake, tmp_path):
     cli.main(["azure", "open", "evidence", "--name", "ev", "--duration", "30m"])
     sas = tmp_path / "config" / "sas" / "ev"
     assert sas.read_text(encoding="utf-8").strip().endswith("sig=SECRET")
-    assert oct(sas.stat().st_mode & 0o777) == "0o600"
+    portable.assert_private(sas)
     assert "SECRET" not in (tmp_path / "config" / "sources.json").read_text(encoding="utf-8")
     assert cli.resolve_source("ev").endswith("sig=SECRET")
     assert fake.writes() == [("snapshot", "grant-access")]

@@ -34,3 +34,21 @@ def allocated(path) -> int:
     if low == 0xFFFFFFFF and ctypes.get_last_error():
         raise ctypes.WinError(ctypes.get_last_error())
     return (high.value << 32) | low
+
+
+def assert_private(path, mode: int = 0o600) -> None:
+    """`path` is its user's alone: the mode on macOS and Linux; on Windows (where the mode is 0o666 whatever the
+    access list says) a protected access list granting only its owner, SYSTEM and Administrators (cdexp.private)."""
+    import stat
+
+    if sys.platform != "win32":
+        assert stat.S_IMODE(os.stat(path).st_mode) == mode, oct(stat.S_IMODE(os.stat(path).st_mode))
+        return
+    import re
+
+    from cdexp import private
+
+    sddl = private.access_list(path)
+    assert sddl and sddl.startswith("D:P"), sddl             # protected: nothing inherited from the folder above
+    trustees = set(re.findall(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)", sddl))
+    assert trustees and trustees <= {"OW", "SY", "BA"}, sddl

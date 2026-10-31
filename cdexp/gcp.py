@@ -210,7 +210,9 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     _ensure_firewall(project, log)
     reader = (Path(__file__).parent / "gcp_reader.py").read_text(encoding="utf-8")
     meta = Path(_scratch()) / f"{vm}.meta"
-    meta.mkdir(parents=True, exist_ok=True)
+    from . import private
+
+    private.mkdir(meta)     # the token goes in it
     minutes = max(10, int(hours * 60))
     try:
         (meta / "startup").write_text(STARTUP.format(port=PORT), encoding="utf-8")

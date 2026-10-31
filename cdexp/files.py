@@ -15,7 +15,7 @@ from typing import BinaryIO, Iterator
 
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
-from . import rawread, seeking, sparse
+from . import private, rawread, seeking, sparse
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -1111,6 +1111,7 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     destination = safe_destination(out_dir, target, taken)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with open(destination, "xb") as out:
+        private.restrict(destination)       # the umask's 0600, on Windows
         out.write(data)
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
 

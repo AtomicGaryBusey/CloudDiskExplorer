@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, files, index
-from cdexp.archive import ArchiveError, open_archive, recognize
+from cdexp.archive import ArchiveError, external, open_archive, recognize
 from cdexp.archive.check import check
 from cdexp.archive.stream import CHECKPOINT, Decompressed, gzip_member
 from cdexp.blob import LocalDisk, RemoteDisk
@@ -34,7 +34,7 @@ from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 HERE = Path(__file__).parent / "fixtures" / "archives"
 MANIFEST = json.loads((HERE / "archives.json").read_text(encoding="utf-8"))
 CORPUS = json.loads((HERE / "libarchive" / "libarchive.json").read_text(encoding="utf-8"))
-EXTERNAL = bool(shutil.which("bsdtar") or shutil.which("7zz") or shutil.which("7z"))
+EXTERNAL = bool(external.bsdtar() or shutil.which("7zz") or shutil.which("7z"))
 WHEN = 1714979289
 
 

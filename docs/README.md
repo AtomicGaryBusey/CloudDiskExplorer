@@ -14,6 +14,7 @@ pages below.
 | [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |
 | [reference/gui-api.md](reference/gui-api.md) | The GUI server's HTTP API: endpoints, parameters, JSON shapes, status and error codes, authentication |
 | [screenshots/README.md](screenshots/README.md) | What each screenshot in `docs/screenshots/` shows |
+| [platforms.md](platforms.md) | How macOS, Linux and Windows differ for Cloud Disk Explorer (private files, holes in written files, paths, external programs) and what a per-platform release must keep |
 
 ## Azure
 

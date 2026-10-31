@@ -4,7 +4,6 @@ by serving a file, and the source and copy are real HTTP range servers."""
 import gzip
 import hashlib
 import json
-import stat
 from pathlib import Path
 
 import pytest
@@ -13,6 +12,7 @@ from cdexp import cli, preserve
 from cdexp.blob import RemoteDisk
 
 from test_gui import env, server  # noqa: F401 (fixtures)
+import portable
 
 FLOPPY = Path(__file__).parent / "fixtures" / "floppy-720.img.gz"
 
@@ -103,7 +103,7 @@ def test_preserve_copies_verifies_and_records(range_server, floppy, tmp_path, mo
     v = record["verification"]
     assert v["ok"] and v["full_match"] and v["sha256"] == hashlib.sha256(floppy.read_bytes()).hexdigest()
     custody = Path(record["custody_file"])
-    assert stat.S_IMODE(custody.stat().st_mode) == 0o600
+    portable.assert_private(custody)
     text = custody.read_text(encoding="utf-8")
     assert "SECRET" not in text and json.loads(text)["destination"]["copy_id"] == "copy-1"
     uploaded = [u for u in uploads if u[1].endswith(".custody.json")]

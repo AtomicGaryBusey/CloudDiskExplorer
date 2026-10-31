@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import fatdeleted, files
+from . import fatdeleted, files, private
 from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
@@ -104,10 +104,10 @@ def check_disk_name(name: str) -> None:
 
 
 def _save_sources(sources: dict) -> None:
-    CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private.mkdir(CONFIG)
     path = _sources_file()
     tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = private.open_new(tmp, os.O_WRONLY | os.O_TRUNC)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(sources, f, indent=2)
     os.replace(tmp, path)
@@ -3230,6 +3230,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)
             out = open(destination, "xb")  # never overwrite
+            private.restrict(destination)   # the umask's 0600, on Windows
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
             continue
@@ -5870,8 +5871,12 @@ def _utf8_redirected_output():
 
 def main(argv=None, prog: str = "cdexp"):
     _utf8_redirected_output()
-    # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
+    # Caches, indexes, audit logs, keys and extracted evidence are private to this user (on Windows: the folders'
+    # access lists, which their files inherit, and each exported file's own; see cdexp/private.py).
     os.umask(0o077)
+    if sys.platform == "win32":
+        for folder in (CACHE, CONFIG):
+            private.keep_private(folder)
     _route_library_output()
     migrate_legacy_dirs()
     parser = build_parser(prog)

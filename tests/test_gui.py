@@ -4,7 +4,6 @@ import csv
 import hashlib
 import http.client
 import json
-import stat
 import threading
 import os
 import time
@@ -21,6 +20,7 @@ from cdexp.gui.state import SharedIndex, resolve_entry
 from cdexp.index import Index
 from cdexp.gui.server import make_server
 import fixturecopy
+import portable
 
 
 @pytest.fixture
@@ -127,8 +127,8 @@ def test_browser_launch_keeps_token_out_of_argv(env, monkeypatch):
     app.port = 1234
     path = gui_server.launch_browser(app, opener=opened.append, delete_after=60)
     assert opened[-1] == path.as_uri() and app.token not in opened[-1]
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    portable.assert_private(path)
+    portable.assert_private(path.parent, 0o700)
     assert path.parent == cli.CONFIG / "gui"
     assert f"http://127.0.0.1:1234/#token={app.token}" in path.read_text(encoding="utf-8")
     # ... and it is deleted shortly afterwards.

@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import cli, ops
+from .. import cli, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -126,7 +126,7 @@ class GuiSession(cli.Session):
 
 def results_dir() -> Path:
     path = cli.CONFIG / "gui" / "results"
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private.mkdir(path)
     path.chmod(0o700)
     return path
 
@@ -141,7 +141,7 @@ class StoredResult:
         self.lock = threading.Lock()
 
     def fill(self, job: Job) -> None:
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             position = 0
             for n, row in enumerate(self.result.rows, 1):

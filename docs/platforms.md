@@ -1,0 +1,72 @@
+# Platform differences: macOS, Linux and Windows
+
+Cloud Disk Explorer is one Python code base. Where an operating system behaves differently, the code handles it
+in one place, listed here. This page is also the checklist for building a release per platform: each row says what
+the build or the installer must provide or preserve. Keep it current: a fix for a platform difference adds or
+changes a row in the same commit.
+
+Status words: **handled** (in the code, with a test that runs on that platform), **handled, untested on
+Windows** (written for Windows, checked on the Mac by imitating Windows; waiting for a run on Windows), **open**
+(known, not done).
+
+## How cdexp handles each difference
+
+| Area | macOS | Linux | Windows | Where | Status |
+|---|---|---|---|---|---|
+| **Private files and folders**: saved sources and keys, SAS files, tokens, the GUI's launch page and results, custody records, the cache, exported files | `umask 077`; files created 0600, folders 0700 | as macOS | the mode means nothing (always 0666). Each private file and folder gets a protected access list: full control for its owner, SYSTEM and Administrators, nothing inherited. The cache and configuration folders get it once (it is inherited by what is made inside); exported files get it one by one, never the folder they are exported into. On FAT or exFAT (no access lists) Windows refuses, and the file keeps its folder's access | `cdexp/private.py` (`restrict`, `keep_private`, `open_new`), `cli.main` | handled, untested on Windows |
+| **Holes in written files** (exports, the page cache, test fixtures) | APFS allocates a gap of up to about 16 MiB behind each write (measured after fsync on macOS 27): it is punched out again with `F_PUNCHHOLE` | ext4 and XFS keep a seek's gap as a hole | NTFS fills the gap with allocated zeros unless the file is marked sparse first (`FSCTL_SET_SPARSE`) | `cdexp/sparse.py`, `files.extract`, `blob.PageStore` | handled |
+| Pages of zeros in the page cache | not written (holes) | as macOS | as macOS | `blob.PageStore.put_run` | handled |
+| **Positional reads** (`os.pread`) | yes | yes | no `os.pread`: a lock around seek and read instead (the GUI's disk views, the GCP reader) | `gui/state.py DiskView.read`, `gcp_reader.py` | handled |
+| **Paths given by the examiner** (a differencing disk's parent beside it, a compressed file's name) | `/` | `/` | `\` and drive letters: local paths go through `os.path`, URLs through `posixpath` | `vhd.relative_candidate`, `archive.source_name` | handled |
+| Paths inside an image | always `/` | as macOS | as macOS; a `\` path gets a hint, not a translation | `cli._slash_hint` | handled |
+| **Symbolic-link guard** when opening a bundle's files (Parallels `.hdd`, sparse bundles) | `O_NOFOLLOW` plus a check that the real path stays in the bundle | as macOS | no `O_NOFOLLOW`: the real-path check alone | `parallels.local_opener`, `applesparse` | handled, untested on Windows |
+| Files opened with `os.open` | binary | binary | text mode unless `O_BINARY` is given: added where cdexp reads or writes through a descriptor | `private.open_new`, `gcp_reader`, bundle openers | handled, untested on Windows |
+| **libarchive's bsdtar** (members in methods cdexp does not decode) | part of macOS | a package (`libarchive-tools`) | Windows 10 and later ship it as `System32\tar.exe`: taken by its full path, never a `tar.exe` from the PATH (Git's is GNU tar), and only when `--version` says bsdtar | `archive/external.bsdtar` | handled, untested on Windows |
+| 7-Zip (the fallback for the same members) | `7zz` (Homebrew) | `7z`/`7zz` | `7z.exe` if installed | `archive/external` | handled |
+| Console output | UTF-8 | UTF-8 | redirected output is set to UTF-8 with LF; a console is left alone | `cli._utf8_redirected_output` | handled |
+| Connection errors in words | `Connection refused` | as macOS | `WinError 10061` | `blob._plain_failure` | handled |
+| A file held open | can be deleted | can be deleted | cannot be deleted while open (`WinError 32`) | (tests) | known |
+| Memory | committed lazily | lazily (overcommit) | committed up front: a large reservation counts in full even if never touched (one test's LZMA encoder took 16 GB this way) | (tests) | handled in tests |
+
+## Python and its libraries
+
+| What | Why it matters | Status |
+|---|---|---|
+| Python's `tarfile` from 3.13.6 and 3.12.12 | a header with a negative size ends the listing silently instead of looping; cdexp names it either way | handled (`archive/tar.py`) |
+| `time.tzset` | not on Windows; zone-dependent behaviour is tested in a child process with `TZ` set (POSIX form, which Windows' C runtime also reads) | handled in tests |
+| The `[apple]` extra (`lzfse`, `libfshfs-python`, `dissect.apfs`) | native wheels: check that each exists for every platform a release targets | open: check per release |
+| `[zstd]`, `[gzip]` (`indexed_gzip`) | native wheels, as above | open: check per release |
+
+## External programs
+
+| Program | Used for | Platforms |
+|---|---|---|
+| `az`, `aws`, `gcloud` | the cloud commands | all; the user installs and signs in |
+| bsdtar, 7-Zip | members in methods cdexp does not decode | see above |
+| `hdiutil` | building some test images, and the Apple image fixtures | macOS only; tests that need it are skipped elsewhere |
+
+## For per-platform releases
+
+What a build for each platform must keep, from the rows above:
+
+- **Windows**
+  - Python 3.10 or later, with a patched `tarfile` (3.13.6+ or 3.12.12+) preferred.
+  - The `ctypes` calls to `advapi32`, `kernel32` and `DeviceIoControl` (`private.py`, `sparse.py`) must work in
+    the packaged interpreter.
+  - `%SystemRoot%\System32\tar.exe` is found by its full path, not the PATH.
+  - A Start menu shortcut can run `CloudDiskExplorer` with no arguments, which opens the GUI.
+- **macOS**
+  - `F_PUNCHHOLE` (`fcntl` 99) on APFS.
+  - The `[apple]` extra's wheels for both arm64 and x86_64 if both are targeted.
+- **All platforms:** the cache and configuration folders (`CDEXP_CACHE`, `CDEXP_CONFIG`) hold evidence and keys.
+  Put them on a volume that can hold holes and access lists (APFS, ext4, XFS, NTFS), not FAT or exFAT.
+
+## Tests
+
+The suite runs on macOS and Windows; see [testing.md](testing.md#platform-notes) for what is skipped where.
+`tests/portable.py` holds what the tests need to run the same checks everywhere:
+- `symlink`: skips only where Windows refuses a link (no Developer Mode).
+- `allocated`: `GetCompressedFileSizeW` on Windows, which has no `st_blocks`.
+- `assert_private`: the mode, or the Windows access list.
+
+A security or privacy check is not skipped on Windows when it can be written to run there.

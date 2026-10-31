@@ -344,3 +344,34 @@ def test_a_refused_connection_is_described_in_windows_words():
                                    "NewConnectionError('[WinError 10061] No connection could be made because the "
                                    "target machine actively refused it'))")
     assert blob._plain_failure(exc, "127.0.0.1") == "127.0.0.1 refused the connection"
+
+
+def test_windows_own_tar_is_used_as_bsdtar_only_from_system32(monkeypatch):
+    # Windows 10 and later ship libarchive's bsdtar as System32\tar.exe; cdexp looked only for "bsdtar" on the PATH.
+    # It is taken by its full path, never a tar.exe from the PATH, and only when it says it is bsdtar (Git's is GNU).
+    import subprocess
+    import types
+
+    from cdexp.archive import external
+
+    ran = []
+
+    def version(says):
+        def run(argv, **_):
+            ran.append(argv)
+            return types.SimpleNamespace(stdout=says)
+        return run
+
+    monkeypatch.setattr(external.shutil, "which", lambda name: None)
+    monkeypatch.setattr(external.os, "name", "nt")
+    monkeypatch.setenv("SystemRoot", "C:\\Windows")
+    for says, found in (("bsdtar 3.7.7 - libarchive 3.7.7 zlib/1.2.13.1-motley\n", True),
+                        ("tar (GNU tar) 1.35\n", False)):
+        monkeypatch.setattr(external, "_WINDOWS_TAR", [])
+        monkeypatch.setattr(external.subprocess, "run", version(says))
+        exe = external.os.path.join("C:\\Windows", "System32", "tar.exe")
+        assert external.bsdtar() == (exe if found else None)
+        assert ran[-1] == [exe, "--version"]
+    monkeypatch.setattr(external.subprocess, "run", subprocess.run)
+    monkeypatch.setattr(external.shutil, "which", lambda name: "/usr/bin/bsdtar" if name == "bsdtar" else None)
+    assert external.bsdtar() == "/usr/bin/bsdtar"        # one on the PATH named bsdtar comes first

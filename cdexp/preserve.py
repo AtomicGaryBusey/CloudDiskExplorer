@@ -260,14 +260,16 @@ def save_custody(record: dict, custody_dir: Path, filename: str) -> Path:
     earlier run's, say one that did not verify) is never replaced, and a symlink in its place is never followed.
     The name is `filename`, or when that is taken, `filename` with the time (and a counter) before `.json`."""
     text = json.dumps(record, indent=2) + "\n"
-    custody_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    from . import private
+
+    private.mkdir(custody_dir)
     stem = filename[:-len(".json")] if filename.endswith(".json") else filename
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     names = [filename] + [f"{stem}.{stamp}{f'-{n}' if n else ''}.json" for n in range(100)]
     for name in names:
         local = custody_dir / name
         try:
-            fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            fd = private.open_new(local, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
         except FileExistsError:
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:

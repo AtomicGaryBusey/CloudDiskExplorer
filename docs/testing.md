@@ -43,6 +43,9 @@ not yet pinned to a test); run file by file there and watch memory.
 
 ### Platform notes
 
+How Cloud Disk Explorer itself differs per platform, and the helpers the tests use to check the same thing on
+each (`tests/portable.py`), are in [platforms.md](platforms.md).
+
 Three fixtures provide real disk images:
 
 - `multi_fs_image` (ext4, XFS and NTFS) and `luks_image` (LUKS2) are decompressed from committed
