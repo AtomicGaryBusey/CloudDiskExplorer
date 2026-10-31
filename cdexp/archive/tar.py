@@ -201,9 +201,9 @@ class TarFS(ArchiveFS):
             why = "not a valid header there"
             try:
                 # Python's tarfile from 3.13.6 and 3.12.12 ends the listing silently at a negative size: say so
-                if tarfile.nti(block[124:136]) < 0:
+                if len(block) >= 136 and tarfile.nti(block[124:136]) < 0:
                     why = "a header with a negative size"
-            except tarfile.TarError:
+            except (tarfile.TarError, IndexError, ValueError):     # a field that is no number: not a header
                 pass
             self.problems.append(f"listing stopped at tar offset {offset}: {why}")
 

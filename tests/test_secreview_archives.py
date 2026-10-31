@@ -794,3 +794,13 @@ def test_7z_key_is_derived_once_per_salt_and_limited_per_archive(monkeypatch):
     assert len(calls) == sevenzip.KDF_BUDGET >> 19
     fs.password = "other"                               # another password starts its own budget
     fs._key(24, b"salt")
+
+
+def test_a_tar_cut_short_after_a_member_is_reported_not_raised():
+    """The commit security review of 8532d3b: the end check read the size field of whatever followed the listing, and a
+    stream cut short inside that header (or one whose size field is no number) raised instead of being reported."""
+    first = _tar_header(b"first.txt", b"00000000000\0")
+    for tail in (b"\xff" * 100, b"x" * 130, b"x" * 124 + b"\x80" + b"\xff" * 3):
+        fs = open_archive(io.BytesIO(first + tail))
+        assert [m.stored for m in _bounded(fs.members, 5)] == ["first.txt"], tail[:4]
+        assert any("listing stopped" in p for p in fs.problems), (tail[:4], fs.problems)
