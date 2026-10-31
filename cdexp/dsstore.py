@@ -31,7 +31,8 @@ import re
 import struct
 from datetime import datetime, timezone
 
-MAX_FILE = 64 << 20
+MAX_FILE = 8 << 20          # a .DS_Store read (a macOS 27 Mac's largest of 225: 100 KiB)
+MAX_BLOCKS = 1 << 16        # blocks in its allocator (real files: tens)
 MAX_NAME = 1024
 MAX_RECORDS = 1_000_000
 MAX_DEPTH = 32
@@ -61,8 +62,8 @@ class Store:
             raise ValueError(f"the header's two root offsets differ ({root}, {again})")
         r = self._at(root, size)
         count = struct.unpack_from(">I", r, 0)[0]
-        if count > len(data):
-            raise ValueError(f"{count} blocks claimed")
+        if count > min(MAX_BLOCKS, len(r) // 4):
+            raise ValueError(f"{count} blocks claimed (the root block holds {len(r) // 4} at most)")
         self.blocks = {}
         for n in range(count):
             if 8 + 4 * n + 4 > len(r):

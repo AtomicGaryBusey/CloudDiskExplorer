@@ -100,6 +100,13 @@ def test_two_levels_slack_and_damage():
         cut.records([])
 
 
+def test_a_huge_block_count_is_refused():
+    data = bytearray(_store([LEAF_A]))
+    struct.pack_into(">I", data, 0x804, 1_000_000)
+    with pytest.raises(ValueError, match="blocks claimed"):
+        dsstore.Store(bytes(data))
+
+
 def test_carving_is_linear():
     import time
 
