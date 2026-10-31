@@ -645,6 +645,12 @@ def _render_value(spec, item: Item | None, width, precision) -> str:
     if item.value is None or (item.kind == 0x01 and not item.size):
         return "<private>"
     value, size = item.value, len(item.value) if isinstance(item.value, (bytes, bytearray)) else 0
+    decoded = decode_value(words, value, conv, item.size) if words - {"public", "private", "sensitive"} else None
+    if decoded is not None:
+        return decoded
+    if "location:escape_only" in words and conv in "sS@":
+        text = _text_of(value)
+        return _json_string(text if text is not None else "")
     if conv in "sS@":
         text = _text_of(value)
         if text is None or (isinstance(value, (bytes, bytearray)) and not value):
@@ -730,3 +736,107 @@ def format_message(fmt: str | None, values: list) -> str | None:
         out.append(_render(spec, item, width, precision))
     out.append(fmt[last:])
     return "".join(out).rstrip()       # log show drops a message's trailing white space (the kernel's end in "\n")
+
+
+# -- Apple's value decoders (%{NAME}...), as log show renders them on macOS 27 -----------------------------
+# Each was checked against log show on a VM's archive; a value no example showed falls back to its number.
+
+import base64 as _base64
+
+_TCP_FLAGS = [(0x01, "F"), (0x02, "S"), (0x04, "R"), (0x08, "P"), (0x10, "."), (0x20, "U"), (0x40, "E"), (0x80, "C")]
+_TCP_STATES = ["CLOSED", "LISTEN", "SYN_SENT", "SYN_RECEIVED", "ESTABLISHED", "CLOSE_WAIT", "FIN_WAIT_1", "CLOSING",
+               "LAST_ACK", "FIN_WAIT_2", "TIME_WAIT"]
+_RR_TYPES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 13: "HINFO", 15: "MX", 16: "TXT", 17: "RP", 24: "SIG",
+             25: "KEY", 28: "AAAA", 29: "LOC", 33: "SRV", 35: "NAPTR", 39: "DNAME", 41: "OPT", 43: "DS", 46: "RRSIG",
+             47: "NSEC", 48: "DNSKEY", 50: "NSEC3", 51: "NSEC3PARAM", 64: "SVCB", 65: "HTTPS", 255: "ANY"}
+_DNS_OPCODES = {0: "Query", 1: "IQuery", 2: "Status", 4: "Notify", 5: "Update"}
+_DNS_RCODES = {0: "NoError", 1: "FormErr", 2: "ServFail", 3: "NXDomain", 4: "NotImp", 5: "Refused"}
+_GAI_OPTIONS = {0x4: "in-app-browser", 0x8: "use-failover"}
+
+
+def _hash_label(prefix: str, value: int) -> str:
+    return f"<{prefix}:{_base64.b64encode((value & 0xFFFFFFFF).to_bytes(4, 'big')).decode().rstrip('=')}>"
+
+
+def _dns_idflags(value: int) -> str:
+    ident, flags = (value >> 16) & 0xFFFF, value & 0xFFFF
+    parts = ["R" if flags & 0x8000 else "Q"]
+    parts[0] += "/" + _DNS_OPCODES.get((flags >> 11) & 0xF, str((flags >> 11) & 0xF))
+    for bit, name in ((0x0400, "AA"), (0x0200, "TC"), (0x0100, "RD"), (0x0080, "RA"), (0x0020, "AD"), (0x0010, "CD")):
+        if flags & bit:
+            parts.append(name)
+    parts.append(_DNS_RCODES.get(flags & 0xF, str(flags & 0xF)))
+    return f"id: 0x{ident:04X} ({ident}), flags: 0x{flags:04X} ({', '.join(parts)})"
+
+
+def _domain_name(raw: bytes) -> str | None:
+    """A DNS name in wire form (length-prefixed labels) as text ending in "."."""
+    labels, pos = [], 0
+    while pos < len(raw):
+        n = raw[pos]
+        if n == 0:
+            return ".".join(labels) + "."
+        if n > 63 or pos + 1 + n > len(raw):
+            return None
+        labels.append(raw[pos + 1:pos + 1 + n].decode("utf-8", "replace"))
+        pos += 1 + n
+    return None
+
+
+def _json_string(text: str) -> str:
+    import json
+
+    return json.dumps(text, ensure_ascii=False).replace("/", "\\/")      # as Foundation's JSON writes it
+
+
+def decode_value(words: set, value, conv: str, size: int) -> str | None:
+    """The text of a value with one of Apple's decoders, or None where none of these applies."""
+    number = value if isinstance(value, int) else None
+    unsigned = _unsigned(number, size or 8) if number is not None else None
+    if "mask.hash" in words and isinstance(value, (bytes, bytearray)):
+        return f"<mask.hash: '{_base64.b64encode(bytes(value)).decode()}'>" if value else "<mask.hash: (null)>"
+    for word, prefix in (("mdns:dn_hash", "dn"), ("mdns:s_hash", "s"), ("mdns:dl_hash", "dl")):
+        if word in words and unsigned is not None:
+            return _hash_label(prefix, unsigned)
+    if unsigned is not None:
+        if "mdns:yesno" in words:
+            return "yes" if unsigned else "no"
+        if "mdns:addrmv" in words:
+            return {1: "add", 0: "rmv"}.get(unsigned)
+        if "mdns:addrmv_upper" in words:
+            return {1: "ADD", 0: "RMV"}.get(unsigned)
+        if "mdns:acceptable" in words and unsigned == 1:
+            return "acceptable"
+        if "mdns:protocol" in words:
+            return {1: "UDP", 2: "TCP"}.get(unsigned)
+        if "mdns:rrtype" in words:
+            return _RR_TYPES.get(unsigned)
+        if "mdns:nreason" in words and unsigned == 1:
+            return "no-data"
+        if "mdns:time_duration" in words and unsigned < 60:
+            return f"{unsigned}s"
+        if "mdns:dns.idflags" in words:
+            return _dns_idflags(unsigned)
+        if "mdns:dns.counts" in words:
+            return "/".join(str((unsigned >> shift) & 0xFFFF) for shift in (48, 32, 16, 0))
+        if "mdns:gaiopts" in words:
+            names = [name for bit, name in sorted(_GAI_OPTIONS.items()) if unsigned & bit]
+            rest = unsigned & ~sum(_GAI_OPTIONS)
+            if rest:
+                return None
+            return f"0x{unsigned:X} {{{', '.join(names)}}}" if names else f"0x{unsigned:X}"
+        if "mdnsresponder:dns_scope_type" in words and unsigned in (0, 1):
+            return ("Unscoped", "Interface scoped")[unsigned]
+        if "network:tcp_flags" in words:
+            return "[" + "".join(letter for bit, letter in _TCP_FLAGS if unsigned & bit) + "]"
+        if "network:tcp_state" in words and unsigned < len(_TCP_STATES):
+            return _TCP_STATES[unsigned]
+        if "location:CLClientInUseLevel" in words and unsigned == 0:
+            return '"kCLClientInUseLevelNotInUse"'
+        if "bytes" in words and unsigned >= 1000:
+            for unit, scale in (("GB", 10 ** 9), ("MB", 10 ** 6), ("kB", 10 ** 3)):
+                if unsigned >= scale:
+                    return f"{unsigned // scale} {unit}"
+    if "mdnsresponder:domain_name" in words and isinstance(value, (bytes, bytearray)):
+        return _domain_name(bytes(value))
+    return None

@@ -635,9 +635,11 @@ the owner on 2026-10-27.
   (LZ4, and LZBITMAP version 12 on macOS 27: every chunkset of the VM's archive the same as libcompression),
   firehose tracepoints (a 10 MB Persist file walks in 12 s), timesync (all 42,693 timed events of a reference minute
   within 1.2 us of `log show`), log records' fields, and format strings from uuidtext and dsc (all 33,240 log and
-  signpost events of that minute: shared cache, main executable, absolute, UUID-relative). Next: the values (data
-  items, private data, backtraces), the message formatted as `log show` prints it (%{public}s and Apple's other
-  decoders), activity, oversize, statedump and simpledump records, then `cdexp unified-log` with filters. Reference: `log show` on
+  signpost events of that minute: shared cache, main executable, absolute, UUID-relative), and the message: 33,238 of
+  that minute's 33,240 log messages exactly as `log show` prints them (values, private data, widths, Apple's decoders
+  network:tcp_*, mdns:*, mdnsresponder:*, mask.hash, location:escape_only, bytes, BOOL, uuid_t). Next: oversize
+  records (one message's values are there), activity, signpost, statedump, simpledump and loss records, more
+  reference windows (other processes' decoders), then `cdexp unified-log` with filters and its speed. Reference: `log show` on
   the .logarchive macOS collected from the cdexp-macOS VM (`log collect`), in narrow time windows only (the whole VM
   exports to 40 GB of ndjson).
 - **Content/keyword search as a job.** Today: name search, on-demand byte search (`cdexp_search_bytes`) and a

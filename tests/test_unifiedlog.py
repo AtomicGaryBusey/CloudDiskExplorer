@@ -221,3 +221,41 @@ def test_crafted_values_do_not_run_away():
     rec = ul.LogRecord(ul.Located("main_exe", 0, False), None, None, None, None, None, b"\x00\x02\x00\x08")
     with pytest.raises(ul.LogError, match="run past"):
         ul.items(rec)
+
+
+def _n(value, size=4, kind=0x00):
+    return ul.Item(kind, value, size=size)
+
+
+def _s(text: bytes, kind=0x22):
+    return ul.Item(kind, text, size=4)
+
+
+@pytest.mark.parametrize("fmt, values, want", [
+    # each as log show printed it on a macOS 27.0.1 VM
+    ("flags=%{network:tcp_flags}x state=%{network:tcp_state}x", [_n(0x19), _n(4)], "flags=[FP.] state=ESTABLISHED"),
+    ("flags=%{network:tcp_flags}x", [_n(0xC2)], "flags=[SEC]"),
+    ("name hash: %{public, mdns:dn_hash}u", [_n(4266081422)], "name hash: <dn:/kc8jg>"),
+    ("%{mdns:dns.idflags}08lX, counts: %{mdns:dns.counts}016llX", [_n(0xB2388183, 8), _n(0x0001000000000000, 8)],
+     "id: 0xB238 (45624), flags: 0x8183 (R/Query, RD, RA, NXDomain), counts: 1/0/0/0"),
+    ("event: %{mdns:addrmv}d, type: %{mdns:rrtype}d, expired: %{mdns:yesno}d", [_n(1), _n(65), _n(0)],
+     "event: add, type: HTTPS, expired: no"),
+    ("options: %{mdns:gaiopts}X", [_n(0xC)], "options: 0xC {in-app-browser, use-failover}"),
+    ("over %{mdns:protocol}d, duration: %{mdns:time_duration}u", [_n(1), _n(1)], "over UDP, duration: 1s"),
+    ("domain: %{public, mdnsresponder:domain_name}.*P", [_n(25, 2, 0x10),
+     _s(b"\x010\x0255\x03211\x0210\x07in-addr\x04arpa\x00", 0xF2)], "domain: 0.55.211.10.in-addr.arpa."),
+    ("key <(%{private, mask.hash}@)>", [_s(bytes.fromhex("731c52e7815ecb3911b78f9c98764027"), 0xF2)],
+     "key <(<mask.hash: 'cxxS54FeyzkRt4+cmHZAJw=='>)>"),
+    ("for %{sensitive, mask.hash}@", [_s(b"", 0xF2)], "for <mask.hash: (null)>"),
+    ('"Msg":%{public, location:escape_only}@', [_s(b"LocationManager/kCLConnectionMessageRegistration")],
+     '"Msg":"LocationManager\\/kCLConnectionMessageRegistration"'),
+    ("needing %{bytes}ld", [_n(154800, 8)], "needing 154 kB"),
+    ("%25s:%-5d %s", [_s(b"AUHAL.cpp"), _n(416), _s(b"AUHAL")], "                AUHAL.cpp:416   AUHAL"),
+    ("error: %@ and %s", [_s(b""), _s(b"x")], "error: (null) and x"),
+    ("asset %s", [ul.Item(0x21, None, size=4)], "asset <private>"),
+    ("kernel says hi\n", [], "kernel says hi"),
+    ("%{BOOL}d %{bool}d %{public,uuid_t}.16P", [_n(1), _n(0), _n(16, 2, 0x10),
+     _s(bytes.fromhex("c77f3b16754e4a91b96f814339f0d1df"), 0xF2)], "YES false C77F3B16-754E-4A91-B96F-814339F0D1DF"),
+])
+def test_messages_as_log_show_prints_them(fmt, values, want):
+    assert ul.format_message(fmt, values) == want
