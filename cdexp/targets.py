@@ -111,7 +111,8 @@ TARGETS: dict[str, dict] = {
             "/private/var/db/ConfigurationProfiles/**",
             # Privacy grants (Full Disk Access, camera, screen recording ...)
             "/Library/Application Support/com.apple.TCC/TCC.db*", "/Users/*/Library/Application Support/com.apple.TCC/TCC.db*",
-            # macOS 27 keeps further TCC databases in protected system containers (seen; the per-user one was absent)
+            # macOS 27 keeps each user's TCC database in a tccd container here, its user named by uid in the
+            # container's metadata plist (seen on 27.0.1; nothing under ~/Library there)
             "/private/var/containers/Data/ProtectedSystem/*/Data/Library/Application Support/com.apple.TCC/TCC.db*",
             # Usage: KnowledgeC (to macOS 13), Biome (since), notifications, recent items, Finder, Dock
             "/private/var/db/CoreDuet/Knowledge/knowledgeC.db*", "/Users/*/Library/Application Support/Knowledge/knowledgeC.db*",

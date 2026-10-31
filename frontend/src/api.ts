@@ -239,6 +239,7 @@ export type AnalysisKind =
   | "search-index"
   | "srum"
   | "tasks"
+  | "tcc"
   | "explorer"
   | "sticky-notes"
   | "google-drive"

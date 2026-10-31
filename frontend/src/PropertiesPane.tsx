@@ -263,10 +263,18 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
             value={
               entry.fat_recovery.cluster === null
                 ? `Unknown: one of ${(entry.fat_recovery.cluster_candidates ?? []).join(", ")}`
-                : String(entry.fat_recovery.cluster)
+                : (entry.fat_recovery.cluster_candidates ?? []).length > 1
+                  ? `${entry.fat_recovery.cluster}, inferred (of ${(entry.fat_recovery.cluster_candidates ?? []).join(", ")})`
+                  : String(entry.fat_recovery.cluster)
             }
             mono
-            warn={entry.fat_recovery.cluster_from && entry.fat_recovery.cluster === null ? "The high 16 bits of the first cluster are 0, as Windows leaves them when it deletes on FAT32" : undefined}
+            warn={
+              entry.fat_recovery.cluster_from && entry.fat_recovery.cluster === null
+                ? "The high 16 bits of the first cluster are 0, as Windows leaves them when it deletes on FAT32"
+                : entry.fat_recovery.cluster_from?.startsWith("inferred")
+                  ? `The high 16 bits of the first cluster are 0, as Windows leaves them when it deletes on FAT32; ${entry.fat_recovery.cluster_from}`
+                  : undefined
+            }
           />
           {entry.kind === "file" && entry.fat_recovery.contents !== "empty" && (
             <Prop

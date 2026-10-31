@@ -1901,6 +1901,35 @@ run is 0x00000000 here and 0x00041303 there. The stored hash matched the file fo
 tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
 machine first stored the task (the same moment for every built-in one).
 
+### tcc
+
+macOS privacy grants (TCC, "Transparency, Consent and Control"): which apps and programs the system or a user
+allowed, or denied, Full Disk Access, Accessibility, Screen Recording, the camera, the microphone, control of another
+app (Automation) and the rest, and when. Open the Data volume, or macOS as it boots (`info` lists both).
+
+```
+cdexp tcc [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+It reads every `TCC.db` with its `-wal`: the machine's (`/Library/Application Support/com.apple.TCC`) and each
+user's, in the home folder's `Library/Application Support/com.apple.TCC`, or on macOS 27 in a tccd container
+(`/private/var/containers/Data/ProtectedSystem/UUID/Data/Library/...`), whose metadata names its user by uid; the
+uid is named from the local accounts (`/private/var/db/dslocal`). One row per grant (`table` `access`) and per lapsed
+one (`expired`, with `expired_at`):
+
+- `scope` (`system` or `user`), `user`, `service` (`kTCCService...`) and `what` (its name in System Settings);
+- `client`: a bundle ID, or a program's path (`client_type`); `indirect_object`: for Automation, the app controlled;
+- `access` (`denied`, `unknown`, `allowed`, `limited`) and `reason` (`user consent`: a prompt answered, `user set`,
+  `system set`, `service policy`, `MDM policy` with `policy` naming the profile, ...). The reason names follow public
+  research: Apple does not document them;
+- `requirement`: the code requirement the grant was given to, as `csreq -t` prints it (so a grant to
+  `com.apple.Terminal` names Apple's signature, and an impostor with that bundle ID does not match it);
+- `last_modified`, `last_reminded` (UTC), `auth_version`, `flags`.
+
+Checked on a macOS 27.0.1 VM (Parallels): its three databases' 66 grants as `sqlite3` lists them, both tccd
+containers' users named (`_mbsetupuser`, uid 248, and the user, uid 501), and every code requirement the same as
+`csreq -t` prints it (and 15 more compiled with `csreq -b`).
+
 ### srum
 
 SRUM, the System Resource Usage Monitor (Windows 8 and later): per program and user, about once an hour and for

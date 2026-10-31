@@ -280,7 +280,7 @@ class Sweep:
         page.get_by_role("button", name="Analyze").click()
         page.wait_for_timeout(500)
         self.shot(page, "analyze-menu")
-        groups = ("Windows artifacts", "Linux", "Any volume")      # submenus
+        groups = ("Windows artifacts", "macOS", "Linux", "Any volume")      # submenus
         names = [(None, m.inner_text().strip()) for m in page.get_by_role("menuitem").all()
                  if m.is_enabled() and m.inner_text().strip() not in groups]
         page.keyboard.press("Escape")
@@ -637,11 +637,12 @@ class Sweep:
         page.get_by_text("First cluster", exact=True).first.scroll_into_view_if_needed()
         page.wait_for_timeout(300)
         self.shot(page, "fat-deleted-properties")
-        self.record("fat-deleted", "a deleted FAT32 file shows its 8.3 name, name source and candidate clusters",
+        # one candidate is blank (never written on this new disk), so its first cluster is inferred (4f196a5)
+        self.record("fat-deleted", "a deleted FAT32 file shows its 8.3 name, name source and inferred first cluster",
                     page.get_by_text("ALONGD~1.TXT", exact=True).count() > 0
-                    and page.get_by_text(re.compile("Unknown: one of 16391, 81927")).count() > 0
-                    and page.get_by_text(re.compile("Not readable: first cluster ambiguous")).count() > 0)
-        note = page.get_by_text(re.compile("as Windows leaves them when it deletes on FAT32")).first
+                    and page.get_by_text(re.compile("81927, inferred \\(of 16391, 81927\\)")).count() > 0
+                    and page.get_by_text(re.compile("Read as one contiguous run")).count() > 0)
+        note = page.get_by_text(re.compile("as Windows leaves them when it deletes on FAT32; inferred")).first
         self.record("fat-deleted", "the high-bits note fits the pane (wrapped, not cut off)",
                     note.count() > 0 and note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
         page.get_by_text("Gone dir", exact=True).first.dblclick()

@@ -2027,6 +2027,103 @@ def run_tasks(session, opts, log) -> Result:
     return _simple_result("tasks", TASK_COLUMNS, rows)
 
 
+TCC_COLUMNS = ["database", "scope", "user", "table", "service", "what", "client", "client_type", "access", "reason",
+               "last_modified", "last_reminded", "expired_at", "indirect_object", "requirement", "policy",
+               "auth_version", "flags"]
+
+
+def run_tcc(session, opts, log) -> Result:
+    """macOS privacy grants (tcc.py): every TCC.db's grants and expired grants, the machine's and each user's (in
+    the home folder, or on macOS 27 in tccd's container, named by its owner's uid), with the client's code
+    requirement decoded."""
+    from . import browsers, files, tcc
+
+    index = session.index
+
+    def read(row, limit) -> bytes:
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, row))
+
+    def live(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                     if r["kind"] == "file" and not r["deleted"]), None)
+
+    found = {row["path"]: row for row in index.db.execute(
+        "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'TCC.db'") if tcc.is_tcc_db(row["path"])}
+    users, notes = {}, []
+    folder = index.lookup_all("/private/var/db/dslocal/nodes/Default/users", case_insensitive=session.case_insensitive)
+    if folder and folder[0]["kind"] == "dir":
+        for row in index.walk(folder[0]["path"]):
+            if row["kind"] == "file" and not row["deleted"] and row["name"].endswith(".plist"):
+                try:
+                    record = tcc.user_record(read(row, 1 << 20))
+                except Exception:
+                    record = None
+                if record:
+                    users[record[0]] = record[1]
+    log(f"reading {len(found)} TCC database(s)")
+
+    def owner(path) -> tuple[str, str | None]:
+        """(scope, user) of a database by where it is."""
+        if path in (tcc.SYSTEM_DB, "/System/Volumes/Data" + tcc.SYSTEM_DB):
+            return "system", None
+        container = tcc.container_of(path.removeprefix("/System/Volumes/Data"))
+        if container is not None:
+            meta = live(path[:path.index(container) + len(container)] + "/.com.apple.containermanagerd.metadata.plist")
+            uid = None
+            if meta is not None:
+                try:
+                    uid = tcc.container_uid(read(meta, 1 << 20))
+                except Exception:
+                    uid = None
+            if uid is None:
+                return "user", None
+            return "user", users.get(uid, f"uid {uid}") + (f" (uid {uid})" if uid in users else "")
+        home = path.removeprefix("/System/Volumes/Data").removesuffix(tcc.SUFFIX).split("/")
+        if len(home) == 3 and home[:2] == ["", "Users"]:       # /Users/NAME
+            return "user", home[2]
+        return "other", None
+
+    def rows(result):
+        counts = {"databases": len(found), "grants": 0, "allowed": 0, "denied": 0, "expired": 0}
+        for path, row in sorted(found.items()):
+            told: list = []
+            try:
+                wal = live(path + "-wal")
+                db = browsers.open_database(read(row, tcc.MAX_DATABASE),
+                                            read(wal, tcc.MAX_DATABASE) if wal is not None else None, told)
+                scope, user = owner(path)
+                grants = list(tcc.read(db, told)) if db is not None else []
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+                grants = []
+            for g in grants:
+                counts["grants" if g["table"] == "access" else "expired"] += 1
+                counts["allowed"] += g["access"] == "allowed"
+                counts["denied"] += g["access"] == "denied"
+                yield {**g, "database": path, "scope": scope, "user": user,
+                       **{k: _seconds_text(g[k]) for k in ("last_modified", "last_reminded", "expired_at")}}
+            notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told
+                         if not t.startswith("write-ahead log applied"))
+        result.summary.update(counts)
+        result.notes.append("times are UTC; access and reason are TCC's auth_value and auth_reason (reason names as "
+                            "public research reads them: Apple does not document them); requirement is the code "
+                            "requirement the grant was given to, as csreq prints it; a user's database on macOS 27 is "
+                            "in a tccd container, named by its owner's uid")
+        if not found:
+            result.notes.append("no TCC.db found (macOS keeps them in /Library/Application Support/com.apple.TCC and "
+                                "each user's Library, or a tccd container on macOS 27: open the Data volume, or "
+                                "macOS as it boots)")
+        result.notes.extend(notes)
+
+    return _simple_result("tcc", TCC_COLUMNS, rows)
+
+
+def _seconds_text(seconds):
+    return _ns_text(int(seconds) * 1_000_000_000) if isinstance(seconds, (int, float)) and seconds > 0 else None
+
+
 SRUM_COLUMNS = ["database", "table", "time", "app", "app_kind", "user", "bytes_sent", "bytes_received", "interface",
                 "profile_id", "connected_seconds", "connected_since", "foreground_cycles", "background_cycles",
                 "foreground_bytes_read", "foreground_bytes_written", "background_bytes_read",

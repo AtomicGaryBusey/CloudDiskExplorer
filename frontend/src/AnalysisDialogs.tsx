@@ -90,6 +90,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "search-index": "Search index",
   srum: "SRUM",
   tasks: "Scheduled tasks",
+  tcc: "Privacy grants (TCC)",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
@@ -152,6 +153,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "srum", label: "SRUM…", icon: <Clock16Regular />, hint: "cdexp srum: per program and user, about hourly, the bytes each sent and received, its CPU and disk use, and the network connections (SRUDB.dat)" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
+  { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
@@ -593,6 +595,7 @@ export function AnalysisDialog({
       case "srum":
         return { ...withPaths(), ...(srumTables.length ? { tables: srumTables } : {}) };
       case "tasks":
+      case "tcc":
         return {};
       case "explorer":
       case "sticky-notes":
