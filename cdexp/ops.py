@@ -1961,6 +1961,60 @@ def run_search_index(session, opts, log) -> Result:
     return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
 
 
+SRUM_COLUMNS = ["database", "table", "time", "app", "app_kind", "user", "bytes_sent", "bytes_received", "interface",
+                "profile_id", "connected_seconds", "connected_since", "foreground_cycles", "background_cycles",
+                "foreground_bytes_read", "foreground_bytes_written", "background_bytes_read",
+                "background_bytes_written"]
+
+
+def run_srum(session, opts, log) -> Result:
+    """SRUM (srum.py): per program and user, about hourly, the bytes each sent and received on each network
+    interface, its CPU cycles and bytes read and written, and the network connections, from SRUDB.dat."""
+    from . import files, srum
+
+    index = session.index
+    found, missing = {}, []
+    for path in opts.path or [srum.DEFAULT]:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]
+        if entry["kind"] == "dir":
+            for row in index.walk(entry["path"]):
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower() == "srudb.dat":
+                    found.setdefault(row["path"], row)
+        elif entry["kind"] == "file":
+            found.setdefault(entry["path"], entry)
+    wanted = [t for t in srum.TABLES if t in (getattr(opts, "tables", None) or srum.TABLES)]
+    log(f"reading {len(found)} SRUM database(s)")
+    notes: list = []
+
+    def rows(result):
+        counts = {t: 0 for t in wanted}
+        for path, row in sorted(found.items()):
+            told: list = []
+            try:
+                fh, _, _ = files.open_entry(session.volume, row)
+                for item in srum.read(fh, wanted, told):
+                    counts[item["table"]] += 1
+                    yield {**{c: item.get(c) for c in SRUM_COLUMNS}, "database": path, "time": _ns_text(item["time"]),
+                           "connected_since": _ns_text(item["connected_since"])}
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+            notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(databases=len(found), **counts)
+        result.notes.append("times are UTC, each a row's hour as SRUM wrote it; an app is a program's path (its volume "
+                            "as Windows numbered it, \\Device\\HarddiskVolumeN), a service or a packaged app, #N where "
+                            "SRUM's ID table has no name for it; a user is a SID (cdexp accounts names local ones); "
+                            "profile_id is a Wi-Fi profile's number (0: none); the connectivity table's app and user "
+                            "are not a program's")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(notes)
+
+    return _simple_result("srum", SRUM_COLUMNS, rows)
+
+
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "year_from", "kind", "host", "program", "pid", "address",
                     "user", "request", "status", "size", "referrer", "agent", "message", "note"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"

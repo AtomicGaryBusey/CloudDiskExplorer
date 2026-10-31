@@ -80,6 +80,7 @@ KINDS = {
                        "output": None}),
     "prefetch": (None, {"path": None, "files": False, "names": None, "format": "csv", "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
+    "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
@@ -459,6 +460,12 @@ class Analyses:
             opts["names"] = strings("name")
         elif kind == "execution":
             opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
+        elif kind == "srum":
+            from .. import srum
+
+            path = body.get("path")
+            body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
+            opts.update(path=strings("path"), tables=strings("tables", set(srum.TABLES)))
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -543,7 +550,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -623,6 +630,8 @@ class Analyses:
                 return ops.run_doc_meta(session, opts, log)
             if kind == "search-index":
                 return ops.run_search_index(session, opts, log)
+            if kind == "srum":
+                return ops.run_srum(session, opts, log)
             if kind == "explorer":
                 return ops.run_explorer(session, opts, log)
             if kind == "sticky-notes":

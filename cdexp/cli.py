@@ -2978,6 +2978,15 @@ def cmd_search_index(args):
     session.close()
 
 
+def cmd_srum(args):
+    """SRUM, the System Resource Usage Monitor (see ops.run_srum)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_srum(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_text_logs(args):
     """Linux text logs (see ops.run_text_logs)."""
     from . import ops
@@ -5418,6 +5427,17 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                          "traces (the Metafile, free space)")
     p.add_argument("path", nargs="*", metavar="PATH", help="a StickyNotes.snt, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("srum", cmd_srum, "SRUM (SRUDB.dat, Windows 8 on): per program and user, about hourly, the bytes "
+                                       "sent and received on each network interface, CPU cycles and bytes read and "
+                                       "written, and the network connections")
+    p.add_argument("path", nargs="*", metavar="PATH", help="an SRUDB.dat, or a folder for every one under it (default "
+                                                           "/Windows/System32/sru/SRUDB.dat)")
+    p.add_argument("--table", dest="tables", action="append", choices=["network", "app", "connectivity"],
+                   help="only this table: network (bytes per app), app (CPU and disk per app), connectivity "
+                        "(repeatable; default all three)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

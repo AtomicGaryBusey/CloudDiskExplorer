@@ -1870,6 +1870,32 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### srum
+
+SRUM, the System Resource Usage Monitor (Windows 8 and later): per program and user, about once an hour and for
+weeks back, what each did. Often the only record on disk of how much data a program sent.
+
+```
+cdexp srum [-v LABEL] [--table network|app|connectivity ...] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+`PATH` is an `SRUDB.dat`, or a folder for every one under it (default `/Windows/System32/sru/SRUDB.dat`). One row per
+SRUM row: `database`, `table`, `time` (UTC: the hour SRUM wrote it), `app` and `app_kind` (a program's path as Windows
+names it, `\Device\HarddiskVolumeN\...`, a service, or a packaged app's ID; `#N` where SRUM's ID table has no name),
+`user` (a SID; `cdexp accounts` names local ones), and the table's own figures:
+
+- **network** (Network Data Usage): `bytes_sent`, `bytes_received`, `interface` (Ethernet, Wi-Fi, mobile broadband...,
+  and its LUID) and `profile_id` (a Wi-Fi profile's number, 0 for none).
+- **app** (Application Resource Usage): `foreground_cycles`, `background_cycles`, and bytes read and written in the
+  foreground and the background.
+- **connectivity** (Network Connectivity): `interface`, `connected_seconds` and `connected_since`. Its `app` and `user`
+  are not a program's or an account's.
+
+A database copied from a running Windows was not shut down cleanly: it is read as its pages are, and rows held only
+in its transaction logs (`SRU*.log`) are not applied; a note says so. Checked on a Windows 11 (build 26200) VM: its
+SRUDB.dat (copied with `esentutl /vss`) against Windows' own `powercfg /srumutil` export of its energy table (the same
+app, user and time in 7,208 of its 7,358 rows), and its newest rows were UTC, not local time.
+
 ### search-index
 
 List what Windows Search indexed: every item in its database, with the properties Windows read and the text it

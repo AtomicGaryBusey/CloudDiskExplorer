@@ -88,6 +88,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "text-logs": "Text logs",
   zipscan: "ZIP records",
   "search-index": "Search index",
+  srum: "SRUM",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
@@ -146,6 +147,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "explorer", label: "Explorer history…", icon: <History16Regular />, hint: "cdexp explorer: Explorer's searches, typed paths, Run dialog, recent documents, Open and Save dialogs' files and folders, and the disc burning setting" },
   { group: "Windows artifacts", kind: "google-drive", label: "Google Drive…", icon: <History16Regular />, hint: "cdexp google-drive: the Drive client's sync log and its databases' rows, live and deleted" },
   { group: "Windows artifacts", kind: "sticky-notes", label: "Sticky Notes…", icon: <History16Regular />, hint: "cdexp sticky-notes: each user's Sticky Notes with their times, and deleted notes' traces" },
+  { group: "Windows artifacts", kind: "srum", label: "SRUM…", icon: <Clock16Regular />, hint: "cdexp srum: per program and user, about hourly, the bytes each sent and received, its CPU and disk use, and the network connections (SRUDB.dat)" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
@@ -230,6 +232,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   pcap: "Empty: every .pcap, .pcapng, .cap and .dmp capture on the volume.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders.",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
+  srum: "Empty: /Windows/System32/sru/SRUDB.dat.",
   explorer: "Empty: every user's NTUSER.DAT.",
   "sticky-notes": "Empty: every user's Sticky Notes file.",
   "google-drive": "Empty: every user's Google Drive folders.",
@@ -337,6 +340,7 @@ export function AnalysisDialog({
   const [loadedFiles, setLoadedFiles] = useState(false);
   const [names, setNames] = useState("");
   const [sources, setSources] = useState<string[]>([]);
+  const [srumTables, setSrumTables] = useState<string[]>([]);
   const [hashing, setHashing] = useState(true);
   const [f2fsEarlier, setF2fsEarlier] = useState(false);
   const [grep, setGrep] = useState("");
@@ -584,6 +588,8 @@ export function AnalysisDialog({
                  ...(lines(names).length ? { name: lines(names) } : {}) };
       case "execution":
         return sources.length ? { sources } : {};
+      case "srum":
+        return { ...withPaths(), ...(srumTables.length ? { tables: srumTables } : {}) };
       case "explorer":
       case "sticky-notes":
       case "google-drive":
@@ -976,6 +982,16 @@ export function AnalysisDialog({
                     {["userassist", "shimcache", "amcache", "bam"].map((k) => (
                       <Checkbox key={k} label={k} checked={sources.includes(k)}
                                 onChange={(_, d) => setSources(toggle(sources, k, !!d.checked))} />
+                    ))}
+                  </div>
+                </Field>
+              )}
+              {kind === "srum" && (
+                <Field label="Tables (--table)" hint="None ticked: all three">
+                  <div style={{ display: "flex", gap: 12 }}>
+                    {["network", "app", "connectivity"].map((k) => (
+                      <Checkbox key={k} label={k} checked={srumTables.includes(k)}
+                                onChange={(_, d) => setSrumTables(toggle(srumTables, k, !!d.checked))} />
                     ))}
                   </div>
                 </Field>

@@ -618,7 +618,8 @@ the owner on 2026-10-27.
   deleted names). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
-  Missing and high-value: **SRUM** (`SRUDB.dat` — per-app network bytes and resource use, often the only on-disk
+  Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a
+  Windows 11 VM against `powercfg /srumutil`; energy and timeline tables not read) (`SRUDB.dat` — per-app network bytes and resource use, often the only on-disk
   record of how much data left a host; an ESE database, and `dissect.database` already reads ESE), ~~BAM/DAM~~
   (done 2026-10-30: `execution --source bam`, checked against a Windows 11 VM), **ActivitiesCache.db** (Windows Timeline), **RecentDocs / RunMRU / typed paths**
   (NTUSER), and **Scheduled Tasks** (`\Windows\System32\Tasks` XML plus the registry mirror). *Fixture:* the

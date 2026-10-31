@@ -237,6 +237,7 @@ export type AnalysisKind =
   | "text-logs"
   | "zipscan"
   | "search-index"
+  | "srum"
   | "explorer"
   | "sticky-notes"
   | "google-drive"
