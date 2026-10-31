@@ -422,3 +422,26 @@ def test_gui_result_pages_count_newlines_as_written(tmp_path, monkeypatch):
     data = stored.path.read_bytes()
     assert b"\r" not in data and data.count(b"\n") == 25
     assert list(stored.rows(10, 5)) == rows[10:15] and list(stored.rows(24)) == rows[24:]
+
+
+def test_a_capped_read_allocates_what_it_reads_not_its_cap():
+    # sys.stdin.buffer.read(2 GiB + 1) in the mail store worker, and GzipFile.read(512 MiB + 1) for a compressed log,
+    # allocated their cap before reading: 2 GB for a 4 KiB store (the Windows suite's test_mailstore peak)
+    import gzip
+    import io
+    import tracemalloc
+
+    from cdexp.seeking import read_at_most
+
+    data = gzip.compress(b"x" * 5000)
+    tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    held = tracemalloc.get_traced_memory()[0]
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
+        out = read_at_most(fh, (512 << 20) + 1)
+    peak = tracemalloc.get_traced_memory()[1] - held
+    if not tracing:
+        tracemalloc.stop()
+    assert out == b"x" * 5000 and peak < 16 << 20, peak
+    assert read_at_most(io.BytesIO(b"abcdef"), 4) == b"abcd"          # the cap, as fh.read(cap)

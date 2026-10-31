@@ -191,15 +191,15 @@ def test_a_chain_that_loops_and_garbage(images, tmp_path):
     fat.fh.fh.close()
     findings, _ = _check(copy)
     assert any(f["check"] == "chain" and "loops back to cluster" in f["detail"] for f in findings)
-    raw = bytearray(copy.read_bytes())
+    image = io.BytesIO(copy.read_bytes())     # one copy, damaged in place (a fresh one per round held 1.9 GB)
     rng = random.Random(9)
     start = _offset(copy)
     for _ in range(40):
-        for _ in range(200):
-            at = start + rng.randrange(0, 2 << 20)
-            raw[at] = rng.randrange(256)
+        with image.getbuffer() as raw:
+            for _ in range(200):
+                raw[start + rng.randrange(0, 2 << 20)] = rng.randrange(256)
         try:
-            fatcheck.check(Window(io.BytesIO(bytes(raw)), start))
+            fatcheck.check(Window(image, start))
         except fatcheck.FatCheckError:
             pass
 

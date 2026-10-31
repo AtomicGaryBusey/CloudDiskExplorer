@@ -28,6 +28,8 @@ import io
 import re
 from dataclasses import dataclass, field
 
+from . import seeking
+
 MAX_FILE = 512 << 20           # bytes of a log (decompressed) read
 MAX_LINE = 64 << 10            # characters of a line kept
 MAX_LINES = 5_000_000
@@ -66,7 +68,7 @@ class Line:
 def decompress(data: bytes, name: str) -> bytes:
     if name.lower().endswith(".gz"):
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
-            out = fh.read(MAX_FILE + 1)
+            out = seeking.read_at_most(fh, MAX_FILE + 1)
         if len(out) > MAX_FILE:
             raise ValueError(f"more than {MAX_FILE} bytes uncompressed")
         return out

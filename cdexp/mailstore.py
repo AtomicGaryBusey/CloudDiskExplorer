@@ -26,6 +26,8 @@ import re
 import subprocess
 import sys
 
+from . import seeking
+
 MAX_STORE = 2 << 30            # bytes of a mail store read into memory and passed to the worker
 MAX_MESSAGES = 200_000
 MAX_FOLDERS = 20_000
@@ -376,7 +378,7 @@ def worker() -> int:
 
     import pypff
 
-    data = sys.stdin.buffer.read(MAX_STORE + 1)
+    data = seeking.read_at_most(sys.stdin.buffer, MAX_STORE + 1)
     out = sys.stdout
 
     def emit(row):

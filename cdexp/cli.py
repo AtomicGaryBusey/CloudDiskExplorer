@@ -129,6 +129,7 @@ def migrate_legacy_dirs() -> None:
         legacy = home / f".{kind}" / LEGACY_DIR
         if current == home / f".{kind}" / APP_DIR and not current.exists() and legacy.is_dir():
             legacy.rename(current)
+            private.keep_private(current)       # on Windows: the access list the umask's 0700 gives elsewhere
             log(f"moved {legacy} to {current} (Cloud Disk Explorer's folder; the tool was called azvhd before)")
     if CONFIG != home / ".config" / APP_DIR:
         return
@@ -5882,13 +5883,13 @@ def main(argv=None, prog: str = "cdexp"):
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user (on Windows: the folders'
     # access lists, which their files inherit, and each exported file's own; see cdexp/private.py).
     os.umask(0o077)
+    migrate_legacy_dirs()   # before the folders are made below: it moves the old ones only where none is yet
     if sys.platform == "win32":
         for folder in (CACHE, CONFIG):
             if not private.keep_private(folder):
                 log(f"warning: {folder} cannot be made private to this user (a volume without access lists, such as "
                     "FAT or exFAT?): keys are not saved there; keep it on NTFS")
     _route_library_output()
-    migrate_legacy_dirs()
     parser = build_parser(prog)
     args, extras = parser.parse_known_args(argv)
     if extras:

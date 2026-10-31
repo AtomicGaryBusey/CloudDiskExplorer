@@ -60,3 +60,16 @@ def parent_ranges(parent, size: int) -> list[tuple[int, int]] | None:
     if found is None:
         return None
     return [(a, min(b, size)) for a, b in found if a < size]
+
+
+def read_at_most(fh, limit: int, step: int = 1 << 20) -> bytes:
+    """Up to `limit` bytes of `fh`, read `step` at a time. fh.read(limit) on a buffered stream (stdin, a GzipFile, an
+    io.BufferedReader) allocates `limit` bytes before it reads: a 2 GiB cap cost 2 GB for a 4 KiB input (committed in
+    full on Windows). Callers pass their cap plus one to tell "exactly the cap" from "more"."""
+    out = bytearray()
+    while len(out) < limit:
+        piece = fh.read(min(step, limit - len(out)))
+        if not piece:
+            break
+        out += piece
+    return bytes(out)

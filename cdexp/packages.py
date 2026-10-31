@@ -18,6 +18,8 @@ import io
 import re
 import struct
 
+from . import seeking
+
 MAX_LOG = 256 << 20
 MAX_ROWS = 2_000_000
 MAX_HEADER_ENTRIES = 4096
@@ -35,7 +37,7 @@ APT_PACKAGE = re.compile(r"([^\s:(),]{1,256})(?::([^\s:(),]{1,64}))? \(([^)]{0,5
 def decompress(data: bytes, name: str) -> bytes:
     if name.lower().endswith(".gz"):
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
-            out = fh.read(MAX_LOG + 1)
+            out = seeking.read_at_most(fh, MAX_LOG + 1)
         if len(out) > MAX_LOG:
             raise ValueError(f"more than {MAX_LOG} bytes uncompressed")
         return out

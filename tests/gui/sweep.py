@@ -15,6 +15,8 @@ They use the machine's own az, aws and gcloud sign-ins. The session token is rea
 printed; test passwords come from the fixtures. The exit status is 1 when a step or a check failed.
 
 Needs the dev extras (playwright, pillow) and once per machine: .venv/bin/python -m playwright install chromium.
+CDEXP_SWEEP_CHANNEL=msedge (or chrome) uses an installed browser instead: on Windows, Edge is the one most people
+open the GUI in, and Playwright's own Chromium download may not finish.
 """
 
 from __future__ import annotations
@@ -1093,7 +1095,7 @@ class Sweep:
 
         steps = self.STEPS + (["clouds"] if self.clouds else [])
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = p.chromium.launch(channel=os.environ.get("CDEXP_SWEEP_CHANNEL"))   # msedge: Windows' own
             for self.size_index, (width, height) in enumerate(sizes):
                 self.tag, self.width, self.height, self.n = f"{width}x{height}", width, height, 0
                 for name in steps:

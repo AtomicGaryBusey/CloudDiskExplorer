@@ -8,6 +8,7 @@ import pytest
 
 from cdexp import azure, cli
 from test_azure import FakeAz
+import portable
 
 
 @pytest.fixture
@@ -92,10 +93,9 @@ def test_version_names_the_product(capsys):
     assert capsys.readouterr().out.startswith("Cloud Disk Explorer ")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_migrated_config_keeps_private_modes(home):
     legacy = home / ".config" / "azvhd"
     legacy.mkdir(parents=True, mode=0o700)
     os.chmod(legacy, 0o700)
     cli.migrate_legacy_dirs()
-    assert oct(cli.CONFIG.stat().st_mode & 0o777) == "0o700"
+    portable.assert_private(cli.CONFIG, 0o700)
