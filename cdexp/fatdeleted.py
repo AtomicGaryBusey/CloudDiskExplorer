@@ -33,7 +33,7 @@ ATTR_LONG_NAME = 0x0F
 ATTR_VOLUME_ID, ATTR_DIRECTORY = 0x08, 0x10
 MAX_DIRECTORY = 2 << 20      # bytes: 65536 entries of 32, FAT's own limit for one directory
 MAX_CANDIDATES = 4096        # FAT32's 2^28 clusters, 65536 apart
-MAX_READ_CANDIDATES = 64     # free candidates whose first cluster is read to narrow them down
+MAX_READ_CANDIDATES = 64     # more candidates than this (over 4M clusters: 128 GiB of 32 KiB ones): not narrowed
 NAME_FROM_LONG, NAME_FROM_SHORT = "long name", "8.3 name"
 # Bytes an 8.3 name may begin with (FAT specification 6.1: upper-case letters, digits, these symbols, and 0x80 and up;
 # 0xE5 is stored as 0x05)
@@ -187,6 +187,8 @@ class Deleted:
         """What can be said of the contents (READABLE, IN_USE, AMBIGUOUS, OUTSIDE or EMPTY)."""
         if self.is_directory():
             return "directory"
+        if self.cluster is not None and len(self.candidates) > 1:     # inferred (narrowed) in __init__
+            return READABLE
         return contents_state(self.fs, self.candidates, self._size)
 
     def recovery(self) -> dict:
@@ -227,16 +229,26 @@ def narrowed(fs, candidates: list[int], size: int) -> tuple[int | None, str | No
     whole run is free in the FAT and whose first cluster is not blank, or (None, None) when not exactly one is. An
     inference: a file whose first cluster was zeros, beside a free run of another deleted file's bytes, would be
     placed wrong, so the choice is said and the other candidates stay listed."""
-    needed = -(-size // fs.cluster_size)
-    free = [c for c in candidates if run_is_free(fs, c, needed)]
-    if not free or len(free) > MAX_READ_CANDIDATES:
+    if len(candidates) > MAX_READ_CANDIDATES:
         return None, None
-    written = [c for c in free if not _blank(fs, c)]
+    needed = -(-size // fs.cluster_size)
+    in_use = blank = 0
+    written = []
+    for c in candidates:            # cheapest test first; stop at a second that fits
+        if not cluster_is_free(fs, c):
+            in_use += 1
+        elif _blank(fs, c):
+            blank += 1
+        elif not run_is_free(fs, c, needed):
+            in_use += 1
+        else:
+            written.append(c)
+            if len(written) > 1:
+                return None, None
     if len(written) != 1:
         return None, None
     return written[0], (f"inferred: the only one of {len(candidates)} candidates whose clusters are free and whose "
-                        f"first cluster is not blank ({len(candidates) - len(free)} in use by other files, "
-                        f"{len(free) - 1} only zeros)")
+                        f"first cluster is not blank ({in_use} in use by other files, {blank} only zeros)")
 
 
 def contents_state(fs, candidates: list[int], size: int) -> str:
