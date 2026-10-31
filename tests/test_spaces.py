@@ -577,6 +577,22 @@ def test_dual_parity_names_the_member_windows_left_behind(dual_stale):
     assert _files(_dual(d, "away", range(2, n + 1))) == want            # without it: what Windows read
 
 
+def test_check_disk_gives_the_source_that_leaves_the_stale_member_out(dual_stale):
+    # the source as given, less the member named: opened, it reads what Windows read
+    import types
+
+    from cdexp import cli, ops
+
+    d, n, flagged = dual_stale
+    result = ops.run_check_disk(_dual(d, "away", range(1, n + 1)),
+                                types.SimpleNamespace(extract=None, extract_all=False), lambda *_: None)
+    source = "spaces:" + "+".join(str(d / f"away-m{i}.vhdx") for i in range(2, n + 1)) + "#Stale"
+    assert result.summary["read without"] == source
+    assert f"read without: {source}\n" in "".join(result.render("txt"))
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(d / "manifest-away.csv")}
+    assert _files(cli.open_any(source)) == want
+
+
 def test_a_dual_parity_space_after_the_member_came_back_matches_everywhere(dual_stale):
     # every stripe consistent with the global parity too: for 7 columns this verifies the weights of plain dual
     # parity (5 data units: 9, 1, 8, 2, 11, from woffko) on Windows' own data

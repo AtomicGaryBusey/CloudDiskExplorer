@@ -6458,6 +6458,14 @@ def run_check_disk(disk, opts, log) -> Result:
                 if sum(named.values()) < len(parity.ranges):
                     text += f", and on no one member in {len(parity.ranges) - sum(named.values())}"
                 text += "; read without that member to see what the others hold"
+                # the source to read it by, for each member named (the first, in the most stripes, the likeliest)
+                without = [(guid, disk.without(guid)) for guid in sorted(named, key=lambda g: -named[g])] if hasattr(disk, "without") else []
+                without = [(guid, source) for guid, source in without if source]
+                if len(without) == 1:
+                    summary["read without"] = without[0][1]
+                elif without:
+                    summary["read without"] = "; ".join(f"member disk {guid.hex()}: {source}"
+                                                        for guid, source in without)
             elif parity.global_parity is None:
                 text += ("; single parity cannot say which member (any one, rebuilt from the others, fits): read "
                          "without each in turn to compare")
@@ -6475,7 +6483,7 @@ def run_check_disk(disk, opts, log) -> Result:
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained", "mirror copies", "parity"):
+                    "unexplained", "mirror copies", "parity", "read without"):
             if key in summary:
                 yield f"{key}: {summary[key]}\n"
         for r in rows:

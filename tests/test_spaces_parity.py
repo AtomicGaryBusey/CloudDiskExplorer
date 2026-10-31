@@ -456,3 +456,17 @@ def test_weights_that_are_no_code_are_refused_not_divided_by():
     assert vd._weights() is None and vd.compare_parity().global_parity.startswith("not checked")
     with pytest.raises(SpacesError, match="no inverse"):
         spaces._gf16_inverse(0)
+
+
+def test_the_source_without_a_member_leaves_its_tokens_out():
+    # check-disk puts it in the report: a member given by SAS URL keeps its path, not its token
+    import types
+
+    a, b, c = b"a" * 16, b"b" * 16, b"c" * 16
+    disk = types.SimpleNamespace(prefer_copy=None, space=types.SimpleNamespace(name="Data"), member_names={
+        a: "m1.vhdx", b: "https://acct.blob.core.windows.net/c/m2.vhd?sv=2024&sig=SECRET", c: "saved-m3"})
+    assert spaces.VirtualDisk.without(disk, a) == (
+        "spaces:https://acct.blob.core.windows.net/c/m2.vhd+saved-m3#Data (each URL's token left out: add it back, "
+        "or give the members by saved name)")
+    assert spaces.VirtualDisk.without(disk, b) == "spaces:m1.vhdx+saved-m3#Data"
+    assert spaces.VirtualDisk.without(disk, b"z" * 16) is None

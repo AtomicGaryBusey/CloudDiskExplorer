@@ -180,7 +180,11 @@ others, makes it consistent. Dual parity and LRC have a second, independent chec
 unit, so one wrong cell leaves syndromes that point at it: with an error E in data cell k of a group, the group's XOR
 syndrome is E and the global syndrome is c_k·E (c_k its coefficient, over GF(16)); a wrong local parity cell leaves
 only the first, a wrong global parity cell only the second. `compare_parity` decodes this per stripe and
-`check-disk` names the member disk whose cell does not fit, and in how many stripes.
+`check-disk` names the member disk whose cell does not fit, and in how many stripes. It also gives the source to read
+the space without that member (`read without: spaces:...#NAME`, the members as given, less that one; one such source
+per member named, the one in the most stripes first). It changes nothing by itself: an examiner opens that source to
+read what the other members hold. On the Server 2025 dual-parity and LRC spaces below, it read every file as Windows
+read it.
 
 - **The global parity code** (woffko): each logical sector of a cell is four packets of a quarter of it, packet j
   holding bit j of 4-bit symbols; c times a cell XORs input packet j into output packet i where bit i of c·x^j
