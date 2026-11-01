@@ -1,0 +1,146 @@
+"""YARA scanning (cdexp/yarascan.py; `cdexp yara`), with YARA-X. Checked against classic yara 4.2.3 (`yara -s -r`) on
+an ext4 image of 941 files (Debian's /usr/bin and /usr/lib, its docs, two Windows PE launchers and made-up files):
+the same 1,356 rule matches, counts and offsets (research log 87)."""
+
+import json
+import types
+
+import pytest
+
+pytest.importorskip("yara_x")
+
+from cdexp import cli, files, ops, yarascan
+
+from test_execution import _index
+
+RULES = r'''
+rule dock { strings: $a = "dock" nocase condition: $a }
+rule exe_named { condition: extension == "exe" and filename startswith "tool" and filepath startswith "/Users/" }
+rule tagged : evil sample { meta: author = "tests" score = 70 strings: $m = { 4D 5A } condition: $m at 0 }
+rule many { strings: $x = "x" condition: #x > 50 }
+'''
+
+
+def _session(tmp_path, monkeypatch, contents):
+    def stream(volume, disk, row):
+        if row["path"].endswith("broken.txt"):
+            raise files.ContentsUnavailable("not readable here")
+        return iter([contents[row["path"]][:7], contents[row["path"]][7:]])      # in pieces, as volumes give them
+
+    monkeypatch.setattr(files, "stream", stream)
+    return types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+CONTENTS = {"/Users/a/notes.txt": b"meet at the DOCK at noon",
+            "/Users/a/tool.EXE": b"MZ\x90\x00 a program",
+            "/Users/a/other.exe": b"MZ\x90\x00 another",
+            "/Windows/x.txt": b"x" * 1000,
+            "/Users/a/broken.txt": b"dock"}
+
+
+def test_the_yara_command(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, CONTENTS)
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "a.yar").write_text(RULES)
+    (rules / "notes.md").write_text("not rules")                       # a folder gives its rule files only
+    result = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)]), lambda m: None)
+    rows = list(result.rows)
+    got = sorted((r["path"], r["rule"]) for r in rows)
+    assert got == [("/Users/a/notes.txt", "dock"), ("/Users/a/other.exe", "tagged"), ("/Users/a/tool.EXE", "exe_named"),
+                   ("/Users/a/tool.EXE", "tagged"), ("/Windows/x.txt", "many")]
+    dock = next(r for r in rows if r["rule"] == "dock")
+    assert dock["matches"] == "$a@12+4 DOCK" and dock["count"] == 1 and len(dock["sha256"]) == 64
+    assert json.loads(dock["matches_json"]) == [{"pattern": "$a", "offset": 12, "length": 4, "data": "DOCK"}]
+    assert dock["namespace"] == str(rules / "a.yar")
+    tagged = next(r for r in rows if r["rule"] == "tagged" and r["path"].endswith("tool.EXE"))
+    assert tagged["tags"] == "evil sample" and json.loads(tagged["meta"]) == {"author": "tests", "score": 70}
+    assert tagged["matches"] == "$m@0+2 MZ"
+    many = next(r for r in rows if r["rule"] == "many")
+    assert many["count"] == 1000 and many["matches"].endswith("; ... 980 more") and many["note"]
+    assert result.summary["scanned"] == 4 and result.summary["unreadable"] == 1
+    assert result.summary["files_matched"] == 4 and result.summary["matches"] == 5
+    assert any("broken.txt: not readable here" in n for n in result.notes)
+
+    some = list(ops.run_yara(session, types.SimpleNamespace(rules=[str(rules / "a.yar")], name="*.exe",
+                                                            exclude=["*/other*"]), lambda m: None).rows)
+    assert sorted(r["rule"] for r in some) == ["exe_named", "tagged"]
+    sized = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)], max_size=100), lambda m: None)
+    assert "/Windows/x.txt" not in {r["path"] for r in sized.rows} and sized.summary["too_big"] == 1
+
+
+def test_rules_that_do_not_compile_or_are_missing(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/a.txt": b"a"})
+    bad = tmp_path / "bad.yar"
+    bad.write_text("rule x { condition: nothing_declared }")
+    with pytest.raises(SystemExit, match="do not compile"):
+        ops.run_yara(session, types.SimpleNamespace(rules=[str(bad)]), lambda m: None)
+    with pytest.raises(SystemExit, match="no such file"):
+        ops.run_yara(session, types.SimpleNamespace(rules=[str(tmp_path / "none.yar")]), lambda m: None)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(SystemExit, match="no rule files"):
+        ops.run_yara(session, types.SimpleNamespace(rules=[str(empty)]), lambda m: None)
+
+
+def test_includes_work_from_files_and_are_refused_in_rule_text(tmp_path):
+    (tmp_path / "base.yar").write_text('rule base { strings: $a = "base" condition: $a }')
+    (tmp_path / "main.yar").write_text('include "base.yar"\nrule main { condition: base }')
+    rules, sources, _ = yarascan.compile_rules([str(tmp_path / "main.yar")])
+    assert sources == 1 and [m["rule"] for m in yarascan.Scanner(rules).scan(b"the base", "/x")] == ["base", "main"]
+    secret = tmp_path / "secret.txt"
+    secret.write_text("rule leaked { condition: true }")
+    with pytest.raises(yarascan.RulesError, match="include"):
+        yarascan.compile_rules(text=f'include "{secret}"\nrule x {{ condition: true }}')
+
+
+def test_externals_are_set_for_each_file():
+    rules, _, _ = yarascan.compile_rules(text='rule e { condition: filename == "a.tar.gz" and extension == "gz" and '
+                                              'filepath == "/d/a.tar.gz" and filetype == "" }')
+    scanner = yarascan.Scanner(rules)
+    assert [m["rule"] for m in scanner.scan(b"", "/d/a.tar.gz")] == ["e"]
+    assert scanner.scan(b"", "/d/b.zip") == []
+    rules, _, _ = yarascan.compile_rules(text='rule n { condition: extension == "" }')
+    assert yarascan.Scanner(rules).scan(b"", "/d/.profile")                  # a dot file has no extension
+
+
+def test_shown_bytes_cannot_hide_in_text():
+    assert yarascan.shown(b"ab\x00\\\x1b[31m\xff") == "ab\\x00\\x5c\\x1b[31m\\xff"
+
+
+def test_a_slow_scan_stops_at_its_time_limit():
+    rules, _, _ = yarascan.compile_rules(text='rule slow { condition: for all i in (0..filesize) : '
+                                              '(for all j in (0..filesize) : (uint8(i) != 1 or uint8(j) != 2)) }')
+    with pytest.raises(TimeoutError):
+        yarascan.Scanner(rules, timeout=1).scan(bytes(200_000), "/x")
+
+
+def test_cli_and_gui_registration():
+    from cdexp.gui import analysis, server
+
+    args = cli.build_parser().parse_args(["yara", "--rules", "r.yar", "--rules", "more", "--name", "*.exe",
+                                          "--deleted", "only", "--timeout", "5", "d"])
+    assert args.func is cli.cmd_yara and args.rules == ["r.yar", "more"] and args.timeout == 5
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["yara", "d"])                         # --rules is required
+    assert analysis.KINDS["yara"][0] is None and "yara" in server.FEATURES
+    opts = analysis.Analyses._options("yara", {"rules": RULES, "deleted": "only", "max_size": 10})
+    assert opts.rules_text == RULES and opts.rules is None and opts.deleted == "only" and opts.max_size == 10
+    for bad in ({}, {"rules": ""}, {"rules": "rule x { condition: nope }"}, {"rules": RULES, "max_size": 0},
+                {"rules": 'include "/etc/passwd"\nrule x { condition: true }'}, {"rules": RULES, "timeout": 7200},
+                {"rules": RULES, "deleted": "some"}, {"rules": ["rule x { condition: true }"]}):
+        with pytest.raises(analysis.ApiError):
+            analysis.Analyses._options("yara", bad)
+
+
+def test_a_name_that_is_not_utf8_is_scanned():
+    """The index keeps such a name's bytes as escaped text (index.py), so scans see that; a caller that passes the
+    bytes as surrogates still gets a scan, with U+FFFD for them in the externals (YARA-X takes no surrogate)."""
+    rules, _, _ = yarascan.compile_rules(text='rule n { condition: filename == "bad\\xef\\xbf\\xbdname.txt" }')
+    path = b"/d/bad\xffname.txt".decode("utf-8", "surrogateescape")
+    assert [m["rule"] for m in yarascan.Scanner(rules).scan(b"x", path)] == ["n"]
+    from cdexp.gui import analysis
+
+    with pytest.raises(analysis.ApiError, match="4 GiB"):
+        analysis.Analyses._options("yara", {"rules": RULES, "max_size": 5 << 30})

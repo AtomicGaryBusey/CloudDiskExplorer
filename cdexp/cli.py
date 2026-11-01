@@ -3023,6 +3023,15 @@ def cmd_xfs_log(args):
     session.close()
 
 
+def cmd_yara(args):
+    """YARA rules over the volume's files (see ops.run_yara)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_yara(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_grep(args):
     """A content search of the volume's files (see ops.run_grep)."""
     from . import ops
@@ -5587,6 +5596,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--max-bytes", type=int, metavar="BYTES", help="search at most this many bytes in all")
     p.add_argument("--max-file-hits", type=int, metavar="N", help="matches listed per file (default 100)")
     p.add_argument("--max-hits", type=int, metavar="N", help="matches listed in all (default 10000)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("yara", cmd_yara, "scan the volume's files (by name, folder and deleted state) with YARA rules "
+                                       "(YARA-X): one row per rule that matched a file")
+    p.add_argument("--rules", action="append", metavar="PATH", required=True,
+                   help="a rule file, or a folder of .yar/.yara/.rule/.rules files (repeatable)")
+    p.add_argument("--name", metavar="GLOB", help="only files whose name matches (* and ?, any case; default *)")
+    p.add_argument("--under", metavar="FOLDER", help="only files under this folder")
+    p.add_argument("--exclude", action="append", metavar="GLOB",
+                   help="leave out files whose whole path matches (* crosses /; repeatable)")
+    p.add_argument("--deleted", choices=["include", "exclude", "only"], default="include",
+                   help="deleted files: scanned where their contents can be read (default), left out, or only them")
+    p.add_argument("--max-size", type=int, metavar="BYTES", help=f"skip files larger than this (default {256 << 20})")
+    p.add_argument("--max-bytes", type=int, metavar="BYTES", help="scan at most this many bytes in all")
+    p.add_argument("--timeout", type=int, metavar="SECONDS", help="per file (default 60)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("free-search", cmd_free_search, "search an ext volume's free blocks only (what its block bitmaps "

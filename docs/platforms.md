@@ -42,6 +42,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | `time.tzset` | not on Windows; zone-dependent behaviour is tested in a child process with `TZ` set (POSIX form, which Windows' C runtime also reads) | handled in tests |
 | The `[apple]` extra (`lzfse`, `libfshfs-python`, `dissect.apfs`) | native wheels: check that each exists for every platform a release targets | open: check per release |
 | `[zstd]`, `[gzip]` (`indexed_gzip`) | native wheels, as above | open: check per release |
+| The `[yara]` extra (`yara-x`, Rust) | wheels for 1.21.0 (2026-09): macOS 14 and later (arm64, x86_64), Windows x64, Linux glibc 2.28 and later (x86_64, aarch64); none for Windows on Arm, musl (Alpine) or older macOS, where pip would need a Rust toolchain to build it. Without it `cdexp yara` says what to install; the tests skip | open: check per release |
 
 ## External programs
 

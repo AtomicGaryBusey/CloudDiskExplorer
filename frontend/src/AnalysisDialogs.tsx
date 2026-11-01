@@ -19,13 +19,12 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
-  MessageBar,
-  MessageBarBody,
   Option,
   Radio,
   RadioGroup,
   Spinner,
   Textarea,
+  tokens,
   Tooltip,
 } from "@fluentui/react-components";
 import {
@@ -102,6 +101,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   grep: "Content search",
   "xfs-deleted": "XFS deleted files",
   "xfs-log": "XFS log",
+  yara: "YARA scan",
   "unified-log": "Unified logs",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
@@ -183,6 +183,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
+  { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
   { group: "Linux", kind: "xfs-deleted", label: "XFS deleted files…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-deleted: deleted files from the free inodes that still hold their extents, named from the entries left in directory blocks, with their times and whether their blocks are still free" },
   { group: "Linux", kind: "xfs-log", label: "XFS log…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-log: the log's inode copies, directory entries and freed extents, oldest first, the records the volume no longer needs too: files made and deleted before their inodes were written in place, with their names, sizes, extents and data" },
   { group: "Linux", kind: "free-search", label: "Search free space…", icon: <DocumentSearch16Regular />, hint: "cdexp free-search: search only the blocks ext's bitmaps mark free, where deleted files' data stays, for text (UTF-8 and UTF-16LE) or bytes" },
@@ -389,6 +390,8 @@ export function AnalysisDialog({
   const [freeCase, setFreeCase] = useState(false);
   const [freeLimit, setFreeLimit] = useState("");
   const [grepRegex, setGrepRegex] = useState("");
+  const [yaraRules, setYaraRules] = useState("");
+  const [yaraFile, setYaraFile] = useState("");
   const [grepName, setGrepName] = useState("");
   const [grepExclude, setGrepExclude] = useState("");
   const [grepDeleted, setGrepDeleted] = useState<"include" | "exclude" | "only">("include");
@@ -614,6 +617,17 @@ export function AnalysisDialog({
         if (mib && !/^\d+$/.test(mib)) return "The size limit is a whole number of MiB.";
         return { ...(texts.length ? { text: texts } : {}), ...(hexes.length ? { hex: hexes } : {}),
                  ...(regexes.length ? { regex: regexes } : {}), ...(freeCase ? { ignore_case: true } : {}),
+                 ...(grepName.trim() ? { name: grepName.trim() } : {}), ...(fsePath.trim() ? { under: fsePath.trim() } : {}),
+                 ...(lines(grepExclude).length ? { exclude: lines(grepExclude) } : {}),
+                 ...(grepDeleted !== "include" ? { deleted: grepDeleted } : {}),
+                 ...(mib ? { max_size: Number(mib) * 1048576 } : {}) };
+      }
+      case "yara": {
+        if (!yaraRules.trim()) return "Enter YARA rules, or load a rules file.";
+        if (new Blob([yaraRules]).size > 1000000) return "The rules are more than 1 MB: scan with `cdexp yara --rules` at the terminal.";
+        const mib = freeLimit.trim();
+        if (mib && !/^\d+$/.test(mib)) return "The size limit is a whole number of MiB.";
+        return { rules: yaraRules,
                  ...(grepName.trim() ? { name: grepName.trim() } : {}), ...(fsePath.trim() ? { under: fsePath.trim() } : {}),
                  ...(lines(grepExclude).length ? { exclude: lines(grepExclude) } : {}),
                  ...(grepDeleted !== "include" ? { deleted: grepDeleted } : {}),
@@ -1266,6 +1280,41 @@ export function AnalysisDialog({
                   </Field>
                 </>
               )}
+              {kind === "yara" && (
+                <>
+                  <Field label="Rules" hint={yaraFile ? `From ${yaraFile}; include statements are not followed here (use cdexp yara --rules at the terminal for those, and for sets over 1 MB)` : "YARA rules, or load a .yar file; include statements are not followed here"}>
+                    <Textarea className="mono" value={yaraRules} onChange={(_, d) => { setYaraRules(d.value); setYaraFile(""); }} rows={6} resize="vertical"
+                              placeholder={'rule example { strings: $a = "text" condition: $a }'} />
+                  </Field>
+                  <input type="file" accept=".yar,.yara,.rule,.rules,.txt" aria-label="Load a rules file"
+                         onChange={(e) => {
+                           const file = e.target.files?.[0];
+                           if (!file) return;
+                           file.text().then((t) => { setYaraRules(t); setYaraFile(file.name); });
+                         }} />
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Names (--name)" hint="* and ?, any case; empty: every file" style={{ flex: 1 }}>
+                      <Input className="mono" value={grepName} placeholder="*.exe" onChange={(_, d) => setGrepName(d.value)} />
+                    </Field>
+                    <Field label="Under (--under)" hint="Empty: the whole volume" style={{ flex: 1 }}>
+                      <Input className="mono" value={fsePath} placeholder="/Users" onChange={(_, d) => setFsePath(d.value)} />
+                    </Field>
+                  </div>
+                  <Field label="Leave out (--exclude)" hint="One whole-path pattern per line; * crosses /">
+                    <Textarea className="mono" value={grepExclude} placeholder="/Windows/WinSxS/*" onChange={(_, d) => setGrepExclude(d.value)} rows={1} />
+                  </Field>
+                  <Field label="Deleted files (--deleted)">
+                    <RadioGroup value={grepDeleted} onChange={(_, d) => setGrepDeleted(d.value as typeof grepDeleted)} layout="horizontal">
+                      <Radio value="include" label="Scanned where readable" />
+                      <Radio value="exclude" label="Left out" />
+                      <Radio value="only" label="Only them" />
+                    </RadioGroup>
+                  </Field>
+                  <Field label="Skip files larger than (MiB; --max-size)" hint="Empty: 256 MiB">
+                    <Input className="mono" value={freeLimit} onChange={(_, d) => setFreeLimit(d.value)} />
+                  </Field>
+                </>
+              )}
               {kind === "free-search" && (
                 <>
                   <Field label="Text (--text)" hint="One per line; each searched as UTF-8 and as UTF-16LE">
@@ -1529,9 +1578,14 @@ export function AnalysisDialog({
               )}
 
               {error && (
-                <MessageBar intent="error">
-                  <MessageBarBody>{error}</MessageBarBody>
-                </MessageBar>
+                // keyed by the message, so each new one is scrolled to: a long form puts it below the fold. Not a
+                // MessageBar: its fixed height cut off messages of several lines (a YARA compile error's)
+                <div role="alert" key={error} ref={(el) => el?.scrollIntoView({ block: "end" })}
+                     style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", padding: "8px 12px", borderRadius: tokens.borderRadiusMedium,
+                              border: `1px solid ${tokens.colorPaletteRedBorder1}`, background: tokens.colorPaletteRedBackground1,
+                              color: tokens.colorNeutralForeground1, fontFamily: error.includes("\n") ? tokens.fontFamilyMonospace : undefined }}>
+                  {error}
+                </div>
               )}
             </DialogContent>
             <DialogActions>

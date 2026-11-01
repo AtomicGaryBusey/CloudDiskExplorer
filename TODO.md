@@ -658,7 +658,9 @@ the owner on 2026-10-27.
 
 ### Suite features (valuable, but what makes a "suite" — recorded, low urgency)
 
-- **YARA scanning** over files (and optionally free space or carved output): the standard malware-triage layer; every
+- ~~**YARA scanning** over files~~ (done 2026-11-01: `cdexp yara`, YARA-X, checked against classic YARA (research
+  log 87); CLI, GUI and API. Left: free space and carved output; registered rule sets for the API, as hash sets
+  are, for sets over 1 MiB): the standard malware-triage layer; every
   suite except dissect.target-as-a-library has it.
 - **Case management:** cases, bookmarks, tags, bundled/narrative reports, multi-examiner review. cdexp exports
   CSV/JSON per analysis but has no case layer. The biggest "not a suite yet" gap; may be deliberately out of scope —

@@ -740,6 +740,32 @@ class Sweep:
         self.record("xfs-log", "XFS log has the --no-hash choice, and lists /fresh/f1.txt, made and deleted within "
                     "one mount, from the log", has_hash and page.get_by_text("/fresh/f1.txt").count() > 0)
 
+    def step_yara(self, page):
+        """YARA scan: the form wants rules, says why rules that do not compile are refused, and a rule over the FAT
+        fixture's files gives rows."""
+        self.open_volume(page, "fat-win")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="YARA scan…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(300)
+        empty = page.get_by_text("Enter YARA rules, or load a rules file.").count() > 0
+        rules = dialog.get_by_role("textbox").first
+        rules.fill("rule broken { condition: no_such_thing }")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "yara-bad-rules")
+        refused = page.get_by_text(re.compile("do not compile")).count() > 0
+        rules.fill('rule any_file : sweep { meta: why = "every file" condition: filesize > 0 }')
+        self.shot(page, "yara-dialog")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "yara-results")
+        self.record("yara", "YARA scan asks for rules, refuses ones that do not compile and says why, and lists the "
+                    "files a rule matched", empty and refused and page.get_by_text("any_file").count() > 0)
+
     @staticmethod
     def open_analyze(page):
         """The Analyze menu, opened fresh (an earlier menu closed first: clicking Analyze while one is open closes it)."""
@@ -1129,7 +1155,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

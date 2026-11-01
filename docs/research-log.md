@@ -1735,7 +1735,22 @@ now goes with its generation too, as a file's name does: the index's path only w
 the same generation, else the folder's own names in the log. `make-xfs-log.sh` now deletes a folder with a file in
 it and makes new folders, one of which XFS gives the deleted folder's number (`olddir`, then `/keep/d3`).
 
-## 87. Open questions
+## 87. YARA scanning against classic YARA (2026-11-01)
+
+`cdexp yara` runs YARA-X 1.21.0 (VirusTotal's Rust rewrite of YARA, the engine its development now goes into;
+1.22 was under two weeks old). The reference is classic YARA 4.2.3, Debian's package, run in a container with
+`yara -s -r` on the folder the test image was made from (`mke2fs -d`): Debian's `/usr/bin` and libraries (ELF,
+arm64), its documentation, two Windows PE launchers (pip's and emscripten's), and made-up files (UTF-16 text, an
+XOR-encoded and a base64-encoded marker, random bytes, a 5-byte file of known MD5). 941 files, 80 MB; 14 rules:
+`nocase`, `wide`, `xor(1-255)`, `base64`, hex strings with a jump and with alternatives, a regular expression with
+a match count, `@a[1]`, `uint16`/`uint8`, and the `pe`, `elf`, `hash` and `math` modules.
+
+Result: the same 1,356 rule matches, file by file, the same match count for every one, and the same offsets for
+every file with up to 20 matches. The scan took under a second. Not compared: the external variables (classic
+YARA's command line sets one value for every file; cdexp's are checked by tests), rules over 1 MiB through the API
+(a request's limit), and free space (not scanned yet).
+
+## 88. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -2798,6 +2798,114 @@ GREP_COLUMNS = ["path", "offset", "pattern", "encoding", "context", "size", "del
 GREP_MAX_SIZE = 256 << 20
 
 
+def _selected_files(index, opts) -> list:
+    """The index's files that opts' name (a glob on the name, any case), under (a folder), exclude (globs on the
+    whole path) and deleted (include, exclude or only) select, in path order."""
+    name = (getattr(opts, "name", None) or "*").lower()
+    under = (getattr(opts, "under", None) or "/").rstrip("/")
+    excludes = [e.lower() for e in getattr(opts, "exclude", None) or []]
+    deleted = getattr(opts, "deleted", None) or "include"            # include, exclude or only
+    query = "SELECT * FROM entries WHERE kind = 'file'"
+    if deleted == "exclude":
+        query += " AND deleted = 0"
+    elif deleted == "only":
+        query += " AND deleted = 1"
+    params: tuple = ()
+    if under:
+        query += " AND (path = ? OR path LIKE ? ESCAPE '\\')"
+        like = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        params = (under, like)
+    return [r for r in index.db.execute(query + " ORDER BY path", params)
+            if fnmatch.fnmatchcase(r["name"].lower(), name)
+            and not any(fnmatch.fnmatchcase(r["path"].lower(), e) for e in excludes)]
+
+
+YARA_COLUMNS = ["path", "rule", "namespace", "tags", "meta", "count", "matches", "matches_json", "size", "deleted",
+                "sha256", "ref", "note"]
+YARA_MAX_SIZE = 256 << 20
+
+
+def run_yara(session, opts, log) -> Result:
+    """YARA rules over the volume's files (yarascan.py): the files the index selects by name, folder and deleted
+    state, each read whole as the file system gives it and scanned once; one row per rule that matched a file."""
+    import hashlib
+
+    from . import files, yarascan
+
+    try:
+        rules, sources, warnings = yarascan.compile_rules(getattr(opts, "rules", None) or [],
+                                                          getattr(opts, "rules_text", None))
+    except (yarascan.RulesError, OSError) as exc:
+        raise SystemExit(f"yara: {exc}")
+    max_size = getattr(opts, "max_size", None) or YARA_MAX_SIZE
+    max_bytes = getattr(opts, "max_bytes", None)
+    selected = _selected_files(session.index, opts)
+    log(f"scanning {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB, with {sources} rule "
+        "source(s)")
+    scanner = yarascan.Scanner(rules, getattr(opts, "timeout", None) or yarascan.TIMEOUT)
+
+    def rows(result):
+        counts: Counter = Counter(scanned=0, files_matched=0, matches=0)
+        problems: list = []
+        read_bytes = 0
+        for n, row in enumerate(selected, 1):
+            size = row["size"] or 0
+            if size > max_size:
+                counts["too_big"] += 1
+                continue
+            if max_bytes is not None and read_bytes + size > max_bytes:
+                counts["over_max_bytes"] += 1
+                continue
+            path = cli._printable(row["path"])
+            try:
+                data = b"".join(files.stream(session.volume, session.disk, row))
+                if len(data) > max_size:
+                    raise ValueError(f"it read as {len(data)} bytes, more than {max_size}")
+                read_bytes += len(data)
+                found = scanner.scan(data, row["path"])
+            except TimeoutError:
+                counts["timed_out"] += 1
+                if len(problems) < 50:
+                    problems.append(f"{path}: not scanned to its end in {scanner.timeout} s")
+                continue
+            except Exception as exc:        # ContentsUnavailable, ShortRead, a damaged file: noted, the rest go on
+                counts["unreadable"] += 1
+                if len(problems) < 50:
+                    problems.append(f"{path}: {cli._printable(str(exc)[:200])}")
+                continue
+            counts["scanned"] += 1
+            if n % 500 == 0:
+                log(f"  {n} of {len(selected)} files")
+            if not found:
+                continue
+            counts["files_matched"] += 1
+            digest = hashlib.sha256(data).hexdigest()
+            for hit in found:
+                counts["matches"] += 1
+                yield {"path": path, "rule": hit["rule"], "namespace": cli._printable(hit["namespace"]),
+                       "tags": " ".join(hit["tags"]) or None,
+                       "meta": json.dumps(dict(hit["meta"]), ensure_ascii=False, default=str) if hit["meta"] else None,
+                       "count": hit["count"], "matches": yarascan.matches_text(hit["matches"], hit["count"]) or None,
+                       "matches_json": yarascan.matches_json(hit["matches"]) if hit["matches"] else None,
+                       "size": len(data), "deleted": bool(row["deleted"]), "sha256": digest, "ref": row["ref"],
+                       "note": f"a string matched more than {yarascan.MAX_MATCHES_PER_PATTERN} times: the rest not "
+                               "counted" if hit["capped"] else None}
+        result.summary.update(selected=len(selected), rule_sources=sources, bytes_scanned=read_bytes, **counts)
+        result.notes.append(
+            "one row per rule that matched a file; matches are PATTERN@OFFSET+LENGTH and up to 32 bytes of each (the "
+            f"first {yarascan.MAX_LISTED} listed, count says how many); each file is read whole as the file system "
+            "gives it and scanned once (a deleted file where its contents can still be read); sha256 is of the bytes "
+            "scanned; no match in a file not scanned (too big, unreadable, timed out) says nothing")
+        if counts["too_big"]:
+            result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not scanned (--max-size)")
+        if counts["over_max_bytes"]:
+            result.notes.append(f"{counts['over_max_bytes']} file(s) not scanned: past --max-bytes")
+        result.notes.extend(f"rules: {cli._printable(w[:300])}" for w in warnings[:20])
+        result.notes.extend(problems)
+
+    return _simple_result("yara", YARA_COLUMNS, rows)
+
+
 def run_grep(session, opts, log) -> Result:
     """A content search of the volume's files (grep.py): the files the index selects by name, folder and deleted
     state, each read as the file system gives it, searched for text, hex bytes or regular expressions."""
@@ -2811,27 +2919,11 @@ def run_grep(session, opts, log) -> Result:
                                                     bool(getattr(opts, "ignore_case", False)))
     except ValueError as exc:
         raise SystemExit(f"grep: {exc}")
-    name = (getattr(opts, "name", None) or "*").lower()
-    under = (getattr(opts, "under", None) or "/").rstrip("/")
-    excludes = [e.lower() for e in getattr(opts, "exclude", None) or []]
-    deleted = getattr(opts, "deleted", None) or "include"            # include, exclude or only
     max_size = getattr(opts, "max_size", None) or GREP_MAX_SIZE
     max_bytes = getattr(opts, "max_bytes", None)
     max_file_hits = getattr(opts, "max_file_hits", None) or grep.MAX_FILE_HITS
     max_hits = getattr(opts, "max_hits", None) or grep.MAX_HITS
-    query = "SELECT * FROM entries WHERE kind = 'file'"
-    if deleted == "exclude":
-        query += " AND deleted = 0"
-    elif deleted == "only":
-        query += " AND deleted = 1"
-    params: tuple = ()
-    if under:
-        query += " AND (path = ? OR path LIKE ? ESCAPE '\\')"
-        like = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
-        params = (under, like)
-    selected = [r for r in index.db.execute(query + " ORDER BY path", params)
-                if fnmatch.fnmatchcase(r["name"].lower(), name)
-                and not any(fnmatch.fnmatchcase(r["path"].lower(), e) for e in excludes)]
+    selected = _selected_files(index, opts)
     log(f"searching {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB")
 
     def rows(result):

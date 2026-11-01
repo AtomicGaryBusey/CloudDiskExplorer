@@ -3997,6 +3997,47 @@ cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
 ```
 
+### yara
+
+Scan a volume's files with YARA rules, in one job. Needs `pip install "CloudDiskExplorer[yara]"` (YARA-X,
+VirusTotal's YARA engine, BSD-3-Clause).
+
+```
+cdexp yara [-v LABEL] --rules PATH... [--name GLOB] [--under FOLDER] [--exclude GLOB]...
+           [--deleted include|exclude|only] [--max-size BYTES] [--max-bytes BYTES] [--timeout SECONDS]
+           [--format csv|json] [-o FILE] DISK
+```
+
+`--rules` names a rule file, or a folder whose `.yar`, `.yara`, `.rule` and `.rules` files are all read (repeat it
+for more). Each file is its own namespace, so two files may hold rules of the same name; `include` works, relative
+to the including file. The files scanned are those the index selects, as for `grep`: `--name`, `--under`,
+`--exclude`, and `--deleted` (a deleted file is scanned where its contents can still be read).
+
+Each file is read whole, as the file system gives it, and scanned once, so a rule's condition sees all of it
+(`filesize`, `uint16(0)`, the `pe`, `elf`, `macho`, `dotnet`, `hash` and `math` modules). Files over `--max-size`
+(256 MiB unless given) are not scanned, and are counted; a file whose scan runs past `--timeout` (60 s) is noted.
+The external variables classic rule sets use are set for each file: `filename`, `filepath` (its path on the
+volume), `extension` (lower case, without the dot) and `filetype` (always empty).
+
+One row per rule that matched a file: `path`, `rule`, `namespace` (the rule file), `tags`, `meta` (as JSON),
+`count` (its strings' matches), `matches` (`PATTERN@OFFSET+LENGTH` and up to 32 bytes of each, the first 20; other
+bytes as `\xNN`), `matches_json`, `size`, `deleted`, `sha256` (of the bytes scanned) and `ref`. A string is
+counted up to 1,000 matches per file.
+
+YARA-X runs nearly all YARA rules; the few it does not accept are refused when the rules are compiled, with the line
+and the reason (VirusTotal's documentation lists the differences). Checked against classic YARA 4.2.3 on an ext4
+image of 941 files (ELF binaries and libraries, two Windows PE files, documents, made-up files): the same 1,356
+rule matches, counts and offsets, over text, `nocase`, `wide`, `xor`, `base64`, hex strings with jumps and
+alternatives, regular expressions, counts and offsets, and the `pe`, `elf`, `hash` and `math` modules.
+
+In the GUI (Analyze > Any volume > YARA scan) and over the API the rules are text: typed, or loaded from a file in
+the browser. `include` is refused there, as an API client never names a file on this computer, and one request
+holds at most 1 MiB of rules; for larger sets, use the command line.
+
+```sh
+cdexp yara webserver --rules ~/rules/ --under /var/www --exclude '*/node_modules/*'
+```
+
 ### grep
 
 Search the contents of a volume's files in one job. It runs where cdexp runs: for a cloud disk read from your

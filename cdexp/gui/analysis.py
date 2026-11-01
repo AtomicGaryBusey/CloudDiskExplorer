@@ -88,6 +88,9 @@ KINDS = {
     "recent": (None, {"format": "csv", "output": None}),
     "xfs-deleted": (("xfs",), {"no_hash": False, "format": "csv", "output": None}),
     "xfs-log": (("xfs",), {"no_hash": False, "format": "csv", "output": None}),
+    "yara": (None, {"rules": None, "rules_text": None, "name": None, "under": None, "exclude": None,
+                    "deleted": "include", "max_size": None, "max_bytes": None, "timeout": None, "format": "csv",
+                    "output": None}),
     "grep": (None, {"text": None, "hex": None, "regex": None, "ignore_case": False, "name": None, "under": None,
                     "exclude": None, "deleted": "include", "max_size": None, "max_bytes": None, "max_file_hits": None,
                     "max_hits": None, "format": "csv", "output": None}),
@@ -529,6 +532,30 @@ class Analyses:
             opts.update(text=texts, hex=hexes, regex=regexes, ignore_case=body.get("ignore_case") is True,
                         name=text("name"), under=text("under"), exclude=strings("exclude") or [],
                         deleted=body.get("deleted", "include"))
+        elif kind == "yara":
+            from .. import yarascan
+
+            # rule text only: an API client never names a file on this computer, and `include` is refused
+            rules = body.get("rules")
+            if not isinstance(rules, str) or not rules.strip():
+                raise ApiError(400, "rules: the YARA rules' text", "bad_request")
+            for key in ("max_size", "max_bytes", "timeout"):
+                value = body.get(key)
+                if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+                    raise ApiError(400, f"{key} must be a whole number above 0", "bad_request")
+                opts[key] = value
+            if opts["timeout"] is not None and opts["timeout"] > 3600:
+                raise ApiError(400, "timeout is at most 3600 seconds", "bad_request")
+            if opts["max_size"] is not None and opts["max_size"] > 4 << 30:
+                raise ApiError(400, "max_size is at most 4 GiB (each file is read whole into memory)", "bad_request")
+            if body.get("deleted", "include") not in ("include", "exclude", "only"):
+                raise ApiError(400, "deleted must be include, exclude or only", "bad_request")
+            try:
+                yarascan.compile_rules(text=rules)
+            except yarascan.RulesError as exc:
+                raise ApiError(400, str(exc), "bad_request")
+            opts.update(rules_text=rules, name=text("name"), under=text("under"), exclude=strings("exclude") or [],
+                        deleted=body.get("deleted", "include"))
         elif kind == "spotlight":
             for key in ("deleted_only", "attributes"):
                 if not isinstance(body.get(key, False), bool):
@@ -641,7 +668,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -751,6 +778,8 @@ class Analyses:
                 return ops.run_xfs_deleted(session, opts, log)
             if kind == "xfs-log":
                 return ops.run_xfs_log(session, opts, log)
+            if kind == "yara":
+                return ops.run_yara(session, opts, log)
             if kind == "explorer":
                 return ops.run_explorer(session, opts, log)
             if kind == "sticky-notes":

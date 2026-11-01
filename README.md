@@ -226,7 +226,7 @@ with each package receipt, and with `--files` what each package installed (its b
 volumes the Finder sidebar remembers, each item's bookmark read without resolving it; `cdexp ds-store` reads the
 Finder's `.DS_Store` files (names of items since deleted or moved, Trash put-back places, earlier records left in the
 file); `cdexp grep` searches the contents of a volume's files in one job (text, bytes or regular
-expressions); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
+expressions); `cdexp yara` scans them with YARA rules (YARA-X; checked against classic yara); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
 deleted files' too, with their paths, checked against the volume's own inodes); `cdexp quarantine`
 gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
 biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
@@ -600,6 +600,7 @@ listed here.
 | [dissect.apfs](https://github.com/fox-it/dissect.apfs) by Fox-IT | Optional (`[apple]`): APFS volumes inside DMGs and Mac disks (`cdexp/apple.py`) | AGPL-3.0 |
 | [libfshfs](https://github.com/libyal/libfshfs) by Joachim Metz | Optional (`[apple]`): HFS+ volumes | LGPL-3.0 |
 | [libpff](https://github.com/libyal/libpff) by Joachim Metz | Optional (`[mail]`): Outlook PST and OST files, read in a separate process | LGPL-3.0 |
+| [YARA-X](https://github.com/VirusTotal/yara-x) by VirusTotal (Victor M. Alvarez and contributors) | Optional (`[yara]`): `cdexp yara`, YARA rules over a volume's files. Checked against [YARA](https://github.com/VirusTotal/yara) 4.2.3 (BSD-3-Clause), Debian's package, run in a container | BSD-3-Clause |
 | [lzfse](https://pypi.org/project/lzfse/) (Python bindings of Apple's LZFSE, BSD-3-Clause) | Optional (`[apple]`): LZFSE-compressed DMG chunks | MIT |
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |

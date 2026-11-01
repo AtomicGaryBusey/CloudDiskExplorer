@@ -251,6 +251,7 @@ export type AnalysisKind =
   | "grep"
   | "xfs-deleted"
   | "xfs-log"
+  | "yara"
   | "unified-log"
   | "explorer"
   | "sticky-notes"
