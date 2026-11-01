@@ -69,6 +69,12 @@ class Geometry:
     def inode_number(self, agno: int, agino: int) -> int:
         return (agno << (self.agblklog + self.inopblog)) | agino
 
+    def inode_valid(self, ino: int) -> bool:
+        """An inode number that could be on this volume: its allocation group and block are within it."""
+        agino = ino & ((1 << (self.agblklog + self.inopblog)) - 1)
+        return 0 < ino and ino >> (self.agblklog + self.inopblog) < self.agcount and \
+            agino >> self.inopblog < self.agblocks
+
 
 def _times(raw: bytes, v5: bool, bigtime: bool) -> dict:
     def ts(at):

@@ -17,6 +17,7 @@ import fnmatch
 import io
 import json
 import re
+import struct
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2417,6 +2418,375 @@ def run_xfs_deleted(session, opts, log) -> Result:
         result.notes.extend(notes)
 
     return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
+
+
+XFS_LOG_COLUMNS = ["lsn", "state", "transaction", "item", "inode", "kind", "mode", "size", "links", "generation",
+                   "modified", "accessed", "changed", "created", "extents", "link", "block", "directory", "entries",
+                   "entries_json", "names", "inode_now", "blocks_state", "sha256"]
+
+
+def run_xfs_log(session, opts, log) -> Result:
+    """XFS: the log's inode copies, directory entries and freed extents, oldest first (xfslog.py), each inode copy
+    compared with the inode now; for a copy of a file no longer there, whether its blocks are free and, if they are,
+    its data's SHA-256 (the size is in the copy). Every record of the ring is read, those before the tail too."""
+    import hashlib
+
+    from . import xfsdeleted as X, xfslog as L
+
+    volume = session.volume
+    if volume.fs_type != "xfs":
+        raise SystemExit("xfs-log works on XFS volumes only")
+    fs = volume.fs
+    sb = fs.sb
+    geo = X.Geometry(sb)
+    hashing = not getattr(opts, "no_hash", False)
+    notes: list = []
+    if not sb.sb_logstart:
+        raise SystemExit("this XFS volume's log is on another device (an external log), which is not read")
+    log_at = geo.fsb_to_byte(sb.sb_logstart)
+
+    def read(offset, length):
+        fs.fh.seek(log_at + offset)
+        return fs.fh.read(length)
+
+    xlog = L.Log(read, sb.sb_logblocks * sb.sb_blocksize, bytes(sb.sb_uuid), notes)
+    log("finding the log's records")
+    recs = list(xlog.records())
+    newest = max(recs, key=lambda r: r.lsn, default=None)
+    clean = newest is not None and L.unmounted(xlog, newest)
+    active_from = newest.tail if newest is not None and not clean else None
+    log(f"{len(recs)} record(s); reading their transactions")
+
+    outcome: list = []          # per transaction (by ordinal): (committed, its records' states), from the first pass
+
+    def items_of(first=False):
+        """(transaction, kind, parsed) of each item of interest, in log order: the same items in the same order each
+        time, so the facts of the first pass index those of the second."""
+        for event in L.events(xlog, recs, notes if first else []):
+            trans = event[1]
+            if event[0] == "start":
+                if first:
+                    counts["transactions"] += 1
+                    outcome.append(None)
+                continue
+            if event[0] == "end":
+                if first:
+                    counts["committed" if trans.committed else "not_committed"] += 1
+                    counts["start_overwritten"] += trans.header is None
+                    outcome[trans.ordinal] = (trans.committed, frozenset(trans.states))
+                continue
+            regions = event[2]
+            order = L.byte_order(trans)
+            kind = L.item_type(regions, order)
+            if first:
+                counts[L.ITEM_NAMES.get(kind, f"item {kind:#x}")] += 1
+            try:
+                if kind == L.LI_INODE:
+                    found = L.inode_item(regions, order, geo)
+                    if found and "mode" in found:
+                        yield trans, "inode", found
+                elif kind == L.LI_BUF:
+                    found = L.buffer_item(regions, order)
+                    if found and found["type"] in L.DIR_TYPES and not found["cancelled"]:
+                        found["owner"], found["entries"] = L.directory_entries(found["chunks"], geo)
+                        del found["chunks"]
+                        yield trans, "directory block", found
+                elif kind == L.LI_EFI:
+                    yield trans, "extents freed", L.efi_extents(regions, order)
+            except (struct.error, IndexError, ValueError) as exc:
+                if first:
+                    notes.append(f"transaction {trans.tid:#x}: an item not read ({str(exc)[:120]})")
+
+    # The first pass keeps only facts: the used copies of each inode (to tell which file a name was, an inode
+    # number being used again), the blocks they hold, and the directory entries.
+    import array
+    import bisect
+
+    counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
+    copies: dict = {}           # inode -> arrays of (item index, transaction ordinal, generation), used copies
+    low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
+    directories: set = set()    # inodes seen as directories, whose names make paths
+    owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
+    entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state)
+    claims = _XfsLogClaims(geo)
+    n_items = 0
+    for i, (trans, kind, found) in enumerate(items_of(first=True)):
+        n_items, t_index = i + 1, trans.ordinal
+        if kind == "inode":
+            if found["mode"]:
+                seen = copies.get(found["inode"])
+                if seen is None:
+                    seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"))
+                seen[0].append(i), seen[1].append(t_index), seen[2].append(found["generation"])
+                if found["inode"] > 0xFFFFFFFF:
+                    low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
+                if found["mode"] & 0o170000 == 0o040000:
+                    directories.add(found["inode"])
+                claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
+            for e in found.get("entries", ())[1:]:
+                entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live"))
+        elif kind == "directory block":
+            if found["owner"] is not None:
+                owners[found["daddr"]] = found["owner"]
+            for e in found["entries"]:
+                if e["name"] not in (b".", b".."):
+                    entry_facts.append((i, t_index, found["owner"], found["daddr"], e["inode"], e["name"],
+                                        e["state"]))
+    claims.done()
+
+    def generation_at(ino, i, t_index):
+        """The generation of the inode's used copy in the same transaction, else the last before item i, else the
+        first after."""
+        seen = copies.get(ino)
+        if not seen:
+            return None
+        indices, transactions_, generations = seen
+        k = bisect.bisect_right(indices, i)
+        if k < len(indices) and transactions_[k] == t_index:
+            return generations[k]
+        if k:
+            return generations[k - 1]
+        return generations[0]
+
+    names: dict = {}            # (inode, generation) -> (directory inode, name), or a set of them when more than one
+    dir_names: dict = {}        # directory inode -> the same, for paths
+    block_owner: dict = {}
+
+    def add(table, key, pair):
+        have = table.get(key)
+        if have is None:
+            table[key] = pair
+        elif isinstance(have, set):
+            have.add(pair)
+        elif have != pair:
+            table[key] = {have, pair}
+
+    for i, t_index, owner, daddr, ino, name, state in entry_facts:
+        if owner is None:
+            if daddr not in block_owner:
+                block_owner[daddr] = owners.get(daddr) or _xfs_block_owner(fs, daddr)
+            owner = block_owner[daddr]
+        directories.add(owner)
+        targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
+        for target in targets:
+            add(names, (target, generation_at(target, i, t_index)), (owner, name))
+    del entry_facts
+    for (target, _generation), pairs in names.items():
+        if target in directories:
+            for pair in pairs if isinstance(pairs, set) else (pairs,):
+                add(dir_names, target, pair)
+
+    def pairs_of(table, key):
+        have = table.get(key)
+        return set() if have is None else have if isinstance(have, set) else {have}
+    log(f"{n_items} item(s) of interest; comparing with the volume")
+
+    paths: dict = {}
+
+    def path_of(ino, depth=0):
+        """A directory's path: the index's, else from names in the log, else "(directory inode N)"."""
+        if ino in paths:
+            return paths[ino]
+        row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND kind = 'dir' AND deleted = 0",
+                                       (ino,)).fetchone() if ino is not None else None
+        if row:
+            text = row["path"]
+        elif ino is not None and depth < 32 and ino in dir_names:
+            parent, name = sorted(pairs_of(dir_names, ino))[0]
+            text = path_of(parent, depth + 1).rstrip("/") + "/" + cli._printable(
+                name.decode("utf-8", "surrogateescape"))
+        else:
+            text = f"(directory inode {ino})" if ino is not None else "(directory not known)"
+        paths[ino] = text
+        return text
+
+    def joined(pairs):
+        return sorted({path_of(d).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
+                       for d, n in pairs})
+
+    now: dict = {}
+
+    def inode_now(ino):
+        if ino not in now:
+            agno, agino = ino >> (geo.agblklog + geo.inopblog), ino & ((1 << (geo.agblklog + geo.inopblog)) - 1)
+            try:
+                fs.fh.seek(geo.inode_byte(agno, agino))
+                raw = fs.fh.read(geo.inode_size)
+                now[ino] = (struct.unpack_from(">H", raw, 2)[0], struct.unpack_from(">I", raw, 92)[0]) \
+                    if raw[:2] == b"IN" else "none" if len(raw) == geo.inode_size else None
+            except Exception:
+                now[ino] = None
+        return now[ino]
+
+    free = None
+    hashed: dict = {}
+
+    def rows(result):
+        nonlocal free
+        seen_only_log = set()
+        last_generation: dict = {}
+        for index, (trans, kind, found) in enumerate(items_of()):
+            if kind == "directory block" and found["owner"] is None:
+                found["owner"] = block_owner.get(found["daddr"]) or owners.get(found["daddr"])
+            committed, states = outcome[trans.ordinal] or (False, frozenset())
+            state = ("committed" if committed else "not committed") + "".join(
+                f"; {s}" for s in sorted(states - {"checksum good", "no checksum"}))
+            if active_from is not None and trans.lsn >= active_from:
+                state += "; in the active log: replayed on the next mount"
+            row = {**{c: None for c in XFS_LOG_COLUMNS}, "lsn": L.lsn_text(trans.lsn >> 32, trans.lsn & 0xFFFFFFFF),
+                   "state": state, "transaction": f"{trans.tid:#010x}", "item": kind}
+            if kind == "inode":
+                ino = found["inode"]
+                extents = found.get("extents")
+                if found["mode"]:
+                    generation = last_generation[ino] = found["generation"]
+                else:                   # freed: the generation is bumped, the names are the file's before
+                    generation = last_generation.get(ino, found["generation"])
+                row.update(inode=ino, kind=L.kind_of(found["mode"]), mode=f"{found['mode']:o}", size=found["size"],
+                           links=found["links"], generation=found["generation"],
+                           modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),
+                           changed=_ns_text(found["changed"]), created=_ns_text(found["created"]),
+                           names=" | ".join(joined(pairs_of(names, (ino, generation)))) or None)
+                if extents:
+                    row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
+                                               for fb, fsb, c, u in extents)
+                if found.get("btree_fork"):
+                    row["extents"] = "(a B+tree of extents: not read)"
+                if "link" in found:
+                    row["link"] = cli._printable(found["link"].decode("utf-8", "surrogateescape"))
+                if "entries" in found:
+                    row["directory"] = path_of(ino)
+                    entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
+                                "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
+                    row["entries"] = " | ".join(f"{e['name']} -> {e['inode']}" for e in entries)
+                    row["entries_json"] = json.dumps(entries, ensure_ascii=False)
+                current = inode_now(ino)
+                if current is None:
+                    row["inode_now"] = "not read"
+                elif current == "none":
+                    row["inode_now"] = "no inode there on the volume (its chunk not written in place)"
+                elif current[0] == 0:
+                    row["inode_now"] = "free"
+                elif current[1] == found["generation"]:
+                    row["inode_now"] = "in use, the same file"
+                else:
+                    row["inode_now"] = f"in use by another file (generation {current[1]})"
+                if row["inode_now"] != "in use, the same file" and found["mode"] and extents:
+                    seen_only_log.add((ino, found["generation"]))
+                    if free is None:
+                        free = X.FreeMap(X.free_extents(fs, geo, notes))
+                    row["blocks_state"] = X.block_state(extents, geo, free)
+                    later = claims.reused(extents, index, (ino, found["generation"]))
+                    if later:
+                        row["blocks_state"] = f"used again later in the log (inode {later[0]}, generation {later[1]})"
+                    key = (tuple(extents), found["size"])
+                    if hashing and row["blocks_state"] == "free" and 0 <= found["size"] <= XFS_HASH_MAX:
+                        if key not in hashed:
+                            try:
+                                hashed[key] = hashlib.sha256(L.read_extents(fs.fh, geo, extents,
+                                                                            found["size"])).hexdigest()
+                            except Exception as exc:
+                                hashed[key] = None
+                                notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
+                        row["sha256"] = hashed[key]
+            elif kind == "directory block":
+                row.update(block=found["daddr"] * L.BB, directory=path_of(found["owner"]),
+                           inode=found["owner"])
+                entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
+                            "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
+                row["entries"] = " | ".join(
+                    f"{e['name']} -> {e['inode']}{' (freed: low 32 bits)' if e['state'] == 'freed' else ''}"
+                    for e in entries) or None
+                row["entries_json"] = json.dumps(entries, ensure_ascii=False)
+            else:
+                row["extents"] = "; ".join(f"0+{c}@{geo.fsb_to_byte(fsb)}" for fsb, c in found) or None
+            yield row
+        if claims.exhausted:
+            notes.append("too many long extents in the log to compare them all: a blocks_state of free may be "
+                         "blocks a later copy in the log used again")
+        result.summary.update(records=len(recs), clean=clean, inodes_only_in_log=len(seen_only_log),
+                              **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
+        bad = Counter(r.state for r in recs if r.state not in ("checksum good", "no checksum", None))
+        if bad:
+            result.summary.update({k.replace(" ", "_"): v for k, v in bad.items()})
+        result.notes.append(
+            "lsn is CYCLE:BLOCK, the log's own order; times are UTC; extents are FILE_BLOCK+COUNT@VOLUME_BYTE; "
+            "inode_now compares the copy with the inode on the volume by generation; blocks_state (free space "
+            "B+tree) and sha256 (of SIZE bytes, holes as zeros) are given for a copy of a file no longer there; "
+            "names come from the directory entries in the log (a freed entry keeps only the low 32 bits of its "
+            "inode number); every record is read, those the volume no longer needs too, so a file made and deleted "
+            "between two writes of its inode in place can be here and nowhere else")
+        if clean:
+            result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")
+        elif newest is not None:
+            result.notes.append("the log does not end with an unmount record: the transactions from the tail on "
+                                "were not all written in place, so the volume may be older than them")
+        result.notes.extend(notes)
+
+    return _simple_result("xfs-log", XFS_LOG_COLUMNS, rows)
+
+
+class _XfsLogClaims:
+    """The blocks each used inode copy of the log gives its file, to tell which a later copy used again. Lookups
+    share a budget of claims looked at, so a log of many long extents cannot make them quadratic."""
+
+    BUDGET = 1 << 25
+
+    def __init__(self, geo):
+        self.geo = geo
+        self.claims: list = []
+        self.starts: list = []
+        self.longest = 0
+        self.left = self.BUDGET
+
+    def add(self, index: int, who, extents) -> None:
+        """Item `index`'s copy of file `who` (inode, generation) holds these extents."""
+        for _fb, fsb, count, _u in extents:
+            start = self.block(fsb)
+            self.claims.append((start, start + count, index, who))
+
+    def done(self) -> None:
+        self.claims.sort()
+        self.starts = [c[0] for c in self.claims]
+        self.longest = max((c[1] - c[0] for c in self.claims), default=0)
+
+    def block(self, fsb: int) -> int:
+        return (fsb >> self.geo.agblklog) * self.geo.agblocks + (fsb & ((1 << self.geo.agblklog) - 1))
+
+    def reused(self, extents, index: int, owner) -> tuple | None:
+        """The first other file (inode, generation) a copy after item `index` gives any of these blocks to; None
+        if there is none, or the budget is spent (then exhausted is true)."""
+        import bisect
+
+        for _fb, fsb, count, _u in extents:
+            lo = self.block(fsb)
+            hi = lo + count
+            k = bisect.bisect_left(self.starts, lo - self.longest)
+            while k < len(self.claims) and self.claims[k][0] < hi:
+                self.left -= 1
+                if self.left < 0:
+                    return None
+                start, end, i, who = self.claims[k]
+                if end > lo and i > index and who != owner:
+                    return who
+                k += 1
+        return None
+
+    @property
+    def exhausted(self) -> bool:
+        return self.left < 0
+
+
+def _xfs_block_owner(fs, daddr: int) -> int | None:
+    """The owner of the v5 directory block now at `daddr` (512-byte units) of the volume, if it is one."""
+    try:
+        fs.fh.seek(daddr * 512)
+        head = fs.fh.read(48)
+    except Exception:
+        return None
+    if head[:4] in (b"XDB3", b"XDD3"):
+        return struct.unpack_from(">Q", head, 40)[0]
+    return None
 
 
 GREP_COLUMNS = ["path", "offset", "pattern", "encoding", "context", "size", "deleted", "ref", "note"]

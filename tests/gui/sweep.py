@@ -124,6 +124,8 @@ class Sweep:
             tar.extractall(img / "fatdel", filter="data")
         with gzip.open(FIXTURES / "udf-history-rm3.img.gz") as src, open(img / "udf-rm3.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "xfs-log-clean.img.xz") as src, open(img / "xfs-log.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
             shutil.copyfileobj(src, dst)
         self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text(encoding="utf-8"))["password"]
@@ -141,7 +143,7 @@ class Sweep:
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -194,7 +196,7 @@ class Sweep:
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
-                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"),
+                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -721,6 +723,23 @@ class Sweep:
                     page.get_by_text(re.compile(r"\b22 row\(s\)")).count() > 0
                     and page.get_by_text("/de/winter_storm.amr").count() > 0)
 
+    def step_xfs_log(self, page):
+        """XFS log on the clean fixture: a file made and deleted within one mount comes back from the log alone."""
+        self.open_volume(page, "xfs-log")
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        self.shot(page, "linux-submenu-xfs")
+        page.get_by_role("menuitem", name="XFS log…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        self.shot(page, "xfs-log-dialog")
+        has_hash = dialog.get_by_role("checkbox", name=re.compile("SHA-256")).count() > 0
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "xfs-log-results")
+        self.record("xfs-log", "XFS log has the --no-hash choice, and lists /fresh/f1.txt, made and deleted within "
+                    "one mount, from the log", has_hash and page.get_by_text("/fresh/f1.txt").count() > 0)
+
     @staticmethod
     def open_analyze(page):
         """The Analyze menu, opened fresh (an earlier menu closed first: clicking Analyze while one is open closes it)."""
@@ -1110,7 +1129,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

@@ -667,9 +667,12 @@ the owner on 2026-10-27.
 ### Filesystem feature parity
 
 - ~~**XFS deleted-file recovery.**~~ (done 2026-10-31: `cdexp xfs-deleted`: free inodes that keep their extent
-  records, named from freed block/leaf/node directory entries, checked on images a Linux container made. Left: the
-  log, which holds files made and deleted before their inodes were written in place, and their earlier inode
-  copies; deleted entries in the GUI's tree; v4 (non-CRC) volumes not tested.)
+  records, named from freed block/leaf/node directory entries, checked on images a Linux container made. The log
+  done 2026-10-31: `cdexp xfs-log`, every record of the ring (before the tail too): inode copies, directory entries
+  and freed extents, so files made and deleted before their inodes were written in place come back with their names,
+  sizes and data; checked against `xfs_logprint` (research log 86). Left: deleted entries in the GUI's tree; v4
+  (non-CRC) volumes and v1 logs not tested; an external log device, B+tree-format extent lists and attribute forks
+  in the log not read; a log on a real system not read yet (the RHEL 9 and EBS disks need the owner's OK).)
 
 ### Verification passes (find the gaps, do not assume them)
 

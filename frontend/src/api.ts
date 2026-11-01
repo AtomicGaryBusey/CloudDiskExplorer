@@ -250,6 +250,7 @@ export type AnalysisKind =
   | "spotlight"
   | "grep"
   | "xfs-deleted"
+  | "xfs-log"
   | "unified-log"
   | "explorer"
   | "sticky-notes"

@@ -1692,7 +1692,35 @@ On the VM, `installs --files '*' --check` (13,450 paths, 32 s): 8,828 files the 
 same size with other contents, 23 touched only, 6 files now links, 74 files and 36 folders not found (the template's
 Gatekeeper bundle among them), and `/private/etc/localtime` pointing at the zone chosen at setup.
 
-## 86. Open questions
+## 86. The XFS log against xfs_logprint (2026-10-31)
+
+XFS's log is a ring of records, each a header (big-endian) and operations; a checkpoint is one transaction of items,
+each a format structure and its regions. Read as the kernel's `xfs_log_format.h` and `xfs_log_recover.c` describe it,
+and checked against `xfs_logprint` (xfsprogs 6.1) on logs Linux 7.0 wrote in a Debian container:
+
+- The format structures and an inode's core are in the writing computer's byte order (little-endian here: Docker on
+  Apple silicon), told from the transaction header's magic; buffers, extents and short-form directories are
+  big-endian. A buffer item's regions follow its bitmap of dirty 128-byte chunks, in order.
+- `xfs_logprint -t` shows only the active log, from the tail to the head; `-s 0` replays from the first block, so
+  the records before the tail (still on disk until the ring overwrites them) were compared too.
+- The CRC32C covers the header, then only the extension headers the record's data needs, then the data. A record
+  written short at a sync leaves stale words in the rest: counting them failed 17 of 265 records of the busy log.
+  mkfs writes the first record with a CRC of 0, which the kernel takes as none.
+- A transaction whose first record was overwritten has no header, so where its items begin is unknown; cdexp skips
+  it, as recovery does. Reading its regions anyway made false inode copies: 3,055 rows, and names on 32 others moved
+  to the wrong generation.
+- `rm` unlinks; the kernel frees the inode later, in the background. In the busy log, 20 of the 43 files deleted just
+  before the shutdown have a last copy with no links and no freed copy; their names are in the log as freed entries.
+
+Result: `tests/fixtures/make-xfs-log.sh` makes a clean and a not-replayed log; every transaction, item (inode number
+and fields, buffer block and length) and inode core matches `xfs_logprint -t -i -b -s 0` (128 and 140 items, 76 and
+80 cores). A file made and deleted within one mount comes back with its name, size, extents and SHA-256 as recorded
+before the deletion; one made before a shutdown, not on the volume, too. A busy volume (2 GiB, 240,000 files made and
+many deleted, `logbsize=256k`, the 64 MiB log wrapped once, then a shutdown): 265 records, as `xfs_logprint -d`
+finds them, 264 with good CRCs and one partly overwritten; the active part's 37,275 items as `xfs_logprint -t`.
+`cdexp xfs-log` on it: 186,656 rows in about 8 s, 150 MB at its peak.
+
+## 87. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

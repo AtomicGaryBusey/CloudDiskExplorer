@@ -3014,6 +3014,15 @@ def cmd_xfs_deleted(args):
     session.close()
 
 
+def cmd_xfs_log(args):
+    """The XFS log (see ops.run_xfs_log)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_xfs_log(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_grep(args):
     """A content search of the volume's files (see ops.run_grep)."""
     from . import ops
@@ -5552,6 +5561,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "extents, named from the entries left in directory blocks: "
                                                      "times, old extents, whether their blocks are still free")
     p.add_argument("--no-hash", action="store_true", help="do not read free blocks for their type and SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("xfs-log", cmd_xfs_log, "XFS: the log's inode copies, directory entries and freed extents, "
+                                             "oldest first, the records the volume no longer needs too: files "
+                                             "made and deleted before their inodes were written in place")
+    p.add_argument("--no-hash", action="store_true", help="do not read the free blocks of files no longer there")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("grep", cmd_grep, "search the contents of the volume's files (by name, folder and deleted "

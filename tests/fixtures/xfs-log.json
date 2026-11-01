@@ -1,0 +1,58 @@
+{
+ "/fresh/f1.txt": [
+  {
+   "inode": 134,
+   "size": 5000,
+   "extents": [
+    [
+     0,
+     11,
+     2
+    ]
+   ],
+   "sha256": "cd6751eb765b37185904c6d29d7d624ce331eb1b599e49545fa62c5d7599cc7a"
+  }
+ ],
+ "/block/gone.txt": [
+  {
+   "inode": 262333,
+   "size": 30,
+   "extents": [
+    [
+     0,
+     20559,
+     1
+    ]
+   ],
+   "sha256": "8c3175ef2c9edd4254ee8c55e0be0b54626a9bfa24f48e39c5a24fef1b23d112"
+  }
+ ],
+ "/keep/grow.txt": [
+  {
+   "inode": 132,
+   "size": 23,
+   "extents": [
+    [
+     0,
+     10,
+     1
+    ]
+   ],
+   "sha256": "437676fc89b5fa863c66362a9f525a1152f6b6205542403ddbd0b1a294d8f112"
+  }
+ ],
+ "/dirty.txt": [
+  {
+   "inode": 134,
+   "size": 6000,
+   "extents": [
+    [
+     0,
+     11,
+     2
+    ]
+   ],
+   "sha256": "8e483bee34468260a257f778a28338105a124352618859de32eb81a722001ccc"
+  }
+ ]
+}

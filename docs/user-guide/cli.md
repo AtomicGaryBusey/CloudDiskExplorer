@@ -4079,10 +4079,46 @@ deleted name whose inode was used again is listed on its own row.
 
 What is left depends on the inode having been written in place with its extents before it was freed: a file that
 lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
-log, which is not read yet. Checked on images made in a Linux container (`tests/fixtures/make-xfs-deleted.sh`):
+log, which `xfs-log` reads. Checked on images made in a Linux container (`tests/fixtures/make-xfs-deleted.sh`):
 every deleted file that outlived a remount was found, with the extents `xfs_bmap` gave before the deletion and its
 data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
 file made and deleted within one mount left nothing.
+
+### xfs-log
+
+XFS: the log (journal) as a history of metadata changes. No file is extracted.
+
+```
+cdexp xfs-log [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
+```
+
+XFS writes each metadata change to its log before it writes it in place, and the log is a ring: a record stays until
+the ring comes round and overwrites it, long after the volume stopped needing it. `xfs-log` reads every record of
+the ring, those before the tail too, and lists its items oldest first. One row per item:
+
+- `inode`: an inode as it was logged: `kind` (`free` once it was freed), `mode`, `size`, `links`, `generation`, the
+  four times, `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`), a symbolic link's target in `link`, a short-form
+  directory's `entries`, and `names`, from the directory entries in the log that point at this inode and
+  generation. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
+  another file (generation N)`, `free`, or `no inode there on the volume (its chunk not written in place)`.
+- `directory block`: the directory entries found in the logged parts of a directory block, as
+  `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
+- `extents freed`: an extent free intent, the blocks a transaction was about to free.
+
+For an inode copy of a file no longer there, `blocks_state` says whether its blocks are free now (the free space
+B+tree), or `used again later in the log` by another file; for free ones `sha256` is of the file's own bytes (the
+size is in the copy), unless `--no-hash`. That is how a file made and deleted before its inode was ever written in
+place, which `xfs-deleted` cannot find, comes back with its name, size, times and data.
+
+`lsn` is the log's order (`CYCLE:BLOCK`); `state` is `committed` or `not committed`, with `checksum wrong` when a
+record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is
+not known. When the log does not end with an unmount record, the transactions from its tail on are `in the active
+log: replayed on the next mount`: the volume may not hold them yet, so the log is newer than the volume there. An
+external log device, B+tree-format extent lists, attribute forks and quota items are not read.
+
+Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
+transaction, item and inode core, and the records before the tail; and on a busy volume whose log had wrapped
+(research log 86).
 
 ### ext-deleted
 
