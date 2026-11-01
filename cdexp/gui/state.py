@@ -57,7 +57,9 @@ MIN_HELD = 4   # shorter values are not redacted (they would mangle unrelated te
 
 
 def _redactable(values):
-    return [v for v in values if isinstance(v, str) and len(v) >= MIN_HELD]
+    """The text values to redact, a list's (several passwords) each."""
+    flat = [x for v in values for x in (v if isinstance(v, (list, tuple)) else [v])]
+    return [v for v in flat if isinstance(v, str) and len(v) >= MIN_HELD]
 
 
 def hold_secret(*values) -> None:

@@ -408,3 +408,17 @@ def test_a_transient_url_is_described_by_neither_host_nor_path():
     assert "acct1234" not in nested and "t0k3nSECRET" not in nested
     assert cli._describe(url) == "https://acct1234.blob.core.windows.net/s/t0k3nSECRET/disk.vhd"   # saved: no user:pass
     assert "pass" not in cli._describe(url)
+
+
+def test_every_password_of_a_list_held_in_memory_is_redacted():
+    """A key held in memory only (save false) is redacted from every response: each of `passwords` too."""
+    from cdexp.gui.state import held_secrets, hold_secret, release_secret, scrub
+
+    key = {"password": "first-secret", "passwords": ["first-secret", "second-secret"]}
+    hold_secret(*key.values())
+    try:
+        assert {"first-secret", "second-secret"} <= set(held_secrets())
+        assert "second-secret" not in scrub(Exception("tried second-secret here"))
+    finally:
+        release_secret(*key.values())
+    assert not {"first-secret", "second-secret"} & set(held_secrets())
