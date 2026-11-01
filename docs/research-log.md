@@ -1750,7 +1750,34 @@ every file with up to 20 matches. The scan took under a second. Not compared: th
 YARA's command line sets one value for every file; cdexp's are checked by tests), rules over 1 MiB through the API
 (a request's limit), and free space (not scanned yet).
 
-## 88. Open questions
+## 88. JFFS2 and CramFS: dissect's readers set aside, cdexp's own (2026-11-01)
+
+The plan was to wire `dissect.jffs` 1.6 and `dissect.cramfs` 1.1 (the owner's OK). `dissect.yaffs` and
+`dissect.ubifs` turned out to be 1 KB placeholders on PyPI, not readers. On images `mkfs.jffs2` and `mkfs.cramfs`
+made from one tree (`tests/fixtures/make-flashfs.sh`), both dissect readers fell short:
+
+- dissect.cramfs: `iterdir()` takes each next entry from where the shared file handle stands, so listing without
+  reading each header never ends (the first walk hung), and descending into a folder before the next entry reads
+  that entry from the wrong place (a "name" with byte 0xa0); a Latin-1 name raises; big-endian images are not read.
+- dissect.jffs read the pristine image right, but on images written node by node (CRCs correct, the kernel's rules
+  from `fs/jffs2`): an overwritten and truncated file reads `\0\0\0\0\0\0the` instead of `hello\0\0\0X`, a
+  deletion stored before the entry it deletes raises KeyError, a ZERO node reads the flash after it.
+
+So cdexp reads both with its own readers, written from the kernel's headers and code:
+
+- CramFS: inodes are bit fields in the writer's byte order (from the low bits on little-endian, the high bits on
+  big-endian); a padded image keeps its offsets and size from the image's start, while its CRC covers the
+  superblock on (512 to the size: checked on the padded image). zlib blocks are inflated whole, so a damaged one
+  fails its Adler-32 (a block inflated only to 4 KiB passed a damaged byte unnoticed).
+- JFFS2: the CRC is CRC-32 from 0, without the final inversion; the byte order is the first node's; data nodes are
+  applied in version order, each overwriting its range, then the file cut to that node's size.
+
+Result: the five images (JFFS2 and CramFS in both byte orders, and a padded CramFS) give every one of the tree's 20
+entries with its kind, mode, owner, group and contents (SHA-256), link target, and for JFFS2 its modification time;
+the CRCs check. Not checked: a JFFS2 that Linux wrote and used (rewrites, deletions, garbage collection), as Docker
+Desktop's kernel has no MTD or JFFS2.
+
+## 89. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

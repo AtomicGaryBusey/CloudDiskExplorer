@@ -69,6 +69,8 @@ case), and the messages and docs on private files say what each platform does (p
 | [dissect.extfs](https://github.com/fox-it/dissect.extfs) | ext4 extent trees walked with no depth, entry count or loop checks (157 M extents from three blocks) | `cdexp/extfix.py` | Issue [#54](https://github.com/fox-it/dissect.extfs/issues/54) filed; fix staged and reviewed, PR not opened |
 | [dissect.xfs](https://github.com/fox-it/dissect.xfs) | B+tree walkers follow pointers with no level, record count or loop checks | `cdexp/xfsfix.py` | Issue [#58](https://github.com/fox-it/dissect.xfs/issues/58) filed; fix staged and reviewed, PR not opened |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | exFAT: a cluster chain that loops is followed forever; free and bad entries followed as clusters (directory recursion still has no cycle guard: not drafted) | cdexp reads exFAT with its own reader (`cdexp/exfat.py`) | Issue [#46](https://github.com/fox-it/dissect.fat/issues/46) filed; fix staged and reviewed, PR not opened |
+| [dissect.cramfs](https://github.com/fox-it/dissect.cramfs) | `INode.iterdir` finds each next entry where the shared file handle stands after the last entry's header was read: `list(root.iterdir())` never ends (nothing reads the headers), and a walk that reads a subfolder before the parent's next entry reads that entry from the wrong place. `INode.name` decodes names as strict UTF-8, so a Latin-1 name raises. Big-endian images (MIPS, PowerPC firmware) are not read | `tests/fixtures/make-flashfs.sh` (1.1: the walk hung on `cramfs.img`; `café.txt` in Latin-1 raised UnicodeDecodeError); research log 88 | Not filed; owner decides. cdexp reads CramFS with its own reader, so nothing here depends on it |
+| [dissect.jffs](https://github.com/fox-it/dissect.jffs) | `DataStream` lays data nodes end to end in version order instead of each overwriting its range, and ignores truncation (a file written, overwritten, cut to 5 bytes and written at 8 reads `\0\0\0\0\0\0the`, not `hello\0\0\0X`); a deletion entry stored before the entry it deletes raises KeyError in `_scan`, so the volume does not open; a ZERO-compressed node reads the flash bytes after it, not zeros; CRCs not checked | Images written node by node with correct CRCs (`tests/test_flashfs.py`'s writer), against the kernel's rules as `fs/jffs2/readinode.c` and `scan.c` give them, not yet against a kernel-written image; research log 88 | Not filed; owner decides (and a kernel-written image first). cdexp reads JFFS2 with its own reader |
 | [dissect.extfs](https://github.com/fox-it/dissect.extfs) | ext2/3 block maps: a file ending in a hole reads its last blocks from block 0 of the volume (the superblock on 4 KiB blocks); one list item per block of the declared size | `cdexp/extfix.py` (reads them right); a Linux-made image | Issue [#55](https://github.com/fox-it/dissect.extfs/issues/55) filed; fix staged and reviewed, PR not opened |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | exFAT: a directory entry pointing back at the root or an ancestor (or at cluster 0, read from before the cluster heap) recurses until `RecursionError`, and the volume cannot be opened | `cdexp/index.py` `_build_exfat` (the `seen` set), `exfatcheck` | Issue [#47](https://github.com/fox-it/dissect.fat/issues/47) filed; fix staged and reviewed, PR not opened |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | Ignores the DIR_NTRes case bits (0x08, 0x10), so a lower-case 8.3 name such as `agent.log` shows as `AGENT.LOG` | `tests/test_fat_names.py`; workaround `cdexp/fatfix.py` | [Filed as #44](https://github.com/fox-it/dissect.fat/issues/44) (2026-10-24) |
@@ -571,10 +573,15 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
 
 - **bcachefs** — no dissect package (from scratch). Mainlined in Linux 6.7 (2024), CoW with snapshots, but still
   rare in the wild; revisit as adoption grows. *Fixture:* `mkfs.bcachefs` on a loop file once its tooling settles.
-- **JFFS2 / YAFFS2 / UBIFS** — `dissect.jffs` ✓ (JFFS2), `dissect.yaffs` ✓, `dissect.ubifs` ✓.
-  Embedded/IoT flash. Cheap to wire given the readers, but off the cloud-disk mission — add if casework turns
-  toward device/firmware images. *Fixture:* `mkfs.jffs2`, and `mkfs.ubifs` + `ubinize` (mtd-utils); YAFFS2 via its
-  `mkyaffs2image` tool; or carve images out of a firmware dump.
+- ~~**JFFS2**~~ (done 2026-11-01: cdexp's own reader, `cdexp/jffs2.py`; research log 88. dissect.jffs was tried
+  first and set aside: see Upstream reports to consider. Left: checking it on a JFFS2 that Linux wrote and used
+  (rewrites, deletions, garbage collection), which needs a kernel with MTD and JFFS2 (Docker Desktop's has
+  neither: a QEMU VM with Debian's kernel, which needs the owner's OK for its downloads); deleted files whose
+  inode nodes are still on the flash (counted, not listed yet); xattr nodes; NAND images with out-of-band data.)
+- **YAFFS2 / UBIFS** — corrected 2026-11-01: `dissect.yaffs` and `dissect.ubifs` are empty placeholders on PyPI
+  (0.0, 2022, "Placeholder for future Dissect project"), not readers: both would be from scratch. UBI and UBIFS
+  are now named ("recognised"), not read. Embedded/IoT flash, off the cloud-disk mission — add if casework turns
+  toward device/firmware images. *Fixture:* `mkfs.ubifs` + `ubinize` (mtd-utils); YAFFS2 via `mkyaffs2image`.
 - **QNX4 / QNX6 (Power-Safe)** — `dissect.qnxfs` ✓. Automotive/embedded/industrial; cheap to wire, niche hit
   rate. *Fixture:* images from a QNX SDK/BSP or a device dump (no common Linux mkfs).
 
@@ -582,8 +589,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
 
 Mostly from-scratch and near-zero cloud/forensic hit rate; one-liners, no fixtures until picked up.
 
-- **CramFS** — `dissect.cramfs` ✓. The one easy pickup here (old embedded read-only images); `mkcramfs` makes
-  a fixture in seconds if it ever matters.
+- ~~**CramFS**~~ (done 2026-11-01: cdexp's own reader, `cdexp/cramfs.py`, both byte orders and padded images, its
+  CRC checked; research log 88. dissect.cramfs was tried first and set aside: see Upstream reports to consider.
+  Left: LZO/XZ/LZ4 blocks of patched kernels, direct block pointers.)
 - **JFS** — IBM; old AIX and Linux. From scratch.
 - **VxFS (Veritas)** — proprietary, enterprise Unix (HP-UX/Solaris/AIX); format only partly public. From scratch.
 - **GPFS / IBM Spectrum Scale** — HPC cluster filesystem, proprietary and complex; likely impractical.

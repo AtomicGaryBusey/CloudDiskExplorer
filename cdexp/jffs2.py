@@ -1,0 +1,372 @@
+"""JFFS2 (the Journalling Flash File System, version 2: NOR flash in routers, cameras and other embedded Linux), read
+by cdexp's own reader: its files, folders, symbolic links and device nodes, their mode, owner, group and times,
+their contents, and the names a later entry deleted.
+
+JFFS2 has no tree on the flash: it is a log of nodes, each with a version. Read as the Linux kernel's
+``include/uapi/linux/jffs2.h`` and ``fs/jffs2`` (scan.c, readinode.c, dir.c) describe it, and checked on images
+mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs.sh):
+
+- Every node starts on a 4-byte boundary with a header (magic 0x1985, node type, total length, and a CRC of those
+  8 bytes) in the byte order of the device. A node the kernel made obsolete has bit 0x2000 of its type cleared;
+  it is still read (an older version is evidence) and, where a newer node exists, loses to it anyway.
+- A directory entry node names a child: its parent's inode number, a version, the child's inode number (0: the
+  name was deleted), its type and its name. For each name in a folder the entry with the highest version is the
+  one in effect.
+- An inode node holds the inode's mode, owner, group, size and times, and a piece of its data (offset, compressed
+  and uncompressed lengths, the compression). The highest version gives the metadata; the data is the nodes
+  applied in version order, each overwriting its range and the file then cut to that node's size, which is how
+  the kernel's fragment tree gives truncations and rewrites. Data compressed with zlib, LZO or "rtime", stored as
+  it is, or all zeros is read; rubin and dynrubin are not (a file using them says so).
+- CRCs (CRC-32 from 0, without the final inversion) are checked: a node whose header, node or data CRC is wrong
+  is not used, and is counted.
+
+Not read: extended attributes (xattr nodes), summary nodes (only an index of the others), NAND images with their
+out-of-band areas interleaved (take them out first).
+"""
+
+from __future__ import annotations
+
+import io
+import stat
+import struct
+import zlib
+from dataclasses import dataclass, field
+
+from .names import escape_component
+
+MAGIC, MAGIC_OLD = 0x1985, 0x1984
+ACCURATE = 0x2000
+DIRENT, INODE = 0xE001, 0xE002
+COMPR_NONE, COMPR_ZERO, COMPR_RTIME, COMPR_RUBINMIPS, COMPR_COPY, COMPR_DYNRUBIN, COMPR_ZLIB, COMPR_LZO = (
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07)
+DIRENT_HEAD, INODE_HEAD = 40, 68
+MAX_IMAGE = 1 << 30                 # bytes of flash read into memory
+MAX_NODES = 1 << 23
+MAX_FILE = 1 << 30                  # bytes a file may be rebuilt to
+MAX_ENTRIES = 1_000_000
+MAX_DEPTH = 256
+DT_TYPES = {4: "dir", 8: "file", 10: "symlink"}
+DELETED_REF = 1 << 40               # deleted names' refs start here: an inode number is 32 bits
+
+
+class Jffs2Error(Exception):
+    pass
+
+
+def crc(data: bytes) -> int:
+    """JFFS2's CRC-32: the register starts at 0, and the result is not inverted."""
+    return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
+FIND_IN = 1 << 20                   # how far into a volume that starts erased (0xFF) a first node is looked for
+
+
+def byte_order(fh) -> str | None:
+    """"<" or ">" when the volume holds a JFFS2 node whose header CRC checks at its start, or, when it starts erased
+    (0xFF: an empty or garbage-collected first erase block), within its first MiB; None otherwise."""
+    try:
+        fh.seek(0)
+        head = fh.read(12)
+    except (OSError, ValueError):
+        return None
+    if len(head) < 12:
+        return None
+    found = _order_at(head)
+    if found or head[:4] != b"\xff\xff\xff\xff":
+        return found
+    try:
+        fh.seek(0)
+        window = fh.read(FIND_IN)
+    except (OSError, ValueError):
+        return None
+    for order in ("<", ">"):
+        magic = struct.pack(order + "H", MAGIC)
+        at = window.find(magic)
+        while 0 <= at <= len(window) - 12:
+            if at % 4 == 0 and _order_at(window[at:at + 12]) == order:
+                return order
+            at = window.find(magic, at + 1)
+    return None
+
+
+def _order_at(head: bytes) -> str | None:
+    for order in ("<", ">"):
+        magic, _type, _total, check = struct.unpack(order + "HHII", head)
+        if magic in (MAGIC, MAGIC_OLD) and crc(head[:8]) == check:
+            return order
+    return None
+
+
+def is_jffs2(fh) -> bool:
+    return byte_order(fh) is not None
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink | other
+    size: int
+    ref: int = 0                  # the inode number (a deleted name: DELETED_REF and up)
+    runs: list = field(default_factory=list)
+    btime: int | None = None
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None
+    uid: int | None = None
+    gid: int | None = None
+    deleted: bool = False
+    ino: int = 0
+    note: str | None = None
+
+
+@dataclass
+class _Data:
+    version: int
+    offset: int
+    dsize: int
+    isize: int
+    compr: int
+    at: int                       # where its compressed data starts in the image
+    csize: int
+
+
+class JFFS2:
+    def __init__(self, fh):
+        order = byte_order(fh)
+        if order is None:
+            raise Jffs2Error("no JFFS2 node at the start of the volume")
+        self.order = order
+        fh.seek(0, io.SEEK_END)
+        size = fh.tell()
+        self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}
+        if size > MAX_IMAGE:
+            self.problems.append(f"the volume is {size} bytes: only its first {MAX_IMAGE} read")
+            size = MAX_IMAGE
+        fh.seek(0)
+        self.image = fh.read(size)
+        self.counts = {"nodes": 0, "obsolete": 0, "bad_crc": 0, "other": 0}
+        self.dirents: dict[tuple[int, bytes], tuple[int, int, int, int]] = {}   # (pino, name) -> (version, ino, type, mctime)
+        self.meta: dict[int, tuple] = {}         # ino -> (version, mode, uid, gid, isize, atime, mtime, ctime)
+        self.data: dict[int, list[_Data]] = {}
+        self._scan()
+        self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, Entry] = {}
+        self.root_entry = Entry("/", "", "dir", 0, 1, attributes=0o40755)
+
+    def describe(self) -> str:
+        endian = "big-endian" if self.order == ">" else "little-endian"
+        return (f"JFFS2 file system ({endian}; {self.counts['nodes']} nodes, {self.counts['obsolete']} obsolete, "
+                f"{self.counts['bad_crc']} with a wrong CRC)")
+
+    def _scan(self) -> None:
+        image, order = self.image, self.order
+        magic = struct.pack(order + "H", MAGIC)
+        end = len(image)
+        at = image.find(magic)
+        while 0 <= at <= end - 12:
+            if at % 4:
+                at = image.find(magic, at + 1)
+                continue
+            _m, nodetype, total, check = struct.unpack_from(order + "HHII", image, at)
+            if crc(image[at:at + 8]) != check or total < 12 or at + total > end:
+                self.counts["bad_crc"] += crc(image[at:at + 8]) != check
+                at = image.find(magic, at + 4)
+                continue
+            self.counts["nodes"] += 1
+            if self.counts["nodes"] > MAX_NODES:
+                self.problems.append(f"more than {MAX_NODES} nodes: the rest not read")
+                return
+            accurate = nodetype & ACCURATE
+            self.counts["obsolete"] += not accurate and nodetype & 0xC000 == 0xC000
+            kind = nodetype | ACCURATE
+            if kind == DIRENT and total >= DIRENT_HEAD:
+                self._dirent(at, total)
+            elif kind == INODE and total >= INODE_HEAD:
+                self._inode(at, total)
+            else:
+                self.counts["other"] += 1
+            at = image.find(magic, at + ((total + 3) & ~3))
+
+    def _dirent(self, at: int, total: int) -> None:
+        image, order = self.image, self.order
+        pino, version, ino, mctime, nsize, dtype = struct.unpack_from(order + "IIIIBB", image, at + 12)
+        node_crc, name_crc = struct.unpack_from(order + "II", image, at + 32)
+        name = image[at + DIRENT_HEAD:at + DIRENT_HEAD + nsize]
+        if (crc(image[at:at + 32]) != node_crc or len(name) != nsize or DIRENT_HEAD + nsize > total
+                or crc(name) != name_crc or not nsize):
+            self.counts["bad_crc"] += 1
+            return
+        key = (pino, name)
+        have = self.dirents.get(key)
+        if have is None or version > have[0]:
+            self.dirents[key] = (version, ino, dtype, mctime)
+
+    def _inode(self, at: int, total: int) -> None:
+        image, order = self.image, self.order
+        (ino, version, mode, uid, gid, isize, atime, mtime, ctime, offset, csize, dsize, compr, _usercompr,
+         _flags, data_crc, node_crc) = struct.unpack_from(order + "IIIHHIIIIIIIBBHII", image, at + 12)
+        if crc(image[at:at + 60]) != node_crc or INODE_HEAD + csize > total:
+            self.counts["bad_crc"] += 1
+            return
+        if csize and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) != data_crc:
+            self.counts["bad_crc"] += 1
+            return
+        have = self.meta.get(ino)
+        if have is None or version > have[0]:
+            self.meta[ino] = (version, mode, uid, gid, isize, atime, mtime, ctime)
+        self.data.setdefault(ino, []).append(_Data(version, offset, dsize, isize, compr, at + INODE_HEAD, csize))
+
+    def _kind(self, ino: int, dtype: int) -> str:
+        meta = self.meta.get(ino)
+        if meta is not None:
+            mode = meta[1]
+            if stat.S_ISDIR(mode):
+                return "dir"
+            if stat.S_ISREG(mode):
+                return "file"
+            if stat.S_ISLNK(mode):
+                return "symlink"
+            return "other"
+        return DT_TYPES.get(dtype, "other")
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        children: dict[int, list[tuple[bytes, int, int, int, int]]] = {}
+        for (pino, name), (version, ino, dtype, mctime) in self.dirents.items():
+            children.setdefault(pino, []).append((name, version, ino, dtype, mctime))
+        out: list[Entry] = []
+        self._by_ref[1] = self.root_entry
+        stack = [(self.root_entry, 0)]
+        walked = {1}
+        deleted_ref = DELETED_REF
+        while stack:
+            folder, depth = stack.pop()
+            for name, version, ino, dtype, mctime in sorted(children.get(folder.ino or 1, ())):
+                text = escape_component(name.decode("utf-8", "backslashreplace"))
+                path = f"{folder.path.rstrip('/')}/{text}"
+                if ino == 0:                       # the name's newest entry deletes it
+                    out.append(Entry(path, text, DT_TYPES.get(dtype, "other"), 0, deleted_ref, deleted=True,
+                                     mtime=mctime * 1_000_000_000,
+                                     note=f"deleted (entry version {version}): the name only"))
+                    self._by_ref[deleted_ref] = out[-1]
+                    deleted_ref += 1
+                    continue
+                kind = self._kind(ino, dtype)
+                meta = self.meta.get(ino)
+                entry = Entry(path, text, kind, 0, ino, ino=ino)
+                if meta is not None:
+                    _v, mode, uid, gid, isize, atime, mtime, ctime = meta
+                    entry.attributes, entry.uid, entry.gid = mode, uid, gid
+                    entry.size = isize if kind in ("file", "symlink") else 0
+                    entry.atime, entry.mtime, entry.ctime = (t * 1_000_000_000 for t in (atime, mtime, ctime))
+                else:
+                    self.problems.append(f"{path}: no inode node for inode {ino} (its metadata and data are gone)")
+                if kind == "symlink":
+                    try:
+                        entry.link = self._contents(ino)[:4096].decode("utf-8", "surrogateescape")
+                    except Jffs2Error as exc:
+                        self.problems.append(f"{path}: link target not read ({exc})")
+                out.append(entry)
+                self._by_ref.setdefault(ino, entry)
+                if len(out) > MAX_ENTRIES:
+                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    self._entries = out
+                    return out
+                if kind == "dir":
+                    if ino in walked:
+                        self.problems.append(f"{path}: a folder already listed (a loop, or a second name); not again")
+                    elif depth >= MAX_DEPTH:
+                        self.problems.append(f"{path}: folders nested deeper than {MAX_DEPTH}; not listed")
+                    else:
+                        walked.add(ino)
+                        stack.append((entry, depth + 1))
+        named = {e.ino for e in out} | {1}
+        orphans = sorted(set(self.meta) - named)
+        if orphans:
+            self.problems.append(f"{len(orphans)} inode(s) no live name points at (deleted files whose nodes are "
+                                 "still on the flash): not listed yet")
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        if self._entries is None:
+            self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise Jffs2Error(f"no inode {ref}")
+        return found
+
+    def _contents(self, ino: int) -> bytes:
+        """The inode's data: its nodes applied in version order, each overwriting its range, the file then cut to
+        that node's size."""
+        out = bytearray()
+        for node in sorted(self.data.get(ino, ()), key=lambda n: n.version):
+            if node.offset + node.dsize > MAX_FILE or node.isize > MAX_FILE:
+                raise Jffs2Error(f"a node reaches past {MAX_FILE} bytes")
+            if node.dsize:
+                piece = self._piece(node)
+                if len(out) < node.offset:
+                    out += bytes(node.offset - len(out))
+                out[node.offset:node.offset + node.dsize] = piece
+            if len(out) > node.isize:
+                del out[node.isize:]
+            elif len(out) < node.isize:
+                out += bytes(node.isize - len(out))
+        return bytes(out)
+
+    def _piece(self, node: _Data) -> bytes:
+        raw = self.image[node.at:node.at + node.csize]
+        if node.compr == COMPR_NONE:
+            data = raw
+        elif node.compr == COMPR_ZERO:
+            data = bytes(node.dsize)
+        elif node.compr == COMPR_ZLIB:
+            inflater = zlib.decompressobj()
+            try:
+                data = inflater.decompress(raw, node.dsize)
+            except zlib.error as exc:
+                raise Jffs2Error(f"a zlib node does not inflate ({exc})") from None
+        elif node.compr == COMPR_LZO:
+            from dissect.util.compression import lzo
+
+            try:
+                data = lzo.decompress(raw, False, node.dsize)
+            except Exception as exc:
+                raise Jffs2Error(f"an LZO node does not decompress ({exc})") from None
+        elif node.compr == COMPR_RTIME:
+            data = _rtime(raw, node.dsize)
+        else:
+            raise Jffs2Error(f"compression {node.compr} (rubin or dynrubin) is not read")
+        if len(data) != node.dsize:
+            raise Jffs2Error(f"a node gives {len(data)} bytes, not {node.dsize}")
+        return data
+
+    def open(self, entry: Entry):
+        if entry.kind in ("dir", "other") or entry.deleted:
+            return io.BytesIO(b"")
+        return io.BytesIO(self._contents(entry.ino))
+
+
+def _rtime(raw: bytes, size: int) -> bytes:
+    """JFFS2's "rtime" compression (fs/jffs2/compr_rtime.c): pairs of a byte, then how many bytes to copy from just
+    after where that byte value was last written (the copy may overlap what it writes)."""
+    positions = [0] * 256
+    out = bytearray()
+    pos = 0
+    while len(out) < size:
+        if pos + 2 > len(raw):
+            raise Jffs2Error(f"an rtime node ends after {len(out)} of {size} bytes")
+        value, repeat = raw[pos], raw[pos + 1]
+        pos += 2
+        out.append(value)
+        back = positions[value]
+        positions[value] = len(out)
+        for _ in range(min(repeat, size - len(out))):
+            out.append(out[back])
+            back += 1
+    return bytes(out)

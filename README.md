@@ -46,8 +46,10 @@ only when a read needs them.
 
 Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume), VMFS 5 and 6 (VMware
 datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), UFS1 and UFS2 (BSD and Solaris
-FFS, through `dissect.ffs`), and the read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
-compression), EROFS, F2FS and ReiserFS.
+FFS, through `dissect.ffs`), the read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
+compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded devices, by cdexp's own readers:
+JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; names a later entry deleted) and CramFS (both byte orders,
+padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
 
 ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
 
@@ -927,7 +929,12 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   [dosfstools](https://github.com/dosfstools/dosfstools) and [mtools](https://www.gnu.org/software/mtools/)
   (both GPL-3.0-or-later; Debian and Ubuntu containers), used only to make fixtures. The scripts are next to
   the images. The Btrfs image is made offline by `mkfs.btrfs --rootdir` (btrfs-progs; **Chris Mason** and others)
-  in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree.
+  in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree;
+  the JFFS2 images by `mkfs.jffs2` ([mtd-utils](http://www.linux-mtd.infradead.org/); **David Woodhouse** and
+  others, GPL-2.0) and the CramFS images by `mkfs.cramfs` ([util-linux](https://github.com/util-linux/util-linux);
+  GPL-2.0), in a Debian container. The JFFS2 and CramFS readers (`cdexp/jffs2.py`, `cdexp/cramfs.py`) are written
+  from the Linux kernel's `include/uapi/linux/jffs2.h`, `cramfs_fs.h` and `fs/jffs2`, `fs/cramfs` (GPL-2.0; read,
+  not copied).
 - The VMFS test images (`tests/fixtures/vmfs5.bin.gz`, `vmfs6.bin.gz`) are Fox-IT's own, from
   [dissect.vmfs](https://github.com/fox-it/dissect.vmfs) (AGPL-3.0): VMFS is proprietary and cannot be made without
   an ESXi host, so these small datastores are reused to test cdexp's integration of that reader, with thanks. See

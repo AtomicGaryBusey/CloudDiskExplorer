@@ -223,13 +223,16 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         # Prefetch ranges, in bytes from the start of the volume: data stored there unchanged, or a member's
         # compressed bytes when they are contiguous (fh.prefetch_size: stream() fetches them in one go).
         return fh, fs.volume_runs(member), 1
-    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs"):
+    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs",
+                          "cramfs", "jffs2"):
         from .apple import AppleError
         from .erofs import ErofsError
         from .f2fs import F2fsError
         from .optical import OpticalError, SECTOR
         from .reiserfs import ReiserError
         from .btrfs import BtrfsError
+        from .cramfs import CramfsError
+        from .jffs2 import Jffs2Error
         from .squashfs import SquashfsError
         from .udf import UdfError
         from .ufs import UfsError
@@ -239,7 +242,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             found = fs.entry(entry["ref"])
             fh = fs.open(found)
         except (OpticalError, UdfError, AppleError, ReiserError, F2fsError, ErofsError, SquashfsError,
-                BtrfsError, VmfsError, UfsError) as exc:
+                BtrfsError, VmfsError, UfsError, CramfsError, Jffs2Error) as exc:
             raise ContentsUnavailable(str(exc)) from None
         # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume.
         runs = [(offset // SECTOR, -(-length // SECTOR)) for offset, length in found.runs

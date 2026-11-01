@@ -303,7 +303,11 @@ full indexes; big physical clusters, compressed tails inline in the inode (ztail
 inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
 six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
 back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
-6.12 read back, every file identical; not read: extra devices (a file using one says so). Reiser4, SquashFS and Btrfs are
+6.12 read back, every file identical; not read: extra devices (a file using one says so). JFFS2 and CramFS, the flash
+file systems of older embedded devices, are read by cdexp's own readers, in either byte order: JFFS2's nodes resolved
+as the kernel does (the newest version of each name and each byte range; a name whose newest entry deletes it listed
+as deleted), its CRCs checked (indexing reports how many nodes there are, how many are obsolete and how many have a wrong CRC); CramFS with its CRC (no times: it
+keeps none; group IDs only to 8 bits). UBI and UBIFS are named but not read. Reiser4, SquashFS and Btrfs are
 named,
 "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example

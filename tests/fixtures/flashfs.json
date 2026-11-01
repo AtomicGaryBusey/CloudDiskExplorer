@@ -1,0 +1,159 @@
+{
+ "/bin": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/bin/passwd-link": {
+  "gid": 0,
+  "kind": "symlink",
+  "link": "../etc/passwd",
+  "mode": 511,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/bin/random.bin": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "a0edf68cb6bd19ead9cd47d096a0d9a3ead4e1132a712fcc54104111e092bc5f",
+  "size": 20000,
+  "uid": 0
+ },
+ "/deep": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/deep/a": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/deep/a/b": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/deep/a/b/c": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/deep/a/b/c/d": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/deep/a/b/c/d/leaf.txt": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "64896f89fd11190013b70103e603a1c5826e56b7fb7d2197ab279b0690043599",
+  "size": 5,
+  "uid": 0
+ },
+ "/empty": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/empty/zero.txt": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "size": 0,
+  "uid": 0
+ },
+ "/etc": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/etc/caf\\xe9.txt": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "9bad54028abc91c3aa80eb4d7d3c4342cc39400a16848a54c7a8ad8687161f30",
+  "size": 9,
+  "uid": 0
+ },
+ "/etc/init.d": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/etc/init.d/rcS": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 493,
+  "mtime": 1793523190,
+  "sha256": "bdd721eb0b2bed9c258b194af295c438c0847ef564c92f9a0f384e9a6a41239d",
+  "size": 21,
+  "uid": 0
+ },
+ "/etc/passwd": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "79492b90d473e2387338ef1518dfbceb9e3392ae5740235a6696621e42218efa",
+  "size": 30,
+  "uid": 0
+ },
+ "/etc/passwd-hardlink": {
+  "gid": 0,
+  "kind": "file",
+  "mode": 420,
+  "mtime": 1793523190,
+  "sha256": "79492b90d473e2387338ef1518dfbceb9e3392ae5740235a6696621e42218efa",
+  "size": 30,
+  "uid": 0
+ },
+ "/var": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/var/log": {
+  "gid": 0,
+  "kind": "dir",
+  "mode": 493,
+  "mtime": 1793523190,
+  "uid": 0
+ },
+ "/var/log/messages": {
+  "gid": 100,
+  "kind": "file",
+  "mode": 416,
+  "mtime": 1793523190,
+  "sha256": "361f7c931e55d184217d9e8d615c0b335b9610f6ed0b9866a2a1f2a27cf23ee8",
+  "size": 2328890,
+  "uid": 1000
+ }
+}

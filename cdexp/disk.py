@@ -273,6 +273,22 @@ def detect_filesystem(fh, tree: str | None = None):
         except (SquashfsError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"SquashFS, recognised by its superblock but not read: {exc}"
             return None, None
+    from .cramfs import CramFS, CramfsError, is_cramfs
+
+    if is_cramfs(fh):
+        try:
+            return "cramfs", CramFS(fh)
+        except (CramfsError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"CramFS, recognised by its superblock but not read: {exc}"
+            return None, None
+    from .jffs2 import JFFS2, Jffs2Error, is_jffs2
+
+    if is_jffs2(fh):
+        try:
+            return "jffs2", JFFS2(fh)
+        except (Jffs2Error, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"JFFS2, recognised by its first node but not read: {exc}"
+            return None, None
     from .btrfs import BtrfsError, BtrfsFS, is_btrfs
 
     if is_btrfs(fh):
@@ -314,6 +330,10 @@ UNREAD_FILESYSTEMS = (
     (0x10000 + 52, b"ReIsEr3Fs\0", "ReiserFS 3.6 with its journal on another device"),
     (0x2000 + 52, b"ReIsErFs\0", "ReiserFS 3.5 (its original layout, the superblock at 8 KiB)"),
     (0x10000, b"ReIsEr4\0", "Reiser4"),
+    # UBI (raw NAND flash's volume layer, under UBIFS): each erase block starts with its erase counter header; a bare
+    # UBIFS volume (a UBI volume's contents) starts with a node whose magic is 0x06101831
+    (0, b"UBI#", "UBI (raw NAND flash volumes, usually holding UBIFS)"),
+    (0, struct.pack("<I", 0x06101831), "UBIFS"),
 )
 
 

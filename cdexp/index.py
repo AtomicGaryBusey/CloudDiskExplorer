@@ -301,7 +301,8 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
                 "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical,
                 "archive": _build_optical, "reiserfs": _build_optical, "f2fs": _build_optical, "erofs": _build_optical,
-                "squashfs": _build_optical, "btrfs": _build_optical, "vmfs": _build_optical, "ufs": _build_optical}
+                "squashfs": _build_optical, "btrfs": _build_optical, "vmfs": _build_optical, "ufs": _build_optical,
+                "cramfs": _build_optical, "jffs2": _build_optical}
     if volume.fs_type == "refs":
         from .refs import RefsUnsupported, RefsVolume
 
