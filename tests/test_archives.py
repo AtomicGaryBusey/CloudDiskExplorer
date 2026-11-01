@@ -658,6 +658,25 @@ def test_rar_unlock_with_two_passwords(tmp_path, capsys, monkeypatch):
         assert capsys.readouterr().out == f"This is from {letter}.txt"
 
 
+def test_rar_unlock_with_two_passwords_over_the_api(env, server):  # noqa: F811
+    """The API's `passwords`, as --password-file with one per line: members with different passwords open."""
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "two-pw", "url": str(HERE / "libarchive" / "rar5_encrypted.rar")},
+                expect=201)
+    body = {"passwords": ["password"]}
+    server.json("POST", vol_url("two-pw", "0", "unlock"), body, expect=200)        # one: unlocks, b.txt only
+    server.json("POST", vol_url("two-pw", "0", "unlock"), {"passwords": ["password", "password2"]}, expect=200)
+    job = server.json("POST", vol_url("two-pw", "0", "index"), {"rebuild": True}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    for letter in "bd":
+        response, raw = server.request("GET", vol_url("two-pw", "0", "download", path=f"/{letter}.txt"))
+        assert response.status == 200 and raw == f"This is from {letter}.txt".encode()
+    for bad in ({"passwords": []}, {"passwords": ["x"] * 17}, {"passwords": ["ok", ""]},
+                {"passwords": ["a"], "password": "b"}, {"passwords": "password"}):
+        server.json("POST", vol_url("two-pw", "0", "unlock"), bad, expect=400)
+
+
 def test_cabinet_sets(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     lib = HERE / "libarchive"

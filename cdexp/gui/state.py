@@ -547,8 +547,9 @@ class DiskState:
             raise ApiError(429, f"too many failed unlock attempts for volume {label}; try again in {wait} s",
                            "rate_limited", retry_after=wait)
 
-    def unlock_archive(self, label: str, password: str, save: bool = True) -> dict:
-        """Check an archive's password as `cdexp unlock --password-file` does, then save it (0600)."""
+    def unlock_archive(self, label: str, password: str | list[str], save: bool = True) -> dict:
+        """Check an archive's password (or several: members of one archive can have different ones) as `cdexp unlock
+        --password-file` does, then save it (0600). An APFS volume's: each of several tried in turn."""
         from ..archive import ArchiveError, check_password, open_archive
 
         with self.unlock_lock:
@@ -558,7 +559,13 @@ class DiskState:
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             if (vol.tree or "").startswith("apfs:"):
-                return self._unlock_apfs(vol, label, password, save)
+                for n, one in enumerate(password if isinstance(password, list) else [password]):
+                    try:
+                        return self._unlock_apfs(vol, label, one, save)
+                    except ApiError as exc:
+                        if exc.code != "bad_key" or n == len(password) - 1 or not isinstance(password, list):
+                            raise
+                        self._check_rate(label)        # each wrong one counts against the volume
             if not (vol.tree or "").startswith("archive:"):
                 raise ApiError(409, f"volume {label} is not an archive", "not_encrypted")
             try:
@@ -569,7 +576,11 @@ class DiskState:
                 # the reason never contains the password: it names the check that failed
                 raise ApiError(422, f"the password does not unlock this archive: {exc}", "bad_key") from None
             self._failures.pop(label, None)
-            saved = self.store_key(label, {"password": password}, save)
+            if isinstance(password, list) and len(password) > 1:
+                key = {"password": password[0], "passwords": password}
+            else:
+                key = {"password": password[0] if isinstance(password, list) else password}
+            saved = self.store_key(label, key, save)
         self.invalidate(label)
         return {"unlocked": True, "encryption": "archive", "fs_type": "archive", "saved": saved}
 

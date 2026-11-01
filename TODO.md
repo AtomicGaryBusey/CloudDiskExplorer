@@ -673,13 +673,16 @@ the owner on 2026-10-27.
   reach REST. Found:
   - ~~MCP's APFS/FileVault unlock~~: `cdexp_unlock` sent `passphrase`, which REST answered 409 not_encrypted on APFS
     (reproduced). Fixed 2026-10-30 in REST: a lone `passphrase` on an APFS volume is taken as its password.
-  - CLI options REST drops: `find --exclude` repeated (REST takes one), `azure preserve --subscription/--custody-dir`,
-    `aws`/`gcp preserve --custody-dir`, `unlock --password-file` with several passwords, `cat --ea` past 4 KiB,
-    `hashsets add/remove`. `check-archive --all` defaults to true over REST, false on the CLI.
+  - ~~CLI options REST drops~~ (done 2026-10-31): `find`'s `exclude` repeatable, `azure preserve`'s `subscription`
+    and every preserve's `custody_dir`, `unlock`'s `passwords` list, the `ea` download variant (`cat --ea`).
+    `hashsets add/remove` stay CLI-only by design (an API client never names a file on this computer for cdexp to
+    open: commit 5c385bd); `check-archive`'s `all` defaulting to true over REST is kept (it lists members, not
+    what is checked) and documented.
   - MCP lacks: `GET /api/collect-targets`, `DELETE /api/jobs`, export `streams:false`, diff `root_a/root_b`,
     check-archive `all`, collect `max_size`, unlock `header` (detached LUKS header).
-  - docs/reference/gui-api.md: its parity table leaves out read, volinfo, zone, timezone, accounts, network, usb,
-    system, reg and hashsets; its analyses table 12 kinds; the APFS `password` field is documented as archives only.
+  - ~~docs/reference/gui-api.md~~ (done 2026-10-31): the parity table has read, volinfo, zone, timezone, accounts,
+    network, usb, system, reg and hashsets; the analyses table every kind (12 added); the APFS `password` was
+    already documented.
 
 
 ## ReFS

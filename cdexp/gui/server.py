@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "open-i
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -146,18 +146,23 @@ class App:
             entry = resolve_entry(state.require_index(), str(path), ref)
         if entry is None:
             raise ApiError(404, f"not found: {path}", "not_found")
-        if entry["kind"] == "dir" and variant not in ("record-slack", "dir-data"):
+        if entry["kind"] == "dir" and variant not in ("record-slack", "dir-data", "ea"):
             raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
         stream = str(stream or "")
+        if variant == "ea":     # `cat --ea NAME`: stream names the NTFS extended attribute, not a stream
+            if not stream:
+                raise ApiError(400, "variant ea needs the extended attribute's name in stream", "bad_request")
+            return state, entry, stream
         if stream and stream not in entry_json(entry)["streams"]:
             raise ApiError(404, f"{entry['path']} has no stream {stream!r}", "no_stream")
         return state, entry, stream
 
     def issue_ticket(self, name, label, body) -> dict:
         variant = body.get("variant") or ""
-        if variant not in ("", "raw", "slack", "record-slack", "dir-data", "before-recall"):
-            raise ApiError(400, "variant must be raw, slack, record-slack, dir-data or before-recall (cat --raw, "
-                                "--slack, --record-slack, cat DIR::$DATA, cat --before-recall)", "bad_request")
+        if variant not in ("", "raw", "slack", "record-slack", "dir-data", "before-recall", "ea"):
+            raise ApiError(400, "variant must be raw, slack, record-slack, dir-data, before-recall or ea (cat --raw, "
+                                "--slack, --record-slack, cat DIR::$DATA, cat --before-recall, cat --ea NAME with "
+                                "the name in stream)", "bad_request")
         _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"),
                                              variant)
         ticket = secrets.token_urlsafe(24)
@@ -521,6 +526,13 @@ class App:
                 raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, "
                                     f"given alone", "bad_request")
             return self.library.disk(name).unlock_archive(label, password, save)
+        if "passwords" in body:  # several, tried in order, as `cdexp unlock --password-file` with one per line
+            passwords = body["passwords"]
+            if set(body) != {"passwords"} or not isinstance(passwords, list) or not 1 <= len(passwords) <= 16 or \
+                    not all(isinstance(p, str) and p and len(p) <= MAX_KEY_TEXT for p in passwords):
+                raise ApiError(400, f"passwords must be a list of 1 to 16 non-empty strings of at most {MAX_KEY_TEXT} "
+                                    f"characters, given alone", "bad_request")
+            return self.library.disk(name).unlock_archive(label, passwords, save)
         methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
                    if m in body]
         extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",
@@ -830,7 +842,10 @@ class App:
         kinds = [k for k in query.get("kind", "").split(",") if k]
         if set(kinds) - set(cli.FIND_KINDS):
             raise ApiError(400, f"kind must be among {', '.join(cli.FIND_KINDS)}", "bad_request")
-        exclude = query.get("exclude", "").strip()
+        excludes = [e.strip() for e in getattr(query, "lists", {}).get("exclude", [query.get("exclude", "")])
+                    if e.strip()]
+        if len(excludes) > 64:
+            raise ApiError(400, "at most 64 exclude patterns", "bad_request")
         zone = None
         if query.get("utc_offset", "").strip():
             try:
@@ -844,7 +859,7 @@ class App:
         clock = _zone_of(state)   # the zone of record, for `times` (before index_lock: resolving takes it too)
         with state.index_lock:
             index = state.require_index()
-            keep = cli.find_filter(query.get("under"), kinds, [exclude] if exclude else (),
+            keep = cli.find_filter(query.get("under"), kinds, excludes,
                                    index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"), times)
             # Both queries come in path order, so merging them keeps the results in order, and reading
             # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
@@ -1096,12 +1111,17 @@ class App:
         if days is not None and (not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 146000):
             raise ApiError(400, "retention_days must be 1 to 146000", "bad_request")
         flags = {k: body.get(k) is True for k in ("create_container", "sha256", "compare", "resume")}
+        subscription = body.get("subscription")
+        if subscription is not None and (not isinstance(subscription, str) or not 0 < len(subscription) <= 256
+                                         or any(ord(c) < 32 for c in subscription)):
+            raise ApiError(400, "subscription must be a subscription ID or name", "bad_request")
+        custody = _custody_dir(body)
 
         def work(job):
             record = _azure_call(lambda: cli.azure_preserve(
-                name, to, lambda message: job.update(str(message).strip(), None), legal_hold=hold,
-                retention_days=days, create_container=flags["create_container"], sha256=flags["sha256"],
-                compare_full=flags["compare"], resume=flags["resume"]))
+                name, to, lambda message: job.update(str(message).strip(), None), subscription=subscription,
+                legal_hold=hold, retention_days=days, create_container=flags["create_container"],
+                sha256=flags["sha256"], compare_full=flags["compare"], resume=flags["resume"], custody_dir=custody))
             job.meta["custody"] = record["custody_file"]
             d = record["destination"]
             return (f"Preserved {name} as {d['account']}/{d['container']}/{d['blob']}, verified"
@@ -1187,11 +1207,13 @@ class App:
         if days is not None and (not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 36500):
             raise ApiError(400, "lock_days must be 1 to 36500", "bad_request")
         flags = {k: body.get(k) is True for k in ("sha256", "compare", "resume")}
+        custody = _custody_dir(body)
 
         def work(job):
             record = _aws_call(lambda: cli.aws_preserve(
                 name, lambda message: job.update(str(message).strip(), None), to_region=region, kms_key=kms,
-                lock_days=days, sha256=flags["sha256"], compare_full=flags["compare"], resume=flags["resume"]))
+                lock_days=days, sha256=flags["sha256"], compare_full=flags["compare"], resume=flags["resume"],
+                custody_dir=custody))
             job.meta["custody"] = record["custody_file"]
             d = record["destination"]
             return (f"Preserved {name} as {d['snapshot']} ({d['region']}), verified"
@@ -1215,12 +1237,13 @@ class App:
             raise ApiError(400, "storage_location must be a region or multi-region such as us or us-central1",
                            "bad_request")
         flags = {k: body.get(k) is True for k in ("sha256", "compare", "resume")}
+        custody = _custody_dir(body)
 
         def work(job):
             record = _gcp_call(lambda: cli.gcp_preserve(
                 name, project, lambda message: job.update(str(message).strip(), None), snapshot_name=snapshot,
                 storage_location=location, sha256=flags["sha256"], compare_full=flags["compare"],
-                resume=flags["resume"]))
+                resume=flags["resume"], custody_dir=custody))
             job.meta["custody"] = record["custody_file"]
             d, v = record["destination"], record["verification"]
             return (f"Preserved {name} as {d['project']}/{d['snapshot']}, verified"
@@ -1260,6 +1283,26 @@ def _azure_module():
     from .. import azure
 
     return azure
+
+
+class _Query(dict):
+    """A request's query: each parameter's last value, and in `lists` every value of each."""
+    lists: dict = {}
+
+
+def _custody_dir(body: dict):
+    """A preserve's custody_dir (`--custody-dir`): an absolute folder on this computer, or None for the default."""
+    value = body.get("custody_dir")
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ApiError(400, "custody_dir must be an absolute folder", "bad_output")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise ApiError(400, "custody_dir must be an absolute folder", "bad_output")
+    if path.exists() and not path.is_dir():
+        raise ApiError(400, f"{path} is not a folder", "bad_output")
+    return path
 
 
 def _azure_call(func):
@@ -1522,7 +1565,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(raw)
         # Split before unquoting so encoded "/" in volume labels (lvm:vg/lv) stays in one segment.
         parts = [unquote(p) for p in raw.split("/")[2:]]
-        query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        parsed = parse_qs(url.query, keep_blank_values=True)
+        query = _Query({k: v[-1] for k, v in parsed.items()})
+        query.lists = parsed      # a repeated parameter's every value (find's exclude)
         # The only API requests without the header are the two download routes carrying a single-use
         # ticket (checked in _download and _result_download). The session token is never read from a URL.
         public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
@@ -1789,7 +1834,7 @@ class Handler(BaseHTTPRequestHandler):
         filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
-        size = entry_json(entry)["streams"][stream] if stream else None
+        size = entry_json(entry)["streams"][stream] if stream and variant != "ea" else None
         told = {}
         with state.fs_lock:
             volume = state.open_volume()
@@ -1848,7 +1893,18 @@ class Handler(BaseHTTPRequestHandler):
                                                   "Cache-Control": "no-store"}, first, pieces)
 
     def _variant_chunks(self, volume, state, entry, size, stream, variant):
-        """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack, --raw or --before-recall."""
+        """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack, --raw, --before-recall or --ea."""
+        if variant == "ea":     # one NTFS extended attribute's whole value (an entry's ea_values stop at 4 KiB)
+            if volume.fs_type != "ntfs" or entry["ref"] is None:
+                raise ApiError(400, "extended attributes are read on NTFS only (macOS's are streams)", "bad_request")
+            from ..ntfsmeta import read_eas
+
+            eas = read_eas(volume.fs, entry["ref"])[0] if '"ea"' in (entry["ntfs"] or "") else []
+            found = [ea for ea in eas if ea["name"] == stream] or \
+                [ea for ea in eas if ea["name"].upper() == stream.upper()]
+            if not found:
+                raise ApiError(404, f"{entry['path']} has no extended attribute {stream!r}", "no_stream")
+            return iter([found[0]["value"]])
         if variant == "record-slack":
             if volume.fs_type != "ntfs" or entry["ref"] is None:
                 raise ApiError(400, "record slack exists only for NTFS MFT records", "bad_request")

@@ -384,3 +384,18 @@ def test_check_times_also_takes_saved_disks_only(gui, images):
         assert response.status == 400 and b"does not name a saved disk" in raw, item
     job = _run(gui, "history", "check-times", {"history": True, "also": ["ntfs-slack:" + _label(gui, "ntfs-slack")]})
     assert job["status"] in ("done", "error")   # accepted: what it finds is not this test's business
+
+
+def test_preserve_takes_a_custody_folder(tmp_path):
+    """The preserve endpoints' custody_dir (`--custody-dir`): an absolute folder, checked before any cloud call."""
+    from cdexp.gui.server import ApiError, _custody_dir
+
+    assert _custody_dir({}) is None and _custody_dir({"custody_dir": ""}) is None
+    assert _custody_dir({"custody_dir": str(tmp_path)}) == tmp_path
+    assert _custody_dir({"custody_dir": str(tmp_path / "new")}) == tmp_path / "new"     # made when the record is saved
+    afile = tmp_path / "f"
+    afile.write_text("x")
+    for bad in ("relative/dir", str(afile), 5, "x" * 5000):
+        with pytest.raises(ApiError) as refused:
+            _custody_dir({"custody_dir": bad})
+        assert refused.value.code == "bad_output"

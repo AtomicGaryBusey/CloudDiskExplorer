@@ -136,6 +136,29 @@ def test_the_slack_download_says_where_it_lies(server, image):
     assert response.getheader("X-Cdexp-Slack") is None
 
 
+def test_an_extended_attribute_and_excludes_over_the_api(server, image):
+    """`cat --ea NAME` as the download variant ea (the name in stream), and find's exclude repeated."""
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "m", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/m")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("m", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    for path, eas in TRUTH["ea"].items():
+        for name, value in eas.items():
+            response, raw = server.request("GET", vol_url("m", label, "download", path=path, variant="ea",
+                                                          stream=name.lower()))
+            assert response.status == 200 and raw == bytes.fromhex(value), (path, name)
+    response, _ = server.request("GET", vol_url("m", label, "download", path="/ea.txt", variant="ea", stream="NOPE"))
+    assert response.status == 404
+    response, _ = server.request("GET", vol_url("m", label, "download", path="/ea.txt", variant="ea"))
+    assert response.status == 400
+    every = {e["path"] for e in server.json("GET", vol_url("m", label, "find", pattern="*"))}
+    left = {e["path"] for e in server.json("GET", vol_url("m", label, "find", pattern="*") + "&exclude=/ea*"
+                                           + "&exclude=*slack*")}
+    assert left == {p for p in every if not p.startswith("/ea") and "slack" not in p} and left != every
+
+
 def _ea(name: bytes, value: bytes, flags: int = 0, next_offset: int | None = None) -> bytes:
     body = struct.pack("<BBH", flags, len(name), len(value)) + name + b"\0" + value
     size = 4 + len(body)
