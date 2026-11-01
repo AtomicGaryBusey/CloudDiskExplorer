@@ -224,3 +224,39 @@ def test_cli_and_gui_options():
     for body in ({"check": True}, {"files": "*"}, {"files": ["*"], "check": "yes"}):
         with pytest.raises(ApiError):
             analysis.Analyses._options("installs", body)
+
+
+def test_leaves_count_every_entry_read(monkeypatch):
+    """Leaves whose entries repeat (or that share bytes through the block table) cannot multiply the work: the cap
+    counts entries read, not distinct ones kept (the security review of 1245cf3)."""
+    raw = write_bom(TOOLS, leaf=1, large={3: 5 << 30, 4: 6 << 30, 5: 7 << 30})
+    assert bom.Bom(raw).sizes64() and len(bom.read(raw)) == 9
+    monkeypatch.setattr(bom, "MAX_PATHS", 2)
+    with pytest.raises(bom.BomError, match="more than 2 entries"):
+        bom.Bom(raw).sizes64()
+
+
+def test_a_large_block_table_is_not_copied():
+    """The block table is read per block from the file's bytes: no Python object per block (a table of 2^24 entries
+    was a list of tuples of about 2 GB)."""
+    import tracemalloc
+
+    good = write_bom(TOOLS)
+    index_at, index_len = struct.unpack_from(">II", good, 16)
+    count = struct.unpack_from(">I", good, index_at)[0]
+    extra = 1 << 20
+    raw = bytearray(good[:index_at]) + struct.pack(">I", count + extra) + good[index_at + 4:index_at + index_len] + \
+        b"\0" * (extra * 8)
+    vars_at = len(raw)
+    vars_len = struct.unpack_from(">I", good, 28)[0]
+    raw += good[struct.unpack_from(">I", good, 24)[0]:][:vars_len]
+    struct.pack_into(">6I", raw, 8, 1, count + extra, index_at, index_len + extra * 8, vars_at, vars_len)
+    raw = bytes(raw)
+    tracemalloc.start()
+    try:
+        parsed = bom.Bom(raw)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert parsed.nblocks == count + extra and peak < 1 << 20
+    assert [e.path for e in parsed.entries()][:2] == [".", "./Library"]

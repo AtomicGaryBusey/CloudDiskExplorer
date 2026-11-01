@@ -2926,7 +2926,10 @@ def run_installs(session, opts, log) -> Result:
                          if not r["deleted"]), None)
 
         return _install_files(session, receipts, patterns, bool(getattr(opts, "check", False)), bom_of, entry, log)
-    boms = {r["path"]: bom_of(r) for _, r in receipts}
+    boms = {}
+    for _, r in receipts:       # the path count only: the entries are read again for --files
+        bom_row, listed = bom_of(r)
+        boms[r["path"]] = (bom_row, listed if isinstance(listed, str) else len(listed))
 
     def rows(result):
         have = {g["package"] for g, _ in receipts}
@@ -2953,7 +2956,7 @@ def run_installs(session, opts, log) -> Result:
             out.append({"time": g["time"], "kind": "receipt", "name": near and near["name"], "version": g["version"],
                         "process": g["process"], "content_type": None, "packages": g["package"],
                         "package_file": g["package_file"], "prefix": g["prefix"], "token": g["token"],
-                        "paths": None if isinstance(listed, str) else len(listed), "path": r["path"],
+                        "paths": None if isinstance(listed, str) else listed, "path": r["path"],
                         "note": note or None})
         out.sort(key=lambda x: (x["time"] is None, x["time"] or 0, x["kind"]))
         for x in out:

@@ -65,7 +65,8 @@ class Bom:
         count = self._u32(index_at, "the block table")
         if count > MAX_BLOCKS or 4 + count * 8 > index_len or index_at + 4 + count * 8 > len(raw):
             raise BomError(f"the block table's {count} blocks do not fit in it")
-        self.blocks = [struct.unpack_from(">II", raw, index_at + 4 + i * 8) for i in range(count)]
+        self.nblocks = count
+        self.table = index_at + 4          # the table stays in the file's bytes, read per block
         self.vars: dict[str, int] = {}
         n = self._u32(vars_at, "the variables")
         at = vars_at + 4
@@ -85,9 +86,9 @@ class Bom:
         return struct.unpack_from(">I", self.raw, at)[0]
 
     def block(self, n: int, need: int = 0) -> bytes:
-        if not 0 < n < len(self.blocks):
-            raise BomError(f"block {n} is not in the block table ({len(self.blocks)} blocks)")
-        at, length = self.blocks[n]
+        if not 0 < n < self.nblocks:
+            raise BomError(f"block {n} is not in the block table ({self.nblocks} blocks)")
+        at, length = struct.unpack_from(">II", self.raw, self.table + n * 8)
         if at + length > len(self.raw) or length < need:
             raise BomError(f"block {n} ({length} bytes at {at}) does not fit or is too short")
         return self.raw[at:at + length]
@@ -117,7 +118,7 @@ class Bom:
             depth += 1
             if depth > MAX_DEPTH:
                 raise BomError(f"the tree is more than {MAX_DEPTH} levels deep")
-        seen = set()
+        seen, pairs = set(), 0
         while node:
             if node in seen or len(seen) >= MAX_NODES:
                 raise BomError(f"the leaves loop or are too many (at block {node})")
@@ -128,6 +129,9 @@ class Bom:
                 raise BomError(f"tree node {node}, linked as a leaf, is a branch")
             if 12 + count * 8 > len(raw):
                 raise BomError(f"tree node {node}'s {count} entries do not fit in it")
+            pairs += count          # counted as read: leaves sharing bytes must not multiply the work
+            if pairs > MAX_PATHS:
+                raise BomError(f"the tree's leaves hold more than {MAX_PATHS} entries")
             for i in range(count):
                 yield struct.unpack_from(">II", raw, 12 + i * 8)
             node = forward
