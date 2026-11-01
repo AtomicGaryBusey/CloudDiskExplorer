@@ -211,8 +211,9 @@ def test_hostile_structures_end_in_errors(tmp_path):
         _open(ALL["encase6-best"], folder)
 
 
-@pytest.mark.parametrize("magic, words", [(ewf.LOGICAL, "logical evidence file"), (ewf.EWF2[0], "EWF2")])
-def test_l01_and_ex01_are_refused_by_name(env, tmp_path, magic, words):
+@pytest.mark.parametrize("magic, words", [(ewf.LOGICAL, "segment 0 of its set"), (ewf.EWF2[0], "EWF2")])
+def test_a_damaged_l01_and_an_ex01_header_alone_are_refused(env, tmp_path, magic, words):
+    """An L01 is read (tests/test_l01.py), so a bare header fails as a damaged segment, not by its name."""
     path = tmp_path / "x.E01"
     path.write_bytes(magic + bytes(4096))
     with pytest.raises(SystemExit, match=words):

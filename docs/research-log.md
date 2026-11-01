@@ -1641,7 +1641,35 @@ its second, which the first version here dropped (offsets were taken from the fi
 from the earliest sequence number. The compose POST's body: `ToTextBox=rudy@hotmail.com`, `SubjectTextBox=Hey, This
 is Mr Evil`, `BodyTextBox=Hi. Call me`.
 
-## 84. Open questions
+## 84. EnCase L01s of the NGDC iPhone (2026-10-31)
+
+The only public L01s found: CFReDS lists five in Digital Corpora's 2012 National Gallery DC scenario
+(`extra/tracy-phone-encase/`, "extra images taken of tracy's phone using encase"); no dataset of the 271 CFReDS lists
+has an Lx01. Two were read, `tracy-phone-2012-07-05-1640.L01` (6.8 MB) and `Tracy-phone-2012-07-15-1316.L01` (30
+MB), kept out of the repository in `.cache/l01-ngdc` with libewf experimental 20260924's `ewfexport -f files` output
+of each (its container, cdexp-libewf, no network). Both are EnCase 7.2.4.2 on Windows 7 ("LEF EnCase 7" to ewfinfo),
+one segment each, 64 sectors of 4,096 bytes a chunk, deflate.
+
+- The volume section declares 524,160 sectors and no chunk count; libewf's media size (7,710,182 and 33,088,746
+  bytes) is the ltree's `rec` `tb`, which is what cdexp uses, within the chunks the tables list.
+- The entry category's columns are EnCase 7's (30, `mid` first). Each entry's first line is `26<TAB>children`.
+  `cid` holds 1380140370 or 1279477314 on every record: the documentation's "record type", not a time.
+- No entry records a creation, access, modification or deletion time; `aq` is empty too. Only 108 and 148 entries
+  record an MD5; none a SHA-1.
+- 123 and 191 folders have data of their own: a block that starts `02 00 00 00 00 00 00 00`, then typed property
+  records (type 0x0040, tag 0x3007, a 32-bit value 0x4FF5FBCA = 2012-07-05 20:40:42 UTC, the acquisition; then
+  0x001F text records). EnCase's record properties, not decoded. ewfexport skips them; cdexp lists them as
+  `[folder data]`.
+- One entry is sparse with a fill byte, one sparse with its data at a duplicate offset (`du` 3474730, decimal): both
+  read as ewfexport writes them.
+- ewfexport writes `$` in names as `\x24` (`Parsed/$objects` is `Parsed/\x24objects` on disk); the ltree has `$`.
+- ewfinfo 20260924's `-F PATH` fails on every path tried ("invalid file entry path"), so the per-entry check is
+  ewfexport's bytes and `-H`'s tree.
+
+Result: 9,219 and 13,867 files byte-identical to ewfexport's, all 732 and 936 folders present, every recorded MD5
+matching. `tests/test_l01.py::test_the_real_l01s` repeats it where `.cache/l01-ngdc` holds them.
+
+## 85. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

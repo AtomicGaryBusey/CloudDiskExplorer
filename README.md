@@ -263,7 +263,11 @@ details, the stored MD5 and SHA-1, and the sectors the acquisition could not rea
 and compares the MD5 and SHA-1 with the stored ones. Checked on Nordvik et al.'s four published E01 images (20 GiB
 in all): the MD5 and SHA-1 of each matched the stored ones. EnCase 7's EWF2 (`.Ex01`, `.Ex02`, ...) is read too:
 compressed, stored and pattern-filled chunks, each checked as E01's are; checked on sets libewf 20260924 wrote, which
-EnCase-written Ex01 files have not yet confirmed. Not yet: logical evidence files (`.L01`, `.Lx01`) and encrypted or
+EnCase-written Ex01 files have not yet confirmed. EnCase's logical evidence files (`.L01`: chosen files, not a disk)
+open as a volume of their files and folders, read from the segment set's media data where its ltree places each, and
+`check-archive` compares each file with the MD5 and SHA-1 the ltree records; checked on two L01s EnCase 7.2.4.2 wrote
+of an iPhone (Digital Corpora's 2012 National Gallery DC scenario): every one of 9,219 and 13,867 files the same as
+libewf's `ewfexport` writes, every recorded MD5 matching. Not yet: EWF2 logical files (`.Lx01`) and encrypted or
 BZip2-compressed Ex01, which are refused by name.
 
 AFF images (`.aff`, afflib and `aimage`): the disk is read page by page, each page stored, zlib- or LZMA-compressed
@@ -645,7 +649,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   were made with libewf's `ewfacquire` and checked with its `ewfverify` (LGPL-3.0), run only to make and check
   fixtures. EWF2 (`cdexp/ewf2.py`, written from it) the same way: Joachim Metz's "Expert Witness Compression Format 2
   (EWF2)" documentation, with libewf experimental 20260924 (built from its signed release tarball, in a container)
-  writing the Ex01 fixtures (`tests/fixtures/make-ex01.sh`). **Rune Nordvik et al.**'s ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), which are
+  writing the Ex01 fixtures (`tests/fixtures/make-ex01.sh`). L01 (`cdexp/l01.py`, written from the same EWF
+  document's ltree section and its file entries category), checked against that libewf's `ewfexport -f files` and
+  `ewfinfo -H` on Digital Corpora's L01s, run in the same container. **Rune Nordvik et al.**'s ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), which are
   E01 files, were the reader's check against images made elsewhere; they are not in the repository.
 - ECMA-130 (raw CD sectors: sync, header, EDC, P/Q parity); CDEmu libmirage's MDS notes (GPL, consulted only).
 - ECMA-119 (ISO 9660), the Joliet specification, IEEE P1282 Rock Ridge / SUSP, ECMA-167 3rd edition and the
@@ -883,7 +889,8 @@ published, thanks to the people who build, curate and share it. Thank you.
 | DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
 | NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, an MBR on 4,096-byte sectors that was read as an empty FAT volume, and a TrueCrypt container (backlogged); its AFF copy (`ipod_classic_160gb_reboot1.aff`) opens since 2026-10-23: 60.9 GiB acquired, 163,840 bad sectors, no stored hashes |
 | NPS 2011 Drug Traffic Scenario | Digital Corpora | Eighteen shadow copies that exposed three bugs in dissect's VSS reader (reported upstream) |
-| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood; the exFAT drive's Windows 7 `$I` Recycle Bin files are test fixtures of the `recycle-bin` parser |
+| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), EnCase `.L01` files of the iPhone, the reference for the L01 reader (`tests/fixtures/get-l01-ngdc.sh` fetches
+them into `.cache`; the test skips without them); Android tablet volumes still to be understood; the exFAT drive's Windows 7 `$I` Recycle Bin files are test fixtures of the `recycle-bin` parser |
 | NPS 2008 Seed 1 | Digital Corpora | A partition wiped with Gutmann patterns, interrupted part way; the AFF copy is not read yet |
 | 2019 Tuck Scenario | Digital Corpora | A macOS APFS system, read as the Mac boots it |
 | NPS 2009 Casper RW; NPS 2010 Emails; NPS 2013 Canon1; NPS 2011 Weapon Deletion, Weapons 2 and Control Scenarios | Digital Corpora | Read as published |

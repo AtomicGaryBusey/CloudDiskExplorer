@@ -839,8 +839,13 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
 
     media = evidence.media
     lines = [(key, value) for key, value in evidence.details.items()]
-    lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, "
-                           f"{media.sector_count} sectors of {media.bytes_per_sector} bytes"))
+    if getattr(disk, "l01", None) is not None:      # EnCase 7 declares 524160 sectors in any L01
+        lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, {disk.size} bytes of "
+                               f"files' data (the ltree's total; the volume section declares {media.sector_count} "
+                               f"sectors of {media.bytes_per_sector} bytes)"))
+    else:
+        lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, "
+                               f"{media.sector_count} sectors of {media.bytes_per_sector} bytes"))
     lines.append(("segment files", str(evidence.segments)))
     if media.guid:
         lines.append(("set GUID", media.guid))

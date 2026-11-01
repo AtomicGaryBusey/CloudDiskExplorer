@@ -18,6 +18,7 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
   - [AFF4 images](#aff4-images)
   - [AD1 images](#ad1-images)
   - [EnCase images (E01)](#encase-images-e01)
+  - [EnCase logical evidence files (L01)](#encase-logical-evidence-files-l01)
   - [Split sets](#split-sets)
   - [A file inside another source](#a-file-inside-another-source)
   - [Path syntax](#path-syntax)
@@ -706,8 +707,9 @@ could not read are zeros in the image; `info` counts them and `check-image` list
 
 An E01 can also be opened inside another source with `inner:` (for example `inner:evidence.zip#/case/case.E01`):
 its other segments are the files `case.E02`, ... in the same folder of the same archive or volume, up to the first
-missing, checked as a set beside it would be. Logical evidence files (`.L01`, `.Lx01`) are refused by name (`E01: a
-logical evidence file (L01): it holds files, not a disk; not supported yet`).
+missing, checked as a set beside it would be. A logical evidence file (`.L01`) opens as its files (see
+[below](#encase-logical-evidence-files-l01)); EWF2's (`.Lx01`) is refused by name (`E01: an EWF2 logical evidence
+file (Lx01): it holds files, not a disk; not supported yet`).
 
 EnCase 7's EWF2 images (`.Ex01`, then `.Ex02` ... `.Ex99`, `.ExAA` ... `.EzZZ`) open the same way. Each segment's
 sections are read from its end back (EWF2 puts each section's descriptor after its data); the case data and device
@@ -726,6 +728,41 @@ EnCase writes them, and are shown so: checked on FTK Imager 3.1.1, 4.2.2.0 and 8
 own reports;
 another FTK version is shown as UTC too, saying it was not checked. Checked on images FTK Imager 3.1.1 and 4.2.2.0
 made (`tests/fixtures/ftk311.tar.xz`, `ftk422.tar.xz`).
+
+### EnCase logical evidence files (L01)
+
+An L01 (EnCase's logical evidence file: the files and folders an examiner chose, not a disk) opens as one volume of
+them. It is an E01-style segment set (`case.L01`, `case.L02`, ..., found beside the first as for an E01), whose
+chunks are checked the same way; its media data is the files' data one after another, and its ltree section (UTF-16
+text, its MD5 checked) says which bytes are which file. The root entry (`LogicalEntries` in EnCase 7) is not listed:
+its children are the volume's top folders.
+
+```sh
+cdexp info phone.L01                             # case details; media size from the ltree
+cdexp ls phone.L01 /                             # the top entries
+cdexp stat phone.L01 "/Raw Data/.../com.apple.PowerManagement.plist/com.apple.PowerManagement.plist"
+cdexp check-archive phone.L01                    # every file against its recorded MD5 and SHA-1
+```
+
+What is read, per entry: the name, folder or file, the size, where its data is (its extents), the flags (deleted,
+stream, link, sparse, ...: `stat` shows them as `attributes`), the recorded MD5 and SHA-1 (`check-archive` compares
+them; all zeros means not recorded), and the creation, access, modification and entry-change times as POSIX
+seconds, as documented. A sparse entry is one byte repeated to its size, or, when it names a duplicate data offset,
+the bytes there. An entry the L01 marks deleted is listed as deleted. A `/` in a name is shown as `\x2F`. A size
+that does not match the data stored is read up to the shorter and noted in `stat`.
+
+A folder entry can carry data of its own: EnCase 7's phone acquisitions keep a block of EnCase's record properties
+with each parsed record (a plist shown as a folder of its values, a contact, a message). cdexp lists it as a file
+`[folder data]` inside the folder, which `stat` says is not a file of the source (a real child of that name keeps
+it; the extra one is then `[folder data 2]`). libewf's `ewfexport` leaves these out.
+
+EnCase 7's volume section declares 524,160 sectors of 4,096 bytes in any L01, whatever it holds; the size of the data
+is the ltree's own total, and `info` says both. Checked on two L01s EnCase 7.2.4.2 wrote of an iPhone (Digital
+Corpora's 2012 National Gallery DC scenario, `extra/tracy-phone-encase`): every file the same as libewf's
+`ewfexport -f files` writes (9,219 and 13,867 files, sparse and duplicate-data entries among them), every folder
+there, and every recorded MD5 matching (108 and 148). Not checked yet, for want of a sample: the times (that
+acquisition recorded none), an EnCase 5 or 6 L01, an L01 of several segments, and one FTK Imager or another tool
+wrote.
 
 ### Split sets
 

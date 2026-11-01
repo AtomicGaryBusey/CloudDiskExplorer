@@ -634,9 +634,12 @@ the owner on 2026-10-27.
   (NTUSER; already read by `explorer`), and ~~Scheduled Tasks~~ (done 2026-10-31: `cdexp tasks`, files and TaskCache
   compared, checked on a Windows 11 VM). *Fixture:* the
   existing Windows 11 (Personal) VM.
-- **L01 / Lx01 logical-evidence intake.** E01 and Ex01 (EWF2) are read; L01 and Lx01 (logical evidence — files, not
-  a disk) are recognized and refused by name (`cdexp/ewf.py`). Examiners are handed L01s by other tools. *Fixture:*
-  make an L01 with FTK Imager or EnCase from a folder of known files.
+- **L01 / Lx01 logical-evidence intake.** (L01 done 2026-10-31: `cdexp/l01.py`, `archive/l01fs.py`; checked on
+  Digital Corpora's NGDC iPhone L01s, EnCase 7.2.4.2, against libewf's ewfexport: docs/research-log.md 84.) Left:
+  Lx01 (EWF2 logical: still refused by name; no public sample found, none in CFReDS), an EnCase 5/6 L01, a
+  multi-segment L01, an L01 with times recorded (the phone's have none, so cr/ac/wr/mo/dl are read as documented,
+  unchecked), and decoding EnCase's record properties kept as a folder's own data (`[folder data]`). *Fixture:*
+  an L01 and Lx01 EnCase writes of a folder of known files, with times.
 - **macOS unified logs (.tracev3): done 2026-10-31** (`cdexp unified-log`, `cdexp/unifiedlog.py`; an own reader,
   chosen by the owner over Mandiant's Rust tool as an external program). Checked against `log show` on the archive
   macOS collected from the cdexp-macOS VM: every event of two minutes on different days and boots. Left: Apple's
@@ -717,7 +720,7 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
 Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
 - (Done 2026-10-23.) A set of several segment files inside `inner:` (the others found in the same folder there).
-- Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name. No reference to build against yet
+- Logical evidence files (`.L01`: read since 2026-10-31, above) and EWF2 (`.Ex01`, `.Lx01`): refused by name. No reference to build against yet
   (2026-10-23): Debian 12's ewf-tools (libewf 20140813) cannot write L01, and its `ewfacquire -f encase7-v2` silently
   writes an EnCase 6 E01 (magic EVF, ewfinfo "EnCase 6"), not EWF2. Needs real L01/Ex01 files, or a newer libewf
   built from source (the owner's OK first: it is downloaded and built code). Owner approved 2026-10-24: libewf

@@ -563,6 +563,12 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
 
+    if getattr(disk, "l01", None) is not None:
+        # An EnCase logical evidence file: its media data is files' data one after another, not a disk; the ltree
+        # says which bytes are which file (archive/l01fs.py). Nothing in it is a partition table.
+        vol = Volume("0", 0, disk.size, "files of an EnCase logical evidence file (L01)", SubFile(disk, 0, disk.size))
+        vol.tree = "archive:l01"
+        return [vol]
     footer = read_footer(disk)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
 

@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "ad1": "AD1 logical image (FTK Imager)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
+                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "ad1": "AD1 logical image (FTK Imager)", "l01": "L01 logical evidence file (EnCase)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
@@ -301,8 +301,8 @@ class ArchiveFS:
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
-                           ("volumes", "stored"),
-                           ("split", "split")):
+                           ("volumes", "stored"), ("entry", "entry"), ("attributes", "attributes"),
+                           ("ltree", "ltree"), ("split", "split")):
             if member.info.get(key) not in (None, ""):
                 value = member.info[key]
                 if key == "crc32":
@@ -462,6 +462,10 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .ad1fs import Ad1FS
 
         return Ad1FS(fh)
+    if kind == "l01":
+        from .l01fs import L01FS
+
+        return L01FS(fh)
     if kind == "tar":
         from .tar import TarFS
 

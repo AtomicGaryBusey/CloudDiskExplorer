@@ -20,8 +20,9 @@ descriptor. The sections used here:
 
 A stored chunk ends with an Adler-32 of its data; a compressed one is a zlib stream with its own Adler-32. Both are
 checked on every read: a chunk that fails is an error, never different bytes. Everything the evidence declares
-(sizes, counts, offsets) is bounded by the files that hold it. Logical evidence files (L01) and EWF2 (Ex01) are
-recognized and refused by name; EWF2 (Ex01) is read by ewf2.py.
+(sizes, counts, offsets) is bounded by the files that hold it. A logical evidence file (L01: "LVF" in place of
+"EVF") is the same, its media data the files' data, and an ltree section that says which bytes are which file
+(l01.py). EWF2 (Ex01) is read by ewf2.py; its logical form (Lx01) is recognized and refused by name.
 """
 
 from __future__ import annotations
@@ -104,8 +105,6 @@ def is_ewf(fh) -> bool:
 
 def refusal(fh) -> str | None:
     kind = kind_of(fh)
-    if kind == "l01":
-        return "a logical evidence file (L01): it holds files, not a disk; not supported yet"
     if kind == "ewf2":
         try:
             fh.seek(0)
@@ -145,10 +144,11 @@ def segment_names(source: str) -> list[str] | None:
         from .ewf2 import segment_names as ex01_names
 
         return ex01_names(source)
-    m = re.fullmatch(r"(.+)\.([Ee])01", name)
+    m = re.fullmatch(r"(.+)\.([EeLl])01", name)        # X.E01, X.E02, ...; an L01's X.L01, X.L02, ...
     if not m:
         return None
-    return [f"{m[1]}.{segment_extension(n, m[2])}" for n in range(2, MAX_SEGMENTS + 1)]
+    last = 99 + (ord("Z") - ord(m[2].upper()) + 1) * 26 * 26    # the naming ends at .ZZZ: fewer after L than after E
+    return [f"{m[1]}.{segment_extension(n, m[2])}" for n in range(2, min(last, MAX_SEGMENTS) + 1)]
 
 
 def discover(source: str, cache_dir=None) -> list[str]:
@@ -363,6 +363,8 @@ class EwfDisk(io.RawIOBase):
         chunks: list[Chunk] = []
         guid = None
         smart = False               # SMART (EWF-S01): no table footers
+        magic = None                # the set's: EVF (a disk) or LVF (an L01's files)
+        ltree = None
         for index, fh in enumerate(segments):
             number = index + 1
             reason = refusal(fh)
@@ -371,8 +373,12 @@ class EwfDisk(io.RawIOBase):
             fh.seek(0, io.SEEK_END)
             size = fh.tell()
             head = _read(fh, 0, FILE_HEADER, "file header")
-            if head[:8] != MAGIC:
-                raise EwfError(f"{_short(names[index])} is not an EWF-E01 segment file")
+            magic = magic or head[:8]
+            if head[:8] not in (MAGIC, LOGICAL):
+                raise EwfError(f"{_short(names[index])} is not an EWF-E01 or L01 segment file")
+            if head[:8] != magic:
+                raise EwfError(f"{_short(names[index])} is " + ("an L01" if head[:8] == LOGICAL else "an E01")
+                               + " segment, the first " + ("an L01" if magic == LOGICAL else "an E01") + " one")
             stored_number, = struct.unpack_from("<H", head, 9)
             if stored_number != number:
                 raise EwfError(f"{_short(names[index])} is segment {stored_number} of its set, not {number}: "
@@ -404,6 +410,12 @@ class EwfDisk(io.RawIOBase):
                     pending.append((kind, section))
                 elif kind == "error2":
                     errors = _error2(fh, section)
+                elif kind == "ltree" and magic == LOGICAL:
+                    if ltree is not None:
+                        raise EwfError("the L01 has two ltree sections")
+                    from .l01 import MAX_LTREE, LTREE_HEADER
+
+                    ltree = _section_data(fh, section, LTREE_HEADER, kind, MAX_LTREE + LTREE_HEADER)
                 elif kind == "digest":
                     data = _section_data(fh, section, 80, kind, 80)
                     if _adler(data[:76]) == struct.unpack_from("<I", data, 76)[0]:
@@ -429,11 +441,29 @@ class EwfDisk(io.RawIOBase):
         if self.chunk_size > MAX_CHUNK:
             raise EwfError(f"chunks of {self.chunk_size} bytes are larger than the format allows")
         self.size = media.sector_count * media.bytes_per_sector
+        text = None
+        if magic == LOGICAL:
+            # EnCase 7's L01 volume section declares 524160 sectors whatever it holds (and no chunk count): the media
+            # data's size is the ltree's own total ("tb" in its rec category), within the chunks the tables list
+            from .l01 import categories, ltree_text
+
+            if ltree is None:
+                raise EwfError("an L01 with no ltree section: which bytes are which file is not recorded")
+            text = ltree_text(ltree)
+            rec = categories(text).get("rec", [])
+            total = dict(zip(rec[0].split("\t"), rec[1].split("\t"))).get("tb", "").strip() if len(rec) >= 2 else ""
+            if not total.isdigit():
+                raise EwfError("the L01's ltree does not record the size of its data (rec tb)")
+            self.size = int(total)
+            if self.size > len(chunks) * self.chunk_size:
+                raise EwfError(f"the L01's ltree records {self.size} bytes of data; its tables list "
+                               f"{len(chunks)} chunks of {self.chunk_size}")
         needed = -(-self.size // self.chunk_size)
         if len(chunks) < needed:
             raise EwfError(f"the tables list {len(chunks)} chunks; the media needs {needed}")
         self.chunks = chunks[:needed]
         self.smart = smart
+        self.logical = magic == LOGICAL
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors,
                                  repairs)
         self._error_starts = [first for first, _ in errors]
@@ -444,6 +474,11 @@ class EwfDisk(io.RawIOBase):
         self.pos = 0
         self.cache_path = getattr(segments[0], "cache_path", None)
         self.allocated = None
+        self.l01 = None             # an L01's (root name, entries, rec values): l01.entries
+        if text is not None:
+            from .l01 import entries
+
+            self.l01 = entries(text, self.size)
 
     @property
     def stats(self):
@@ -451,7 +486,8 @@ class EwfDisk(io.RawIOBase):
 
     def describe(self) -> str:
         e = self.evidence
-        kind = "SMART image (EWF-S01" if getattr(self, "smart", False) else "EnCase image (EWF-E01"
+        kind = "SMART image (EWF-S01" if getattr(self, "smart", False) else \
+            "EnCase logical evidence file (L01" if getattr(self, "logical", False) else "EnCase image (EWF-E01"
         parts = [f"{kind}, {e.segments} segment file{'s' if e.segments > 1 else ''}",
                  MEDIA_TYPES.get(e.media.media_type, f"media type {e.media.media_type:#x}")]
         for key in ("case number", "evidence number", "examiner", "acquired"):
