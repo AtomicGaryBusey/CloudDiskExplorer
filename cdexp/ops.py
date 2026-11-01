@@ -2505,7 +2505,6 @@ def run_xfs_log(session, opts, log) -> Result:
     counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
     copies: dict = {}           # inode -> arrays of (item index, transaction ordinal, generation), used copies
     low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
-    directories: set = set()    # inodes seen as directories, whose names make paths
     owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
     entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state)
     claims = _XfsLogClaims(geo)
@@ -2520,8 +2519,6 @@ def run_xfs_log(session, opts, log) -> Result:
                 seen[0].append(i), seen[1].append(t_index), seen[2].append(found["generation"])
                 if found["inode"] > 0xFFFFFFFF:
                     low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
-                if found["mode"] & 0o170000 == 0o040000:
-                    directories.add(found["inode"])
                 claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
             for e in found.get("entries", ())[1:]:
                 entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live"))
@@ -2548,8 +2545,9 @@ def run_xfs_log(session, opts, log) -> Result:
             return generations[k - 1]
         return generations[0]
 
-    names: dict = {}            # (inode, generation) -> (directory inode, name), or a set of them when more than one
-    dir_names: dict = {}        # directory inode -> the same, for paths
+    # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
+    # is a generation too: an inode number freed and used again for another folder must not lend it its path.
+    names: dict = {}
     block_owner: dict = {}
 
     def add(table, key, pair):
@@ -2566,15 +2564,11 @@ def run_xfs_log(session, opts, log) -> Result:
             if daddr not in block_owner:
                 block_owner[daddr] = owners.get(daddr) or _xfs_block_owner(fs, daddr)
             owner = block_owner[daddr]
-        directories.add(owner)
+        owner_generation = generation_at(owner, i, t_index) if owner is not None else None
         targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
         for target in targets:
-            add(names, (target, generation_at(target, i, t_index)), (owner, name))
+            add(names, (target, generation_at(target, i, t_index)), (owner, owner_generation, name))
     del entry_facts
-    for (target, _generation), pairs in names.items():
-        if target in directories:
-            for pair in pairs if isinstance(pairs, set) else (pairs,):
-                add(dir_names, target, pair)
 
     def pairs_of(table, key):
         have = table.get(key)
@@ -2583,26 +2577,35 @@ def run_xfs_log(session, opts, log) -> Result:
 
     paths: dict = {}
 
-    def path_of(ino, depth=0):
-        """A directory's path: the index's, else from names in the log, else "(directory inode N)"."""
-        if ino in paths:
-            return paths[ino]
+    def path_of(ino, generation=None, depth=0):
+        """A directory's path at a generation: the index's when the inode on the volume is still that generation
+        (or no copy in the log says which it was), else from its names in the log, else "(directory inode N)"."""
+        key = (ino, generation)
+        if key in paths:
+            return paths[key]
         row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND kind = 'dir' AND deleted = 0",
                                        (ino,)).fetchone() if ino is not None else None
-        if row:
+        current = inode_now(ino) if row and generation is not None else None
+        logged = pairs_of(names, key) if ino is not None else set()
+        if row and (generation is None or isinstance(current, tuple) and current[1] == generation):
             text = row["path"]
-        elif ino is not None and depth < 32 and ino in dir_names:
-            parent, name = sorted(pairs_of(dir_names, ino))[0]
-            text = path_of(parent, depth + 1).rstrip("/") + "/" + cli._printable(
+        elif logged and depth < 32:
+            parent, parent_generation, name = sorted(logged, key=lambda p: (p[0] is None, p[0] or 0, p[1] or 0,
+                                                                            p[2]))[0]
+            text = path_of(parent, parent_generation, depth + 1).rstrip("/") + "/" + cli._printable(
                 name.decode("utf-8", "surrogateescape"))
+        elif ino is None:
+            text = "(directory not known)"
+        elif row:
+            text = f"(directory inode {ino}, generation {generation}: another folder has its number now)"
         else:
-            text = f"(directory inode {ino})" if ino is not None else "(directory not known)"
-        paths[ino] = text
+            text = f"(directory inode {ino})"
+        paths[key] = text
         return text
 
     def joined(pairs):
-        return sorted({path_of(d).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
-                       for d, n in pairs})
+        return sorted({path_of(d, g).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
+                       for d, g, n in pairs})
 
     now: dict = {}
 
@@ -2655,7 +2658,7 @@ def run_xfs_log(session, opts, log) -> Result:
                 if "link" in found:
                     row["link"] = cli._printable(found["link"].decode("utf-8", "surrogateescape"))
                 if "entries" in found:
-                    row["directory"] = path_of(ino)
+                    row["directory"] = path_of(ino, generation)
                     entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
                                 "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
                     row["entries"] = " | ".join(f"{e['name']} -> {e['inode']}" for e in entries)
@@ -2690,7 +2693,9 @@ def run_xfs_log(session, opts, log) -> Result:
                                 notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
                         row["sha256"] = hashed[key]
             elif kind == "directory block":
-                row.update(block=found["daddr"] * L.BB, directory=path_of(found["owner"]),
+                row.update(block=found["daddr"] * L.BB,
+                           directory=path_of(found["owner"], generation_at(found["owner"], index, trans.ordinal)
+                                             if found["owner"] is not None else None),
                            inode=found["owner"])
                 entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
                             "inode": e["inode"], "state": e["state"]} for e in found["entries"]]

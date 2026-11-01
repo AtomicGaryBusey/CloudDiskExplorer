@@ -1720,6 +1720,21 @@ many deleted, `logbsize=256k`, the 64 MiB log wrapped once, then a shutdown): 26
 finds them, 264 with good CRCs and one partly overwritten; the active part's 37,275 items as `xfs_logprint -t`.
 `cdexp xfs-log` on it: 186,656 rows in about 8 s, 150 MB at its peak.
 
+On a real system (2026-10-31, with the owner's OK): the RHEL 9 test VM's snapshot (`rhel9`, taken 2026-10-12 after
+a clean shutdown), read through a 2-hour read-only grant that was revoked as soon as the logs were copied. Six XFS
+volumes (`/boot` and five LVs), each with a 64 MiB log, none wrapped: 1,036 records, all as `xfs_logprint -d` finds
+them, every CRC good except the first record of each log (mkfs's, which has none); all 72,172 inode and buffer items
+and 913 other items as `xfs_logprint -t -i -b -s 0` gives them. 442 files are in the logs and no longer on the
+volumes: on `rootlv`, the lock and backup files `useradd` makes in `/etc`; on `varlv`, mostly the Azure agent's
+RunCommand extension (an initramfs it unpacked and deleted, its event files), 382 of them with their blocks still
+free and so their data's SHA-256.
+
+That run found a bug: a folder's path was looked up by its inode number alone, so the deleted initramfs folders
+were named after the live folders under `/var/log/azure` that had taken their inode numbers since. A folder's path
+now goes with its generation too, as a file's name does: the index's path only while the inode on the volume is
+the same generation, else the folder's own names in the log. `make-xfs-log.sh` now deletes a folder with a file in
+it and makes new folders, one of which XFS gives the deleted folder's number (`olddir`, then `/keep/d3`).
+
 ## 87. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).

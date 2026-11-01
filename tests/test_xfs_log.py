@@ -120,10 +120,10 @@ def test_files_made_and_deleted_in_one_mount(images, tmp_path, monkeypatch):
     rows, result = _rows(images["clean"], tmp_path, monkeypatch)
     for path in ("/fresh/f1.txt", "/block/gone.txt"):
         before = MANIFEST[path][0]
-        used, freed = _copies(rows, before["inode"])
+        used, freed = _copies(rows, before["inode"])[:2]      # later copies: a new folder took the number
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert (used["kind"], used["size"], used["extents"], used["names"]) == ("file", before["size"], want, path)
-        assert used["inode_now"] == "free" and used["blocks_state"] == "free"
+        assert used["inode_now"] != "in use, the same file" and used["blocks_state"] == "free"
         assert used["sha256"] == before["sha256"]                  # its own hash: the size is in the copy
         assert freed["kind"] == "free" and freed["names"] == path and freed["generation"] == used["generation"] + 1
         assert freed["changed"] > used["changed"]
@@ -136,8 +136,8 @@ def test_files_made_and_deleted_in_one_mount(images, tmp_path, monkeypatch):
         ["entries_json"])
     grow = _copies(rows, MANIFEST["/keep/grow.txt"][0]["inode"])
     assert [r["size"] for r in grow] == [12, 23, 23] and {r["inode_now"] for r in grow} == {"in use, the same file"}
-    assert result.summary["clean"] is True and result.summary["inodes_only_in_log"] == 2
-    assert result.summary["records"] == 10 and result.summary["not_committed"] == 0
+    assert result.summary["clean"] is True and result.summary["inodes_only_in_log"] == 3     # f1, gone, inner
+    assert result.summary["records"] == 14 and result.summary["not_committed"] == 0
     assert any("unmounted cleanly" in n for n in result.notes)
     assert all("active log" not in r["state"] for r in rows)
 
@@ -145,15 +145,15 @@ def test_files_made_and_deleted_in_one_mount(images, tmp_path, monkeypatch):
 def test_a_log_not_replayed(images, tmp_path, monkeypatch):
     rows, result = _rows(images["dirty"], tmp_path, monkeypatch)
     before = MANIFEST["/dirty.txt"][0]
-    dirty = _copies(rows, before["inode"])
-    newest = dirty[-1]
+    newest = _copies(rows, before["inode"])[-1]
     assert newest["names"] == "/dirty.txt" and newest["size"] == before["size"]
     assert newest["sha256"] == before["sha256"] and newest["inode_now"] == "free"     # not on the volume yet
     assert newest["state"] == "committed; in the active log: replayed on the next mount"
-    # the same inode was fresh/f1.txt before: its names and blocks go with each generation
-    f1 = next(r for r in dirty if r["names"] == "/fresh/f1.txt" and r["kind"] == "file")
+    # fresh/f1.txt's blocks were given to dirty.txt: its copy says so, and has no hash of another file's data
+    f1 = next(r for r in _copies(rows, MANIFEST["/fresh/f1.txt"][0]["inode"]) if r["kind"] == "file")
+    assert f1["names"] == "/fresh/f1.txt" and f1["sha256"] is None
     assert f1["blocks_state"] == f"used again later in the log (inode {before['inode']}, generation " \
-                                 f"{newest['generation']})" and f1["sha256"] is None
+                                 f"{newest['generation']})"
     assert result.summary["clean"] is False
     assert any("does not end with an unmount record" in n for n in result.notes)
     hashless, _ = _rows(images["dirty"], tmp_path, monkeypatch, no_hash=True)
@@ -420,3 +420,20 @@ def test_a_name_that_is_not_utf8_is_written_escaped(images, tmp_path, monkeypatc
     named = [r for r in rows if r["entries"] and "go" in r["entries"] and "ne.txt" in r["entries"]]
     assert named and all("go\\uDCFFne.txt -> " in r["entries"]
                          and {"go\\uDCFFne.txt"} & {e["name"] for e in json.loads(r["entries_json"])} for r in named)
+
+
+def test_a_deleted_folder_keeps_its_own_path_after_its_inode_is_used_again(images, tmp_path, monkeypatch):
+    """olddir was deleted with olddir/sub/inner.txt, then a new folder took olddir's inode number. The file's path is
+    built from the deleted folder's own generation in the log, not from the folder that has the number now (on a
+    RHEL 9 volume, folders of a deleted initramfs tree were named after live folders under /var/log)."""
+    reuse = MANIFEST["reuse"]
+    taken = [path for path, ino in reuse["now"].items() if ino == reuse["olddir"]]
+    assert taken                                            # the fixture shows the reuse
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    before = MANIFEST["/olddir/sub/inner.txt"][0]
+    used = next(r for r in _copies(rows, before["inode"]) if r["kind"] == "file")
+    assert used["names"] == "/olddir/sub/inner.txt" and used["sha256"] == before["sha256"]
+    olddir = [r for r in _copies(rows, reuse["olddir"]) if r["kind"] == "dir" and r["entries"] and "sub" in r["entries"]]
+    assert olddir and all(r["directory"] == "/olddir" for r in olddir)
+    newdir = [r for r in _copies(rows, reuse["olddir"]) if r["kind"] == "dir" and r["names"] == taken[0]]
+    assert newdir and all(r["inode_now"] == "in use, the same file" for r in newdir)

@@ -41,9 +41,48 @@
    "sha256": "437676fc89b5fa863c66362a9f525a1152f6b6205542403ddbd0b1a294d8f112"
   }
  ],
+ "/olddir/sub/inner.txt": [
+  {
+   "inode": 655489,
+   "size": 24,
+   "extents": [
+    [
+     0,
+     57354,
+     1
+    ]
+   ],
+   "sha256": "9cced0442eed90987b6ac32c3d82e143084d9ecafb0b8b2187d472ba08425a04"
+  }
+ ],
+ "reuse": {
+  "olddir": 262333,
+  "now": {
+   "/keep/d1": 786560,
+   "/keep/d2": 134,
+   "/keep/d3": 262333,
+   "/keep/d4": 655552,
+   "/keep/d5": 786561,
+   "/keep/d6": 135,
+   "/keep/d7": 262334,
+   "/keep/d8": 655553,
+   "/keep/d9": 786562,
+   "/keep/d10": 136,
+   "/keep/d11": 262335,
+   "/keep/d12": 655554,
+   "/keep/d13": 786563,
+   "/keep/d14": 137,
+   "/keep/d15": 262784,
+   "/keep/d16": 655555,
+   "/keep/d17": 786564,
+   "/keep/d18": 138,
+   "/keep/d19": 262785,
+   "/keep/d20": 655556
+  }
+ },
  "/dirty.txt": [
   {
-   "inode": 134,
+   "inode": 139,
    "size": 6000,
    "extents": [
     [

@@ -672,7 +672,8 @@ the owner on 2026-10-27.
   and freed extents, so files made and deleted before their inodes were written in place come back with their names,
   sizes and data; checked against `xfs_logprint` (research log 86). Left: deleted entries in the GUI's tree; v4
   (non-CRC) volumes and v1 logs not tested; an external log device, B+tree-format extent lists and attribute forks
-  in the log not read; a log on a real system not read yet (the RHEL 9 and EBS disks need the owner's OK).)
+  in the log not read. Read on the RHEL 9 test VM's six volumes 2026-10-31 (research log 86); its logs were clean
+  and unwrapped, so a real wrapped or dirty log is still to be seen.)
 
 ### Verification passes (find the gaps, do not assume them)
 

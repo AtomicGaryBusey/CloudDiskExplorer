@@ -5,7 +5,8 @@
 # whole log, from its first block (-s 0: the records before the tail too), as the reference (xfs-log-*.logprint.txt.xz).
 #   clean: after a remount, made and deleted within one mount (synced between, so their inodes were logged with
 #          their extents): fresh/f1.txt in a new short-form directory, block/gone.txt in a block directory;
-#          keep/grow.txt, a file written before the remount, grown; then a clean unmount.
+#          keep/grow.txt, a file written before the remount, grown; olddir/sub/inner.txt, deleted with its
+#          folders, whose inode number a new folder (keep/dN) then took; then a clean unmount.
 #   dirty: the clean image mounted again, dirty.txt made and synced, then the file system shut down (xfs_io's
 #          shutdown -f: the log is written, nothing more), so the log holds what the volume does not.
 # Needs Docker, privileged (the image is mounted to make and delete files as the kernel does); run from the repo root:
@@ -47,6 +48,21 @@ sync
 record fresh/f1.txt block/gone.txt keep/grow.txt
 rm fresh/f1.txt block/gone.txt
 sync
+# a folder deleted with a file in it, then new folders: XFS gives the first of them the deleted folder's inode number
+mkdir -p olddir/sub && echo "inside a deleted folder" > olddir/sub/inner.txt && sync
+record olddir/sub/inner.txt
+OLD=$(stat -c %i olddir)
+rm -rf olddir && sync
+for i in $(seq 1 20); do mkdir keep/d$i; done
+sync
+python3 - "$OLD" <<'PY'
+import json, os, sys
+out = json.load(open("/tmp/xfs-log.json"))
+out["reuse"] = {"olddir": int(sys.argv[1]),
+                "now": {f"/keep/{n}": os.stat(f"/mnt/x/keep/{n}").st_ino for n in os.listdir("/mnt/x/keep")
+                        if n.startswith("d")}}
+json.dump(out, open("/tmp/xfs-log.json", "w"), indent=1)
+PY
 cd / && umount /mnt/x
 xfs_logprint -t -i -b -o -s 0 $W/xfs.img > /out/xfs-log-clean.logprint.txt 2>&1 || true
 cp $W/xfs.img $W/clean.img

@@ -4099,7 +4099,8 @@ the ring, those before the tail too, and lists its items oldest first. One row p
 - `inode`: an inode as it was logged: `kind` (`free` once it was freed), `mode`, `size`, `links`, `generation`, the
   four times, `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`), a symbolic link's target in `link`, a short-form
   directory's `entries`, and `names`, from the directory entries in the log that point at this inode and
-  generation. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
+  generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
+  now is named from its own entries in the log, not given the new folder's path. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
   another file (generation N)`, `free`, or `no inode there on the volume (its chunk not written in place)`.
 - `directory block`: the directory entries found in the logged parts of a directory block, as
   `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
