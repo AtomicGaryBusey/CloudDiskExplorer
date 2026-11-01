@@ -2858,9 +2858,14 @@ def run_yara(session, opts, log) -> Result:
                 continue
             path = cli._printable(row["path"])
             try:
-                data = b"".join(files.stream(session.volume, session.disk, row))
-                if len(data) > max_size:
-                    raise ValueError(f"it read as {len(data)} bytes, more than {max_size}")
+                pieces, total = [], 0
+                for piece in files.stream(session.volume, session.disk, row):
+                    total += len(piece)
+                    if total > max_size:            # its index size said less: stop before holding the rest
+                        raise ValueError(f"it reads as more than {max_size} bytes, though its size is {size}")
+                    pieces.append(piece)
+                data = b"".join(pieces)
+                del pieces
                 read_bytes += len(data)
                 found = scanner.scan(data, row["path"])
             except TimeoutError:

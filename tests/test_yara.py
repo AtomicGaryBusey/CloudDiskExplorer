@@ -144,3 +144,22 @@ def test_a_name_that_is_not_utf8_is_scanned():
 
     with pytest.raises(analysis.ApiError, match="4 GiB"):
         analysis.Analyses._options("yara", {"rules": RULES, "max_size": 5 << 30})
+
+
+def test_a_file_that_reads_longer_than_its_size_is_cut_off_while_read(tmp_path, monkeypatch):
+    """The index says 4 bytes; the stream (crafted extents, a decompressor) gives far more. Reading stops once the
+    total passes --max-size, before the rest is held."""
+    session = _session(tmp_path, monkeypatch, {"/small.bin": b"tiny"})
+    taken = []
+
+    def endless(volume, disk, row):
+        for _ in range(1000):
+            taken.append(1)
+            yield b"A" * 1024
+
+    monkeypatch.setattr(files, "stream", endless)
+    rules = tmp_path / "r.yar"
+    rules.write_text("rule every_file { condition: true }")
+    result = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)], max_size=10_000), lambda m: None)
+    assert list(result.rows) == [] and result.summary["unreadable"] == 1 and len(taken) == 10
+    assert any("more than 10000 bytes, though its size is 4" in n for n in result.notes)
