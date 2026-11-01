@@ -2861,13 +2861,15 @@ def run_recent(session, opts, log) -> Result:
 
 
 INSTALLS_COLUMNS = ["time", "kind", "name", "version", "process", "content_type", "packages", "package_file", "prefix",
-                    "token", "path", "note"]
+                    "token", "paths", "path", "note"]
+INSTALL_FILES_COLUMNS = ["package", "path", "kind", "mode", "uid", "gid", "size", "mtime", "checksum", "link",
+                         "on_volume", "differences", "bom"]
 
 
 def run_installs(session, opts, log) -> Result:
     """macOS install history (installs.py): each InstallHistory.plist entry and each package receipt, by time, each
     receipt named by the install it came with, and the packages of an install whose receipt is gone."""
-    from . import files, installs
+    from . import bom, files, installs
 
     index = session.index
 
@@ -2904,6 +2906,28 @@ def run_installs(session, opts, log) -> Result:
                 receipts.append((got, r))
     log(f"reading {len(entries)} install history entr(ies) and {len(receipts)} package receipt(s)")
 
+    def bom_of(r):
+        """The receipt's bill of materials (beside it, .bom for .plist): (its index row, entries), or (row or None,
+        a note)."""
+        row = live(r["path"][:-len(".plist")] + ".bom")
+        if row is None:
+            return None, "no .bom beside the receipt"
+        try:
+            return row, bom.read(read(row, bom.MAX_BOM))
+        except Exception as exc:
+            return row, f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}"
+
+    patterns = getattr(opts, "files", None)
+    if patterns:
+        def entry(path):
+            if path == "/":
+                return {"kind": "dir", "size": None, "mtime": None, "link": None}
+            return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                         if not r["deleted"]), None)
+
+        return _install_files(session, receipts, patterns, bool(getattr(opts, "check", False)), bom_of, entry, log)
+    boms = {r["path"]: bom_of(r) for _, r in receipts}
+
     def rows(result):
         have = {g["package"] for g, _ in receipts}
         by_package: dict = {}
@@ -2916,18 +2940,21 @@ def run_installs(session, opts, log) -> Result:
             out.append({"time": e["time"], "kind": "install", "name": e["name"], "version": e["version"],
                         "process": e["process"], "content_type": e["content_type"],
                         "packages": ", ".join(e["packages"]) or None, "package_file": None, "prefix": None,
-                        "token": None, "path": installs.HISTORY,
+                        "token": None, "paths": None, "path": installs.HISTORY,
                         "note": f"no receipt on this volume for {', '.join(missing)} (removed, forgotten with "
                                 "pkgutil --forget, or on another volume)" if missing else None})
         for g, r in receipts:
             # The install it came with: the history entry naming the package, nearest in time.
             near = min(by_package.get(g["package"], []), default=None,
                        key=lambda e: abs((e["time"] or 0) - (g["time"] or 0)))
+            _bom_row, listed = boms[r["path"]]
+            note = "; ".join(n for n in (None if near else "not in the install history",
+                                         listed if isinstance(listed, str) else None) if n)
             out.append({"time": g["time"], "kind": "receipt", "name": near and near["name"], "version": g["version"],
                         "process": g["process"], "content_type": None, "packages": g["package"],
                         "package_file": g["package_file"], "prefix": g["prefix"], "token": g["token"],
-                        "path": r["path"],
-                        "note": None if near else "not in the install history"})
+                        "paths": None if isinstance(listed, str) else len(listed), "path": r["path"],
+                        "note": note or None})
         out.sort(key=lambda x: (x["time"] is None, x["time"] or 0, x["kind"]))
         for x in out:
             yield {k: (_ns_text(v) if k == "time" else cli._printable(v) if isinstance(v, str) else v)
@@ -2936,12 +2963,97 @@ def run_installs(session, opts, log) -> Result:
                               packages_without_receipt=len({p for e in entries for p in e["packages"]} - have))
         result.notes.append("times are UTC; an install is an InstallHistory.plist entry (entries stay after a "
                             "package is removed); a receipt is a package pkgutil knows of, named by the install that "
-                            "listed it nearest in time")
+                            "listed it nearest in time; paths: how many its bill of materials lists (--files lists "
+                            "them)")
         if not entries and not receipts:
             result.notes.append("no install history or receipts found (open the Data volume, or macOS as it boots)")
         result.notes.extend(notes)
 
     return _simple_result("installs", INSTALLS_COLUMNS, rows)
+
+
+def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Result:
+    """`installs --files`: each path the bills of materials of the matching packages list, compared with the volume:
+    whether it is there, and how it differs (kind, size, modification time, link target; with `check`, a file's
+    checksum, which reads it)."""
+    import posixpath
+
+    from . import bom, files
+
+    chosen = [(g, r) for g, r in receipts if any(fnmatch.fnmatchcase(g["package"], p) for p in patterns)]
+    notes = [] if chosen else [f"no receipt of a package matching {', '.join(cli._printable(p) for p in patterns)}"]
+    log(f"listing the files of {len(chosen)} package(s)" + (", reading each to check its checksum" if check else ""))
+
+    def on_volume(prefix, path):
+        """The volume path of a BOM path; None for one outside the package's root (".."; a second top record)."""
+        if path != "." and not path.startswith("./") or any(c in ("", ".", "..") for c in path.split("/")[1:]):
+            return None
+        base = "/" + (prefix or "/").strip("/")
+        return posixpath.normpath(posixpath.join(base, path[2:])) if path != "." else posixpath.normpath(base)
+
+    def compare(e, row, sums):
+        differs = []
+        kind = {"file": "file", "dir": "dir", "symlink": "symlink"}.get(e.kind, "other")
+        if row["kind"] != kind:
+            return [f"kind {row['kind']}"]
+        if kind == "file" and (row["size"] or 0) != e.size:
+            differs.append(f"size {row['size']}")
+        if kind != "dir" and e.mtime and row["mtime"] is not None and row["mtime"] // 10 ** 9 != e.mtime:
+            differs.append(f"mtime {cli._time_full(row['mtime'])}")
+        if kind == "symlink" and row["link"] != e.link:
+            differs.append(f"target {cli._printable(row['link'] or '')}")
+        if check and kind == "file" and (row["size"] or 0) == e.size:      # also when only the time differs
+            c = bom.Cksum()
+            try:
+                for piece in files.stream(session.volume, session.disk, row):
+                    c.update(piece)
+            except Exception as exc:
+                return [f"not read: {cli._printable(str(exc)[:200])}"]
+            sums[0] += 1
+            if c.digest() != e.checksum:
+                differs.append(f"checksum {c.digest()}")
+        return differs
+
+    def rows(result):
+        counts = Counter()
+        sums = [0]
+        for g, r in chosen:
+            bom_row, listed = bom_of(r)
+            if isinstance(listed, str):
+                notes.append(f"{cli._printable(g['package'])}: {listed}")
+                continue
+            for e in listed:
+                path = on_volume(g["prefix"], e.path)
+                row = entry(path) if path is not None else None
+                if path is None:
+                    path, state, differs = e.path, "outside the package's root", []
+                elif row is None:
+                    state, differs = "not found", []
+                else:
+                    differs = compare(e, row, sums)
+                    state = "differs" if differs else "same"
+                counts[state] += 1
+                yield {"package": cli._printable(g["package"]), "path": cli._printable(path), "kind": e.kind,
+                       "mode": f"{e.mode:o}", "uid": e.uid, "gid": e.gid,
+                       "size": e.size if e.kind != "dir" else None,
+                       "mtime": _ns_text(e.mtime * 10 ** 9) if e.mtime and e.kind != "dir" else None,
+                       "checksum": e.checksum if e.kind == "file" else None,
+                       "link": cli._printable(e.link) if e.link is not None else None,
+                       "on_volume": state, "differences": "; ".join(differs) or None,
+                       "bom": cli._printable(bom_row["path"])}
+        result.summary.update(packages=len(chosen), same=counts["same"], differs=counts["differs"],
+                              not_found=counts["not found"], outside_root=counts["outside the package's root"],
+                              checksums_compared=sums[0])
+        result.notes.append("on_volume compares each path with this volume: same, differs (kind, size, "
+                            "modification time to the second, link target" + (", checksum" if check else
+                            "; --check also compares each file's checksum, which reads it") + ") or not found "
+                            "(removed, or on another volume: open macOS as it boots to see the system and data "
+                            "volumes together); a folder's size and time are not compared; a record outside the "
+                            "package's root (.) is listed as the bill of materials names it and not compared. The "
+                            "bill of materials was written at install time: a file updated since then differs too")
+        result.notes.extend(notes)
+
+    return _simple_result("installs", INSTALL_FILES_COLUMNS, rows)
 
 
 PERSISTENCE_COLUMNS = ["kind", "scope", "user", "label", "program", "run_at_load", "keep_alive", "schedule", "disabled",

@@ -3054,6 +3054,8 @@ def cmd_installs(args):
     """macOS install history (see ops.run_installs)."""
     from . import ops
 
+    if args.check and not args.files:
+        raise SystemExit("--check needs --files")
     session = Session(args)
     _emit(ops.run_installs(session, args, log), args.format, args.output)
     session.close()
@@ -5641,7 +5643,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("installs", cmd_installs, "macOS install history: each install (InstallHistory.plist: "
                                                "macOS updates, packages, App Store apps, security data) and each "
-                                               "package receipt, by time")
+                                               "package receipt, by time; with --files, the files a "
+                                               "package's bill of materials lists, compared with the volume")
+    p.add_argument("--files", nargs="+", metavar="PACKAGE",
+                   help="list these packages' files (identifiers, or patterns such as 'com.apple.pkg.*' or '*') "
+                        "from their bills of materials (.bom), each compared with the volume: same, differs or "
+                        "not found")
+    p.add_argument("--check", action="store_true",
+                   help="with --files, also read each file and compare its checksum with the bill of materials'")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("persistence", cmd_persistence, "macOS persistence: launchd jobs (daemons and agents), what "

@@ -221,7 +221,8 @@ file-system change history in `/.fseventsd` (deleted files' names, renames, perm
 checked against Apple's own API); `cdexp persistence` lists launchd daemons and agents with what launchd and
 Background Task Management recorded of each (disabled, allowed, last run), login items, the records of removed jobs,
 and login hooks; `cdexp installs` gives the install history (updates, packages, App Store apps, security data)
-with each package receipt; `cdexp recent` lists each user's recent apps, documents, servers and folders and the
+with each package receipt, and with `--files` what each package installed (its bill of materials, read as Apple's
+`lsbom` reads it), each file compared with the volume (and with `--check`, its checksum); `cdexp recent` lists each user's recent apps, documents, servers and folders and the
 volumes the Finder sidebar remembers, each item's bookmark read without resolving it; `cdexp ds-store` reads the
 Finder's `.DS_Store` files (names of items since deleted or moved, Trash put-back places, earlier records left in the
 file); `cdexp grep` searches the contents of a volume's files in one job (text, bytes or regular
@@ -580,6 +581,7 @@ listed here.
 | Yogesh Khatri's [spotlight_parser](https://github.com/ydkhatri/spotlight_parser) | The Spotlight store.db and dbStr map layouts, the item and value encodings `cdexp/spotlight.py` reads (written from it; no code copied); checked against the volume's own inodes on a macOS 27 VM | GPL-3.0; used as documentation |
 | Wim Lewis's Mac::Finder::DSStore format notes, Mark Mentovai's [DS_Store file format](https://wiki.mozilla.org/DS_Store_File_Format) notes and the Kaitai Struct [ds_store](https://formats.kaitai.io/ds_store/) specification | The buddy allocator, record tree, record codes and value types `cdexp/dsstore.py` reads (written from them; no code copied); checked on a macOS 27 Mac's .DS_Store files by their own record counts | Documentation |
 | Apple's `pkgutil` | The package receipts `installs` reads were checked against `pkgutil --pkg-info` | Verification |
+| Apple's `lsbom`, `mkbom`, `cksum` and the bom(5) manual page | `cdexp/bom.py` reads bills of materials (no format document is published; written from the manual page and what lsbom prints of mkbom's output) and was checked against `lsbom` on 192 BOMs (1,132,681 paths); its checksums against `cksum` | Documentation; verification |
 | Apple's `sfltool dumpbtm` and `launchctl print-disabled` | What `persistence` reads from Background Task Management stores and launchd's overrides was checked against them on a macOS 27 VM, and its type, flag and disposition names are theirs | Verification |
 | Public research on TCC (the `auth_value` and `auth_reason` codes) and Apple's `csreq` tool | The meanings `tcc` gives a grant's access and reason (Apple documents neither), and the text form its code requirements are checked against | Documentation; verification |
 | [libyal libpff](https://github.com/libyal/libpff)'s "Personal Folder File (PFF) format" by Joachim Metz | The layout of the OST version 36 (4 KiB pages and their footers, compressed blocks and their 24-byte footers, node B-tree entries) that `mail`'s unused-space scan reads | Documentation |

@@ -1669,7 +1669,30 @@ one segment each, 64 sectors of 4,096 bytes a chunk, deflate.
 Result: 9,219 and 13,867 files byte-identical to ewfexport's, all 732 and 936 folders present, every recorded MD5
 matching. `tests/test_l01.py::test_the_real_l01s` repeats it where `.cache/l01-ngdc` holds them.
 
-## 85. Open questions
+## 85. Package bills of materials against lsbom (2026-10-31)
+
+The `.bom` beside each package receipt is Apple's BOMStore. No format document is published; bom(5) says what it
+holds, and the layout was read from the files themselves with `lsbom` as the reference: a big-endian header, a block
+table, named variables, and B+trees (`Paths`, `HLIndex`, `VIndex`, `Size64`). Read from the cdexp-macOS VM's disk with
+the VM stopped (10 receipts) and from this Mac's own receipts (182; counts only here).
+
+- A `Paths` leaf pair is (info, name): info is a path ID and the block of its details (type, architecture, mode with
+  its file type bits, uid, gid, mtime, a 32-bit size, checksum, link length and target); name is the parent's ID and
+  the name. lsbom prints depth first from `.`, each folder's children in the tree's order, and leaves out folders'
+  size, time and checksum.
+- `com.apple.files.data-template` keeps three records lsbom does not print: `..`, `../Data.symlink-patterns` and
+  `.TemporaryItems`, top records beside `.` (parent 0). cdexp lists them and does not compare them with the volume.
+- `Size64`: 7 of this Mac's BOMs hold 3 to 18 files of 4 GiB or more. Each leaf pair is a block of the 64-bit size and a
+  block holding the number of the file's details block. Without it those sizes were cut to 32 bits.
+- The checksum is POSIX `cksum`'s CRC: 300 of 300 installed Apple files on this Mac gave the BOM's value.
+
+Result: every path, mode, owner, size, time, checksum and link target as lsbom gives it, in its order: 192 BOMs,
+1,132,681 paths, 31,525 link targets. `tests/test_bom.py` round-trips a folder through mkbom and lsbom on macOS.
+On the VM, `installs --files '*' --check` (13,450 paths, 32 s): 8,828 files the same, 58 of another size, 40 of the
+same size with other contents, 23 touched only, 6 files now links, 74 files and 36 folders not found (the template's
+Gatekeeper bundle among them), and `/private/etc/localtime` pointing at the zone chosen at setup.
+
+## 86. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

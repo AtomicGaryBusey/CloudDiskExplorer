@@ -93,7 +93,7 @@ KINDS = {
     "spotlight": (None, {"deleted_only": False, "grep": None, "attributes": False, "format": "csv",
                          "output": None}),
     "ds-store": (None, {"under": None, "records": False, "format": "csv", "output": None}),
-    "installs": (None, {"format": "csv", "output": None}),
+    "installs": (None, {"files": None, "check": False, "format": "csv", "output": None}),
     "persistence": (None, {"all": False, "format": "csv", "output": None}),
     "fsevents": (None, {"path": None, "grep": None, "flags": None, "format": "csv", "output": None}),
     "unified-log": (None, {"path": None, "after": None, "before": None, "grep": None, "process": None,
@@ -538,6 +538,12 @@ class Analyses:
             if not isinstance(body.get("records", False), bool):
                 raise ApiError(400, "records must be true or false", "bad_request")
             opts.update(under=text("under"), records=body.get("records") is True)
+        elif kind == "installs":
+            if not isinstance(body.get("check", False), bool):
+                raise ApiError(400, "check must be true or false", "bad_request")
+            opts.update(files=strings("files"), check=body.get("check") is True)
+            if opts["check"] and not opts["files"]:
+                raise ApiError(400, "check needs files", "bad_request")
         elif kind == "persistence":
             if not isinstance(body.get("all", False), bool):
                 raise ApiError(400, "all must be true or false", "bad_request")

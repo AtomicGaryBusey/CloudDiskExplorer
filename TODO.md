@@ -619,8 +619,9 @@ the owner on 2026-10-27.
   (writing the VM's crontab was refused, "Operation not permitted", from `prlctl exec`), configuration profiles, macOS 12 and earlier's
   `backgrounditems.btm`, and whether a removed job's record survives a restart), ~~plist recent items~~ (done 2026-10-31: `cdexp recent`, shared file lists and the Finder's recent folders,
   bookmarks checked against Foundation on the macOS 27.0.1 VM; the pre-10.13 `com.apple.recentitems.plist` not
-  read) and ~~install history~~ (done 2026-10-31: `cdexp installs`, checked against `pkgutil`; a package's
-  `.bom` file list not read yet), ~~`.DS_Store` (folder listings, including
+  read) and ~~install history~~ (done 2026-10-31: `cdexp installs`, checked against `pkgutil`; each package's
+  `.bom` file list too, `installs --files [--check]`, checked against `lsbom` on 192 BOMs: research log 85; the hard
+  link and `VIndex` trees and fat binaries' per-architecture records not read), ~~`.DS_Store` (folder listings, including
   deleted names)~~ (done 2026-10-31: `cdexp ds-store`; checked on a macOS 27 Mac's 225 files by their own record
   counts, not against an independent reader; the comment and put-back codes not seen on the VM). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.

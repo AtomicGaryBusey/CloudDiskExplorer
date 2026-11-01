@@ -171,7 +171,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "spotlight", label: "Spotlight store…", icon: <DocumentSearch16Regular />, hint: "cdexp spotlight: the metadata Spotlight kept of each file (kind, dates, last use, use count, download source), deleted files' too, with their paths" },
   { group: "macOS", kind: "ds-store", label: ".DS_Store files…", icon: <DocumentSearch16Regular />, hint: "cdexp ds-store: the items the Finder recorded in each folder (often since deleted or moved), their recorded times, sizes, comments and Trash put-back places" },
   { group: "macOS", kind: "recent", label: "Recent items…", icon: <History16Regular />, hint: "cdexp recent: each user's recent apps, documents, servers and folders, each app's Open Recent, the Finder sidebar and tags, with where each item was" },
-  { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time" },
+  { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time; or the files a package installed, compared with the volume" },
   { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, last run); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
@@ -646,9 +646,12 @@ export function AnalysisDialog({
         return sources.length ? { sources } : {};
       case "srum":
         return { ...withPaths(), ...(srumTables.length ? { tables: srumTables } : {}) };
+      case "installs": {
+        const packages = grep.split(/[\s,]+/).filter(Boolean);
+        return packages.length ? { files: packages, ...(loadedFiles ? { check: true } : {}) } : {};
+      }
       case "tasks":
       case "tcc":
-      case "installs":
       case "recent":
         return {};
       case "xfs-deleted":
@@ -1089,6 +1092,16 @@ export function AnalysisDialog({
                   </Field>
                   <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
                             label="One row per record, with its code and value (--records)" />
+                </>
+              )}
+              {kind === "installs" && (
+                <>
+                  <Field label="Files of these packages (--files)"
+                         hint="Package identifiers or patterns, separated by spaces: com.apple.pkg.* or * for all. Empty: the install history and receipts">
+                    <Input className="mono" value={grep} placeholder="com.example.*" onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Checkbox checked={loadedFiles} disabled={!grep.trim()} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                            label="Read each file and compare its checksum too (--check)" />
                 </>
               )}
               {kind === "persistence" && (

@@ -59,7 +59,7 @@ def test_the_installs_command(tmp_path, monkeypatch):
     result = ops.run_installs(session, types.SimpleNamespace(), lambda m: None)
     rows = list(result.rows)
     assert [r["kind"] for r in rows] == ["receipt", "install", "install", "receipt", "receipt", "install"]
-    assert rows[0]["note"] == "not in the install history" and rows[0]["time"] == "2026-10-20T17:45:35.0000000Z"
+    assert rows[0]["note"] == "not in the install history; no .bom beside the receipt" and rows[0]["time"] == "2026-10-20T17:45:35.0000000Z"
     tools = rows[2]
     assert tools["packages"] == ", ".join(PARALLELS + ["com.example.removed"])
     assert tools["note"].startswith("no receipt on this volume for com.example.removed")

@@ -2070,7 +2070,7 @@ login without being brought to the front). The Go to Folder keys were not used o
 macOS install history: what was installed, when and by what. Open the Data volume, or macOS as it boots.
 
 ```
-cdexp installs [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp installs [-v LABEL] [--files PACKAGE ... [--check]] [--format csv|json] [-o FILE] DISK
 ```
 
 One row per install and per package receipt, by `time`:
@@ -2082,11 +2082,36 @@ One row per install and per package receipt, by `time`:
 - **`receipt`**: a package `pkgutil` knows of, from `/private/var/db/receipts` and Apple's
   `/Library/Apple/System/Library/Receipts`: its identifier (`packages`), `version`, install time (to the
   microsecond), `process`, `prefix` (where it was installed), the `.pkg` file's name (`package_file`) and the install
-  `token` (one per install session). `name` is the install that listed the package nearest in time.
+  `token` (one per install session). `name` is the install that listed the package nearest in time. `paths` is how
+  many paths its bill of materials (the `.bom` beside the receipt) lists; a receipt without one says so in `note`.
 
 Checked against `pkgutil --pkg-info` on a macOS 27 Mac: all 182 packages it knew, the same identifier, version and
 install time. On the cdexp-macOS VM, the history showed the XProtect updates macOS installed by itself while the VM
-ran unattended. The files each package installed (its `.bom`) are not read yet.
+ran unattended.
+
+**`--files PACKAGE ...`** lists what the packages installed instead: each path their bills of materials list
+(identifiers, or patterns such as `'com.apple.pkg.*'` or `'*'`), with the `kind`, `mode`, `uid`, `gid`, `size`,
+`mtime` (UTC), `checksum` and `link` the BOM recorded at install time, and how the volume compares (`on_volume`):
+
+- `same`: the same kind, and for a file the same size and modification time (to the second), for a link the same
+  target. A folder's size and time are not compared.
+- `differs`: `differences` says how (`size N`, `mtime T`, `target X`, `kind K`, `checksum N`). A file updated since
+  the install differs too: macOS's own updates replace files that the template or an earlier package installed.
+- `not found`: removed, or on another volume (open macOS as it boots to see the system and data volumes together).
+- `outside the package's root`: a record the BOM keeps beside `.` (`..` and what is under it, in
+  `com.apple.files.data-template`), or a `.` or `..` name under it, listed as the BOM names it and not compared.
+
+The GUI's Analyze > macOS > Install history form takes the packages and `--check` the same way.
+
+**`--check`** also reads each file of the same size and compares its checksum with the BOM's (POSIX `cksum`'s CRC),
+so a file whose contents changed with its size and time kept is found, and one only touched is told apart from one
+rewritten. It reads every such file: on the cdexp-macOS VM's 10 packages (13,450 paths), 32 seconds.
+
+On the cdexp-macOS VM, `--files '*' --check` found the XProtect files and launch agents macOS's updates replaced after
+the data template was written, `/private/etc/localtime` pointing at the zone set at setup, a Gatekeeper bundle a later
+update removed, and 40 files of the same size whose contents changed. The BOM reader gives what Apple's `lsbom` gives
+for every path, mode, owner, size, time, checksum and link target, in its order (192 BOMs, 1,132,681 paths, 64-bit
+sizes included). Not read: the hard link (`HLIndex`) and `VIndex` trees, and a fat binary's per-architecture records.
 
 ### persistence
 
