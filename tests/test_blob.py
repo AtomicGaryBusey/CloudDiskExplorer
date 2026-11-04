@@ -1,5 +1,6 @@
 import json
 import os
+import types
 
 from cdexp.blob import RemoteDisk, redact
 
@@ -89,9 +90,11 @@ def test_connection_failures_are_described_in_words(monkeypatch):
     monkeypatch.setattr(blob.time, "sleep", lambda _s: None)   # the retries' back-off
     with pytest.raises(blob.RemoteError) as raised:
         RemoteDisk("https://example.invalid/disk.vhd?sig=SECRET")
-    assert "cannot resolve host example.invalid" in str(raised.value)
+    assert "cannot resolve the host of the disk's source" in str(raised.value)
+    assert raised.value.source == "https://example.invalid/disk.vhd"         # for the CLI's own error line
     assert "SECRET" not in str(raised.value) and "HTTPSConnectionPool" not in str(raised.value)
-    with pytest.raises(blob.RemoteError, match="127.0.0.1 refused the connection"):
+    assert "example.invalid" not in str(raised.value)
+    with pytest.raises(blob.RemoteError, match="the disk's source refused the connection"):
         RemoteDisk("http://127.0.0.1:9/disk.vhd")
 
 
@@ -256,8 +259,12 @@ def test_errors_name_a_source_by_host_and_file_only(monkeypatch):
     with pytest.raises(blob.RemoteError) as raised:
         RemoteDisk("https://alice:hunter2@share.example/s/TOKENinPATH123/evidence/disk.E01")
     text = str(raised.value)
-    assert "share.example reset the connection" in text and "disk.E01" in text
+    # the cdexp MCP server's eval round r1104: the message reaches row data, so it names neither host nor file either;
+    # the exception carries them for the person running cdexp
+    assert "the disk's source reset the connection" in text
+    assert "share.example" not in text and "disk.E01" not in text
     assert "TOKENinPATH123" not in text and "hunter2" not in text and "alice" not in text
+    assert raised.value.source == "https://share.example/…/disk.E01"
 
 
 def test_redaction_does_not_depend_on_how_a_library_quoted_the_url(monkeypatch):
@@ -278,7 +285,8 @@ def test_redaction_does_not_depend_on_how_a_library_quoted_the_url(monkeypatch):
     with pytest.raises(blob.RemoteError) as raised:
         RemoteDisk("https://share.example/s/TöKEN x/disk.E01")
     text = str(raised.value)
-    assert "KEN" not in text and "disk.E01" in text and "share.example" in text
+    assert "KEN" not in text and "disk.E01" not in text and "share.example" not in text
+    assert raised.value.source == "https://share.example/…/disk.E01"
 
 
 def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
@@ -313,3 +321,38 @@ def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
     assert stored.result.summary["read_failures"] == 1
     assert stored.result.notes[0].startswith("1 read(s) from the disk's source failed after every retry")
     assert job.message.startswith("2 row(s). 1 read(s) from the disk's source failed")
+
+
+def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsys):
+    """The cdexp MCP server's eval round r1104: exif rows' notes read "not read: HTTP 500 Internal Server Error from
+    https://archive.org/.../001Win10.E14": row data, which goes into reports, named the host and the image's segment.
+    The message says "the disk's source"; only the CLI's own error line adds the host and file name."""
+    import pytest
+
+    from cdexp import blob, cli
+
+    path = tmp_path / "img"
+    path.write_bytes(bytes(range(256)) * 64)
+    server, url, gets = _faulty_server(path, lambda n, rng: 500)
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    try:
+        disk = RemoteDisk(url + "?sig=SECRET", cache_dir=None)
+        with pytest.raises(blob.RemoteError) as raised:
+            disk.seek(0)
+            disk.read(100)
+    finally:
+        server.shutdown()
+    assert str(raised.value).startswith("HTTP 500") and "from the disk's source" in str(raised.value)
+    assert "127.0.0.1" not in str(raised.value) and "disk.img" not in str(raised.value)
+    assert raised.value.source.endswith("/disk.img") and "SECRET" not in raised.value.source
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    server, url, gets = _faulty_server(path, lambda n, rng: 500)
+    try:
+        with pytest.raises(SystemExit):
+            cli.main(["info", url + "?sig=SECRET"])
+    finally:
+        server.shutdown()
+    err = capsys.readouterr().err
+    assert "from the disk's source" in err and "/disk.img)" in err and "SECRET" not in err

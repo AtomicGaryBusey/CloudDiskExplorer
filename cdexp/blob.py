@@ -85,9 +85,22 @@ class Stats:
 
 
 class RemoteError(OSError):
-    """A request to the blob failed. The message never contains a SAS token."""
+    """A request to the blob failed. The message never contains a SAS token, nor the source's host or file name: it
+    reaches row data (a file an analysis could not read says why in its row, which goes into reports), so it says "the
+    disk's source"; `source` holds where() of the URL for the CLI's own error line (the cdexp MCP server's eval round
+    r1104: exif rows named the archive.org host and the image's segment file)."""
 
     status: int | None = None   # the HTTP status, when the server answered
+    source: str | None = None   # where(): scheme, host and file name, for a message to the person running cdexp
+
+
+SOURCE = "the disk's source"
+
+
+def _remote_error(message: str, target: str, status: int | None = None) -> RemoteError:
+    error = RemoteError(message)
+    error.source, error.status = target, status
+    return error
 
 
 _BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.I)
@@ -271,7 +284,7 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
         return f"{host} did not answer in time"
     if "NameResolutionError" in text or "Failed to resolve" in text or "nodename nor servname" in text \
             or "Name or service not known" in text or "getaddrinfo failed" in text:
-        return f"cannot resolve host {host} (check the URL, the network or DNS)"
+        return f"cannot resolve the host of {host} (check the URL, the network or DNS)"
     if "Connection refused" in text or "ConnectionRefusedError" in text or "WinError 10061" in text:
         return f"{host} refused the connection"
     if "Connection reset" in text or "ConnectionResetError" in text or "Connection aborted" in text:
@@ -419,44 +432,44 @@ class RemoteDisk(io.RawIOBase):
                     hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
                             }.get(status, "")
-                    error = RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
-                    error.status = status
                     FAILED_REQUESTS.add()
-                    raise error
+                    raise _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
                 else:
                     if self.auth is not None:
                         self.auth.check(proof, response)
                     if method == "GET" and byte_range is not None and status != 206:
                         FAILED_REQUESTS.add()
-                        raise RemoteError(f"{target} ignored the Range header (HTTP {status})")
+                        raise _remote_error(f"{SOURCE} ignored the Range header (HTTP {status})", target, status)
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
                         FAILED_REQUESTS.add()
-                        raise RemoteError(f"{target} changed since it was opened (ETag {answered}, not "
-                                          f"{self.etag_header}); open it again to read the new version")
+                        raise _remote_error(f"{SOURCE} changed since it was opened (ETag {answered}, not "
+                                            f"{self.etag_header}); open it again to read the new version", target)
                     with self.stats.lock:
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
             except requests.RequestException as exc:
-                last_error = _plain_failure(exc, urlsplit(self.url).hostname or target) or \
-                    scrub(f"{type(exc).__name__}: {exc}")
+                last_error = _plain_failure(exc, SOURCE) or scrub(f"{type(exc).__name__}: {exc}")
                 # The URL's query and path never reach a message, however a library quoted them (percent-encoded
                 # or not): every URL in the text becomes where()'s host and file name, and urllib3's "url: PATH" the
                 # same; the exact strings are replaced too.
-                last_error = _QUOTED_PATH.sub(f"url: {target}", _ANY_URL.sub(lambda m: where(m.group(0)), last_error))
+                last_error = _QUOTED_PATH.sub(f"url: {SOURCE}", _ANY_URL.sub(SOURCE, last_error))
+                host = urlsplit(self.url).hostname
+                if host:
+                    last_error = last_error.replace(host, SOURCE)
                 for secret in (query, path if path.count("/") > 1 else ""):
                     if secret:
                         for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
                             last_error = last_error.replace(form, "<redacted>")
                 if attempt == RETRIES - 1:
                     FAILED_REQUESTS.add()
-                    raise RemoteError(f"request to {target} failed: {last_error}") from None
+                    raise _remote_error(f"request to {SOURCE} failed: {last_error}", target) from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             time.sleep(wait)
         FAILED_REQUESTS.add()
-        raise RemoteError(f"giving up on {target} after {RETRIES} attempts: {last_error}")
+        raise _remote_error(f"giving up on {SOURCE} after {RETRIES} attempts: {last_error}", target)
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}

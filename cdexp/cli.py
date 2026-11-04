@@ -6258,7 +6258,9 @@ def main(argv=None, prog: str = "cdexp"):
             import traceback
 
             print(_terminal(scrub("".join(traceback.format_exc()))), file=sys.stderr)
-        print(f"{prog}: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
+        source = getattr(exc, "source", None) if isinstance(exc, RemoteError) else None   # host and file name only
+        print(f"{prog}: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}"
+              + (f" ({_printable(scrub(source))})" if source else ""), file=sys.stderr)
         print("(set CDEXP_DEBUG=1 for details)", file=sys.stderr)
         sys.exit(2)
     finally:

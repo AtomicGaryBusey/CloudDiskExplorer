@@ -5482,9 +5482,13 @@ with the manifest.
 An unexpected error is printed as one line, followed by a hint:
 
 ```
-cdexp: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.azure.net/xxxx/abcd (the SAS may have expired or been revoked)
+cdexp: error: RemoteError: HTTP 403 Forbidden from the disk's source (the SAS or signed URL may have expired or been revoked) (https://md-xxxx.blob.storage.azure.net/…/abcd)
 (set CDEXP_DEBUG=1 for details)
 ```
+
+A read error's own text says "the disk's source", never its host or file name: the same text reaches results (a
+file an analysis could not read says why in its row, and rows go into reports). Only this line, for the person
+running cdexp, adds the source's scheme, host and file name in parentheses.
 
 The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...` and
 `?token=` forms that `requests` puts in its messages, and non-printable characters escaped. Expected
