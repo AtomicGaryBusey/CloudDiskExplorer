@@ -285,6 +285,8 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert placeholder["name_taken_by"] == "101-1, 0 s after this was deleted"
     assert download["took_name_of"] == "100-1: renamed to its name 0 s after it was deleted"
     assert json.loads(download["names"]) == ["/Downloads/report.pdf.crdownload", "/Downloads/report.pdf"]
+    # each name's own time: the rename's is 10:00:09, not the creation's 10:00:01 (agents read that as the rename's)
+    assert json.loads(download["name_times"]) == ["2026-10-24T10:00:01Z", "2026-10-24T10:00:09Z"]
     assert download["created"] == "2026-10-24T10:00:01Z" and download["closes"] == 1
     assert result.summary["lifecycles"] == 2
     # A name taken back more than a minute later is not a replacement
