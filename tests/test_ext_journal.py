@@ -533,8 +533,12 @@ def test_the_only_name_heard_after_the_deletion_is_likely_its_name():
     assert before["likely_name"] is None and before["likely_from"].startswith("none: every name heard")  # older
     two = _run(_slack_only(DTIME + 60, second_name=b"notes.bak"), "ext-deleted")[0][0]     # names disagree: none
     assert two["likely_name"] is None and "notes.bak" in two["names"]
+    # and says why, rather than leaving an empty likely_name beside two names (the MCP server's runs of 2026-11-04)
+    assert two["likely_from"].startswith("none: every name heard") and two["likely_basis"] is None
+    assert row["likely_basis"] == "only-name-after-deletion"
     live = _run(_deleted_image()[0], "ext-deleted")[0][0]
     assert live["likely_from"] == "live in the last directory copy before its deletion"
+    assert live["likely_basis"] == "live-before-deletion"
 
 
 def test_deleted_time_filters():
@@ -569,6 +573,28 @@ def test_a_name_first_seen_after_the_file_was_made_is_its_own():
     assert own["likely_name"] == "notes.bak" and own["likely_from"].startswith("the only name first seen after")
     none = with_crtime(DTIME + 65)                                  # made after both: neither name is its own
     assert none["likely_name"] is None and none["likely_from"].startswith("none: every name heard")
+    assert own["likely_basis"] == "only-name-after-creation" and none["likely_basis"] is None
+    # no creation time (ext3, 128-byte inodes): nothing gave a reason before, and likely_name was empty beside two
+    # names with likely_from null too (the cdexp MCP server's eval runs of 2026-11-04)
+    unknown = with_crtime(0)
+    assert unknown["likely_name"] is None and unknown["likely_from"].startswith("none: no name was live")
+    assert "the 2 names heard differ" in unknown["likely_from"] and "no creation time" in unknown["likely_from"]
+
+
+def test_the_likely_name_is_always_among_the_names(monkeypatch):
+    """names keeps the first MAX_NAMES_PER_INODE names heard; the likely one was left out when it came later, so
+    likely_name disagreed with names (the cdexp MCP server's eval runs of 2026-11-04). Its file type is judged
+    against the likely name, not the first heard."""
+    number = _deleted_image()[1]["inode"]
+    data = bytearray(_slack_only(DTIME + 60, second_name=b"notes.bak"))      # notes.txt heard first, then notes.bak
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (number - 1) * fs.sb.s_inode_size
+    struct.pack_into("<II", data, slot + 0x90, DTIME + 60, 500_000_000 << 2)  # made between: notes.bak is its own
+    monkeypatch.setattr(ops, "MAX_NAMES_PER_INODE", 1)
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["likely_name"] == "notes.bak" and "notes.bak [likely its name when deleted]" in row["names"]
+    assert "notes.txt" in row["names"]                                         # the first, within the cap
+    assert [n["name"] for n in json.loads(row["names_json"]) if n["likely"]] == ["notes.bak"]
 
 
 def test_names_with_separators_are_one_entry_in_the_json_lists():

@@ -4205,7 +4205,7 @@ seen after it was made is its own (`the only name first seen after this inode's 
 heard is older, none is given, and `likely_from` says so: on the OSDFCon 2019 webserver, `ofs-lib.c` and
 `ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
 90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and
-MySQL's temporaries): 1,898 of the 1,913 inodes with a name heard; the other 15 say why not. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
+MySQL's temporaries): 1,898 of the 1,913 inodes with a name heard; the other 15 say why not. Whenever names are heard and none is given, `likely_from` says why, starting `none:` (with no creation time, as on ext3, it says that too). `likely_basis` gives the rule as a code, strongest first: `live-before-deletion`, `only-name-after-creation`, `only-name-after-deletion` (an earlier file of the same inode could have had that name), or empty when none is given. `names` keeps the first 16 names heard, and always the likely one. `file_type` and `type_mismatch` judge the data against `likely_name`, or the first name heard when there is none. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
 their data is read; inodes on the orphan list (no deletion time) are left out then, and a note counts what was.
 `parent_dir` is the
 folder the likely name (or, without one, every name) was in: the directory the journal's copy of that block names
