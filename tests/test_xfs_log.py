@@ -474,3 +474,11 @@ def test_a_freed_copy_is_the_generation_before_it(images, tmp_path, monkeypatch)
     rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
     copies = _copies(rows, gone)
     assert [(r["kind"], r["names"]) for r in copies[:2]] == [("free", "/block/gone.txt"), ("dir", "/olddir")]
+
+
+def test_every_file_system_an_analysis_takes_has_a_name_for_its_refusal():
+    """The GUI's wrong-file-system refusal names each fs_type a kind allows; one missing raised KeyError (a 500)
+    instead of the 400 (reported by the cdexp MCP session)."""
+    from cdexp.gui import analysis as A
+    allowed = {f for fs_types, _ in A.KINDS.values() if fs_types for f in fs_types}
+    assert allowed <= set(A.FS_NAMES)

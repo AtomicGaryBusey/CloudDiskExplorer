@@ -29,6 +29,10 @@ EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 
 # kind -> (file systems it works on, None for any; option defaults as the CLI's argparse would give them)
 NTFS = ("ntfs",)
+# how a refusal names the file systems a kind works on (every fs_type in KINDS)
+FS_NAMES = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT", "exfat": "exFAT",
+            "udf": "UDF", "ext": "ext", "xfs": "XFS", "f2fs": "F2FS", "reiserfs": "ReiserFS"}
+
 KINDS = {
     "check-volume": (("ntfs", "refs", "fat", "exfat", "udf"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
@@ -658,8 +662,8 @@ class Analyses:
                 fs_type = state.open_volume().fs_type
         if allowed and fs_type not in allowed and not (kind == "check-archive" and isinstance(body, dict)
                                                        and body.get("path")):   # an archive file in any volume
-            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT", "udf": "UDF"}
-            raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
+            raise ApiError(400, f"{kind} works on {' and '.join(FS_NAMES.get(f, f) for f in allowed)} volumes only",
+                           "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
