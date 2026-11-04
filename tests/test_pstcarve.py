@@ -98,7 +98,7 @@ def test_recovered_messages_reach_mail_with_their_sender_resolved(monkeypatch):
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: data)
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [dict(received)], []))
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
     result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
     rows = list(result.rows)

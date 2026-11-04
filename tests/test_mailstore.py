@@ -105,7 +105,7 @@ def test_the_command_lists_each_message(monkeypatch):
                "recipients": [{"name": "iaman", "address": "i@x", "type": "to"}], "delivered": 10 ** 18,
                "attachments": [{"name": "a.zip", "size": 3}], "body_length": 5, "body_preview": "hello"}
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [message], ["a note"]))
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))      # no mbox beside it
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))      # no mbox beside it
     result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
     rows = list(result.rows)
@@ -194,7 +194,7 @@ def test_exchange_addresses_become_smtp_and_sent_mail_gets_from_and_to(monkeypat
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
     log = dict(rows[1], recipients=[], display_to="spy", sender="Sync", sender_address=None)
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [rows[1], log], []))
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
     result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
     found = list(result.rows)
@@ -230,7 +230,7 @@ def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeyp
     row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"!BDN" + b"\x00" * 600)
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
 
     class App:
         jobs = JobManager()
@@ -259,7 +259,7 @@ def test_a_store_that_reads_counts_none_not_read(monkeypatch):
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [], []))
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
     result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
     list(result.rows)
@@ -277,3 +277,51 @@ def test_the_server_says_which_optional_readers_are_missing(server, monkeypatch)
     assert readers["pypff"]["installed"] is False and readers["pypff"]["extra"] == "mail"
     assert "not read" in readers["pypff"]["without"]
     assert "optional-readers" in server.json("GET", "/api/info")["features"]
+
+
+def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
+    """The cdexp MCP server's eval runs of 2026-11-04: which messages the store's own account sent; stores that hold
+    nothing; and other programs' mail on the volume, which mail does not read."""
+    import fnmatch
+
+    stores = {"/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost": [
+        {"folder": "/Root/Sent Items", "subject": "a", "sender_address": "iaman.informant@nist.gov"},
+        {"folder": "/Root/Sent Items", "subject": "b", "header_from": "Iaman <IAMAN.INFORMANT@nist.gov>"},
+        {"folder": "/Root/Sent Items", "subject": "c", "sender_address": "spy@example.com"},
+        {"folder": "/Root/Inbox", "subject": "d", "header_from": "spy <spy@example.com>"},
+        {"folder": "/Root/Inbox", "subject": "e"}],                                # no sender: not known
+        "/Users/informant/AppData/Local/Microsoft/Outlook/archive.pst": [],
+        "/Users/other/mail/x.pst": [{"folder": "/Root/Inbox", "subject": "f", "sender_address": "a@b.c"}]}
+    found = {(p, 0): {"path": p, "deleted": 0} for p in stores}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (found, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [dict(m) for m in stores[data.decode()]],
+                                                                       []))
+    files = ["/Users/u/AppData/Local/Microsoft/Windows Live Mail/Inbox/1.eml",
+             "/Users/u/AppData/Local/Microsoft/Windows Live Mail/Inbox/2.eml", "/Users/u/Library/Mail/V10/x.emlx"]
+
+    def execute(query, *params):
+        patterns = params[0] if params else ()
+        return [{"path": f} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
+    index = types.SimpleNamespace(db=types.SimpleNamespace(execute=execute))
+    result = ops.run_mail(types.SimpleNamespace(index=index, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    rows = {r["subject"]: r for r in result.rows}
+    assert [rows[s]["from_owner"] for s in "abcde"] == [True, True, False, False, None]
+    assert rows["f"]["from_owner"] is None                       # no Sent folder, no address in the name
+    text = " ".join(result.notes)
+    assert "iaman.informant@nist.gov, from sent 2 of the 3 messages" in text
+    assert result.summary["empty_stores"] == 1 and "hold no message: /Users/informant/AppData/Local/Microsoft/" \
+        "Outlook/archive.pst" in text
+    assert result.summary["clients_not_read"] == {"Windows Live Mail, Windows Mail or loose messages (.eml)": 2,
+                                                  "Apple Mail (.emlx)": 1}
+    assert "not read: Windows Live Mail, Windows Mail or loose messages (.eml), 2 file(s), in /Users/u/AppData/Local/" \
+        "Microsoft/Windows Live Mail/Inbox: mail does not parse them" in text
+
+
+def test_an_ost_named_after_an_address_gives_the_owner_without_a_sent_folder():
+    assert ops._store_owner([{"folder": "/Inbox", "sender_address": "x@y.z"}], "/a/Me@Example.com.ost") == (
+        "me@example.com", "the store's file name (Outlook names a store after its account's address)")
+    assert ops._store_owner([{"folder": "/Inbox"}], "/a/Me@Example.com.mbox") == (None, None)
+    split = [{"folder": "/Sent", "sender_address": f"{n}@x.y"} for n in "abc"]           # no address sent half
+    assert ops._store_owner(split, "/a/b.pst") == (None, None)

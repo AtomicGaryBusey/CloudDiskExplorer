@@ -2735,7 +2735,7 @@ write: "Windows" on the Data Leakage PC, four times on 2015-03-24. The name is t
 program, as Windows' own burning would, which the text says is an inference: Microsoft does not document the name
 Explorer gives; and Windows 2000 to XP's Dhcp 1007, from its strings: the network card's MAC address and the address
 it configured itself, a 169.254 one named as APIPA, which Windows gives when no DHCP server answers: on the CFReDS
-Hacking Case, `00:10:A4:93:3E:09` with `169.254.242.213`; Windows 2000 to XP's W32Time 35 (the time source the clock was set from, with this machine's and the server's addresses where the string has them: `time.windows.com`, 192.168.1.111 to 207.46.130.100, on the Hacking Case), Workstation 3260 (the workgroup or domain joined: workgroup `EVIL`) and EventLog 6011 (the computer's old and new names: `MACHINENAME` to `N-1A9ODN6ZXK4LQ`); and from Vista on, the Security log's logons, from their fields: 4624 and 4625 (the account, the logon type in words, the address and workstation it came from, the program, and for a failure the reason from `SubStatus` or `Status`), 4634 and 4647 (logoffs; `TargetLogonId` pairs each with its 4624) and 4648 (explicit credentials: whose, for which server). The Security decoders follow Microsoft's documented fields and are not yet checked against a real `Security.evtx` here), `chunk` (the 64 KiB chunk it was read from) and
+Hacking Case, `00:10:A4:93:3E:09` with `169.254.242.213`; Windows 2000 to XP's W32Time 35 (the time source the clock was set from, with this machine's and the server's addresses where the string has them: `time.windows.com`, 192.168.1.111 to 207.46.130.100, on the Hacking Case), Workstation 3260 (the workgroup or domain joined: workgroup `EVIL`) and EventLog 6011 (the computer's old and new names: `MACHINENAME` to `N-1A9ODN6ZXK4LQ`); and from Vista on, the Security log's logons, from their fields: 4624 and 4625 (the account, the logon type in words, the address and workstation it came from, the program, and for a failure the reason from `SubStatus` or `Status`), 4634 and 4647 (logoffs; `TargetLogonId` pairs each with its 4624) and 4648 (explicit credentials: whose, for which server). The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
@@ -2998,7 +2998,18 @@ RTF control words are dropped, and paragraphs become line breaks. `--bodies` add
 `body` column. Messages
 libpff finds outside every folder are listed with `orphan` true: these are deleted.
 
-Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0). libpff is native code, so it runs in a
+`from_owner` says whether a message's sender is the store's own account. That is inferred per store, and a note
+gives each store's address and what it rests on: the address that sent most of the messages in its Sent Items (or
+Sent, or Outbox) folder, when it sent at least half; else, for an Outlook store named after an address (Outlook names
+an `.ost` after its account's), that address. It is empty where no address could be inferred, or the message has no
+sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
+named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
+`.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
+`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, and Eudora's `.mbx`. A store that could not be read is
+counted in `summary.stores_not_read` and said in the first note.
+
+Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
+first note and `summary.missing_readers` say so. libpff is native code, so it runs in a
 separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
 up to 2 GiB. Bodies are shown in full only with `--bodies`: mail is personal data, and long.
 

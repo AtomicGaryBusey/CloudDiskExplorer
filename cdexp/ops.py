@@ -4686,7 +4686,44 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "note", "body"]
+                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "from_owner", "note",
+                "body"]
+SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
+# mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
+UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
+               ("Apple Mail (.emlx)", ("%.emlx", "%.partial.emlx")),
+               ("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
+               ("Lotus Notes databases (.nsf)", ("%.nsf",)),
+               ("Eudora mailboxes (.mbx)", ("%.mbx",))]
+_ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>\s]+)>|([^\s<>,;\"]+@[^\s<>,;\"]+)")
+
+
+def _mail_address(m) -> str | None:
+    """A message's sender's address, casefolded: its own, else the one in its From header."""
+    if m.get("sender_address") and "@" in m["sender_address"]:
+        return m["sender_address"].strip().casefold()
+    found = _ADDRESS.search(m.get("header_from") or "")
+    return (found[1] or found[2]).casefold() if found else None
+
+
+def _store_owner(items, path) -> tuple[str | None, str | None]:
+    """(the address a store's own account sends from, what says so), or (None, None): the address that sent most of
+    the messages in its Sent Items (or Sent, Outbox) folder, when it sent at least half of them; else, for an Outlook
+    store named after an address (Outlook names an .ost after the account's), that address. An inference either way."""
+    import collections
+
+    sent = collections.Counter(a for m in items
+                               if (m.get("folder") or "").rstrip("/").rsplit("/", 1)[-1].casefold() in SENT_FOLDERS
+                               and (a := _mail_address(m)))
+    if sent:
+        address, count = sent.most_common(1)[0]
+        if count * 2 >= sum(sent.values()):
+            return address, f"sent {count} of the {sum(sent.values())} messages with an address in its Sent folder"
+    stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    found = _ADDRESS.fullmatch(stem)
+    if found and path.lower().endswith((".ost", ".pst")):
+        return stem.casefold(), "the store's file name (Outlook names a store after its account's address)"
+    return None, None
 
 
 MATCH_SECONDS = 1               # a recovered message and an indexed one: sent (or received) times this close
@@ -4774,6 +4811,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "submitted": _ns_text(item["sent"]), "created": None, "modified": None, "conversation_topic": None,
             "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
+            "from_owner": None,
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
             "body": None}
@@ -4881,6 +4919,7 @@ def run_mail(session, opts, log) -> Result:
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
+    empty, owners = [], []          # stores read that hold no message; each store's own address and its basis
     indexed: dict = {}          # Windows Search's messages on this volume, read once when a message is recovered
 
     def rows(result):
@@ -4892,7 +4931,8 @@ def run_mail(session, opts, log) -> Result:
             try:
                 data = _read_capped(session, row, mailstore.MAX_STORE)
                 if not data:
-                    continue                # an empty mbox: a folder with nothing in it
+                    empty.append(path)      # an empty mbox: a folder with nothing in it
+                    continue
                 if mbox.is_mbox(data):
                     items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
                 elif data.startswith(dbx.MAGIC):
@@ -4915,6 +4955,11 @@ def run_mail(session, opts, log) -> Result:
                     no_reader.append(path)
                 continue
             problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
+            if not items:
+                empty.append(path)
+            owner, basis = _store_owner(items, path) if items else (None, None)
+            if owner:
+                owners.append(f"{cli._printable(path)}: {cli._printable(owner)}, from {basis}")
             for m in items:
                 messages += 1
                 if is_outlook:
@@ -4948,9 +4993,25 @@ def run_mail(session, opts, log) -> Result:
                        or None, "attachment_count": None if m.get("attachments_unknown") else len(attachments),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
-                       "identifier": m.get("identifier"), "note": m.get("note"), "body": m.get("body")}
+                       "identifier": m.get("identifier"),
+                       "from_owner": None if owner is None or _mail_address(m) is None else _mail_address(m) == owner,
+                       "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
-                              stores_not_read=len(not_read))
+                              stores_not_read=len(not_read), empty_stores=len(empty))
+        unread_clients = {}
+        if not opts.path:           # the whole volume searched: say what other mail programs left, which is not read
+            for what, patterns in UNREAD_MAIL:
+                where = " OR ".join("name LIKE ?" for _ in patterns)
+                hits = [r["path"] for r in index.db.execute(
+                    f"SELECT path FROM entries WHERE kind = 'file' AND ({where}) LIMIT 100001", patterns)]
+                if hits:
+                    unread_clients[what] = len(hits)
+                    folders = list(dict.fromkeys(h.rsplit("/", 1)[0] or "/" for h in hits))
+                    result.notes.append(f"not read: {what}, {len(hits) if len(hits) <= 100000 else 'more than 100000'} "
+                                        f"file(s), in {cli._printable(', '.join(folders[:3]))}"
+                                        + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
+                                        + ": mail does not parse them")
+        result.summary["clients_not_read"] = unread_clients
         if no_reader:
             result.summary["missing_readers"] = ["libpff-python"]
         if outlook:
@@ -4980,6 +5041,13 @@ def run_mail(session, opts, log) -> Result:
                             f"orphan items are messages libpff found outside every folder (deleted), or messages "
                             f"an mbox file marks deleted (Thunderbird's X-Mozilla-Status) but still holds")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        if empty:
+            result.notes.append(f"{len(empty)} mail store(s) read that hold no message: "
+                                + ", ".join(cli._printable(p) for p in empty[:50])
+                                + (f" and {len(empty) - 50} more" if len(empty) > 50 else ""))
+        if owners:
+            result.notes.append("from_owner: whether a message's sender is the store's own account, inferred per "
+                                "store (null where none could be): " + "; ".join(owners[:50]))
         result.notes.extend(problems)
         if not_read:      # evidence left out is said first, not as one note among many
             result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
