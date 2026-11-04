@@ -1448,22 +1448,35 @@ def run_browser_history(session, opts, log) -> Result:
 
 # -- exif ------------------------------------------------------------------------------------------------
 
-EXIF_COLUMNS = ["file", "deleted", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
+EXIF_COLUMNS = ["file", "deleted", "media", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
                 "latitude", "longitude", "altitude", "gps_time", "map_datum", "gps_edit_signs", "orientation", "width",
-                "height", "note", "latitude_dms", "longitude_dms"]
+                "height", "duration", "note", "latitude_dms", "longitude_dms"]
+OTHER_VIDEO = ("avi", "mkv", "wmv", "asf", "mpg", "mpeg", "m2v", "vob", "flv", "webm", "ogv", "mts", "m2ts", "ts",
+               "divx", "rm", "rmvb")    # video exif does not read: named, not read
 
 
 def run_exif(session, opts, log) -> Result:
-    """EXIF and GPS from photos (exif.py): each file named, or every image under each folder named (by extension, or
-    by its first bytes for the rest, both capped), deleted files too; one row per file."""
-    from . import exif, files
+    """EXIF and GPS from photos (exif.py), and the metadata of MP4 and QuickTime videos (mp4meta.py): each file named,
+    or every image and video under each folder named (by extension, or by its first bytes for the rest, both capped),
+    deleted files too; one row per file. Videos of other formats are named in a note, not read."""
+    from . import exif, files, mp4meta
+
+    def wanted(name):
+        return exif.is_image_name(name) or mp4meta.is_video_name(name)
+
+    def other_video(name):
+        return "." in name and name.rsplit(".", 1)[1].lower() in OTHER_VIDEO
+
+    skipped: list = []          # (path, deleted) of videos in formats not read
 
     index = session.index
     found, missing, capped = {}, [], []
     checks, walked, sniffed = 0, 0, set()
     if not opts.path:       # every file the index has with an image's extension, live and deleted (no content read)
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0 ORDER BY path, deleted"):
-            if exif.is_image_name(row["name"]):
+            if other_video(row["name"]):
+                skipped.append((row["path"], row["deleted"]))
+            elif wanted(row["name"]):
                 if len(found) >= exif.MAX_EXIF_FILES:
                     capped.append(f"more than {exif.MAX_EXIF_FILES} image files: the rest are not read")
                     break
@@ -1489,16 +1502,20 @@ def run_exif(session, opts, log) -> Result:
                 capped.append(f"more than {exif.MAX_EXIF_FILES} image files: the rest under "
                               f"{cli._printable(entry['path'])} are not read")
                 break
-            if not exif.is_image_name(row["name"]):
+            if other_video(row["name"]):
+                skipped.append((row["path"], row["deleted"]))
+                continue
+            if not wanted(row["name"]):
                 if checks >= exif.MAX_EXIF_TYPE_CHECKS:
                     continue
                 checks += 1
-                if files.file_type(session.volume, row)["file_type"] not in exif.IMAGE_TYPES:
+                if files.file_type(session.volume, row)["file_type"] not in exif.IMAGE_TYPES + mp4meta.VIDEO_TYPES:
                     continue
                 sniffed.add((row["path"], row["deleted"], row["ref"]))
             found[(row["path"], row["deleted"], row["ref"])] = row
     log(f"reading EXIF from {len(found)} file(s)")
-    counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0}
+    counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0, "videos": 0,
+              "videos_not_read": len(skipped)}
     local = set()
 
     def rows():
@@ -1511,22 +1528,37 @@ def run_exif(session, opts, log) -> Result:
                 counts["unreadable"] += 1
                 photo = exif.Photo(notes=[f"not read: {str(exc)[:200]}"])
             else:
-                photo = exif.read(fh, row["size"])
+                try:
+                    fh.seek(0)
+                    head = fh.read(12)
+                except Exception as exc:
+                    head, photo = None, exif.Photo(notes=[f"not read: {str(exc)[:200]}"])
+                    counts["unreadable"] += 1
+                if head is not None:
+                    photo = mp4meta.read(fh, row["size"]) if mp4meta.is_video(head) else exif.read(fh, row["size"])
+            counts["videos"] += photo.media == "video"
             counts["with_exif"] += photo.exif
             counts["with_gps"] += photo.latitude is not None
             local.update(photo.local_times)
-            yield {"file": row["path"], "deleted": bool(row["deleted"]), "make": photo.make, "model": photo.model,
+            yield {"file": row["path"], "deleted": bool(row["deleted"]), "media": photo.media, "make": photo.make, "model": photo.model,
                    "software": photo.software, "datetime_original": photo.datetime_original,
                    "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
                    "latitude": photo.latitude, "longitude": photo.longitude, "altitude": photo.altitude,
                    "latitude_dms": photo.latitude_dms, "longitude_dms": photo.longitude_dms,
                    "gps_time": photo.gps_time, "map_datum": photo.map_datum,
                    "gps_edit_signs": "; ".join(photo.gps_edit_signs) or None, "orientation": photo.orientation,
-                   "width": photo.width, "height": photo.height,
+                   "width": photo.width, "height": photo.height, "duration": photo.duration,
                    "note": "; ".join((["found by its contents: its name is not an image's"] if key in sniffed else [])
                                      + photo.notes) or None}
         result.summary.update(counts)
-        result.notes.append(f"{counts['files']} file(s), {counts['with_exif']} with EXIF, {counts['with_gps']} with "
+        if skipped:
+            result.notes.insert(0, f"not read: {len(skipped)} video file(s) in formats exif does not read (AVI, "
+                                   f"Matroska, WMV, MPEG and the like; it reads MP4 and QuickTime): "
+                                   + ", ".join(cli._printable(p) + (" (deleted)" if d else "")
+                                               for p, d in skipped[:20])
+                                   + (f" and {len(skipped) - 20} more" if len(skipped) > 20 else ""))
+        result.notes.append(f"{counts['files']} file(s) ({counts['videos']} of them MP4 or QuickTime video), "
+                            f"{counts['with_exif']} with EXIF (or a video's movie header), {counts['with_gps']} with "
                             f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
                             f"altitude metres (below sea level negative), gps_time UTC")
         if local:

@@ -225,7 +225,7 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
     assert any("not found: /nowhere" in n for n in result.notes)
     assert any("local clock" in n for n in result.notes)
     csv_text = "".join(result.renderers["csv"]([first], {}))
-    assert csv_text.startswith("file,deleted,make,model") and "-15.425075" in csv_text
+    assert csv_text.startswith("file,deleted,media,make,model") and "-15.425075" in csv_text
     assert json.loads("".join(result.renderers["json"]([first], {})))["gps_time"] == "2024-05-01T07:59:57.500Z"
 
 
@@ -306,3 +306,67 @@ def test_gps_edit_signs():
     assert signs[1] == "no GPS time: a receiver's fix records one"
     assert signs[2] == ("changed after it was taken: DateTime 2021-04-29T15:33:32 is 12 min 49 s after "
                         "DateTimeOriginal 2021-04-29T15:20:43, saved by GIMP 2.10.18")
+
+
+FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures"
+
+
+def _video(name):
+    from cdexp import mp4meta
+
+    data = (FIXTURES / name).read_bytes()
+    return mp4meta.read(io.BytesIO(data), len(data))
+
+
+def test_mp4_and_quicktime_metadata_in_each_layout():
+    """The cdexp MCP server's eval runs of 2026-11-04: exif skipped phone videos. The fixtures are FFmpeg's (make-mp4-
+    meta.sh), each value checked against ffprobe's reading of the same file."""
+    apple = _video("mp4meta-apple.mov")              # Apple's keys and ilst
+    assert (apple.media, apple.make, apple.model, apple.software) == ("video", "Apple", "iPhone 15", "17.4")
+    assert apple.datetime_original == "2024-03-01T23:00:00+11:00"          # the camera's own date, with its offset
+    assert apple.datetime == "2024-03-01T12:00:00+00:00"                   # mvhd's modification time, UTC
+    assert (apple.latitude, apple.longitude, apple.altitude) == (-33.8568, 151.2153, 5.0)
+    assert (apple.width, apple.height, apple.duration) == (64, 48, 1.0)
+    udta = _video("mp4meta-udta.mov")                # ©xyz, ©mak, ©mod: Android's and QuickTime's user data
+    assert (udta.make, udta.model, udta.latitude, udta.longitude, udta.altitude) == (
+        "TestMake", "TestModel 1", 48.8577, 2.295, 35.0)
+    assert udta.datetime_original == "2024-03-01T12:00:00+00:00" and "mvhd" in " ".join(udta.notes)
+    loci = _video("mp4meta-loci.mp4")                # 3GPP's loci box, 16.16 fixed point
+    assert loci.latitude == pytest.approx(48.8577, abs=1e-4) and loci.longitude == pytest.approx(2.295, abs=1e-4)
+    assert loci.gps_edit_signs == [] and apple.local_times == []          # no GPS time is not a sign for a video
+
+
+@pytest.mark.parametrize("cut", [0, 8, 40, 100, 600, 1000])
+def test_a_cut_or_crafted_video_does_not_raise(cut):
+    from cdexp import mp4meta
+
+    data = (FIXTURES / "mp4meta-apple.mov").read_bytes()[:cut]
+    photo = mp4meta.read(io.BytesIO(data), len(data))
+    assert photo.media == "video"
+    nested = b"".join(struct.pack(">I4s", 8 + 8 * (99 - i), b"moov") for i in range(100))   # deeper than read
+    huge = struct.pack(">I4s", 1, b"moov") + struct.pack(">Q", 1 << 62)                      # past the end
+    many = struct.pack(">I4s", 8 + 8 * 5000, b"moov") + struct.pack(">I4s", 8, b"free") * 5000
+    for crafted in (nested, huge, many):
+        photo = mp4meta.read(io.BytesIO(crafted), len(crafted))
+    assert any("boxes: the rest are not read" in n for n in photo.notes)
+    bad = mp4meta.Photo(media="video")
+    mp4meta._location("+4851.46+00217.70/", bad)                # degrees and minutes: not decimal, not given
+    mp4meta._location("+12" * 4000, bad)
+    assert bad.latitude is None and len(bad.notes) == 2
+
+
+def test_the_command_reads_videos_and_names_those_it_cannot(tmp_path, monkeypatch):
+    contents = {"/DCIM/IMG_0001.JPG": (PHOTO, 0), "/DCIM/VID_0001.MOV": ((FIXTURES / "mp4meta-apple.mov").read_bytes(), 0),
+                "/DCIM/clip.bin": ((FIXTURES / "mp4meta-loci.mp4").read_bytes(), 0),
+                "/DCIM/old.avi": (b"RIFF\x00\x00\x00\x00AVI LIST", 0), "/DCIM/gone.mkv": (b"\x1aE\xdf\xa3", 1)}
+    session = _session(tmp_path, monkeypatch, contents)
+    for path in (["/DCIM"], None):
+        result = ops.run_exif(session, types.SimpleNamespace(path=path), lambda m: None)
+        found = {r["file"]: r for r in result.rows}
+        assert found["/DCIM/VID_0001.MOV"]["media"] == "video" and found["/DCIM/VID_0001.MOV"]["model"] == "iPhone 15"
+        assert found["/DCIM/IMG_0001.JPG"]["media"] == "image"
+        assert result.summary["videos_not_read"] == 2
+        assert result.notes[0].startswith("not read: 2 video file(s) in formats exif does not read") and \
+            "/DCIM/old.avi" in result.notes[0] and "/DCIM/gone.mkv (deleted)" in result.notes[0]
+    folder = {r["file"]: r for r in ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), lambda m: None).rows}
+    assert folder["/DCIM/clip.bin"]["duration"] == 1.0       # found by its contents, its name not a video's

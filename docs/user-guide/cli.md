@@ -3134,7 +3134,8 @@ Verified on the Hacking Case (XP: 38 shellbags, among them `\\4.12.220.254\Temp`
 Leakage Case PC (Windows 7: 125, among them `E:\RM#1\Secret Project Data` and `V:\Secret Project Data\final`).
 ### exif
 
-List what photos' EXIF says: the camera, when each picture was taken, and where.
+List what photos' EXIF says, and phone and camera videos' metadata (MP4 and QuickTime): the camera, when each
+picture or video was taken, and where.
 
 ```
 cdexp exif [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -3160,8 +3161,23 @@ images read, which is also where a GUI job's cancel takes effect. One row per fi
   negative); `gps_time`: the GPS date and time stamp, UTC by the standard (`Z`); `map_datum` as recorded (usually
   `WGS-84`). A position outside ±90/±180 or with a zero denominator is not given; `0, 0` is given with a note (a
   receiver without a fix often writes it);
-- `orientation` (the number and its meaning), `width`, `height` (the EXIF image size);
+- `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in
+  seconds);
+- `media`: `image`, or `video`;
 - `note`: what could not be read, and why.
+
+MP4 and QuickTime videos (`.mp4`, `.m4v`, `.mov`, `.qt`, `.3gp`, `.3g2`, or any file whose first bytes are an MP4
+or QuickTime movie's) are read by cdexp's own reader of their metadata boxes (`cdexp/mp4meta.py`), never their media
+data. It reads the movie header (`mvhd`: its creation time, its modification time as `datetime`, and the
+duration), the first video track's size (`tkhd`), and the camera's own entries in each layout phones write: the user
+data's `©xyz` location and `©mak`, `©mod`, `©swr`, `©day` (Android, and QuickTime's older form), Apple's metadata
+keys (`com.apple.quicktime.location.ISO6709`, `.make`, `.model`, `.software`, `.creationdate`), and the 3GPP `loci`
+box. `datetime_original` is the camera's creation date where it gives one (Apple's carries the offset), else the
+movie header's creation time, which the format defines as UTC though some cameras write their local clock there;
+the row's `note` says which. A video's position is ISO 6709 decimal degrees as written (its `latitude_dms` and
+`longitude_dms` are empty), and `gps_edit_signs` gives only the whole-degree sign: a video records no GPS time.
+Videos in other formats (AVI, Matroska, WMV, MPEG, FLV, WebM, AVCHD and the like) are not read: the first note names
+them, deleted ones marked, and `summary.videos_not_read` counts them.
 
 The tags are read by [ExifRead](https://github.com/ianare/exif-py) (BSD-3-Clause), which finds the EXIF block in
 JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file are read for it, so damaged counts and

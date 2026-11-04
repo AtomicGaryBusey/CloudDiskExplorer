@@ -937,6 +937,11 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   [BusyBox](https://busybox.net/) (GPL-2.0) as its userland, in an Alpine container. The JFFS2 and CramFS readers (`cdexp/jffs2.py`, `cdexp/cramfs.py`) are written
   from the Linux kernel's `include/uapi/linux/jffs2.h`, `cramfs_fs.h` and `fs/jffs2`, `fs/cramfs` (GPL-2.0; read,
   not copied).
+- The video fixtures (`tests/fixtures/mp4meta-*`) are made by [FFmpeg](https://ffmpeg.org/) (its `testsrc`
+  pattern; LGPL-2.1-or-later, the build used GPL-enabled), and ffprobe's reading of them is what the tests check
+  `cdexp/mp4meta.py` against. That reader is written from ISO/IEC 14496-12 (the ISO base media file format), Apple's
+  QuickTime File Format documentation (user data, and the `keys` and `ilst` metadata), and 3GPP TS 26.244 (the
+  `loci` box).
 - The VMFS test images (`tests/fixtures/vmfs5.bin.gz`, `vmfs6.bin.gz`) are Fox-IT's own, from
   [dissect.vmfs](https://github.com/fox-it/dissect.vmfs) (AGPL-3.0): VMFS is proprietary and cannot be made without
   an ESXi host, so these small datastores are reused to test cdexp's integration of that reader, with thanks. See

@@ -89,7 +89,9 @@ class Photo:
     orientation: str | None = None
     width: int | None = None
     height: int | None = None
-    exif: bool = False                       # an EXIF block was found
+    exif: bool = False                       # an EXIF block was found (for a video: its movie header)
+    media: str = "image"                     # image, or video (mp4meta.py)
+    duration: float | None = None            # a video's, in seconds
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -103,6 +105,8 @@ class Photo:
                                                               for v in (self.latitude, self.longitude)):
             signs.append(f"the position is in whole degrees ({self.latitude:g}, {self.longitude:g}): as if typed in, not "
                          f"a receiver's fix, which has minutes and seconds")
+        if self.media == "video":       # a video's location has no GPS time, nor a DateTime to compare: neither is a sign
+            return signs
         if not self.gps_time:
             signs.append("no GPS time: a receiver's fix records one")
         later = _seconds_between(self.datetime_original, self.datetime)
