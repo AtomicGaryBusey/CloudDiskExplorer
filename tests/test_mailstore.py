@@ -325,3 +325,30 @@ def test_an_ost_named_after_an_address_gives_the_owner_without_a_sent_folder():
     assert ops._store_owner([{"folder": "/Inbox"}], "/a/Me@Example.com.mbox") == (None, None)
     split = [{"folder": "/Sent", "sender_address": f"{n}@x.y"} for n in "abc"]           # no address sent half
     assert ops._store_owner(split, "/a/b.pst") == (None, None)
+
+
+def test_forte_agent_is_named_as_not_read(tmp_path, monkeypatch):
+    """The cdexp MCP server's eval round r1104: Forté Agent, the CFReDS Hacking Case laptop's newsreader, left
+    AGENT.INI, GROUPS.DAT and numbered .DAT/.IDX files in /Program Files/Agent/Data (15 .DAT files there, seen on the
+    image on 2026-11-04), and clients_not_read said nothing. An AGENT.INI with no GROUPS.DAT beside it is another
+    program's."""
+    from cdexp.index import Index
+
+    folder = "/Program Files/Agent/Data"
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/Program Files", "/", "Program Files", "dir", 0, 6, 0),
+            ("/Program Files/Agent", "/Program Files", "Agent", "dir", 0, 7, 0),
+            (folder, "/Program Files/Agent", "Data", "dir", 0, 8, 0), ("/Other", "/", "Other", "dir", 0, 9, 0),
+            ("/Other/agent.ini", "/Other", "agent.ini", "file", 10, 10, 0)]
+    for n, name in enumerate(["AGENT.INI", "GROUPS.DAT", "GROUPS.IDX", "00000152.DAT", "00000152.IDX"]):
+        rows.append((f"{folder}/{name}", folder, name, "file", 100, 20 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
+    result = ops.run_mail(types.SimpleNamespace(index=ix, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    list(result.rows)
+    what = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
+    assert result.summary["clients_not_read"] == {what: 2}
+    assert any(n == f"not read: {what}, 2 .DAT file(s), in {folder}: mail does not parse them" for n in result.notes)

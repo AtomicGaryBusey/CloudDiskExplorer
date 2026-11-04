@@ -3029,7 +3029,7 @@ an `.ost` after its account's), that address. It is empty where no address could
 sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
 `.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
-`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, and Eudora's `.mbx`. A store that could not be read is
+`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
 counted in `summary.stores_not_read` and said in the first note.
 
 Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0); without it, Outlook stores are not read, and the

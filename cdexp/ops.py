@@ -5237,6 +5237,25 @@ def run_mail(session, opts, log) -> Result:
                                         f"file(s), in {cli._printable(', '.join(folders[:3]))}"
                                         + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
                                         + ": mail does not parse them")
+            # Forté Agent (news and mail; the Hacking Case laptop's newsreader): AGENT.INI with GROUPS.DAT in its Data
+            # folder, and numbered .DAT and .IDX files there (the MCP server's eval round r1104: two runs saw it in
+            # the files, and clients_not_read said nothing)
+            agent_dirs = []
+            for found_ini in index.db.execute("SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                              "lower(name) = 'agent.ini' LIMIT 1000"):
+                folder_path = found_ini["parent_path"] or "/"
+                stored = index.db.execute("SELECT count(*) AS n FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                          "parent_path = ? AND lower(name) LIKE '%.dat'", (folder_path,)).fetchone()
+                groups = index.db.execute("SELECT 1 FROM entries WHERE kind = 'file' AND parent_path = ? AND "
+                                          "lower(name) = 'groups.dat' LIMIT 1", (folder_path,)).fetchone()
+                if groups is not None:
+                    agent_dirs.append((folder_path, stored["n"] if stored else 0))
+            if agent_dirs:
+                what = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
+                unread_clients[what] = sum(n for _, n in agent_dirs)
+                result.notes.append(f"not read: {what}, {unread_clients[what]} .DAT file(s), in "
+                                    + ", ".join(cli._printable(p) for p, _ in agent_dirs[:3])
+                                    + ": mail does not parse them")
         result.summary["clients_not_read"] = unread_clients
         if no_reader:
             result.summary["missing_readers"] = ["libpff-python"]
