@@ -9,6 +9,7 @@ the same renderer's output, byte for byte. Errors are raised as SystemExit with 
 
 from __future__ import annotations
 
+import bisect
 import collections
 import csv
 import datetime
@@ -1234,6 +1235,10 @@ PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only wh
 MAX_PCAP_FILES = 1000
 
 
+MAX_LOGGED_ADDRESSES = 64      # this machine's addresses pcap keeps from the System log
+MAX_LOGGED_TIMES = 4096        # and their times, in all
+
+
 def _gap_words(ns: int) -> str:
     seconds = ns // 1_000_000_000
     if seconds < 120:
@@ -1357,13 +1362,23 @@ def run_pcap(session, opts, log) -> Result:
                                 local = peers[3]
                                 address = local[1:].partition("]")[0] if local.startswith("[") else \
                                     local.rpartition(":")[0] if local.count(":") == 1 else local
+                                # capped in all, not per address: a crafted log can name any number of them
+                                # (the commit security review)
                                 if address and address not in ("0.0.0.0", "::") and rec.time_created is not None \
-                                        and len(logged.get(address, [])) < 1000:
+                                        and (address in logged or len(logged) < MAX_LOGGED_ADDRESSES) \
+                                        and sum(map(len, logged.values())) < MAX_LOGGED_TIMES:
                                     logged.setdefault(address, []).append(
                                         int(rec.time_created.timestamp()) * 1_000_000_000)
                     except Exception:
                         continue
+            for times in logged.values():
+                times.sort()
         return logged
+
+    def nearest(times: list, at: int) -> int:
+        """The time in a sorted list closest to `at`."""
+        i = bisect.bisect_left(times, at)
+        return min(times[max(0, i - 1):i + 1], key=lambda t: abs(t - at))
 
     def local_of(capture):
         """Address -> why it is the capturing machine's (or this volume's machine's), for one capture."""
@@ -1381,7 +1396,7 @@ def run_pcap(session, opts, log) -> Result:
         for address, times in log_addresses().items():
             if address in known:
                 continue
-            when = min(times, key=lambda t: abs(t - begins)) if begins is not None else times[0]
+            when = nearest(times, begins) if begins is not None else times[0]
             gap = "" if begins is None else (
                 f"; the capture begins {_gap_words(abs(begins - when))} {'after' if begins >= when else 'before'} that, "
                 f"and an address (a DHCP lease) can change between")
@@ -1478,8 +1493,9 @@ def run_pcap(session, opts, log) -> Result:
                 # this machine's own address near the capture, in none of its conversations: said outright (the
                 # Hacking Case's interception: 192.168.1.111 11 min before, the capture all 192.168.254.x)
                 starts = [f.first for f in capture.flows.values() if f.first is not None]
-                near = [(abs(t - min(starts)), t, address) for address, times in log_addresses().items()
-                        for t in times] if starts else []
+                begins = min(starts) if starts else None
+                near = [(abs(t - begins), t, address) for address, times in log_addresses().items()
+                        for t in [nearest(times, begins)]] if starts else []
                 if near:
                     gap, when, address = min(near)
                     told.append(f"this volume's System log recorded {address} as this machine's address at "
