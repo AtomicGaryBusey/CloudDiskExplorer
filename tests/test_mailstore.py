@@ -8,6 +8,7 @@ import types
 import pytest
 
 from cdexp import mailstore, ops
+from test_gui import env, server  # noqa: F401 (fixtures)
 
 FT = 130716123838556228                  # 2015-03-23T19:26:23.855Z
 
@@ -213,3 +214,66 @@ def test_a_preview_is_cut_at_a_word_and_says_it_goes_on():
     assert mailstore.preview("Short note.\r\n\r\nThanks") == "Short note. Thanks"   # whole: no mark
     assert mailstore.preview("") is None and mailstore.preview(None) is None
     assert mailstore.preview("x" * 400).endswith("…")                          # one long word: cut inside it
+
+
+def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeypatch):
+    """A pip install without the [mail] extra: the MCP server's eval runs over the Data Leakage PC's .ost ended `done`
+    with 0 rows, the only sign one note among many. The job now counts the stores not read, names the missing reader,
+    and leads its notes with it."""
+    import sys
+    import time as _time
+
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    monkeypatch.setitem(sys.modules, "pypff", None)          # import pypff raises ImportError
+    row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"!BDN" + b"\x00" * 600)
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+
+    class App:
+        jobs = JobManager()
+
+    def build(job, log):
+        return ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True),
+                            types.SimpleNamespace(path=None), log)
+
+    analyses = Analyses(App())
+    job = App.jobs.jobs[analyses._run("Mail", "mail", "d", "0", build)["job"]["id"]]
+    for _ in range(300):
+        if job.status != "running":
+            break
+        _time.sleep(0.01)
+    assert job.status == "done" and job.meta["missing_readers"] == ["libpff-python"]
+    result = analyses.results[job.id].result
+    assert result.summary["stores_not_read"] == 1 and result.summary["messages"] == 0
+    assert result.summary["missing_readers"] == ["libpff-python"]
+    assert result.notes[0].startswith("1 of 1 mail store(s) not read") and "libpff-python is not installed" in \
+        result.notes[0]
+    assert job.message.startswith("0 row(s). 1 of 1 mail store(s) not read")
+
+
+def test_a_store_that_reads_counts_none_not_read(monkeypatch):
+    row = {"path": "/Users/u/a.pst", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [], []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    list(result.rows)
+    assert result.summary["stores_not_read"] == 0 and "missing_readers" not in result.summary
+    assert not result.notes[0].startswith("0 of")
+
+
+def test_the_server_says_which_optional_readers_are_missing(server, monkeypatch):  # noqa: F811
+    from cdexp import optional
+
+    real = optional._installed
+    monkeypatch.setattr(optional, "_installed", lambda module: module != "pypff" and real(module))
+    readers = {r["module"]: r for r in server.json("GET", "/api/info")["optional_readers"]}
+    assert set(readers) == {m for m, *_ in optional.READERS}
+    assert readers["pypff"]["installed"] is False and readers["pypff"]["extra"] == "mail"
+    assert "not read" in readers["pypff"]["without"]
+    assert "optional-readers" in server.json("GET", "/api/info")["features"]

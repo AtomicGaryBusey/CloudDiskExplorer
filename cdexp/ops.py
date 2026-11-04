@@ -4880,6 +4880,7 @@ def run_mail(session, opts, log) -> Result:
                 found.setdefault((entry["path"], entry["deleted"]), entry)
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
+    not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
     indexed: dict = {}          # Windows Search's messages on this volume, read once when a message is recovered
 
     def rows(result):
@@ -4909,6 +4910,9 @@ def run_mail(session, opts, log) -> Result:
                         items = items + carved
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
+                not_read.append(path)
+                if isinstance(exc, mailstore.ReaderMissing):
+                    no_reader.append(path)
                 continue
             problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
             for m in items:
@@ -4945,7 +4949,10 @@ def run_mail(session, opts, log) -> Result:
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "note": m.get("note"), "body": m.get("body")}
-        result.summary.update(stores=len(found), messages=messages, problems=len(problems))
+        result.summary.update(stores=len(found), messages=messages, problems=len(problems),
+                              stores_not_read=len(not_read))
+        if no_reader:
+            result.summary["missing_readers"] = ["libpff-python"]
         if outlook:
             only = _indexed_only(session, outlook, indexed, log)
             if only is not None:
@@ -4974,6 +4981,12 @@ def run_mail(session, opts, log) -> Result:
                             f"an mbox file marks deleted (Thunderbird's X-Mozilla-Status) but still holds")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
+        if not_read:      # evidence left out is said first, not as one note among many
+            result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
+                                   f"missing from these results (the notes below name each store and why)"
+                                   + (f"; {len(no_reader)} of them Outlook stores, because libpff-python is not "
+                                      f'installed: pip install "CloudDiskExplorer[mail]" and run it again'
+                                      if no_reader else ""))
 
     return _simple_result("mail", MAIL_COLUMNS, rows)
 

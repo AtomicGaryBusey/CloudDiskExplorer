@@ -76,6 +76,10 @@ class MailstoreError(Exception):
     pass
 
 
+class ReaderMissing(MailstoreError):
+    """libpff is not installed: the store is evidence not read, not a store that is broken."""
+
+
 def _ns(filetime) -> int | None:
     if not isinstance(filetime, int) or filetime <= 0 or filetime >= 0x7FFFFFFFFFFFFFFF:
         return None
@@ -416,7 +420,7 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
     try:
         import pypff  # noqa: F401  (installed? the worker would fail less clearly)
     except ImportError:
-        raise MailstoreError("libpff-python is not installed: pip install libpff-python") from None
+        raise ReaderMissing('libpff-python is not installed (pip install "CloudDiskExplorer[mail]")') from None
     import threading
 
     process = subprocess.Popen([sys.executable, "-I", "-m", "cdexp.mailstore"] + (["--bodies"] if bodies else []),

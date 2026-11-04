@@ -842,6 +842,8 @@ class Analyses:
                                        "job ran (a server error, or the connection lost): what they held is missing "
                                        "from these results, and the notes below name what was left out. Run it again")
                 job.meta["read_failures"] = failed
+            if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
+                job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
