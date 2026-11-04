@@ -2733,8 +2733,12 @@ order, with a note).
 One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
-as hex), `decoded` (a driver's binary data, when it is the I/O error log packet the driver logged: the request, the
-control code by name where known, the final status and its dump data; CD-ROM event 133 with
+as hex), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
+its byte 12 is the event's): its severity, the request and control code by name where known, the final status (a few
+by name, such as `STATUS_UNSUCCESSFUL`) and its dump data. A packet holding nothing past the event's code is not
+decoded: drivers log ordinary events this way, and its zeros (an IRP_MJ_CREATE, status 0) are not a request; on the
+Hacking Case, Tcpip 4201 and Win32k 240 are such. Tcpip 4201, Windows 2000 to XP, is read from its strings instead:
+the network adapter, by its GUID, that connected to the network. CD-ROM event 133 with
 `IOCTL_CDROM_EXCLUSIVE_ACCESS` names the caller that asked for the drive alone, as burning programs do while they
 write: "Windows" on the Data Leakage PC, four times on 2015-03-24. The name is the one the locking program chooses
 (IMAPI2, Windows' burning interface, locks under the client name the program gives it); "Windows" names no other

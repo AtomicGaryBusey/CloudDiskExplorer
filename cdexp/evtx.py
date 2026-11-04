@@ -238,6 +238,10 @@ MAJOR_FUNCTIONS = {0x00: "IRP_MJ_CREATE", 0x02: "IRP_MJ_CLOSE", 0x03: "IRP_MJ_RE
                    0x0E: "IRP_MJ_DEVICE_CONTROL", 0x0F: "IRP_MJ_INTERNAL_DEVICE_CONTROL", 0x16: "IRP_MJ_POWER",
                    0x1B: "IRP_MJ_PNP"}
 IOCTLS = {0x2C05C: "IOCTL_CDROM_EXCLUSIVE_ACCESS"}
+SEVERITIES = ("success", "informational", "warning", "error")      # an NTSTATUS-style code's top two bits
+STATUSES = {0xC0000001: "STATUS_UNSUCCESSFUL", 0xC0000010: "STATUS_INVALID_DEVICE_REQUEST",
+            0xC000009C: "STATUS_DEVICE_DATA_ERROR", 0xC0000185: "STATUS_IO_DEVICE_ERROR", 0x80000011: "STATUS_DEVICE_BUSY",
+            0xC00000B5: "STATUS_IO_TIMEOUT", 0xC000000E: "STATUS_NO_SUCH_DEVICE"}
 
 
 def decode(record: Record) -> str | None:
@@ -296,6 +300,16 @@ def _w32time_35(strings: list[str]) -> str | None:
     return f"the time service began setting the clock from the time source {_time_source(strings[0])}"
 
 
+def _tcpip_4201(strings: list[str]) -> str | None:
+    """Tcpip 4201, Windows 2000 to XP: "The system detected that network adapter %2 was connected to the network, and
+    has initiated normal operation over the network adapter." %2 is the adapter's device, \\DEVICE\\TCPIP_{GUID}, whose
+    GUID names the adapter in the registry (`network`)."""
+    device = strings[1].strip()
+    if not device.upper().startswith("\\DEVICE\\TCPIP_"):
+        return None
+    return f"network adapter {device[len('\\DEVICE\\TCPIP_'):]} connected to the network ({device})"
+
+
 def _workstation_3260(strings: list[str]) -> str | None:
     """Workstation 3260, Windows 2000 to XP: "This computer has been successfully joined to %1 '%2'.", %1 "domain" or
     "workgroup" (the Hacking Case: ["workgroup", "EVIL"])."""
@@ -311,7 +325,7 @@ def _eventlog_6011(strings: list[str]) -> str | None:
     return f"the computer's name was changed from {strings[0].strip()} to {strings[1].strip()}"
 
 
-_STRINGS = {("dhcp", 1007): _dhcp_1007, ("w32time", 35): _w32time_35, ("workstation", 3260): _workstation_3260,
+_STRINGS = {("dhcp", 1007): _dhcp_1007, ("tcpip", 4201): _tcpip_4201, ("w32time", 35): _w32time_35, ("workstation", 3260): _workstation_3260,
             ("eventlog", 6011): _eventlog_6011}
 
 # -- Security logons, Vista and later (Microsoft-Windows-Security-Auditing; the field names are Microsoft's schema,
@@ -430,13 +444,21 @@ def io_packet(record: Record) -> str | None:
     if record.event_id is None or error & 0xFFFF != record.event_id:
         return None
     dump = data[0x28:0x28 + min(dump_size, len(data) - 0x28)]
-    text = dump.split(b"\0", 1)[0].decode("ascii", "replace") if dump else ""
-    caller = text if text and text.isprintable() else None
-    parts = [MAJOR_FUNCTIONS.get(major, f"major function {major:#x}")]
+    head = dump.split(b"\0", 1)[0]
+    # text only when it is plain ASCII: a binary dump (Serial 2's port address, 78 fe ...) read as text gave 'x\ufffd'
+    caller = head.decode("ascii") if len(head) >= 2 and all(0x20 <= b < 0x7F for b in head) else None
+    if not (major or ioctl or status or dump.strip(b"\0")):
+        # Nothing past the event's own code: a driver that logs an event (Tcpip 4201's "adapter connected", Win32k
+        # 240) fills a packet and leaves the rest zero, and IRP_MJ_CREATE (0) and status 0 are those zeros, not a
+        # request (the cdexp MCP server's eval round r1104, on the Hacking Case's SysEvent.Evt)
+        return None
+    parts = []
+    if major or ioctl:                      # 0 alone is the zero default, not IRP_MJ_CREATE
+        parts.append(MAJOR_FUNCTIONS.get(major, f"major function {major:#x}"))
     if ioctl:
         parts.append(f"{IOCTLS.get(ioctl, 'control code')} ({ioctl:#x})")
-    parts.append(f"final status {status:#x}")
-    said = "I/O error log packet: " + ", ".join(parts)
+    parts.append(f"final status {status:#x}" + (f" ({STATUSES[status]})" if status in STATUSES else ""))
+    said = f"the driver's event packet (IO_ERROR_LOG_PACKET, {SEVERITIES[error >> 30]}): " + ", ".join(parts)
     if ioctl == 0x2C05C and caller is not None:
         # The caller name is the friendly name the locking program gives (CDROM_EXCLUSIVE_LOCK; IMAPI2 takes the lock
         # for its writes under the name set with put_ClientName). "Windows" names no other program, as Windows' own
@@ -449,4 +471,6 @@ def io_packet(record: Record) -> str | None:
                 f"(IOCTL_CDROM_EXCLUSIVE_ACCESS; burning programs take it while they write); " + said)
     elif caller is not None:
         said += f"; dump data {caller!r}"
+    elif dump.strip(b"\0"):
+        said += f"; dump data (binary) {dump[:16].hex()}" + ("..." if len(dump) > 16 else "")
     return said

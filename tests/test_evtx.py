@@ -487,3 +487,35 @@ def test_security_logons_are_decoded_from_their_fields():
     assert evtx.decode(_rec(sec, 4624, dict(logon, LogonType="x"))) is None         # a field not as documented
     assert evtx.decode(_rec(sec, 4624, dict(logon, LogonType=99))).startswith(
         "INFORMANT-PC\\informant logged on; logon type 99;")
+
+
+def test_a_drivers_empty_packet_is_not_read_as_an_io_error():
+    """The cdexp MCP server's eval round r1104: the Hacking Case's SysEvent.Evt (read from NIST on 2026-11-04) gave
+    Tcpip 4201, Win32k 240 and NetBT 4311 the decoded text "I/O error log packet: IRP_MJ_CREATE, final status 0x0".
+    Their packets are real (the code at 0x0C is each event's), but empty past it: IRP_MJ_CREATE and status 0 are
+    zeros. Such a packet says nothing; Tcpip 4201 is read from its strings; NetBT 4311's failure status is named."""
+    from cdexp import evtx
+
+    tcpip = _rec("Tcpip", 4201, {"Data": ["", "\\DEVICE\\TCPIP_{6E4090C2-FAEF-489A-8575-505D21FC1049}"],
+                                  "Binary": "00000000020050000000000069100040020000000000000000000000000000000000000000000000",
+                                  "EventType": "Information", "EventIdentifier": "0x40001069"})
+    assert evtx.io_packet(tcpip) is None
+    assert evtx.decode(tcpip) == ("network adapter {6E4090C2-FAEF-489A-8575-505D21FC1049} connected to the network "
+                                  "(\\DEVICE\\TCPIP_{6E4090C2-FAEF-489A-8575-505D21FC1049})")
+    win32k = _rec("Win32k", 240, {"Data": ["", "winlogon.exe"], "EventType": "Warning",
+                                  "Binary": "0000000002004e0000000000f0000080000000000000000000000000000000000000000000000000"})
+    assert evtx.decode(win32k) is None                    # its message is not known here: nothing made up
+    netbt = _rec("NetBT", 4311, {"Data": [""], "EventType": "Error",
+                                 "Binary": "000000000100580000000000d71000c011010000010000c000000000000000000000000000000000"})
+    assert evtx.decode(netbt) == ("the driver's event packet (IO_ERROR_LOG_PACKET, error): final status 0xc0000001 "
+                                  "(STATUS_UNSUCCESSFUL)")
+
+
+def test_a_binary_dump_is_shown_as_hex_not_as_text():
+    """The Hacking Case's Serial 2 (\\Device\\Serial1): its dump data 78 fe 00 00 ... read as text gave 'x\ufffd'."""
+    from cdexp import evtx
+
+    serial = _rec("Serial", 2, {"Data": ["\\Device\\Serial1", "\\Device\\Serial1"], "EventType": "Information",
+                                "Binary": "000008000200560000000000020006400f000000000000000000000000000000000000000000000078fe000000000000"})
+    assert evtx.decode(serial) == ("the driver's event packet (IO_ERROR_LOG_PACKET, informational): final status 0x0; "
+                                   "dump data (binary) 78fe000000000000")
