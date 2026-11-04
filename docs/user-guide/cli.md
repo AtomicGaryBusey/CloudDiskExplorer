@@ -1907,7 +1907,7 @@ change journal while it still holds the record, read once and only when some ite
 contents' `FILE_DELETE`, the bin emptied or the item deleted from it; restored, or moved out, is their rename out of
 the bin, and `removed_how` names where to. A `$I` item found restored this way has `purged` false, which the missing
 `$R` alone had made true; an INFO2 item keeps its own flag. Empty when the journal no longer holds the record, or the
-volume has none, which a note says), `contents` (where the item itself is: `Dc1.exe` beside an
+volume has none, which a note says. On the Data Leakage PC all 16 items show one emptying of the bin, 2015-03-25T15:14:45.00 to .13Z, which matches the case's published timeline (the cdexp MCP server's run)), `contents` (where the item itself is: `Dc1.exe` beside an
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
