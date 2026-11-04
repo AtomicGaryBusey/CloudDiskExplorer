@@ -419,3 +419,71 @@ def test_dhcp_1007_names_the_cards_mac_and_its_own_address():
     assert evtx.decode(record(["not a mac", "169.254.1.1"])) is None
     assert evtx.decode(record(["0010A4933E09"])) is None                           # a string missing
     assert evtx.decode(record(["0010A4933E09", "169.254.1.1"], event_id=1006)) is None
+
+
+def _rec(provider, event_id, data):
+    from cdexp import evtx
+
+    return evtx.Record(record=1, time_created=None, event_id=event_id, level=4, provider=provider, channel="System",
+                       computer=None, user_sid=None, data=data, chunk=0)
+
+
+def test_xp_time_source_join_and_rename_are_decoded():
+    """The cdexp MCP server's eval runs of 2026-11-04: the CFReDS Hacking Case's SysEvent.Evt, its rows as cdexp gave
+    them (decoded was null): W32Time 35 (record 71), Workstation 3260 (record 7), EventLog 6011 (record 5)."""
+    from cdexp import evtx
+
+    w32 = _rec("W32Time", 35, {"Data": ["time.windows.com (ntp.m|0x1|192.168.1.111:123->207.46.130.100:123)"],
+                                "EventType": "Information", "Category": 0, "EventIdentifier": "0x425a0023"})
+    assert evtx.decode(w32) == ("the time service began setting the clock from the time source time.windows.com "
+                                "(this machine 192.168.1.111:123, the server 207.46.130.100:123; W32Time's peer mode "
+                                "and flags: ntp.m, 0x1)")
+    assert evtx.decode(_rec("W32Time", 35, {"Data": ["ntp.example"]})).endswith("time source ntp.example")
+    joined = _rec("Workstation", 3260, {"Data": ["workgroup", "EVIL"], "EventType": "Information", "Category": 0})
+    assert evtx.decode(joined) == "this computer joined the workgroup EVIL"
+    assert evtx.decode(_rec("Workstation", 3260, {"Data": ["somewhere", "EVIL"]})) is None   # not the known form
+    renamed = _rec("EventLog", 6011, {"Data": ["MACHINENAME", "N-1A9ODN6ZXK4LQ"], "EventIdentifier": "0xc000177b"})
+    assert evtx.decode(renamed) == "the computer's name was changed from MACHINENAME to N-1A9ODN6ZXK4LQ"
+    assert evtx.decode(_rec("EventLog", 6011, {"Data": ["MACHINENAME"]})) is None          # a string missing
+
+
+def test_security_logons_are_decoded_from_their_fields():
+    """The MCP server's ask for the DL PC's Security.evtx: who, the logon type and where from, in decoded. Built on
+    Microsoft's documented fields (not yet checked against a real Security.evtx here)."""
+    from cdexp import evtx
+
+    sec = "Microsoft-Windows-Security-Auditing"
+    logon = {"SubjectUserName": "PC$", "TargetUserName": "informant", "TargetDomainName": "INFORMANT-PC",
+             "TargetLogonId": "0x1d2c3", "LogonType": "2", "LogonProcessName": "User32 ",
+             "AuthenticationPackageName": "Negotiate", "WorkstationName": "INFORMANT-PC", "IpAddress": "127.0.0.1",
+             "IpPort": "0", "ProcessName": "C:\\Windows\\System32\\winlogon.exe"}
+    assert evtx.decode(_rec(sec, 4624, logon)) == (
+        "INFORMANT-PC\\informant logged on; logon type 2, interactive (at the keyboard); from 127.0.0.1, workstation "
+        "INFORMANT-PC; by C:\\Windows\\System32\\winlogon.exe; logon ID 0x1d2c3")
+    remote = dict(logon, LogonType=10, IpAddress="10.1.2.3", IpPort="51000", WorkstationName="-", ProcessName="-")
+    assert evtx.decode(_rec(sec, 4624, remote)) == (
+        "INFORMANT-PC\\informant logged on; logon type 10, remote interactive (Remote Desktop); from 10.1.2.3 port "
+        "51000; logon ID 0x1d2c3")
+    failed = {"TargetUserName": "admin", "TargetDomainName": "-", "Status": "0xc000006d", "SubStatus": "0xc000006a",
+              "LogonType": "3", "IpAddress": "10.1.2.3", "IpPort": "0", "WorkstationName": "KALI"}
+    assert evtx.decode(_rec(sec, 4625, failed)) == (
+        "admin failed to log on; wrong password (0xc000006a); logon type 3, network (a share, or another network "
+        "service); from 10.1.2.3, workstation KALI")
+    assert "the account is locked out (0xc0000234)" in evtx.decode(
+        _rec(sec, 4625, dict(failed, Status="0xc0000234", SubStatus="0x0")))
+    assert evtx.decode(_rec(sec, 4634, {"TargetUserName": "informant", "TargetDomainName": "INFORMANT-PC",
+                                        "TargetLogonId": "0x1d2c3", "LogonType": "2"})) == (
+        "INFORMANT-PC\\informant logged off; logon type 2, interactive (at the keyboard); logon ID 0x1d2c3")
+    assert evtx.decode(_rec(sec, 4647, {"TargetUserName": "informant", "TargetDomainName": "INFORMANT-PC",
+                                        "TargetLogonId": "0x1d2c3"})) == (
+        "INFORMANT-PC\\informant logged off (asked to); logon ID 0x1d2c3")
+    explicit = {"SubjectUserName": "informant", "SubjectDomainName": "INFORMANT-PC", "TargetUserName": "admin",
+                "TargetDomainName": "CORP", "TargetServerName": "fileserver", "IpAddress": "-", "IpPort": "-",
+                "ProcessName": "C:\\Windows\\System32\\runas.exe"}
+    assert evtx.decode(_rec(sec, 4648, explicit)) == (
+        "INFORMANT-PC\\informant used the credentials of CORP\\admin; for fileserver; by "
+        "C:\\Windows\\System32\\runas.exe")
+    assert evtx.decode(_rec(sec, 4624, {"LogonType": "2"})) is None                 # no account: not said
+    assert evtx.decode(_rec(sec, 4624, dict(logon, LogonType="x"))) is None         # a field not as documented
+    assert evtx.decode(_rec(sec, 4624, dict(logon, LogonType=99))).startswith(
+        "INFORMANT-PC\\informant logged on; logon type 99;")

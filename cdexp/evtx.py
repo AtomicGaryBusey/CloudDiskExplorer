@@ -241,19 +241,23 @@ IOCTLS = {0x2C05C: "IOCTL_CDROM_EXCLUSIVE_ACCESS"}
 
 
 def decode(record: Record) -> str | None:
-    """What an event's data says, in words, where its layout is known: a driver's I/O error log packet (io_packet), or
-    an event whose strings are known (_DECODERS)."""
+    """What an event's data says, in words, where its layout is known: a driver's I/O error log packet (io_packet), an
+    event whose strings are known (_STRINGS: Windows NT to XP's .evt records keep their insertion strings in a list),
+    or one whose named fields are (_FIELDS: an EVTX record's EventData)."""
     said = io_packet(record)
     if said is not None:
         return said
-    found = _DECODERS.get(((record.provider or "").lower(), record.event_id))
-    strings = record.data.get("Data") if isinstance(record.data, dict) else None
-    if found is None or not isinstance(strings, list):
-        return None
+    key = ((record.provider or "").lower(), record.event_id)
+    data = record.data if isinstance(record.data, dict) else {}
+    strings = data.get("Data")
     try:
-        return found([str(s) for s in strings])
-    except (IndexError, ValueError):
+        if key in _STRINGS and isinstance(strings, list):
+            return _STRINGS[key]([str(s) for s in strings])
+        if key in _FIELDS:
+            return _FIELDS[key]({k: v for k, v in data.items() if isinstance(k, str)})
+    except (IndexError, KeyError, ValueError, TypeError):
         return None
+    return None
 
 
 def _dhcp_1007(strings: list[str]) -> str | None:
@@ -268,7 +272,140 @@ def _dhcp_1007(strings: list[str]) -> str | None:
     return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}")
 
 
-_DECODERS = {("dhcp", 1007): _dhcp_1007}
+_NTP_PEER = re.compile(r"^(?P<name>[^\s(]+) \((?P<how>[^|)]*)\|(?P<flags>[^|)]*)\|(?P<local>[^|)]*?)->(?P<remote>[^|)]*)\)$")
+
+
+def _time_source(source: str) -> str:
+    """W32Time's time source, "time.windows.com (ntp.m|0x1|192.168.1.111:123->207.46.130.100:123)" on XP: the name,
+    and the addresses in the parentheses (this machine's, then the server's) where it has them."""
+    found = _NTP_PEER.match(source.strip())
+    if not found:
+        return source.strip()
+    return (f"{found['name']} (this machine {found['local'].strip()}, the server {found['remote'].strip()}; "
+            f"W32Time's peer mode and flags: {found['how']}, {found['flags']})")
+
+
+def _w32time_35(strings: list[str]) -> str | None:
+    """W32Time 35, Windows 2000 to XP: "The time service is now synchronizing the system time with the time source
+    %1." (the cdexp MCP server's eval runs of 2026-11-04, the CFReDS Hacking Case's SysEvent.Evt)."""
+    return f"the time service began setting the clock from the time source {_time_source(strings[0])}"
+
+
+def _workstation_3260(strings: list[str]) -> str | None:
+    """Workstation 3260, Windows 2000 to XP: "This computer has been successfully joined to %1 '%2'.", %1 "domain" or
+    "workgroup" (the Hacking Case: ["workgroup", "EVIL"])."""
+    kind, name = strings[0].strip(), strings[1].strip()
+    if kind.lower() not in ("domain", "workgroup"):
+        return None
+    return f"this computer joined the {kind.lower()} {name}"
+
+
+def _eventlog_6011(strings: list[str]) -> str | None:
+    """EventLog 6011: "The NetBIOS name and DNS host name of this machine have been changed from %1 to %2." (the
+    Hacking Case: from MACHINENAME, the name Windows' setup gave it, to N-1A9ODN6ZXK4LQ)."""
+    return f"the computer's name was changed from {strings[0].strip()} to {strings[1].strip()}"
+
+
+_STRINGS = {("dhcp", 1007): _dhcp_1007, ("w32time", 35): _w32time_35, ("workstation", 3260): _workstation_3260,
+            ("eventlog", 6011): _eventlog_6011}
+
+# -- Security logons, Vista and later (Microsoft-Windows-Security-Auditing; the field names are Microsoft's schema,
+# learn.microsoft.com/windows/security/threat-protection/auditing/event-4624 and its siblings) --------------------
+
+LOGON_TYPES = {2: "interactive (at the keyboard)", 3: "network (a share, or another network service)",
+               4: "batch (a scheduled task)", 5: "service", 7: "unlock", 8: "network, password sent in clear text",
+               9: "new credentials (runas /netonly)", 10: "remote interactive (Remote Desktop)",
+               11: "cached interactive (domain credentials cached on this machine)",
+               12: "cached remote interactive", 13: "cached unlock"}
+LOGON_FAILURES = {0xC0000064: "no such user name", 0xC000006A: "wrong password",
+                  0xC000006D: "bad user name or authentication information", 0xC000006E: "an account restriction",
+                  0xC000006F: "outside the account's logon hours", 0xC0000070: "not from this workstation",
+                  0xC0000071: "the password has expired", 0xC0000072: "the account is disabled",
+                  0xC000015B: "this logon type is not granted to the account", 0xC0000193: "the account has expired",
+                  0xC0000224: "the password must be changed first", 0xC0000234: "the account is locked out"}
+
+
+def _given(value) -> str | None:
+    """A field's value, None where Windows writes none ("-", empty)."""
+    text = "" if value is None else str(value).strip()
+    return None if text in ("", "-") else text
+
+
+def _account(fields: dict, prefix: str) -> str | None:
+    user, domain = _given(fields.get(f"{prefix}UserName")), _given(fields.get(f"{prefix}DomainName"))
+    return None if user is None else f"{domain}\\{user}" if domain else user
+
+
+def _logon_type(fields: dict) -> str | None:
+    value = _given(fields.get("LogonType"))
+    if value is None:
+        return None
+    number = int(value, 0)
+    return f"logon type {number}, {LOGON_TYPES[number]}" if number in LOGON_TYPES else f"logon type {number}"
+
+
+def _source(fields: dict) -> str | None:
+    address, port = _given(fields.get("IpAddress")), _given(fields.get("IpPort"))
+    workstation = _given(fields.get("WorkstationName"))
+    parts = []
+    if address is not None:
+        parts.append(f"from {address}" + (f" port {port}" if port not in (None, "0") else ""))
+    if workstation is not None:
+        parts.append(f"workstation {workstation}")
+    return ", ".join(parts) or None
+
+
+def _logon_id(fields: dict) -> str | None:
+    value = _given(fields.get("TargetLogonId"))
+    return None if value is None else f"logon ID {value}"
+
+
+def _security_4624(fields: dict) -> str | None:
+    """4624: an account was successfully logged on."""
+    who = _account(fields, "Target")
+    if who is None:
+        return None
+    process = _given(fields.get("ProcessName"))
+    return "; ".join(filter(None, [f"{who} logged on", _logon_type(fields), _source(fields),
+                                   f"by {process}" if process else None, _logon_id(fields)]))
+
+
+def _security_4625(fields: dict) -> str | None:
+    """4625: an account failed to log on. Status, or SubStatus where it says more, is the reason."""
+    who = _account(fields, "Target") or "an account (no name given)"
+    status, sub = (_given(fields.get(name)) for name in ("Status", "SubStatus"))
+    code = int(sub, 0) if sub is not None and int(sub, 0) else int(status, 0) if status is not None else 0
+    reason = f"{LOGON_FAILURES.get(code, 'status')} ({code:#010x})" if code else None
+    return "; ".join(filter(None, [f"{who} failed to log on", reason, _logon_type(fields), _source(fields)]))
+
+
+def _security_4634(fields: dict) -> str | None:
+    """4634: an account was logged off (its TargetLogonId pairs it with its 4624)."""
+    who = _account(fields, "Target")
+    return None if who is None else "; ".join(filter(None, [f"{who} logged off", _logon_type(fields),
+                                                           _logon_id(fields)]))
+
+
+def _security_4647(fields: dict) -> str | None:
+    """4647: the user began logging off (an interactive logoff they asked for)."""
+    who = _account(fields, "Target")
+    return None if who is None else "; ".join(filter(None, [f"{who} logged off (asked to)", _logon_id(fields)]))
+
+
+def _security_4648(fields: dict) -> str | None:
+    """4648: a logon was attempted with explicit credentials (runas, a mapped drive with another account)."""
+    who, as_whom = _account(fields, "Subject"), _account(fields, "Target")
+    if as_whom is None:
+        return None
+    server, process = _given(fields.get("TargetServerName")), _given(fields.get("ProcessName"))
+    return "; ".join(filter(None, [f"{who or 'an account'} used the credentials of {as_whom}",
+                                   f"for {server}" if server else None, _source(fields),
+                                   f"by {process}" if process else None]))
+
+
+SECURITY = "microsoft-windows-security-auditing"
+_FIELDS = {(SECURITY, 4624): _security_4624, (SECURITY, 4625): _security_4625, (SECURITY, 4634): _security_4634,
+           (SECURITY, 4647): _security_4647, (SECURITY, 4648): _security_4648}
 
 
 def io_packet(record: Record) -> str | None:
