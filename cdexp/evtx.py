@@ -278,20 +278,29 @@ def _dhcp_1007(strings: list[str]) -> str | None:
 
 
 
-def _time_source(source: str) -> str:
-    """W32Time's time source, "time.windows.com (ntp.m|0x1|192.168.1.111:123->207.46.130.100:123)" on XP: the name,
-    and the addresses in the parentheses (this machine's, then the server's) where it has them."""
+def time_peers(source: str) -> tuple[str, str, str, str, str] | None:
+    """(name, peer mode, flags, this machine's address, the server's) of W32Time's time source as XP writes it,
+    "time.windows.com (ntp.m|0x1|192.168.1.111:123->207.46.130.100:123)"; None for any other form."""
     source = source.strip()
     # split by hand, not with a regular expression: the string is the evidence's, and a pattern with two groups that
     # can both hold "-" and ">" backtracks quadratically over a long crafted one (the commit security review)
     name, _, rest = source.partition(" (")
     parts = rest[:-1].split("|") if len(source) <= 512 and rest.endswith(")") else []
     if not name or len(parts) != 3 or "->" not in parts[2] or any(c in name for c in " (") or ")" in rest[:-1]:
-        return source
+        return None
     how, flags, peers = parts
     local, _, remote = peers.partition("->")
-    return (f"{name} (this machine {local.strip()}, the server {remote.strip()}; "
-            f"W32Time's peer mode and flags: {how}, {flags})")
+    return name, how, flags, local.strip(), remote.strip()
+
+
+def _time_source(source: str) -> str:
+    """W32Time's time source in words: the name, and the addresses (this machine's, then the server's) where it has
+    them."""
+    found = time_peers(source)
+    if found is None:
+        return source.strip()
+    name, how, flags, local, remote = found
+    return f"{name} (this machine {local}, the server {remote}; W32Time's peer mode and flags: {how}, {flags})"
 
 
 def _w32time_35(strings: list[str]) -> str | None:

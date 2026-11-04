@@ -294,3 +294,40 @@ def test_which_end_is_this_machine(monkeypatch):
     result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None)
     assert all(r["local_side"] is None for r in result.rows)
     assert any("the capturing machine's addresses are not known" in n for n in result.notes)
+
+
+def test_the_system_logs_own_address_marks_or_explains(monkeypatch):
+    """After cff9188 the Hacking Case laptop had no adapter address in its registry; its System log's W32Time 35 has
+    the machine's own (192.168.1.111, 11 minutes before its interception capture, which holds only 192.168.254.x).
+    That address marks a conversation it is in, with both times; absent from every one, a note says so."""
+    import datetime
+    import types
+
+    from cdexp import evt, evtx, files, ops, winsys
+
+    when = datetime.datetime(1970, 1, 1, 0, 0, 1, tzinfo=datetime.timezone.utc)
+    record = evtx.Record(record=1, time_created=when, event_id=35, level=4, provider="W32Time", channel="System",
+                         computer=None, user_sid=None, chunk=0,
+                         data={"Data": ["time.windows.com (ntp.m|0x1|10.9.9.9:123->207.46.130.100:123)"]})
+    data = {"/a.pcapng": _pcapng_with_interface([("10.9.9.9", "10.0.0.9", "020000000999")], options=False),
+            "/WINDOWS/system32/config/SysEvent.Evt": b"an evt log"}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **kw: iter([data[row["path"]]]))
+    monkeypatch.setattr(winsys, "find_network", lambda volume, disk, index: [])
+    monkeypatch.setattr(evt, "is_evt", lambda d: d == b"an evt log")
+    monkeypatch.setattr(evt, "read", lambda d, problems, channel="": [record])
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=False: [
+        {"path": path, "name": path.rsplit("/", 1)[1], "kind": "file", "deleted": 0, "size": 10}]
+        if path in data else [])
+    session = types.SimpleNamespace(index=index, case_insensitive=True, volume=None, disk=None)
+    result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None)
+    flow = next(r for r in result.rows if r["kind"] == "flow")
+    assert flow["local_side"] == "source" and flow["local_from"].startswith(
+        "this volume's System log recorded 10.9.9.9 as this machine's address when it reached its time source "
+        "(W32Time 35, 1970-01-01T00:00:01")
+    assert "and an address (a DHCP lease) can change between" in flow["local_from"]
+    data["/a.pcapng"] = _pcapng_with_interface([("192.168.254.2", "10.0.0.9", "020000000002")], options=False)
+    result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None)
+    assert all(r["local_side"] is None for r in result.rows)
+    assert any("this volume's System log recorded 10.9.9.9 as this machine's address" in n and
+               "the capture holds other machines' traffic, unless the address changed in between" in n
+               for n in result.notes)

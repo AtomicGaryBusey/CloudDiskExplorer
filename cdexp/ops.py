@@ -1234,6 +1234,17 @@ PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only wh
 MAX_PCAP_FILES = 1000
 
 
+def _gap_words(ns: int) -> str:
+    seconds = ns // 1_000_000_000
+    if seconds < 120:
+        return f"{seconds} s"
+    if seconds < 7200:
+        return f"{seconds // 60} min"
+    if seconds < 172800:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} days"
+
+
 def run_pcap(session, opts, log) -> Result:
     """Packet captures (pcap.py): each capture named, or under each folder named, or every one on the volume; one row
     per conversation (flow), then one per name found in it (DNS questions and answers, HTTP requests' Host, TLS
@@ -1315,6 +1326,45 @@ def run_pcap(session, opts, log) -> Result:
                                                         f"{cli._printable(str(named))}{how} ({finding['artifact']})")
         return own
 
+    logged: dict | None = None  # address -> [time ns] of the System log's W32Time 35 naming it as this machine's
+
+    def log_addresses() -> dict:
+        """The addresses this volume's System log records as this machine's own: W32Time 35's local endpoint (XP's
+        "time.windows.com (ntp.m|0x1|192.168.1.111:123->...)"), read once (the cdexp MCP server, after cff9188 found
+        no adapter address on the Hacking Case laptop)."""
+        nonlocal logged
+        if logged is None:
+            logged = {}
+            from . import evt, evtx
+
+            for name in ("/WINDOWS/system32/config/SysEvent.Evt", "/Windows/System32/winevt/Logs/System.evtx"):
+                for row in index.lookup_all(name, case_insensitive=True)[:1]:
+                    try:
+                        if row["kind"] != "file" or row["deleted"] or (row["size"] or 0) > evtx.MAX_EVTX:
+                            continue
+                        data = b"".join(files.stream(session.volume, session.disk, row))
+                        records = evt.read(data, [], "System") if evt.is_evt(data) else evtx.read(data, [])
+                        for rec in records:
+                            if rec.event_id != 35 or (rec.provider or "").lower() not in (
+                                    "w32time", "microsoft-windows-time-service"):
+                                continue
+                            values = rec.data.get("Data") if isinstance(rec.data, dict) else None
+                            values = values if isinstance(values, list) else list((rec.data or {}).values())
+                            for value in values:
+                                peers = evtx.time_peers(str(value)) if isinstance(value, str) else None
+                                if peers is None:
+                                    continue
+                                local = peers[3]
+                                address = local[1:].partition("]")[0] if local.startswith("[") else \
+                                    local.rpartition(":")[0] if local.count(":") == 1 else local
+                                if address and address not in ("0.0.0.0", "::") and rec.time_created is not None \
+                                        and len(logged.get(address, [])) < 1000:
+                                    logged.setdefault(address, []).append(
+                                        int(rec.time_created.timestamp()) * 1_000_000_000)
+                    except Exception:
+                        continue
+        return logged
+
     def local_of(capture):
         """Address -> why it is the capturing machine's (or this volume's machine's), for one capture."""
         known = {}
@@ -1326,6 +1376,17 @@ def run_pcap(session, opts, log) -> Result:
                 known.setdefault(interface["mac"], what)
         for address, why in volume_addresses().items():
             known.setdefault(address, why)
+        starts = [f.first for f in capture.flows.values() if f.first is not None]
+        begins = min(starts) if starts else None
+        for address, times in log_addresses().items():
+            if address in known:
+                continue
+            when = min(times, key=lambda t: abs(t - begins)) if begins is not None else times[0]
+            gap = "" if begins is None else (
+                f"; the capture begins {_gap_words(abs(begins - when))} {'after' if begins >= when else 'before'} that, "
+                f"and an address (a DHCP lease) can change between")
+            known[address] = (f"this volume's System log recorded {address} as this machine's address when it reached "
+                              f"its time source (W32Time 35, {cli._time_full(when)}){gap}")
         return known
 
     def sides(known, source, destination, source_mac=None, destination_mac=None):
@@ -1413,6 +1474,19 @@ def run_pcap(session, opts, log) -> Result:
                         if marked else "no conversation has an address the capture or this volume records as its "
                                        "own: the capturing machine's addresses are not known (it may have captured "
                                        "other machines' traffic, or been another machine)")
+            if not marked:
+                # this machine's own address near the capture, in none of its conversations: said outright (the
+                # Hacking Case's interception: 192.168.1.111 11 min before, the capture all 192.168.254.x)
+                starts = [f.first for f in capture.flows.values() if f.first is not None]
+                near = [(abs(t - min(starts)), t, address) for address, times in log_addresses().items()
+                        for t in times] if starts else []
+                if near:
+                    gap, when, address = min(near)
+                    told.append(f"this volume's System log recorded {address} as this machine's address at "
+                                f"{cli._time_full(when)} (W32Time 35), {_gap_words(gap)} "
+                                f"{'before' if when <= min(starts) else 'after'} the capture begins, and no "
+                                f"conversation in it has that address: the capture holds other machines' traffic, "
+                                f"unless the address changed in between")
             if capture.undecoded:
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
                             f"layer not read)")
