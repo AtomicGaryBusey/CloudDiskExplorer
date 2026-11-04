@@ -1737,8 +1737,9 @@ squash/root/usr/lib/...`). It also showed two more ways a name went to the wrong
 - A freed directory entry can be older than every copy of its inode in the log: `/var/lib/waagent` kept the freed
   entry of a file `0.prv` (deleted before the log begins) whose inode number dracut's `usr/lib` folder had, so that
   folder and what was under it (705 rows) were named `/lib/waagent/0.prv/...`. A v5 entry keeps its file type when freed
-  (all 247 freed entries on `rootlv` and `varlv` had a valid one); one whose type is not the inode copy's is not
-  taken as that copy's name. A rename's old name (systemd's `.#.updatedJN1pA4`, `resolv.conf.I1J6W3`), freed in the
+  (all 247 freed entries on `rootlv` and `varlv` had a valid one); one whose type is not the inode copy's no
+  longer builds a folder's path, and is shown flagged in the copy's names (the type is on the volume and can be
+  edited, so it is not a reason to hide the name). A rename's old name (systemd's `.#.updatedJN1pA4`, `resolv.conf.I1J6W3`), freed in the
   same checkpoint, is the same type and is kept: no name was lost on `rootlv` or `tmplv`.
 - A freed copy was not counted as a copy, so an entry logged with it went to the next file given the inode: XFS adds
   one to the generation when it frees an inode and keeps the number for the next file, so a freed copy now stands

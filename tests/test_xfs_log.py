@@ -442,14 +442,17 @@ def test_a_deleted_folder_keeps_its_own_path_after_its_inode_is_used_again(image
 def test_a_freed_entry_of_another_type_is_not_a_name_of_the_file_with_its_inode(images, tmp_path, monkeypatch):
     """block/wasfile.txt was deleted and a symbolic link given its inode in the same checkpoint, so the log's only
     copy of the inode with the folder block is the link's. The file's freed entry keeps its type (a file), so it is
-    not taken for a name of the link (on a RHEL 9 volume, a deleted file's name was given to the folder that had
-    its inode next, and so to every path under it). A renamed file's old name, freed, is the same type and kept."""
+    not taken for the link's own name (on a RHEL 9 volume, a deleted file's name was given to the folder that had
+    its inode next, and so to every path under it); it is still shown, flagged, as the type is on the volume and
+    can be edited. A renamed file's old name, freed, is the same type and kept."""
     retyped = MANIFEST["retyped"]
     assert retyped["link"] == retyped["inode"]               # the fixture shows the reuse
     rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
     copies = _copies(rows, retyped["inode"])
     assert [(r["kind"], r["names"]) for r in copies] == [
-        ("file", "/block/wasfile.txt"), ("symlink", "/block/a-symbolic-link-with-a-long-name")]
+        ("file", "/block/wasfile.txt"),
+        ("symlink", "/block/a-symbolic-link-with-a-long-name | /block/wasfile.txt (a freed entry of a file: perhaps "
+                    "an earlier file with this number)")]
     blocks = [r for r in rows if r["item"] == "directory block" and r["directory"] == "/block"]
     assert any(f"wasfile.txt -> {retyped['inode']} (freed" in r["entries"] for r in blocks)   # still shown there
     renamed = next(r for r in _copies(rows, retyped["renamed"]) if r["kind"] == "file")

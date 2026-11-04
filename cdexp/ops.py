@@ -2425,8 +2425,10 @@ XFS_LOG_COLUMNS = ["lsn", "state", "transaction", "item", "inode", "kind", "mode
                    "entries_json", "names", "inode_now", "blocks_state", "sha256"]
 
 
-# a v5 directory entry's file type -> the mode bits of that type
+# a v5 directory entry's file type -> the mode bits of that type, and its name
 XFS_FTYPE_MODES = {1: 0o100000, 2: 0o040000, 3: 0o020000, 4: 0o060000, 5: 0o010000, 6: 0o140000, 7: 0o120000}
+XFS_FTYPE_NAMES = {1: "file", 2: "folder", 3: "character device", 4: "block device", 5: "FIFO", 6: "socket",
+                   7: "symbolic link"}
 
 
 def run_xfs_log(session, opts, log) -> Result:
@@ -2559,6 +2561,7 @@ def run_xfs_log(session, opts, log) -> Result:
     # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
     # is a generation too: an inode number freed and used again for another folder must not lend it its path.
     names: dict = {}
+    other_type: dict = {}       # the same with the entry's type, for freed entries of another type: shown, flagged
     block_owner: dict = {}
 
     def add(table, key, pair):
@@ -2581,9 +2584,11 @@ def run_xfs_log(session, opts, log) -> Result:
             k = copy_at(target, i, t_index)
             # a freed entry can be older than every copy of the inode in the log: the name of a file that had the
             # number before (deleted before the log begins, or within the same checkpoint). The file type it keeps
-            # (v5) tells it from a name of this copy's file, as a rename's old name is.
+            # (v5) tells it from a name of this copy's file, as a rename's old name is. The type is on the volume
+            # and can be edited, so such a name is still shown, flagged; it only builds no folder's path.
             if k is not None and state == "freed" and ftype in XFS_FTYPE_MODES and copies[target][3][k] \
                     and XFS_FTYPE_MODES[ftype] != copies[target][3][k]:
+                add(other_type, (target, copies[target][2][k]), (owner, owner_generation, name, ftype))
                 continue
             add(names, (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name))
     del entry_facts
@@ -2625,6 +2630,14 @@ def run_xfs_log(session, opts, log) -> Result:
         return sorted({path_of(d, g).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
                        for d, g, n in pairs})
 
+    def flagged(pairs):
+        """Names from freed entries of another type than the copy, each with that type."""
+        out = set()
+        for d, g, name, ftype in pairs:
+            out.add(path_of(d, g).rstrip("/") + "/" + cli._printable(name.decode("utf-8", "surrogateescape"))
+                    + f" (a freed entry of a {XFS_FTYPE_NAMES[ftype]}: perhaps an earlier file with this number)")
+        return sorted(out)
+
     now: dict = {}
 
     def inode_now(ino):
@@ -2664,7 +2677,8 @@ def run_xfs_log(session, opts, log) -> Result:
                            links=found["links"], generation=found["generation"],
                            modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),
                            changed=_ns_text(found["changed"]), created=_ns_text(found["created"]),
-                           names=" | ".join(joined(pairs_of(names, (ino, generation)))) or None)
+                           names=" | ".join(joined(pairs_of(names, (ino, generation)))
+                                            + flagged(pairs_of(other_type, (ino, generation)))) or None)
                 if extents:
                     row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
                                                for fb, fsb, c, u in extents)
