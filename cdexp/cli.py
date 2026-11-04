@@ -701,10 +701,13 @@ def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = No
                 if not remote and not os.path.isfile(path):
                     continue
                 try:
-                    from .blob import probing
+                    if remote:
+                        from .parts import _exists
 
-                    with probing():             # past the last file of the set, its 404 is no failed read
-                        opened.append((open_source(path, cache_dir=CACHE), redact(path) if remote else path))
+                        if not _exists(path, CACHE):    # past the last file of the set: its 404 is no failed read
+                            break
+                    # opened outside the probe: a failure reading a file that is there is counted
+                    opened.append((open_source(path, cache_dir=CACHE), redact(path) if remote else path))
                 except (OSError, RemoteError):
                     if remote:
                         break                       # past the last file of the set

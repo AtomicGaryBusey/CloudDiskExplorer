@@ -374,7 +374,7 @@ def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
             pass
 
         def do_HEAD(self):
-            code = {"/x.001": 200, "/x.003": 500}.get(self.path, 404)
+            code = {"/x.001": 200, "/x.003": 500, "/x.004": 403}.get(self.path, 404)
             self.send_response(code)
             self.send_header("Content-Length", "1024" if code == 200 else "0")
             self.end_headers()
@@ -390,8 +390,11 @@ def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
         before = blob.FAILED_REQUESTS.count
         assert parts._exists(base + "/x.002") is False and blob.FAILED_REQUESTS.count == before
         assert parts._exists(base + "/x.003") is False and blob.FAILED_REQUESTS.count == before + 1
+        # a refusal is not "not there" (the commit security review): it could hide a part, so it is counted
+        assert parts._exists(base + "/x.004") is False and blob.FAILED_REQUESTS.count > before + 1   # HEAD, then GET
+        refused = blob.FAILED_REQUESTS.count
         with pytest.raises(blob.RemoteError):                  # outside a probe, a 404 is a failed read
             RemoteDisk(base + "/x.002")
-        assert blob.FAILED_REQUESTS.count == before + 2
+        assert blob.FAILED_REQUESTS.count > refused
     finally:
         server.shutdown()

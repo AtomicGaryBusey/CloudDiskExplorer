@@ -68,7 +68,8 @@ class _Failures:
 
 FAILED_REQUESTS = _Failures()
 _probing = threading.local()
-ABSENT = (400, 401, 403, 404, 410)   # "not there" (or, for a presigned URL, not signed for that name) to a probe
+ABSENT = (404, 410)   # "not there" to a probe. Not 400, 401 or 403: a refusal could hide a part that is there (a
+                      # presigned URL is signed for one name only), so it is counted and the set's end is in doubt
 
 
 @contextlib.contextmanager
