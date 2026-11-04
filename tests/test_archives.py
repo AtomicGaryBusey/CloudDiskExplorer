@@ -1143,6 +1143,19 @@ def test_check_archive_on_an_archive_file_inside_a_volume(env, tmp_path, capsys)
         cli.main(["check-archive", str(outer), "--path", "/docs/readme.txt"])
     with pytest.raises(SystemExit, match="not found"):
         cli.main(["check-archive", str(outer), "--path", "/docs/none.zip"])
+    # A folder (the cdexp MCP server's eval runs of 2026-11-04): every archive under it, each row naming its own;
+    # files that are not archives are passed over
+    with pytest.raises(SystemExit, match="1 member"):
+        cli.main(["check-archive", str(outer), "--path", "/docs", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["counts"] == {"ok": 3, "bad": 1} and report["archive"] == "folder /docs in volume 0"
+    assert sorted(a["path"] for a in report["archives"]) == ["/docs/bad.zip", "/docs/good.zip"]
+    assert {(m["archive"], m["path"], m["status"]) for m in report["members"]} == {
+        ("/docs/good.zip", "/a.txt", "ok"), ("/docs/good.zip", "/b.bin", "ok"), ("/docs/bad.zip", "/a.txt", "ok"),
+        ("/docs/bad.zip", "/b.bin", "bad")}
+    with pytest.raises(SystemExit):
+        cli.main(["check-archive", str(outer), "--path", "/docs"])
+    assert "[bad] /docs/bad.zip :: /b.bin" in capsys.readouterr().out
 
 
 def test_gui_check_archive_with_a_path(env, server, tmp_path):  # noqa: F811

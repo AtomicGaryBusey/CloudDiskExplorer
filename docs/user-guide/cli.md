@@ -3554,6 +3554,11 @@ The archive is the disk itself (a zip, 7z, ... opened as a source), or, with `--
 volume (`-v`): a zip in a user's Downloads, read where it lies through the index, without copying it out. The
 report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`).
 
+`--path` can also name a folder: every file under it that opens as an archive (each file is tried by its first
+bytes, so a renamed archive is found too; files that are not archives are passed over) is checked, up to 10,000 files
+tried and 200 archives, with a note when either is reached. Each row's `archive` names the archive its member is in,
+text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts.
+
 | Format | Checked against | When it cannot be checked |
 |---|---|---|
 | zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members; members on other parts of a split set |

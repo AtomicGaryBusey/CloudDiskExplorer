@@ -7360,8 +7360,12 @@ def run_index_slack(session, opts, log) -> Result:
 
 # -- check-archive ----------------------------------------------------------------------------------
 
-ARCHIVE_COLUMNS = [("status", "status"), ("path", "path"), ("method", "compression"), ("size", "size"),
+ARCHIVE_COLUMNS = [("status", "status"), ("archive", "archive"), ("path", "path"), ("method", "compression"), ("size", "size"),
                    ("stored_crc", "stored CRC-32"), ("read_crc", "read CRC-32"), ("detail", "detail")]
+
+
+MAX_FOLDER_FILES = 10_000      # files under a folder check-archive tries to open as archives
+MAX_FOLDER_ARCHIVES = 200      # and archives it checks there
 
 
 def run_check_archive(session, opts, log) -> Result:
@@ -7369,6 +7373,12 @@ def run_check_archive(session, opts, log) -> Result:
     from .archive.check import check
 
     path = getattr(opts, "path", None)
+    entry = None
+    if path:
+        here = session.index.lookup_all(path, case_insensitive=session.case_insensitive)
+        entry = ([r for r in here if not r["deleted"]] or here or [None])[0]
+    if entry is not None and entry["kind"] == "dir":
+        return _check_archive_folder(session, entry, opts, log, check)
     if path:
         # An archive stored as a file inside the volume (a zip in a user's Downloads): opened through the index and
         # read where it lies, its members checked as an archive opened as a disk is (the cdexp MCP server's round 19)
@@ -7402,7 +7412,7 @@ def run_check_archive(session, opts, log) -> Result:
         counts = summary["counts"]
         for row in check(fs, log=log):
             counts[row["status"]] = counts.get(row["status"], 0) + 1
-            yield row
+            yield {"archive": path or None, **row}
 
     def as_text(rows, summary):
         rows = list(rows)
@@ -7420,6 +7430,64 @@ def run_check_archive(session, opts, log) -> Result:
 
     return Result("check-archive", ARCHIVE_COLUMNS, rows(), {"txt": as_text, "json": as_json, "csv": _archive_csv},
                   summary)
+
+
+def _check_archive_folder(session, folder, opts, log, check) -> Result:
+    """check-archive on a folder: every file under it that opens as an archive (tried by its first bytes, up to
+    MAX_FOLDER_FILES files and MAX_FOLDER_ARCHIVES archives), each member checked, its row naming its archive (the cdexp
+    MCP server's eval runs of 2026-11-04)."""
+    from . import files
+    from .archive import ArchiveError, open_archive
+
+    show_all = bool(getattr(opts, "all", False))
+    summary = {"archive": f"folder {cli._printable(folder['path'])} in volume {session.volume.label}", "counts": {},
+               "archives": []}
+    notes: list = []
+
+    def rows():
+        counts, tried = summary["counts"], 0
+        for row in session.index.walk(folder["path"]):
+            if row["kind"] != "file" or row["deleted"] or not row["size"]:
+                continue
+            if tried >= MAX_FOLDER_FILES or len(summary["archives"]) >= MAX_FOLDER_ARCHIVES:
+                notes.append(f"more than {MAX_FOLDER_FILES} files or {MAX_FOLDER_ARCHIVES} archives under the "
+                             f"folder: the rest are not checked (name a folder further down)")
+                break
+            tried += 1
+            if tried % 200 == 0:
+                log(f"checked {tried} of up to {MAX_FOLDER_FILES} files for archives")
+            try:
+                fh, _, _ = files.open_entry(session.volume, row)
+                fs = open_archive(fh, name_hint=row["name"])
+                fs.members()
+            except (ArchiveError, files.ContentsUnavailable, OSError, ValueError):
+                continue                                  # not an archive this reads (most files): passed over
+            own: dict = {}
+            for found in check(fs, log=log):
+                counts[found["status"]] = counts.get(found["status"], 0) + 1
+                own[found["status"]] = own.get(found["status"], 0) + 1
+                yield {"archive": row["path"], **found}
+            summary["archives"].append({"path": row["path"], "archive": fs.describe(), "counts": own})
+        summary["files_tried"] = tried
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        counts = summary["counts"]
+        yield f"{cli._printable(summary['archive'])}: {len(summary['archives'])} archive(s)\n"
+        yield (f"{sum(counts.values())} checked: " + ", ".join(f"{counts.get(k, 0)} {k}" for k in
+               ("ok", "bad", "warning", "unchecked")) + "\n")
+        for r in rows:
+            if show_all or r["status"] != "ok":
+                yield (f"[{r['status']}] {cli._printable(r['archive'])} :: {cli._printable(r['path'])}"
+                       + (f": {cli._printable(r['detail'])}" if r["detail"] else "") + "\n")
+
+    def as_json(rows, summary):
+        yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"],
+                          "archives": summary["archives"]}, indent=2) + "\n"
+
+    result = Result("check-archive", ARCHIVE_COLUMNS, rows(), {"txt": as_text, "json": as_json, "csv": _archive_csv},
+                    summary, notes)
+    return result
 
 
 def _archive_csv(rows, _summary):
