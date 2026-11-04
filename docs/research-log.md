@@ -1729,6 +1729,27 @@ volumes: on `rootlv`, the lock and backup files `useradd` makes in `/etc`; on `v
 RunCommand extension (an initramfs it unpacked and deleted, its event files), 382 of them with their blocks still
 free and so their data's SHA-256.
 
+Read again on 2026-11-03 (a second 2-hour grant, the owner's OK, revoked after 7 minutes) with the folder-path fix of
+4a283cb, and with the code before it for comparison: the same 70,452 rows on the six volumes, and on `varlv` 1,771
+of 4,325 rows with other names or folders. The deleted initramfs, which the code before put under `/var/log` (687
+rows) and `/var/lib/waagent`, is now where dracut built it, in kdump's private `/tmp` (`dracut.bQOpMK/initramfs/
+squash/root/usr/lib/...`). It also showed two more ways a name went to the wrong generation, both fixed:
+- A freed directory entry can be older than every copy of its inode in the log: `/var/lib/waagent` kept the freed
+  entry of a file `0.prv` (deleted before the log begins) whose inode number dracut's `usr/lib` folder had, so that
+  folder and what was under it (705 rows) were named `/lib/waagent/0.prv/...`. A v5 entry keeps its file type when freed
+  (all 247 freed entries on `rootlv` and `varlv` had a valid one); one whose type is not the inode copy's is not
+  taken as that copy's name. A rename's old name (systemd's `.#.updatedJN1pA4`, `resolv.conf.I1J6W3`), freed in the
+  same checkpoint, is the same type and is kept: no name was lost on `rootlv` or `tmplv`.
+- A freed copy was not counted as a copy, so an entry logged with it went to the next file given the inode: XFS adds
+  one to the generation when it frees an inode and keeps the number for the next file, so a freed copy now stands
+  for the generation one less. 51 rows changed, among them free rows that had shown the next file's name (inode 688,
+  freed at 1:1521, shown as the `user-data.txt` that took it at 1:1562).
+
+Left: inode 16929025 was two regular files (an earlier `70-persistent-net.rules` in `/var/lib/waagent`, and
+dracut's `libgmp.so.10.4.0.hmac`), and the log holds no copy of the first; the type cannot tell them apart, so its
+rows list both names. The fixture (`make-xfs-log.sh`) now has both cases from a kernel: a file deleted and its inode
+given to a symbolic link within one checkpoint, and a rename.
+
 That run found a bug: a folder's path was looked up by its inode number alone, so the deleted initramfs folders
 were named after the live folders under `/var/log/azure` that had taken their inode numbers since. A folder's path
 now goes with its generation too, as a file's name does: the index's path only while the inode on the volume is

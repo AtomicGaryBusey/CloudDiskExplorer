@@ -2425,6 +2425,10 @@ XFS_LOG_COLUMNS = ["lsn", "state", "transaction", "item", "inode", "kind", "mode
                    "entries_json", "names", "inode_now", "blocks_state", "sha256"]
 
 
+# a v5 directory entry's file type -> the mode bits of that type
+XFS_FTYPE_MODES = {1: 0o100000, 2: 0o040000, 3: 0o020000, 4: 0o060000, 5: 0o010000, 6: 0o140000, 7: 0o120000}
+
+
 def run_xfs_log(session, opts, log) -> Result:
     """XFS: the log's inode copies, directory entries and freed extents, oldest first (xfslog.py), each inode copy
     compared with the inode now; for a copy of a file no longer there, whether its blocks are free and, if they are,
@@ -2497,53 +2501,60 @@ def run_xfs_log(session, opts, log) -> Result:
                 if first:
                     notes.append(f"transaction {trans.tid:#x}: an item not read ({str(exc)[:120]})")
 
-    # The first pass keeps only facts: the used copies of each inode (to tell which file a name was, an inode
-    # number being used again), the blocks they hold, and the directory entries.
+    # The first pass keeps only facts: the copies of each inode (to tell which file a name was, an inode number
+    # being used again), the blocks the used ones hold, and the directory entries.
     import array
     import bisect
 
     counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
-    copies: dict = {}           # inode -> arrays of (item index, transaction ordinal, generation), used copies
+    # inode -> arrays of (item index, transaction ordinal, generation, type) of its copies: a used copy's own
+    # generation and type; a freed copy's generation less one (XFS adds one when it frees an inode, and keeps the
+    # number when it gives the inode to a new file) and type 0, so each is the generation of the file it was
+    copies: dict = {}
     low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
     owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
-    entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state)
+    entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state, file type)
     claims = _XfsLogClaims(geo)
     n_items = 0
     for i, (trans, kind, found) in enumerate(items_of(first=True)):
         n_items, t_index = i + 1, trans.ordinal
         if kind == "inode":
+            seen = copies.get(found["inode"])
+            if seen is None:
+                seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"),
+                                                 array.array("I"))
+            seen[0].append(i), seen[1].append(t_index)
+            seen[2].append(found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF)
+            seen[3].append(found["mode"] & 0o170000)
             if found["mode"]:
-                seen = copies.get(found["inode"])
-                if seen is None:
-                    seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"))
-                seen[0].append(i), seen[1].append(t_index), seen[2].append(found["generation"])
                 if found["inode"] > 0xFFFFFFFF:
                     low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
                 claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
             for e in found.get("entries", ())[1:]:
-                entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live"))
+                entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live", None))
         elif kind == "directory block":
             if found["owner"] is not None:
                 owners[found["daddr"]] = found["owner"]
             for e in found["entries"]:
                 if e["name"] not in (b".", b".."):
                     entry_facts.append((i, t_index, found["owner"], found["daddr"], e["inode"], e["name"],
-                                        e["state"]))
+                                        e["state"], e.get("ftype")))
     claims.done()
 
-    def generation_at(ino, i, t_index):
-        """The generation of the inode's used copy in the same transaction, else the last before item i, else the
+    def copy_at(ino, i, t_index):
+        """Which of the inode's copies is the one in the same transaction, else the last before item i, else the
         first after."""
         seen = copies.get(ino)
         if not seen:
             return None
-        indices, transactions_, generations = seen
-        k = bisect.bisect_right(indices, i)
-        if k < len(indices) and transactions_[k] == t_index:
-            return generations[k]
-        if k:
-            return generations[k - 1]
-        return generations[0]
+        k = bisect.bisect_right(seen[0], i)
+        if k < len(seen[0]) and seen[1][k] == t_index:
+            return k
+        return k - 1 if k else 0
+
+    def generation_at(ino, i, t_index):
+        k = copy_at(ino, i, t_index)
+        return None if k is None else copies[ino][2][k]
 
     # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
     # is a generation too: an inode number freed and used again for another folder must not lend it its path.
@@ -2559,7 +2570,7 @@ def run_xfs_log(session, opts, log) -> Result:
         elif have != pair:
             table[key] = {have, pair}
 
-    for i, t_index, owner, daddr, ino, name, state in entry_facts:
+    for i, t_index, owner, daddr, ino, name, state, ftype in entry_facts:
         if owner is None:
             if daddr not in block_owner:
                 block_owner[daddr] = owners.get(daddr) or _xfs_block_owner(fs, daddr)
@@ -2567,7 +2578,14 @@ def run_xfs_log(session, opts, log) -> Result:
         owner_generation = generation_at(owner, i, t_index) if owner is not None else None
         targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
         for target in targets:
-            add(names, (target, generation_at(target, i, t_index)), (owner, owner_generation, name))
+            k = copy_at(target, i, t_index)
+            # a freed entry can be older than every copy of the inode in the log: the name of a file that had the
+            # number before (deleted before the log begins, or within the same checkpoint). The file type it keeps
+            # (v5) tells it from a name of this copy's file, as a rename's old name is.
+            if k is not None and state == "freed" and ftype in XFS_FTYPE_MODES and copies[target][3][k] \
+                    and XFS_FTYPE_MODES[ftype] != copies[target][3][k]:
+                continue
+            add(names, (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name))
     del entry_facts
 
     def pairs_of(table, key):
@@ -2627,7 +2645,6 @@ def run_xfs_log(session, opts, log) -> Result:
     def rows(result):
         nonlocal free
         seen_only_log = set()
-        last_generation: dict = {}
         for index, (trans, kind, found) in enumerate(items_of()):
             if kind == "directory block" and found["owner"] is None:
                 found["owner"] = block_owner.get(found["daddr"]) or owners.get(found["daddr"])
@@ -2641,10 +2658,8 @@ def run_xfs_log(session, opts, log) -> Result:
             if kind == "inode":
                 ino = found["inode"]
                 extents = found.get("extents")
-                if found["mode"]:
-                    generation = last_generation[ino] = found["generation"]
-                else:                   # freed: the generation is bumped, the names are the file's before
-                    generation = last_generation.get(ino, found["generation"])
+                # freed: XFS added one to the generation, and the names are the file's before
+                generation = found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF
                 row.update(inode=ino, kind=L.kind_of(found["mode"]), mode=f"{found['mode']:o}", size=found["size"],
                            links=found["links"], generation=found["generation"],
                            modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),

@@ -411,7 +411,8 @@ def buffer_item(regions: list, order: str) -> dict | None:
 
 def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:
     """The owner (from a v5 header, if logged) and the entries found in a directory buffer's logged chunks: {offset,
-    name, inode, state: live or freed (then inode is its low 32 bits only, unless whole)}. An entry is taken only
+    name, inode, state: live or freed (then inode is its low 32 bits only, unless whole), ftype: its file type (v5,
+    kept when it is freed), else None}. An entry is taken only
     where its tag (its last two bytes) is its own offset and it lies wholly in logged bytes."""
     owner = None
     first = chunks.get(0)
@@ -451,7 +452,9 @@ def _entry(run: bytes, rel: int, offset: int, geo) -> dict | None:
     inode = struct.unpack_from(">I" if freed else ">Q", run, rel + (4 if freed else 0))[0]
     if not freed and not geo.inode_valid(inode):
         return None
-    return {"offset": offset, "name": name, "inode": inode, "state": "freed" if freed else "live", "size": size}
+    ftype = run[rel + 9 + namelen] if geo.ftype else None
+    return {"offset": offset, "name": name, "inode": inode, "state": "freed" if freed else "live", "size": size,
+            "ftype": ftype}
 
 
 def efi_extents(regions: list, order: str) -> list[tuple[int, int]]:

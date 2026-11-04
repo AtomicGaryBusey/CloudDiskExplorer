@@ -6,7 +6,9 @@
 #   clean: after a remount, made and deleted within one mount (synced between, so their inodes were logged with
 #          their extents): fresh/f1.txt in a new short-form directory, block/gone.txt in a block directory;
 #          keep/grow.txt, a file written before the remount, grown; olddir/sub/inner.txt, deleted with its
-#          folders, whose inode number a new folder (keep/dN) then took; then a clean unmount.
+#          folders, whose inode number a new folder (keep/dN) then took; block/wasfile.txt, deleted in the same
+#          checkpoint as a symbolic link took its inode; block/renamed.txt, written under a temporary name and
+#          renamed; then a clean unmount.
 #   dirty: the clean image mounted again, dirty.txt made and synced, then the file system shut down (xfs_io's
 #          shutdown -f: the log is written, nothing more), so the log holds what the volume does not.
 # Needs Docker, privileged (the image is mounted to make and delete files as the kernel does); run from the repo root:
@@ -61,6 +63,22 @@ out = json.load(open("/tmp/xfs-log.json"))
 out["reuse"] = {"olddir": int(sys.argv[1]),
                 "now": {f"/keep/{n}": os.stat(f"/mnt/x/keep/{n}").st_ino for n in os.listdir("/mnt/x/keep")
                         if n.startswith("d")}}
+json.dump(out, open("/tmp/xfs-log.json", "w"), indent=1)
+PY
+# within one checkpoint (no sync between): a file deleted and a symbolic link given its inode number, so the folder
+# block holds the file's freed entry while the log's only copy of the inode is the link's; and a file written under
+# a temporary name and renamed, whose freed entry is the same file's earlier name
+: > block/wasfile.txt && : > block/after-wasfile.txt && sync   # empty: no blocks; one after it, so its freed
+                                                                   # entry is not merged with the free space
+WAS=$(stat -c %i block/wasfile.txt)
+rm block/wasfile.txt && sleep 2 && ln -s grow.txt block/a-symbolic-link-with-a-long-name   # the kernel frees it in the background
+: > block/.tmp-rename-XYZ123 && : > block/after-tmp.txt && mv block/.tmp-rename-XYZ123 block/renamed.txt
+sync
+python3 - "$WAS" <<'PY'
+import json, os, sys
+out = json.load(open("/tmp/xfs-log.json"))
+out["retyped"] = {"inode": int(sys.argv[1]), "link": os.lstat("/mnt/x/block/a-symbolic-link-with-a-long-name").st_ino,
+                  "renamed": os.stat("/mnt/x/block/renamed.txt").st_ino}
 json.dump(out, open("/tmp/xfs-log.json", "w"), indent=1)
 PY
 cd / && umount /mnt/x

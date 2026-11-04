@@ -80,6 +80,11 @@
    "/keep/d20": 655556
   }
  },
+ "retyped": {
+  "inode": 262786,
+  "link": 262786,
+  "renamed": 262788
+ },
  "/dirty.txt": [
   {
    "inode": 139,
