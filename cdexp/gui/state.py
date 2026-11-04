@@ -295,14 +295,22 @@ def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool
         return False
 
 
-def resolve_entry(index: Index, path: str, ref=None):
+def resolve_entry(index: Index, path: str, ref=None, volume=None):
     """The entry at `path`; with `ref`, the one with that MFT segment / inode number.
 
     Several entries can share a path (a deleted file and its live replacement, same-named orphans),
-    so the GUI always sends the ref of the row the user picked. "@N" paths work like the CLI's.
+    so the GUI always sends the ref of the row the user picked. "@N" paths work like the CLI's, and with `volume`,
+    "@SEGMENT-SEQUENCE" on NTFS (cli.entry_with_sequence): a 404 when the record holds another file now.
     """
     if ref is None and re.fullmatch(r"@\d+", path or ""):
         return index.lookup_ref(int(path[1:]))
+    if ref is None and cli.REF_WITH_SEQUENCE.fullmatch(path or ""):
+        if volume is None:
+            raise ApiError(400, "@SEGMENT-SEQUENCE is not taken here: use @N", "bad_request")
+        try:
+            return cli.entry_with_sequence(volume, index, path)[0]
+        except LookupError as exc:
+            raise ApiError(404, scrub(str(exc)), "not_found") from None
     if ref is None:
         return index.lookup(path)
     try:

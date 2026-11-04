@@ -399,3 +399,47 @@ def test_lifecycles_mark_hard_links():
         "/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9a5968777b504367/hidusb.sys"]
     assert lives["9-9"]["hard_links"] is None
     assert any("hard_links lists the names its HARD_LINK_CHANGE records give" in n for n in result.notes)
+
+
+def test_stat_takes_segment_sequence_and_refuses_a_reused_record(env, image, capsys):
+    """The cdexp MCP server's eval round r1104: `stat @N` gave whatever MFT segment N held now, though the journal had
+    named another file of it (N-SEQUENCE). @N-SEQUENCE is that file only while its record still holds it."""
+    import argparse
+
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
+    try:
+        row = next(r for r in session.index.db.execute(
+            "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND ref > 30 ORDER BY ref LIMIT 1"))
+        sequence = session.volume.fs.mft.get(row["ref"]).header.SequenceNumber
+        assert session.entry(f"@{row['ref']}-{sequence}")["path"] == row["path"]
+        with pytest.raises(SystemExit, match=f"MFT segment {row['ref']} now holds sequence {sequence} \\(in use\\), "
+                                             f"not {sequence + 3}"):
+            session.entry(f"@{row['ref']}-{sequence + 3}")
+        assert session.entry_and_stream(f"@{row['ref']}-{sequence}")[0]["path"] == row["path"]
+    finally:
+        session.close()
+    cli.main(["stat", str(image), f"@{row['ref']}-{sequence}"])
+    assert row["name"] in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="used again since"):
+        cli.main(["stat", str(image), f"@{row['ref']}-{sequence + 3}"])
+
+
+def test_the_api_resolves_segment_sequence_only_with_the_volume(env, image):
+    import argparse
+
+    from cdexp.gui.state import ApiError, resolve_entry
+
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
+    try:
+        row = next(r for r in session.index.db.execute(
+            "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND ref > 30 ORDER BY ref LIMIT 1"))
+        sequence = session.volume.fs.mft.get(row["ref"]).header.SequenceNumber
+        assert resolve_entry(session.index, f"@{row['ref']}-{sequence}", None, session.volume)["path"] == row["path"]
+        with pytest.raises(ApiError) as raised:
+            resolve_entry(session.index, f"@{row['ref']}-{sequence + 3}", None, session.volume)
+        assert raised.value.status == 404 and "used again since" in raised.value.message
+        with pytest.raises(ApiError) as raised:
+            resolve_entry(session.index, f"@{row['ref']}-{sequence}")          # no volume: refused, never guessed
+        assert raised.value.status == 400
+    finally:
+        session.close()

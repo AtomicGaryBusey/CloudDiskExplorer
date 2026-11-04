@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "open-i
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -704,9 +704,10 @@ class App:
         limit = _count(query, "limit", LS_LIMIT, 1, LS_LIMIT)
         offset = _count(query, "offset", 0, 0, None)
         zone = _zone_of(state)   # before index_lock: resolving takes it too
+        path, ref = _sequence_ref(state, query)
         with state.index_lock:
             index = state.require_index()
-            entry = resolve_entry(index, query.get("path", "/"), query.get("ref"))   # @N as the CLI takes it
+            entry = resolve_entry(index, path, ref)   # @N as the CLI takes it
             if entry is None:
                 gap = cli.unread_note(index, query.get("path") or "/")
                 raise ApiError(404, f"not found: {query.get('path')}" + (f" ({gap})" if gap else ""), "not_found")
@@ -737,9 +738,10 @@ class App:
     def entry(self, name, label, query):
         state = self.volume(name, label)
         zone = _zone_of(state)   # before index_lock: resolving takes it too
+        path, ref = _sequence_ref(state, query)
         with state.index_lock:
             index = state.require_index()
-            row = resolve_entry(index, query.get("path", "/"), query.get("ref"))
+            row = resolve_entry(index, path, ref)
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
         if row is None:
@@ -2051,6 +2053,19 @@ def write_launch_file(app: App) -> Path:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(page)
     return path
+
+
+def _sequence_ref(state, query) -> tuple[str, object]:
+    """(path, ref) of a request: "@SEGMENT-SEQUENCE" (NTFS) checked against the MFT record and turned into the row's
+    own path and ref, so the route resolves it as any other (fs_lock before index_lock, as elsewhere)."""
+    path, ref = query.get("path", "/"), query.get("ref")
+    if ref is None and cli.REF_WITH_SEQUENCE.fullmatch(path or ""):
+        with state.fs_lock, state.index_lock:
+            row = resolve_entry(state.require_index(), path, None, state.open_volume())
+        if row is None:
+            raise ApiError(404, f"not found: {path}", "not_found")
+        return row["path"], row["ref"]
+    return path, ref
 
 
 def launch_browser(app: App, opener=None, delete_after: float = LAUNCH_FILE_SECONDS) -> Path:

@@ -1212,7 +1212,7 @@ class Session:
         return self.volume is not None and self.volume.fs_type in ("ntfs", "fat", "exfat", "refs")
 
     def entry(self, path: str):
-        """Resolve a path, or @N for MFT segment / inode number N.
+        """Resolve a path, or @N for MFT segment / inode number N, or on NTFS @SEGMENT-SEQUENCE (one file of a segment).
 
         Several entries can share a path (e.g. a deleted file and its live replacement). The live
         one is used, with a warning listing the others so they can be addressed as @N.
@@ -1221,6 +1221,14 @@ class Session:
             row = self.index.lookup_ref(int(path[1:]))
             if row is None:
                 raise SystemExit(f"no entry with reference {path[1:]}")
+            return row
+        if REF_WITH_SEQUENCE.fullmatch(path):
+            try:
+                row, note = entry_with_sequence(self.volume, self.index, path)
+            except LookupError as exc:
+                raise SystemExit(str(exc)) from None
+            if note:
+                getattr(self, "note", log)(f"note: {note}")
             return row
         rows = self.index.lookup_all(path, case_insensitive=self.case_insensitive)
         if not rows and _unescape(path) != path:
@@ -1251,7 +1259,7 @@ class Session:
         index). The full path is tried first, so a POSIX-namespace file whose name contains ":"
         still resolves as a file.
         """
-        if re.fullmatch(r"@\d+", path) or self._exists(path):
+        if re.fullmatch(r"@\d+", path) or REF_WITH_SEQUENCE.fullmatch(path) or self._exists(path):
             return self.entry(path), "", None
         if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs"):
             prefix, _, last = path.rpartition("/")
@@ -1336,6 +1344,40 @@ class Session:
 # -- formatting ------------------------------------------------------------------------------
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+REF_WITH_SEQUENCE = re.compile(r"@(\d+)-(\d+)")
+
+
+def entry_with_sequence(volume, index, path: str):
+    """(index row, a note or None) for "@SEGMENT-SEQUENCE" on NTFS: the file the journal and $LogFile name that way,
+    only while its MFT record still holds it. In use with that sequence: that file. Free with that sequence or the
+    next (NTFS adds one when it frees a record): that file, deleted. Anything else: LookupError, as the record holds
+    another file now (the cdexp MCP server's eval round r1104: @N gave whatever the segment held, silently)."""
+    found = REF_WITH_SEQUENCE.fullmatch(path)
+    segment, sequence = int(found[1]), int(found[2])
+    if getattr(volume, "fs_type", None) != "ntfs":
+        raise LookupError(f"@SEGMENT-SEQUENCE ({path}) names an NTFS file; this volume is "
+                          f"{getattr(volume, 'fs_type', None)}: use @N")
+    try:
+        header = volume.fs.mft.get(segment).header
+        now, in_use = header.SequenceNumber, bool(header.Flags & 1)
+    except Exception as exc:
+        raise LookupError(f"MFT segment {segment} could not be read: {exc}") from None
+    row = index.lookup_ref(segment)
+    if in_use and now == sequence:
+        if row is None:
+            raise LookupError(f"no entry with reference {segment}")
+        return row, None
+    if not in_use and now in (sequence, sequence + 1):
+        if row is None:
+            raise LookupError(f"MFT segment {segment} is free (sequence {now}), and the index has no entry for it: "
+                              f"{segment}-{sequence} was deleted and its name is gone")
+        return row, (f"{segment}-{sequence} is deleted: its MFT record is free (sequence {now}, as NTFS leaves it when "
+                     f"it frees a record)")
+    raise LookupError(f"MFT segment {segment} now holds sequence {now} ({'in use' if in_use else 'free'}), not "
+                      f"{sequence}: the file {segment}-{sequence} is gone and its record was used again since; "
+                      f"`journal --ref {segment}-{sequence}` lists what the change journal kept of it")
 
 
 def _time(ns) -> str:
