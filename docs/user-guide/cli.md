@@ -2886,7 +2886,7 @@ in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
 `mime_type`; and `same_as`, for Internet Explorer's `index.dat` history: XP keeps a visit in `History.IE5`'s own
 `index.dat` and in its daily and weekly `MSHist01...` files, so the same visit (the same user, kind, URL and time) is
-listed from each. `History.IE5`'s own file is read first; a later copy names it in `same_as`, and a note and
+listed from each (its time to within a second: XP writes each copy's time apart, 10 to 151 ms later in the weekly files on the Hacking Case). `History.IE5`'s own file is read first; a later copy names it in `same_as`, and a note and
 `summary.same_as` count them. Keep the rows with no `same_as` to count each visit once.
 
 - **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers

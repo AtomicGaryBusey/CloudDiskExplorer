@@ -717,3 +717,20 @@ def test_a_chromium_search_says_it_is_from_the_browsers_own_table(tmp_path):
     _, events, _ = _read(tmp_path / "History", kinds=["search"])
     assert events and all(e.search_from == "the browser's keyword_search_terms table: the terms as typed"
                           for e in events)
+
+
+def test_a_weekly_copy_written_milliseconds_later_is_the_same_visit(tmp_path, monkeypatch):
+    """On the CFReDS Hacking Case (read from NIST on 2026-11-04), 18 weekly MSHist copies of a visit were 10 to 151 ms
+    later than History.IE5's own: XP writes each copy's time apart. Matched to within a second; a visit two days later
+    is another visit."""
+    url = "http://www.example.com/"
+    main = _index_dat([_url_record(f"Visited: Mr. Evil@{url}", FT, FT)])
+    copy = _index_dat([_url_record(f":2024030120240302: Mr. Evil@{url}", FT + 151 * 10_000, FT - 5 * HOUR)])
+    later = _index_dat([_url_record(f":2024030320240304: Mr. Evil@{url}", FT + 48 * HOUR, FT + 43 * HOUR)])
+    session = _session(tmp_path, monkeypatch, {f"{IE_HISTORY}/MSHist012024030120240302/index.dat": copy,
+                                               f"{IE_HISTORY}/MSHist012024030320240304/index.dat": later,
+                                               f"{IE_HISTORY}/index.dat": main})
+    rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
+    marked = {r["database"].rsplit("/", 2)[-2]: r["same_as"] for r in rows if r["kind"] == "visit"}
+    assert marked == {"History.IE5": None, "MSHist012024030120240302": f"{IE_HISTORY}/index.dat",
+                      "MSHist012024030320240304": None}

@@ -1469,6 +1469,7 @@ def run_pcap(session, opts, log) -> Result:
 
 # -- browser-history -------------------------------------------------------------------------------------
 
+IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
                    "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as"]
@@ -1555,7 +1556,7 @@ def run_browser_history(session, opts, log) -> Result:
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
-    ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, time): the database that listed each first
+    ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL): [(time, the database that listed it first)]
     duplicates = Counter()
 
     def rows():
@@ -1594,10 +1595,15 @@ def run_browser_history(session, opts, log) -> Result:
                 counts["shown"] += 1
                 same_as = None
                 if kind == "index.dat" and e.time_ns is not None:
-                    key = (e.user or browsers.user_of(path), e.kind, e.url, e.time_ns)
-                    first = ie_seen.setdefault(key, path)
-                    if first != path:
+                    # within a second: XP writes each copy's time apart (10 to 151 ms later in the weekly MSHist files
+                    # on the Hacking Case, where 19 copies had been missed by an exact match)
+                    listed = ie_seen.setdefault((e.user or browsers.user_of(path), e.kind, e.url), [])
+                    first = next((where for when, where in listed if abs(when - e.time_ns) <= IE_SAME_VISIT_NS
+                                  and where != path), None)
+                    if first is not None:
                         same_as, duplicates[e.kind] = first, duplicates[e.kind] + 1
+                    elif len(listed) < 10_000:
+                        listed.append((e.time_ns, path))
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
@@ -1626,7 +1632,8 @@ def run_browser_history(session, opts, log) -> Result:
         if duplicates:
             result.summary["same_as"] = dict(duplicates)
             result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are the same visit (the same "
-                                f"user, URL and time) another index.dat listed first (XP keeps a visit in History.IE5's "
+                                f"user, URL and time, to within a second: XP writes each copy's time apart) another "
+                                f"index.dat listed first (XP keeps a visit in History.IE5's "
                                 f"index.dat and in its daily and weekly MSHist files): same_as names that file. Keep "
                                 f"the rows with no same_as to count each visit once")
         if deleted:
