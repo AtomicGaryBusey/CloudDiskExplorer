@@ -4695,14 +4695,17 @@ UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.
                ("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
                ("Lotus Notes databases (.nsf)", ("%.nsf",)),
                ("Eudora mailboxes (.mbx)", ("%.mbx",))]
-_ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>\s]+)>|([^\s<>,;\"]+@[^\s<>,;\"]+)")
+_ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>@\s]+)>|([^\s<>,;\"@]+@[^\s<>,;\"@]+)")
+MAX_ADDRESS_TEXT = 1024         # a From header searched for an address, at most: the evidence's text, and a search
+                                # that fails at every start is quadratic in its length (the commit security review)
 
 
 def _mail_address(m) -> str | None:
     """A message's sender's address, casefolded: its own, else the one in its From header."""
     if m.get("sender_address") and "@" in m["sender_address"]:
         return m["sender_address"].strip().casefold()
-    found = _ADDRESS.search(m.get("header_from") or "")
+    text = (m.get("header_from") or "")[:MAX_ADDRESS_TEXT]
+    found = _ADDRESS.search(text) if "@" in text else None
     return (found[1] or found[2]).casefold() if found else None
 
 
@@ -4720,7 +4723,7 @@ def _store_owner(items, path) -> tuple[str | None, str | None]:
         if count * 2 >= sum(sent.values()):
             return address, f"sent {count} of the {sum(sent.values())} messages with an address in its Sent folder"
     stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    found = _ADDRESS.fullmatch(stem)
+    found = _ADDRESS.fullmatch(stem[:MAX_ADDRESS_TEXT])
     if found and path.lower().endswith((".ost", ".pst")):
         return stem.casefold(), "the store's file name (Outlook names a store after its account's address)"
     return None, None
@@ -4994,7 +4997,8 @@ def run_mail(session, opts, log) -> Result:
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"),
-                       "from_owner": None if owner is None or _mail_address(m) is None else _mail_address(m) == owner,
+                       "from_owner": None if owner is None or (address := _mail_address(m)) is None
+                       else address == owner,
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty))
