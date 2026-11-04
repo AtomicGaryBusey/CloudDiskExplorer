@@ -289,6 +289,20 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert json.loads(download["name_times"]) == ["2026-10-24T10:00:01Z", "2026-10-24T10:00:09Z"]
     assert download["created"] == "2026-10-24T10:00:01Z" and download["closes"] == 1
     assert result.summary["lifecycles"] == 2
+    # deleted_as (the MCP server's eval runs of 2026-11-04): the placeholder was replaced, the download not deleted
+    assert placeholder["deleted_as"] == "replaced: its name was taken by 101-1, 0 s after this was deleted"
+    assert download["deleted_as"] is None
+    given_up = records + [row("102-1", ["FILE_CREATE"], "Unconfirmed 812345.crdownload", 20),
+                          row("102-1", ["FILE_DELETE", "CLOSE"], "Unconfirmed 812345.crdownload", 30),
+                          row("103-1", ["FILE_CREATE"], "notes.txt", 40), row("103-1", ["FILE_DELETE"], "notes.txt", 50),
+                          row("104-1", ["FILE_DELETE"], ".part", 55)]          # the suffix alone is not a download's
+    told = types.SimpleNamespace(summary={}, notes=[])
+    lives = {r["file"]: r for r in ops._lifecycles(iter(given_up), told)}
+    assert lives["102-1"]["deleted_as"] == ("download placeholder: deleted under Chromium (Chrome, Edge, Brave, Opera, "
+                                            "Vivaldi)'s partial-download name (.crdownload)")
+    assert lives["103-1"]["deleted_as"] == lives["104-1"]["deleted_as"] == "deleted"
+    assert told.summary["deleted_as"] == {"replaced": 1, "download placeholder": 1, "deleted": 2}
+    assert "is not \"deleted by the user\"" in told.notes[-1]
     # A name taken back more than a minute later is not a replacement
     late = [dict(r, _seconds=r["_seconds"] + (120 if r["file"] == "101-1" and "RENAME_NEW_NAME" in r["reasons"]
                                                   else 0)) for r in records]

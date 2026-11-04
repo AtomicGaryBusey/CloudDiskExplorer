@@ -329,8 +329,12 @@ def run_journal(session, opts, log) -> Result:
     return result
 
 
-LIFECYCLE_COLUMNS = ["file", "path", "names", "name_times", "first", "last", "created", "deleted", "records", "closes",
-                     "reasons", "took_name_of", "name_taken_by", "file_now", "hard_links"]
+LIFECYCLE_COLUMNS = ["file", "path", "names", "name_times", "first", "last", "created", "deleted", "deleted_as",
+                     "records", "closes", "reasons", "took_name_of", "name_taken_by", "file_now", "hard_links"]
+# The names browsers give a download while it is under way (Chromium's, Firefox's, Internet Explorer's and old Edge's,
+# Safari's): a file deleted under one is a download given up or failed, or its placeholder, not one the user deleted
+DOWNLOAD_SUFFIXES = {".crdownload": "Chromium (Chrome, Edge, Brave, Opera, Vivaldi)", ".part": "Firefox",
+                     ".partial": "Internet Explorer and the old Edge", ".download": "Safari"}
 MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
 
@@ -389,12 +393,18 @@ def _lifecycles(records, result):
                                         f"{before[2]}")
                 if before[0] in files and files[before[0]]["name_taken_by"] is None:
                     files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
+    kinds: Counter = Counter()
     for key in order:
         life = files[key]
+        life["deleted_as"] = _deleted_as(life)
+        if life["deleted_as"]:
+            kinds[life["deleted_as"].split(":", 1)[0]] += 1
         yield dict(life, names=json.dumps(life["names"], ensure_ascii=False), name_times=json.dumps(life["name_times"]),
                    reasons="|".join(sorted(life["reasons"])),
                    hard_links=json.dumps(life["hard_links"], ensure_ascii=False) if life["hard_links"] else None)
     result.summary["lifecycles"] = len(order)
+    if kinds:
+        result.summary["deleted_as"] = dict(kinds)
     result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
                         + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
                            else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "
@@ -404,7 +414,27 @@ def _lifecycles(records, result):
                         f"seen: a rename's time, where the journal still holds its record. "
                         f"hard_links lists the names its HARD_LINK_CHANGE records give: names added to or taken from "
                         f"the file as hard links, one file under more than one name at once (Windows' component "
-                        f"store and driver store make many)")
+                        f"store and driver store make many). deleted_as tells deletions apart: \"download "
+                        f"placeholder\" (deleted under a browser's partial-download name, .crdownload, .part, .partial "
+                        f"or .download: a download given up, failed or finished under another name, which the user did "
+                        f"not delete as a file), \"replaced\" (its name taken by another file within "
+                        f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
+                        f"writing a new file and swapping it in), or \"deleted\". The journal does not record who "
+                        f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first two "
+                        f"rest on the file's name, which any program can choose")
+
+
+def _deleted_as(life) -> str | None:
+    """What a deleted file's lifecycle says its deletion was (see _lifecycles' note), None when it was not deleted."""
+    if not life["deleted"]:
+        return None
+    name = (life["path"] or "").rsplit("/", 1)[-1].lower()
+    for suffix, browser in DOWNLOAD_SUFFIXES.items():
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return f"download placeholder: deleted under {browser}'s partial-download name ({suffix})"
+    if life["name_taken_by"]:
+        return f"replaced: its name was taken by {life['name_taken_by']}"
+    return "deleted"
 
 
 # -- index-slack ------------------------------------------------------------------------------------
