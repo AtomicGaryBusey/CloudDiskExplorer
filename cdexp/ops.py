@@ -4779,6 +4779,12 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "body": None}
 
 
+def _mail_preview(text):
+    from .mailstore import preview
+
+    return preview(text)
+
+
 def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> None:
     """For each message recovered from a store's unused space, the message Windows Search indexed with the same
     subject and sent (or received) time, named in its note with what the index says of it: where it was, its
@@ -4835,7 +4841,7 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
             if m.get("body") is None and m.get("body_preview") is None and item["text"]:
                 text = item["text"]
                 m.update(body_format="text (Windows Search's index)", body_length=len(text),
-                         body_preview=" ".join(text[:480].split())[:120] or None)
+                         body_preview=_mail_preview(text))
                 filled.append("body_preview")
             m["note"] = (m.get("note") or "") + (
                 f"; Windows Search's index ({indexed['path']}, item {item['doc_id']}, indexed "

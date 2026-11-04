@@ -82,7 +82,7 @@ def test_messages_folders_and_orphans():
     assert message["recipients"] == [{"name": "iaman", "address": "iaman.informant@nist.gov", "type": "to"}]
     assert message["delivered"] == (FT - mailstore.FILETIME_EPOCH) * 100 and message["submitted"] is None
     assert message["attachments"] == [{"name": "plan.xlsx", "size": 9000}]
-    assert message["body_preview"].startswith("Hello, the plan is on.") and len(message["body_preview"]) <= 120
+    assert message["body_preview"].startswith("Hello, the plan is on.") and len(message["body_preview"]) <= 301
     assert message["body_format"] == "plain" and message["body"] is None
     assert deleted["orphan"] and deleted["folder"] == "(orphan item)"          # the non-message orphan is skipped
     json.dumps(rows)
@@ -199,3 +199,17 @@ def test_exchange_addresses_become_smtp_and_sent_mail_gets_from_and_to(monkeypat
     found = list(result.rows)
     assert (found[0]["from"], found[0]["to"]) == ("iaman <iaman.informant@nist.gov>", "spy <spy.conspirator@nist.gov>")
     assert (found[1]["from"], found[1]["to"]) == ("Sync", "spy")       # a name only; Outlook's To line with no rows
+
+
+def test_a_preview_is_cut_at_a_word_and_says_it_goes_on():
+    """A preview cut mid-word ("planning a hei") left agents unsure what the message said, so they left it out of
+    their reports (the cdexp MCP session's evals): it is cut at a word now, and "…" says the body goes on."""
+    from cdexp import mailstore
+
+    body = "We are planning a heist at the museum on Friday night, bring the van. " * 10
+    shown = mailstore.preview(body)
+    assert shown.endswith("…") and len(shown) <= mailstore.PREVIEW + 1
+    assert body.startswith(shown[:-1]) and body[len(shown) - 1] == " "          # a whole word before the cut
+    assert mailstore.preview("Short note.\r\n\r\nThanks") == "Short note. Thanks"   # whole: no mark
+    assert mailstore.preview("") is None and mailstore.preview(None) is None
+    assert mailstore.preview("x" * 400).endswith("…")                          # one long word: cut inside it

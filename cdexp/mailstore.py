@@ -34,7 +34,7 @@ MAX_FOLDERS = 20_000
 MAX_DEPTH = 64
 MAX_ATTACHMENTS = 200          # listed per message
 MAX_RECIPIENTS = 200           # listed per message
-PREVIEW = 120                  # characters of the body's text shown
+PREVIEW = 300                  # characters of the body's text shown (at most; cut at a word, then "…")
 MAX_BODY = 1 << 20             # characters of a body's text returned when the bodies are asked for
 MAX_BODY_SOURCE = 8 << 20      # bytes of an HTML or RTF body turned into text
 TIMEOUT = 600                  # seconds the worker may take
@@ -57,6 +57,19 @@ PR_SENDER_SMTP_ADDRESS = 0x5D01
 PR_SENT_REPRESENTING_SMTP_ADDRESS = 0x5D02
 PR_DISPLAY_TO = 0x0E04
 PR_DISPLAY_CC = 0x0E03
+
+
+def preview(text: str | None, limit: int = PREVIEW) -> str | None:
+    """The start of a body's text on one line, cut at a word and marked "…" where it goes on (a preview cut mid-word,
+    "planning a hei", left agents unsure what it said, so they did not report it: the cdexp MCP session's evals)."""
+    if not text:
+        return None
+    line = " ".join(text[:limit * 4].split())
+    if len(line) <= limit and len(text) <= limit * 4:
+        return line or None
+    cut = line[:limit]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > limit // 2 else cut).rstrip(" ,;:") + "…"
 
 
 class MailstoreError(Exception):
@@ -322,7 +335,7 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "modified": _ns(_call(message, "get_modification_time_as_integer")),
             "conversation_topic": _text(_call(message, "conversation_topic"), 2048),
             "attachments": attachments, "body_format": form, "body_length": len(body),
-            "body_preview": " ".join(body[:PREVIEW * 4].split())[:PREVIEW] or None,
+            "body_preview": preview(body),
             "body": body[:MAX_BODY] if bodies else None}
 
 

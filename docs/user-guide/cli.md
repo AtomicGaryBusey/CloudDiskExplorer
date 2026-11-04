@@ -2993,7 +2993,7 @@ Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.0
 with space_and_earth.mp4 (1,814,110 bytes) attached.
 `body_format` says which form the message keeps
 it in (`plain`, `html` or `rtf`, the first it has; Outlook often keeps only HTML), and `body_length` and
-`body_preview` give its text's length and first 120 characters. HTML and RTF are turned into text: tags, styles and
+`body_preview` give its text's length and up to its first 300 characters (cut at a word, ending `…` where the text goes on). HTML and RTF are turned into text: tags, styles and
 RTF control words are dropped, and paragraphs become line breaks. `--bodies` adds the whole text, up to 1 MiB, in a
 `body` column. Messages
 libpff finds outside every folder are listed with `orphan` true: these are deleted.
