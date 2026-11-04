@@ -4678,7 +4678,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--folder-depth N] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -4692,6 +4692,11 @@ folders: `Content.Outlook` holds copies of attachments opened from Outlook, `Con
 temporary files, and `Content.MSO` Office's copies of opened documents. The summary's `noise` counts it per
 kind of change, and a note says how much of each kind it is; `--noise exclude` leaves it out, `--noise only` lists
 it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
+
+A note gives the changes by folder: the ten folders with the most, each with its total, a count per kind of change
+and how many are noise (the GUI's API lists up to 100 in its summary's `by_folder`). A change counts in the folder it is in, cut
+to `--folder-depth` levels below the root compared (default 3: a change to `/Users/alice/AppData/Local/x` counts in
+`/Users/alice/AppData`); a change at the top counts in `/`.
 
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and

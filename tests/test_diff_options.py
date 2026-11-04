@@ -377,3 +377,41 @@ def test_only_internet_explorers_own_cache_is_noise(path, noise):
     packaged = "/Users/u/AppData/Local/Packages/App_8wekyb3d8bbwe/AC/INetCache/"
     assert ops.DIFF_NOISE.search(packaged + "ABCD1234/x.js")
     assert not ops.DIFF_NOISE.search(packaged + "Content.MSO/x.docx")
+
+
+def test_changes_are_summed_by_folder(tmp_path):
+    """The cdexp MCP server's eval runs of 2026-11-04: a diff of thousands of rows gave no view of where the changes
+    were. summary.by_folder counts them by folder (3 levels below the root by default, folder_depth otherwise), with
+    each kind and the noise, most first; a note names the top ten."""
+    from cdexp import ops
+
+    a = _index(tmp_path / "a", [("/Users", "dir", 0, 30, None, None, 0), ("/Users/al", "dir", 0, 31, None, None, 0),
+                                ("/Users/al/Docs", "dir", 0, 32, None, None, 0),
+                                ("/Users/al/Docs/a.txt", "file", 4, 40, SEC, SEC, 0),
+                                ("/Users/al/Docs/old.txt", "file", 4, 41, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/Users", "dir", 0, 30, None, None, 0), ("/Users/al", "dir", 0, 31, None, None, 0),
+                                ("/Users/al/Docs", "dir", 0, 32, None, None, 0),
+                                ("/Users/al/Docs/a.txt", "file", 9, 40, SEC, 2 * SEC, 0),
+                                ("/Users/al/Docs/deep", "dir", 0, 33, None, None, 0),
+                                ("/Users/al/Docs/deep/new.txt", "file", 5, 42, SEC, SEC, 0),
+                                ("/._top", "file", 5, 43, SEC, SEC, 0)])
+    _, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))
+    folders = {f["folder"]: f for f in result.summary["by_folder"]}
+    docs = folders["/Users/al/Docs"]                      # deep/new.txt counts here at 3 levels
+    assert (docs["total"], docs["added"], docs["removed"], docs["modified"]) == (4, 2, 1, 1)
+    assert folders["/"]["noise"] == 1 and result.summary["by_folder"][0]["folder"] == "/Users/al/Docs"
+    assert any(n.startswith("by folder (3 levels below the root compared") and "/Users/al/Docs 4 (2 added, 1 removed, "
+               "1 modified)" in n for n in result.notes)
+    _, _, shallow = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), folder_depth=1)
+    assert [f["folder"] for f in shallow.summary["by_folder"]] == ["/Users", "/"]
+    assert ops._diff_by_folder(rows, ("/", "/"), True, 0)["depth"] == 1
+
+
+def test_the_api_takes_folder_depth():
+    from cdexp.gui import analysis
+
+    assert analysis.Analyses._options("diff", {}).folder_depth == 3
+    assert analysis.Analyses._options("diff", {"folder_depth": 5}).folder_depth == 5
+    for bad in (0, 65, "3", True):
+        with pytest.raises(Exception, match="folder_depth"):
+            analysis.Analyses._options("diff", {"folder_depth": bad})

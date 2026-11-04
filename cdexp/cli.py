@@ -5398,6 +5398,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--hash", action="store_true",
                    help="compare contents (SHA-256) where size and times are the same, and match moves by contents "
                         "(reads those files on both sides)")
+    p.add_argument("--folder-depth", type=int, default=3, metavar="N",
+                   help="the by-folder summary groups changes N folder levels below the root compared (default 3)")
     p.add_argument("--noise", choices=["include", "exclude", "only"], default="include",
                    help="changes the system makes on its own (Spotlight, fseventsd, ._ files, browser caches, "
                         "the search index, paging files): marked (include), left out, or alone")

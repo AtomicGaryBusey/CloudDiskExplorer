@@ -7816,6 +7816,32 @@ def _diff_root(session, given: str | None) -> str:
 
 
 DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
+DIFF_FOLDER_DEPTH = 3       # levels below the root compared that diff's by-folder summary groups changes at
+MAX_DIFF_FOLDERS = 100      # folders the summary lists, those with the most changes first
+
+
+def _diff_by_folder(rows, roots, case_insensitive: bool, depth: int) -> dict:
+    """The changes listed, counted by the folder they are in, cut to `depth` levels below the root compared (a change
+    to /Users/alice/AppData/Local/x is /Users/alice/AppData's at 3): each folder's total, each kind of change, and
+    how many are noise; the folders with the most changes first (the cdexp MCP server's eval runs of 2026-11-04)."""
+    depth = max(1, min(int(depth), 64))
+    folders: dict = {}
+    for row in rows:
+        root = roots[0] if row["change"] == "removed" else roots[1]
+        path = row["path"]
+        inside = path[len(root.rstrip("/")):] if root != "/" and path.lower().startswith(root.rstrip("/").lower() + "/") \
+            else path
+        parts = inside.strip("/").split("/")[:-1][:depth]       # the folders it is in, not its own name
+        shown = "/" + "/".join(parts)
+        key = shown.lower() if case_insensitive else shown
+        entry = folders.get(key)
+        if entry is None:
+            entry = folders[key] = {"folder": shown, "total": 0, **{c: 0 for c in DIFF_CHANGES}, "noise": 0}
+        entry["total"] += 1
+        entry[row["change"]] += 1
+        entry["noise"] += bool(row.get("noise"))
+    ordered = sorted(folders.values(), key=lambda f: (-f["total"], f["folder"]))
+    return {"folders": ordered[:MAX_DIFF_FOLDERS], "count": len(ordered), "depth": depth}
 # File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and
 # exFAT the ref is a directory entry's place, which another file can take.
 STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
@@ -8120,6 +8146,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             found["hash"] = hashed.get(id(row))
         rows.append(found)
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
+    by_folder = _diff_by_folder(rows, roots, case_insensitive, getattr(opts, "folder_depth", None) or DIFF_FOLDER_DEPTH)
     marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D"}
 
     def as_text(rows, _summary):
@@ -8136,7 +8163,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
                     + [("noise", "noise")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1],
-                     "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}})
+                     "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"]})
+    if by_folder["folders"]:
+        top = by_folder["folders"][:10]
+        result.notes.append(
+            f"by folder ({by_folder['depth']} levels below the root compared; summary.by_folder lists the "
+            f"{len(by_folder['folders'])} with the most changes of {by_folder['count']}): "
+            + "; ".join(f"{cli._printable(f['folder'])} {f['total']}"
+                        + " (" + ", ".join(f"{f[c]} {c}" for c in DIFF_CHANGES if f[c])
+                        + (f", {f['noise']} noise" if f["noise"] else "") + ")" for f in top))
     if sum(noise_counts.values()):
         result.notes.append(
             f"noise (what the system changes on its own: Spotlight, fseventsd, ._ and .DS_Store files, the search "
