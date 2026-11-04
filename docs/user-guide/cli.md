@@ -4260,7 +4260,7 @@ it could pass for another entry there: `names_json` gives the same names as a JS
 `dir_block`, `state`, `sequences`, `likely`), one per name whatever it holds. An inode
 number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
 listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
-marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
+marked `[likely its name when deleted]` and given in `likely_name`, but only from a copy committed after the inode's file was made, where the inode records when (a name live before then is an earlier file's of the same inode number: on the OSDFCon 2019 webserver, read 2026-11-04, 58 inodes had been named that way, their names last seen live 18 s to 4 days before their files were made; inode 1177364's `37292.c` became `sh-thd-2797907191`). `likely_seen` gives when the likely name was seen: its copies' first and last commits, beside the inode's own times. A file made and removed between two commits is
 never live in a copy: its name is in a directory's slack only. When that is the only name ever heard for the inode,
 and every copy holding it was committed after the deletion (a deleted entry appears once a file is unlinked; one
 already deleted before was an earlier file's), it is given as `likely_name` too; an earlier file of the same inode

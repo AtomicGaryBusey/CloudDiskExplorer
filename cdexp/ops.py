@@ -6579,7 +6579,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "link_target",
                        "names",
                        "names_json",
-                       "likely_name", "likely_from", "likely_basis", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
+                       "likely_name", "likely_from", "likely_basis", "likely_seen", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries", "changes_json", "entries_json"]
@@ -6809,10 +6809,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                 continue
             heard: dict = {}
             likely, likely_ns, likely_block = None, None, None
+            created = now.get("crtime")
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 heard.setdefault((entry["name"], block, entry["state"]), []).append(tx)
                 before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
-                if entry["state"] == "live" and before and (likely_ns is None or tx.commit_ns >= likely_ns):
+                # and not before this inode's last file was made, where the inode records when (a name live in a copy
+                # committed before it is an earlier file's of the same inode number: the OSDFCon webserver's 1177364,
+                # 37292.c live until 11:23:45, its file made at 11:24:03; the MCP server's eval round r1104)
+                own = not created or tx.commit_ns is None or tx.commit_ns >= created
+                if entry["state"] == "live" and before and own and (likely_ns is None or tx.commit_ns >= likely_ns):
                     likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
             likely_from = "live in the last directory copy before its deletion" if likely is not None else None
             likely_basis = "live-before-deletion" if likely is not None else None
@@ -6830,7 +6835,6 @@ def run_ext_deleted(session, opts, log) -> Result:
                     likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
                                    "committed after its deletion (an earlier file of the same inode could have had it)")
                     likely_basis = "only-name-after-deletion"
-            created = now.get("crtime")
             if likely is None and created and names.get(number):
                 # The inode's times are its last file's: a name already in a copy committed before that file was
                 # made is an earlier file's of the same inode number (the webserver's ofs-lib.c and ofs-lib.so, whose
@@ -6876,6 +6880,12 @@ def run_ext_deleted(session, opts, log) -> Result:
             # names past the cap are left out, but never the likely one: likely_name is always among names
             heard = {key: txs for i, (key, txs) in enumerate(heard.items())
                      if i < MAX_NAMES_PER_INODE or (likely is not None and key[0] == likely)}
+            # when the likely name was seen: its copies' first and last commits, beside the inode's own times (the MCP
+            # server's eval round r1104: agents rebuilt a file's lifetime from the journal's sequences by hand)
+            seen = sorted(tx.commit_ns for tx, _, entry in names.get(number, [])
+                          if likely is not None and entry["name"] == likely and tx.commit_ns is not None)
+            likely_seen = (None if not seen else _ext_time(seen[0]) if seen[0] == seen[-1]
+                           else f"{_ext_time(seen[0])} to {_ext_time(seen[-1])}")
             # the folder: the live directory whose data block held the likely name, else the one all its names were in
             blocks_heard = {block for _, block, _ in names.get(number, [])}
             parent = directory_of(likely_block) if likely_block is not None else (
@@ -6960,7 +6970,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "link_target": target,
                    "names": " | ".join(heard) or None, "names_json": names_json,
                    "likely_name": extdeleted.name_text(likely) if likely is not None else None,
-                   "likely_from": likely_from, "likely_basis": likely_basis,
+                   "likely_from": likely_from, "likely_basis": likely_basis, "likely_seen": likely_seen,
                    "parent_dir": parent, "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,

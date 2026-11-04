@@ -99,6 +99,10 @@ def _deleted_image(v3=False, journal=True, mode=None):
     # the deletion, as ext4 does it
     struct.pack_into("<I", data, slot + 0x04, 0)                    # i_size_lo
     struct.pack_into("<I", data, slot + 0x14, DTIME)                # i_dtime
+    # i_crtime before the journal's commits, as one clock writes both (the image was made in 2026, its commits are
+    # COMMIT_SEC's): a name live in a copy committed before the file was made is an earlier file's
+    if fs.sb.s_inode_size >= 0x98:
+        struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC - 3600, 0)
     struct.pack_into("<H", data, slot + 0x1A, 0)                    # i_links_count
     data[slot + 0x28 + 2:slot + 0x28 + 4] = b"\0\0"                 # eh_entries = 0
     data[slot + 0x28 + 12:slot + 0x28 + 60] = bytes(48)             # the extents
@@ -398,7 +402,9 @@ def test_orphan_list_link_is_not_a_time_and_names_are_merged_over_copies():
     struct.pack_into("<I", data, slot + 0x14, 13)
     row = _run(data, "ext-deleted")[0][0]
     assert row["deleted"] == "on the orphan list (deleted while open): next orphan inode 13"
-    assert "notes.txt (dir block" in row["names"] and "sequence 5 to 6 in 2 copies" in row["names"]
+    # its only name, first seen after the inode's file was made: its own (no deletion time to place a copy before)
+    assert "notes.txt [likely its name when deleted] (dir block" in row["names"] and \
+        "sequence 5 to 6 in 2 copies" in row["names"]
     # The cdexp MCP server's round 20: each name's times, the copies' first and last commits
     first, last = (ops._ext_time((COMMIT_SEC + d) * 10**9 + 250_000_000) for d in (0, 60))
     assert f"in 2 copies, committed {first} to {last})" in row["names"]
@@ -529,12 +535,18 @@ def test_the_only_name_heard_after_the_deletion_is_likely_its_name():
     OSDFCon webserver)."""
     row = _run(_slack_only(DTIME + 60), "ext-deleted")[0][0]
     assert row["likely_name"] == "notes.txt" and row["likely_from"].startswith("the only name heard")
-    before = _run(_slack_only(DTIME - 60), "ext-deleted")[0][0]           # already deleted: an earlier file's
+    earlier = bytearray(_slack_only(DTIME - 60))                           # already deleted: an earlier file's,
+    number = _deleted_image()[1]["inode"]                                  # this file made after that copy
+    fs = _fs(earlier)
+    struct.pack_into("<II", earlier, fs._read_group_desc(0).bg_inode_table_lo * fs.block_size
+                     + (number - 1) * fs.sb.s_inode_size + 0x90, DTIME - 30, 0)
+    before = _run(earlier, "ext-deleted")[0][0]
     assert before["likely_name"] is None and before["likely_from"].startswith("none: every name heard")  # older
     two = _run(_slack_only(DTIME + 60, second_name=b"notes.bak"), "ext-deleted")[0][0]     # names disagree: none
     assert two["likely_name"] is None and "notes.bak" in two["names"]
     # and says why, rather than leaving an empty likely_name beside two names (the MCP server's runs of 2026-11-04)
-    assert two["likely_from"].startswith("none: every name heard") and two["likely_basis"] is None
+    assert two["likely_from"].startswith("none: no name was live") and "the 2 names heard differ" in \
+        two["likely_from"] and two["likely_basis"] is None
     assert row["likely_basis"] == "only-name-after-deletion"
     live = _run(_deleted_image()[0], "ext-deleted")[0][0]
     assert live["likely_from"] == "live in the last directory copy before its deletion"
@@ -618,3 +630,20 @@ def test_names_with_separators_are_one_entry_in_the_json_lists():
     changes = json.loads(kinds["inode table"]["changes_json"])
     (mine,) = [c for c in changes if c["inode"] == facts["inode"]]
     assert any("links 1 -> 0" in c for c in mine["changes"])
+
+
+def test_a_name_live_before_the_file_was_made_is_an_earlier_files():
+    """The cdexp MCP server's eval round r1104, checked on the OSDFCon webserver (read from archive.org, 2026-11-04):
+    inode 1177364's likely_name was 37292.c, live in copies until 11:23:45, though the inode's file was made at
+    11:24:03 (sh-thd-2797907191's). A live name counts only from the file's making on; likely_seen gives when the
+    winning name was seen."""
+    live = _run(_deleted_image()[0], "ext-deleted")[0][0]
+    assert live["likely_name"] == "notes.txt" and live["likely_seen"].startswith("2019-10-16T")
+    data, facts = _deleted_image()
+    data = bytearray(data)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)          # made after the copy naming it
+    later = _run(data, "ext-deleted")[0][0]
+    assert later["likely_name"] is None and later["likely_seen"] is None
+    assert later["likely_from"].startswith("none: every name heard was in a copy committed before this inode's file")
