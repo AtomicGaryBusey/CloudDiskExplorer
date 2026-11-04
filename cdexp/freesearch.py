@@ -183,10 +183,21 @@ def search(fh, runs, block_size: int, regex, names: dict, longest: int, prefetch
                 return
         done += sum(n for _, n in pieces)
         if log:
+            # "read N of M" is what a GUI job's progress is taken from; the time left is at the speed so far
             rate = done / max(time.perf_counter() - started, 1e-6)
-            log(f"  searched {done >> 20} of {budget >> 20} MiB of free space ({rate / 2**20:.1f} MiB/s)")
+            log(f"  read {done >> 20} of {budget >> 20} MiB of free space ({rate / 2**20:.1f} MiB/s, about "
+                f"{_duration((budget - done) / rate)} left)")
     notes.append(f"{total >> 20} MiB of free space in {len(runs)} runs; {done >> 20} MiB searched in "
                  f"{time.perf_counter() - started:.1f} s")
+
+
+def _duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 90:
+        return f"{seconds} s"
+    if seconds < 5400:
+        return f"{round(seconds / 60)} min"
+    return f"{seconds // 3600} h {round(seconds % 3600 / 60)} min"
 
 
 def _window(fh, pieces, regex, names, longest, prefetch):

@@ -4119,7 +4119,11 @@ cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [
 bytes. One row per hit: `offset` (the volume's), `disk_offset` (where the volume lies in one piece), `block`,
 `pattern`, `encoding`, and `context`, the bytes around it as text with the hit in brackets. A string that runs from one
 free block into the next is found; one that continues into a block in use is found where it starts. At most 10,000
-hits; `--max-bytes` searches only the first N bytes of free space. ext2, ext3 and ext4: a block group whose bitmap
+hits; `--max-bytes` searches only the first N bytes of free space. Free space is read 64 MiB at a time, and after
+each the progress line says how much of it is read, at what speed, and about how long the rest will take at that
+speed (`read 128 of 2048 MiB of free space (35.2 MiB/s, about 55 s left)`): a first estimate comes after the first
+64 MiB. In the GUI and its API a cancelled search keeps the hits found before the cancel, said to be partial.
+ext2, ext3 and ext4: a block group whose bitmap
 was never written (BLOCK_UNINIT) is free but for its own bitmaps and inode table.
 
 The free space is read in 64 MiB windows, each fetched in parallel, and its size is logged before the search

@@ -106,3 +106,50 @@ def test_the_api_and_cli_take_it():
     assert "free-search" in server.FEATURES
     args = cli.build_parser().parse_args(["free-search", "d", "--text", "x", "--text", "y", "-i"])
     assert args.func is cli.cmd_free_search and args.text == ["x", "y"] and args.ignore_case
+
+
+def test_progress_says_the_speed_and_time_left_and_a_cancel_keeps_the_hits_found(planted, monkeypatch):
+    """The cdexp MCP server's eval runs of 2026-11-04: free-search gave no idea how long it would take, and a cancelled
+    job lost every hit it had found. Each progress line now says the speed and the time left (and "read N of M", which
+    the GUI's progress is taken from); a cancelled analysis keeps the rows found before the cancel, marked partial."""
+    import time as _time
+
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    data, bs, start, across, _ = planted
+    monkeypatch.setattr(freesearch, "WINDOW", bs)
+    opts = types.SimpleNamespace(text=[SECRET], hex=[], ignore_case=True, max_bytes=None)
+    said = []
+    list(ops.run_free_search(_session(data), opts, said.append).rows)
+    progress = [m for m in said if m.strip().startswith("read ")]
+    assert progress and all("MiB/s, about " in m and m.endswith(" left)") for m in progress)
+    assert freesearch._duration(30) == "30 s" and freesearch._duration(600) == "10 min"
+    assert freesearch._duration(4 * 3600 + 120) == "4 h 2 min"
+
+    class App:
+        jobs = JobManager()
+
+    analyses = Analyses(App())
+    holder = {}
+
+    def build(job, log):
+        def cancel_after_a_hit(message):
+            stored = analyses.results.get(job.id)
+            if stored is not None and stored.offsets:          # a hit is stored: cancel at the next progress line
+                job.cancel_requested.set()
+            log(message)
+        holder["job"] = job
+        return ops.run_free_search(_session(data), opts, cancel_after_a_hit)
+
+    job = App.jobs.jobs[analyses._run("Free", "free-search", "d", "0", build)["job"]["id"]]
+    for _ in range(500):
+        if job.status != "running":
+            break
+        _time.sleep(0.01)
+    assert job.status == "cancelled" and job.meta["partial_rows"] >= 1
+    page = analyses.page(job.id, {})
+    assert page["total"] == job.meta["partial_rows"] < 3 and page["rows"][0]["offset"] == start * bs + 100
+    assert page["summary"]["cancelled"] is True
+    assert page["summary"]["notes"][0].startswith(f"cancelled: these {page['total']} row(s) are what was found before "
+                                                  f"the cancel, not the whole result; it had read ")

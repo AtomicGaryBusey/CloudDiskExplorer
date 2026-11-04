@@ -20,7 +20,7 @@ from .. import blob, cli, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
-from .jobs import Job
+from .jobs import Cancelled, Job
 from .state import ApiError, DiskView, VolumeState, scrub
 
 PAGE_MAX = 5000
@@ -166,6 +166,7 @@ class StoredResult:
         self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
         self.offsets: list[int] = []
         self.lock = threading.Lock()
+        self.partial = False        # cancelled: the rows before the cancel
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
@@ -814,18 +815,33 @@ class Analyses:
     def _run(self, title: str, kind: str, name: str, label: str | None, build) -> dict:
         def work(job: Job) -> str:
             def log(message: str) -> None:
-                job.check_cancelled()
-                # "N of M ..." lines (fat-orphans, udf-history) give the job its progress
+                # "N of M ..." lines (fat-orphans, udf-history, free-search) give the job its progress; the line is
+                # kept before a cancel is taken, so a cancelled job says how far it got
                 found = re.search(r"\b(?:checked|read) (\d+) of (\d+)\b", message)
                 job.update(message.strip(), int(found[1]) / max(1, int(found[2])) if found else None)
+                job.check_cancelled()
 
             failed_before = blob.FAILED_REQUESTS.count
+            stored = None
             try:
                 result = build(job, log)
                 stored = StoredResult(job, result)
                 with self.lock:
                     self.results[job.id] = stored
                 stored.fill(job)
+            except Cancelled:
+                # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
+                # 2026-11-04: a cancelled free-search lost every hit it had found)
+                if stored is not None:
+                    stored.partial = True
+                    where = job.message.strip()
+                    result.summary["cancelled"] = True
+                    result.notes.insert(0, f"cancelled: these {len(stored.offsets)} row(s) are what was found before "
+                                           f"the cancel, not the whole result" + (f"; it had {where}" if where else "")
+                                           + ". The notes after this may be missing what the end of the run says")
+                    job.meta["partial_rows"] = len(stored.offsets)
+                    job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
+                raise
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
                 raise ApiError(400, str(exc.code), "analysis_failed") from None
             finally:
@@ -882,7 +898,7 @@ class Analyses:
         job = self.app.jobs.get(job_id)
         with self.lock:
             stored = self.results.get(job_id)
-        if stored is None or job.status != "done":
+        if stored is None or not (job.status == "done" or job.status == "cancelled" and stored.partial):
             raise ApiError(409, "the analysis has no results (still running, failed, or not an analysis)", "not_ready")
         return stored
 
