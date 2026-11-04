@@ -702,7 +702,7 @@ the owner on 2026-10-27.
     `srum`, `tasks`, `tcc`, `biome`, `quarantine`, `fsevents`, `persistence`, `installs`, `recent`, `ds-store`,
     `spotlight`, `unified-log`, `xfs-deleted`, `xfs-log`, `yara` (options in cdexp/gui/analysis.py and
     docs/reference/gui-api.md). CramFS and JFFS2 volumes need nothing there: they open as any volume does. To send to
-    the MCP session when it is running (it was not, 2026-11-03).
+    the MCP session when it is running (it was not, 2026-11-03); sent 2026-11-03 once it was.
   - ~~docs/reference/gui-api.md~~ (done 2026-10-31): the parity table has read, volinfo, zone, timezone, accounts,
     network, usb, system, reg and hashsets; the analyses table every kind (12 added); the APFS `password` was
     already documented.
