@@ -1803,6 +1803,22 @@ entries with its kind, mode, owner, group and contents (SHA-256), link target, a
 the CRCs check. Not checked: a JFFS2 that Linux wrote and used (rewrites, deletions, garbage collection), as Docker
 Desktop's kernel has no MTD or JFFS2.
 
+Checked on 2026-11-03 (the owner's OK for the downloads): `make-jffs2-kernel.sh` boots Alpine 3.20's linux-lts
+6.6 arm64 kernel in QEMU, with a 1 MiB image as flash through block2mtd (64 KiB erase blocks). Debian bookworm's
+kernel was tried first and cannot: block2mtd, mtdram, phram, nandsim, CFI and physmap are all off. The workload
+rewrites a file in its middle, writes, truncates and writes past the end, leaves a hole, deletes, renames,
+hard-links, makes a symbolic link, a device node and a FIFO, then writes one file 300 times with random data; after
+a remount the kernel lists each entry (type, mode, owner, size, mtime, link, SHA-256). What the kernel wrote: LZO
+data (it prefers LZO to zlib), a ZERO node for the hole, truncation nodes, and garbage collection (`counter.txt`'s
+versions below 405 erased, a partial node rewritten, nodes copied with their versions).
+
+- cdexp: every one of the 16 entries as the kernel lists it, and no node with a wrong CRC.
+- dissect.jffs 1.6: 5 of the 13 files wrong or raising. LZO raises "Invalid header value": it calls
+  `lzo.decompress(buf)`, whose `header` defaults to True; JFFS2's LZO has no header (cdexp passes False). The hole
+  reads wrong (ZERO), a file whose nodes GC copied reads wrong, and the file GC rewrote raises a negative seek. The
+  truncation example above (`hello\0\0\0X`) reads right here: the kernel wrote that file as one 9-byte node, as it
+  writes whole pages, so that sequence came from the test writer, not the kernel.
+
 ## 89. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).

@@ -1,0 +1,151 @@
+{
+ "entries": {
+  "/": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 0,
+   "size": 0,
+   "uid": 0
+  },
+  "/counter.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772668,
+   "sha256": "ff9879689330fa5b0f27740f4c37e8d63e85363c7ab91fc0f65f4d98066e5cc1",
+   "size": 3000,
+   "uid": 0
+  },
+  "/etc": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/hosts": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 416,
+   "mtime": 1793772667,
+   "sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+   "size": 18,
+   "uid": 0
+  },
+  "/etc/hosts.hardlink": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 416,
+   "mtime": 1793772667,
+   "sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+   "size": 18,
+   "uid": 0
+  },
+  "/etc/middle.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "3ceaf65e2d86704d2f22f6b03d1c030cd39751ea174349ef576fdb8bf432d691",
+   "size": 20000,
+   "uid": 0
+  },
+  "/etc/random.bin": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "5974ffac3ec41a46d7e10be59625aaf3dbc931d7f65653af142d3e983f36ab44",
+   "size": 30000,
+   "uid": 0
+  },
+  "/etc/sparse.bin": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "f7f6e4ebf4210fe1a42ab64f30be077fa5aba8f96d8fd9301295122fb2a7b0ee",
+   "size": 100003,
+   "uid": 0
+  },
+  "/etc/sub": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/sub/fifo": {
+   "gid": 0,
+   "kind": "fifo",
+   "mode": 420,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/sub/new-name.txt": {
+   "gid": 100,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "9841f7cf70d5e5b5ad1f5fab17bf790857a7f03f366deba825e3daa32eebc81d",
+   "size": 8,
+   "uid": 1000
+  },
+  "/etc/sub/null": {
+   "gid": 0,
+   "kind": "character special file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/trunc.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "769e6c4a1900500cfd562c36bebd027836758e44a7a93bfc77e1f0fc597ea730",
+   "size": 9,
+   "uid": 0
+  },
+  "/var": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/var/hosts-link": {
+   "gid": 0,
+   "kind": "symbolic link",
+   "link": "../etc/hosts",
+   "mode": 511,
+   "mtime": 1793772667,
+   "size": 12,
+   "uid": 0
+  },
+  "/var/log": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1793772667,
+   "size": 0,
+   "uid": 0
+  },
+  "/var/log/big.log": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1793772667,
+   "sha256": "8d6ec92d7af0e3cb5f40add4468dc8bee3f634f082be10536d0f5523efc50c4d",
+   "size": 200000,
+   "uid": 0
+  }
+ },
+ "kernel": "6.6.142-0-lts"
+}

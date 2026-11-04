@@ -932,7 +932,9 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree;
   the JFFS2 images by `mkfs.jffs2` ([mtd-utils](http://www.linux-mtd.infradead.org/); **David Woodhouse** and
   others, GPL-2.0) and the CramFS images by `mkfs.cramfs` ([util-linux](https://github.com/util-linux/util-linux);
-  GPL-2.0), in a Debian container. The JFFS2 and CramFS readers (`cdexp/jffs2.py`, `cdexp/cramfs.py`) are written
+  GPL-2.0), in a Debian container; the JFFS2 that Linux wrote and used (`jffs2-kernel.img.xz`) by the Linux kernel
+  itself (Alpine Linux's linux-lts package, GPL-2.0) in [QEMU](https://www.qemu.org/) (GPL-2.0), with
+  [BusyBox](https://busybox.net/) (GPL-2.0) as its userland, in an Alpine container. The JFFS2 and CramFS readers (`cdexp/jffs2.py`, `cdexp/cramfs.py`) are written
   from the Linux kernel's `include/uapi/linux/jffs2.h`, `cramfs_fs.h` and `fs/jffs2`, `fs/cramfs` (GPL-2.0; read,
   not copied).
 - The VMFS test images (`tests/fixtures/vmfs5.bin.gz`, `vmfs6.bin.gz`) are Fox-IT's own, from

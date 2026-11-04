@@ -275,3 +275,32 @@ def test_a_volume_whose_first_erase_block_is_empty():
     assert len(fs.entries()) == len(MANIFEST)
     assert J.byte_order(io.BytesIO(b"\xff" * (2 << 20))) is None
     assert J.byte_order(io.BytesIO(b"\0" * 0x10000 + _image("jffs2"))) is None     # not erased: not looked into
+
+
+def test_a_jffs2_that_linux_wrote_and_used():
+    """jffs2-kernel: written by Linux (Alpine's linux-lts 6.6 in QEMU, on block2mtd: 1 MiB of 64 KiB erase blocks),
+    then remounted and listed by the kernel itself (jffs2-kernel.json). It holds what only a kernel makes: LZO data
+    (its preferred compressor), a ZERO node for a sparse file's hole, truncation nodes, and, after one file was
+    rewritten 300 times, garbage collection: the oldest versions erased, a partial node rewritten, nodes copied with
+    their versions. Every entry reads as the kernel gave it."""
+    want = json.loads((FIX / "jffs2-kernel.json").read_text(encoding="utf-8"))["entries"]
+    fs = J.JFFS2(io.BytesIO(_image("jffs2-kernel")))
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems and set(got) == set(want) - {"/"}
+    assert min(w["mtime"] for p, w in want.items() if p != "/") > 1_700_000_000     # the VM's clock was set
+    for path, w in want.items():
+        if path == "/":
+            continue
+        e = got[path]
+        assert (e.attributes & 0o7777, e.uid, e.gid, e.mtime // 10**9) == (w["mode"], w["uid"], w["gid"], w["mtime"]), \
+            path
+        if "sha256" in w:
+            data = fs.open(e).read()
+            assert (len(data), hashlib.sha256(data).hexdigest()) == (w["size"], w["sha256"]), path
+        if "link" in w:
+            assert e.link == w["link"]
+    assert fs.open(got["/etc/trunc.txt"]).read() == b"hello\0\0\0X"
+    compressions = {n.compr for nodes in fs.data.values() for n in nodes}
+    assert {J.COMPR_LZO, J.COMPR_ZERO, J.COMPR_NONE} <= compressions
+    counter = fs.data[got["/counter.txt"].ref]
+    assert min(n.version for n in counter) > 300                     # the first rewrites' blocks were erased
