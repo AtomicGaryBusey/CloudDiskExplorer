@@ -2861,9 +2861,15 @@ a note counts them. Each PATH is a database, or a folder for every one of these 
 unless they say otherwise.
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
-(the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `title`, `search_terms`,
-`visit_count` and `typed` (the URL's counts), `transition`, `visit_id`, `from_visit`, and for downloads
-`download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and `mime_type`.
+(the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
+its port; empty for `file:` URLs), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
+in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
+`from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
+`mime_type`; and `same_as`, for Internet Explorer's `index.dat` history: XP keeps a visit in `History.IE5`'s own
+`index.dat` and in its daily and weekly `MSHist01...` files, so the same visit (the same user, kind, URL and time) is
+listed from each. `History.IE5`'s own file is read first; a later copy names it in `same_as`, and a note and
+`summary.same_as` count them. Keep the rows with no `same_as` to count each visit once.
 
 - **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is

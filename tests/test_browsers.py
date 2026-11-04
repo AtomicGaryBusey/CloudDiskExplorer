@@ -683,3 +683,37 @@ def test_a_google_instant_url_gives_the_search_in_its_fragment():
            "+theft")
     assert browsers.search_terms(url) == "intellectual property theft"
     assert browsers.search_terms("https://www.google.com/search?q=only+here") == "only here"
+
+
+def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, monkeypatch):
+    """The cdexp MCP server's eval runs of 2026-11-04 on the Hacking Case: a host column; where search_terms came
+    from; and XP's History.IE5 keeps one visit in its index.dat and its daily MSHist file, listed twice. The copy is
+    marked, not dropped: same_as names the file that listed it first, History.IE5's own."""
+    url = "http://search.msn.com:80/results.aspx?q=hacking"
+    main = _index_dat([_url_record(f"Visited: Mr. Evil@{url}", FT, FT),
+                       _url_record("Visited: Mr. Evil@file:///C:/boot.ini", FT, FT)])
+    daily = _index_dat([_url_record(f":2024030120240302: Mr. Evil@{url}", FT, FT - 5 * HOUR),
+                        _url_record(":2024030120240302: Mr. Evil@http://other.example/", FT, FT - 5 * HOUR)])
+    session = _session(tmp_path, monkeypatch, {f"{IE_HISTORY}/MSHist012024030120240302/index.dat": daily,
+                                               f"{IE_HISTORY}/index.dat": main})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    rows = list(result.rows)
+    first = [r for r in rows if r["database"] == f"{IE_HISTORY}/index.dat"]
+    copies = [r for r in rows if r["database"] != f"{IE_HISTORY}/index.dat"]
+    assert all(r["same_as"] is None for r in first) and len(first) == 3        # the main file is read first
+    assert {(r["kind"], r["host"], r["same_as"]) for r in copies} == {
+        ("visit", "search.msn.com", f"{IE_HISTORY}/index.dat"), ("search", "search.msn.com", f"{IE_HISTORY}/index.dat"),
+        ("visit", "other.example", None)}
+    assert next(r for r in first if r["url"].startswith("file:"))["host"] is None
+    search = next(r for r in first if r["kind"] == "search")
+    assert search["search_from"] == "decoded from the visit's URL: search.msn.com's q parameter, in the query"
+    assert result.summary["same_as"] == {"visit": 1, "search": 1}
+    assert any(n.startswith("2 Internet Explorer event(s) are the same visit") for n in result.notes)
+    assert set(rows[0]) == set(ops.BROWSER_COLUMNS)
+
+
+def test_a_chromium_search_says_it_is_from_the_browsers_own_table(tmp_path):
+    make_chrome(tmp_path / "History")
+    _, events, _ = _read(tmp_path / "History", kinds=["search"])
+    assert events and all(e.search_from == "the browser's keyword_search_terms table: the terms as typed"
+                          for e in events)

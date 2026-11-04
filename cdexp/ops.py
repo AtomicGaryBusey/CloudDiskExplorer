@@ -1267,9 +1267,9 @@ def run_pcap(session, opts, log) -> Result:
 
 # -- browser-history -------------------------------------------------------------------------------------
 
-BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "title", "search_terms",
-                   "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
-                   "total_bytes", "state", "end_time", "referrer", "mime_type"]
+BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
+                   "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as"]
 
 
 def run_browser_history(session, opts, log) -> Result:
@@ -1353,8 +1353,16 @@ def run_browser_history(session, opts, log) -> Result:
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
+    ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, time): the database that listed each first
+    duplicates = Counter()
+
     def rows():
-        for path, row in sorted(found.items()):
+        # XP's History.IE5 keeps a visit in its main index.dat and in a daily (and later a weekly) MSHist file: the main
+        # file first, so the copies in the others are the ones marked (the cdexp MCP server's eval runs of 2026-11-04)
+        def order(item):
+            return (not item[0].lower().endswith("/history.ie5/index.dat"), item[0])
+
+        for path, row in sorted(found.items(), key=order):
             told = []
             try:
                 if (row["size"] or 0) > browsers.MAX_DATABASE:
@@ -1382,15 +1390,22 @@ def run_browser_history(session, opts, log) -> Result:
                         before is not None and (e.time_ns is None or e.time_ns >= before):
                     continue
                 counts["shown"] += 1
+                same_as = None
+                if kind == "index.dat" and e.time_ns is not None:
+                    key = (e.user or browsers.user_of(path), e.kind, e.url, e.time_ns)
+                    first = ie_seen.setdefault(key, path)
+                    if first != path:
+                        same_as, duplicates[e.kind] = first, duplicates[e.kind] + 1
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
-                       "url": e.url, "title": e.title, "search_terms": e.search_terms, "visit_count": e.visit_count,
+                       "url": e.url, "host": browsers.host_of(e.url), "title": e.title,
+                       "search_terms": e.search_terms, "search_from": e.search_from, "visit_count": e.visit_count,
                        "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,
                        "from_visit": e.from_visit, "download_path": e.download_path,
                        "received_bytes": e.received_bytes, "total_bytes": e.total_bytes, "state": e.state,
                        "end_time": cli._time_full(e.end_ns, nine=True)[:-4] + "Z" if e.end_ns is not None else None,
-                       "referrer": e.referrer, "mime_type": e.mime_type}
+                       "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
@@ -1406,6 +1421,12 @@ def run_browser_history(session, opts, log) -> Result:
             result.notes.append(f"{local_only['left']} event(s) from weekly MSHist files have no time: they record "
                                 f"only the machine's local time (in state), and no zone of record is known to put it on "
                                 f"UTC (set one with `cdexp zone`)")
+        if duplicates:
+            result.summary["same_as"] = dict(duplicates)
+            result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are the same visit (the same "
+                                f"user, URL and time) another index.dat listed first (XP keeps a visit in History.IE5's "
+                                f"index.dat and in its daily and weekly MSHist files): same_as names that file. Keep "
+                                f"the rows with no same_as to count each visit once")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:

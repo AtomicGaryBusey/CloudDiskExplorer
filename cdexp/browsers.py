@@ -118,6 +118,7 @@ class Event:
     referrer: str | None = None
     mime_type: str | None = None
     user: str | None = None         # the account the record names (WebCache's Visited: USER@), when it names one
+    search_from: str | None = None  # a search's terms: the browser's own search table, or decoded from its URL
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -318,10 +319,11 @@ def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event
     if derive and "search" in wanted:
         found = []
         for e in events:
-            terms = search_terms(e.url) if e.kind == "visit" else None
+            terms, where = search_match(e.url) if e.kind == "visit" else (None, None)
             if terms:
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
-                                   transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns))
+                                   transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns,
+                                   search_from=f"decoded from the visit's URL: {where}"))
         events += found
     events = [e for e in events if e.kind in wanted]
     events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
@@ -342,23 +344,41 @@ SEARCH_ENGINES = [
 ]
 
 
+def host_of(url: str | None) -> str | None:
+    """A URL's host, lower case, without its port or user (None: no host, as in file:///C:/...)."""
+    if not url:
+        return None
+    from urllib.parse import urlsplit
+
+    try:
+        return urlsplit(url[:8192]).hostname or None
+    except ValueError:
+        return None
+
+
 def search_terms(url: str | None) -> str | None:
     """The terms of a search, when `url` is a known search engine's results page; else None."""
+    return search_match(url)[0]
+
+
+def search_match(url: str | None) -> tuple[str | None, str | None]:
+    """(the terms of a search, where in `url` they are: "HOST's NAME parameter, in the query" or "... the fragment"),
+    when `url` is a known search engine's results page; else (None, None)."""
     if not url or "?" not in url and "#" not in url:
-        return None
+        return None, None
     from urllib.parse import parse_qs, urlsplit
 
     try:
         parts = urlsplit(url[:8192])
         host = (parts.hostname or "").lower()
     except ValueError:
-        return None
+        return None, None
     for pattern, paths, names in SEARCH_ENGINES:
         if not pattern.search(host) or (parts.path or "/") not in paths:
             continue
         # The fragment first: Google Instant keeps the search actually run there and the one before it in the
         # query string (search?q=earlier...#q=latest, the cdexp MCP server's round 32 on the Data Leakage PC)
-        for query in (parts.fragment, parts.query):
+        for query, part in ((parts.fragment, "fragment"), (parts.query, "query")):
             try:
                 values = parse_qs(query, max_num_fields=200)
             except ValueError:            # more fields than that: not a search page's query
@@ -366,8 +386,8 @@ def search_terms(url: str | None) -> str | None:
             for name in names:
                 terms = " ".join((values.get(name) or [""])[0].split())
                 if terms:
-                    return terms[:1000]
-    return None
+                    return terms[:1000], f"{host}'s {name} parameter, in the {part}"
+    return None, None
 
 
 TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
@@ -421,7 +441,8 @@ def _chromium(db, notes, kinds):
                             url=u.get("url"), title=u.get("title"), search_terms=term.get("term"),
                             visit_count=u.get("visit_count"), typed=u.get("typed_count"),
                             transition=transition_name(v.get("transition")) if v else None,
-                            visit_id=v.get("id") if v else None, state=state)
+                            visit_id=v.get("id") if v else None, state=state,
+                            search_from="the browser's keyword_search_terms table: the terms as typed")
     if "download" in kinds:
         chains = {}
         for link in _rows(db, "downloads_url_chains", notes):
