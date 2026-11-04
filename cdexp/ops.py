@@ -1556,7 +1556,7 @@ def run_browser_history(session, opts, log) -> Result:
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
-    ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL): [(time, the database that listed it first)]
+    ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
     def rows():
@@ -1597,13 +1597,18 @@ def run_browser_history(session, opts, log) -> Result:
                 if kind == "index.dat" and e.time_ns is not None:
                     # within a second: XP writes each copy's time apart (10 to 151 ms later in the weekly MSHist files
                     # on the Hacking Case, where 19 copies had been missed by an exact match)
-                    listed = ie_seen.setdefault((e.user or browsers.user_of(path), e.kind, e.url), [])
-                    first = next((where for when, where in listed if abs(when - e.time_ns) <= IE_SAME_VISIT_NS
-                                  and where != path), None)
+                    # bucketed by second, so a check looks at three short lists only, whatever a crafted file repeats
+                    # (the commit security review: one list per URL made it quadratic)
+                    who, second = (e.user or browsers.user_of(path), e.kind, e.url), e.time_ns // IE_SAME_VISIT_NS
+                    first = next((where for near in (second - 1, second, second + 1)
+                                  for when, where in ie_seen.get((*who, near), ())
+                                  if abs(when - e.time_ns) <= IE_SAME_VISIT_NS and where != path), None)
                     if first is not None:
                         same_as, duplicates[e.kind] = first, duplicates[e.kind] + 1
-                    elif len(listed) < 10_000:
-                        listed.append((e.time_ns, path))
+                    else:
+                        bucket = ie_seen.setdefault((*who, second), [])
+                        if len(bucket) < 64:
+                            bucket.append((e.time_ns, path))
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
