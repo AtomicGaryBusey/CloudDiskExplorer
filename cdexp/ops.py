@@ -1195,7 +1195,7 @@ def run_evtx(session, opts, log) -> Result:
 
 PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
                 "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac",
-                "user_agents", "http", "request", "status"]
+                "user_agents", "http", "request", "status", "local_side", "local_from"]
 MAX_SNIFFED = 2000              # files with no extension whose first bytes are checked for a capture's signature
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
 MAX_PCAP_FILES = 1000
@@ -1254,6 +1254,59 @@ def run_pcap(session, opts, log) -> Result:
     def ns_text(ns):
         return cli._time_full(ns) if ns is not None else None
 
+    own: dict | None = None     # this volume's Windows' adapter addresses -> what records them
+
+    def volume_addresses() -> dict:
+        """The addresses this volume's Windows recorded for its own adapters (current and earlier DHCP leases, static
+        ones), from every SYSTEM hive: read once, when a capture is read."""
+        nonlocal own
+        if own is None:
+            own = {}
+            from . import winsys
+
+            try:
+                findings = winsys.find_network(session.volume, session.disk, index)
+            except Exception:
+                findings = []
+            for finding in findings:
+                for adapter in finding.get("adapters") or []:
+                    named = adapter.get("description") or adapter.get("connection_name") or adapter.get("guid")
+                    lists = [("", adapter.get("addresses")), (" (an earlier DHCP lease)",
+                                                              adapter.get("earlier_dhcp_address"))]
+                    lists += [(" (an earlier network's)", earlier.get("addresses"))
+                              for earlier in adapter.get("earlier_networks") or []]
+                    for how, addresses in lists:
+                        for address in addresses or []:
+                            if address and not address.startswith(("0.", "127.")) and address != "0.0.0.0":
+                                own.setdefault(address, f"this volume's Windows recorded {address} for its adapter "
+                                                        f"{cli._printable(str(named))}{how} ({finding['artifact']})")
+        return own
+
+    def local_of(capture):
+        """Address -> why it is the capturing machine's (or this volume's machine's), for one capture."""
+        known = {}
+        for interface in capture.interfaces:
+            what = f"the capture's own record of its interface{' ' + cli._printable(interface['name']) if interface['name'] else ''} (pcapng)"
+            for address in interface["addresses"]:
+                known.setdefault(address, what)
+            if interface["mac"]:
+                known.setdefault(interface["mac"], what)
+        for address, why in volume_addresses().items():
+            known.setdefault(address, why)
+        return known
+
+    def sides(known, source, destination, source_mac=None, destination_mac=None):
+        """(local_side, local_from) of a row."""
+        at_source = known.get(source) or (known.get(source_mac) if source_mac else None)
+        at_destination = known.get(destination) or (known.get(destination_mac) if destination_mac else None)
+        if at_source and at_destination:
+            return "both", at_source
+        if at_source:
+            return "source", at_source
+        if at_destination:
+            return "destination", at_destination
+        return None, None
+
     def rows():
         for path, row in sorted(found.items())[:MAX_PCAP_FILES]:
             try:
@@ -1270,8 +1323,12 @@ def run_pcap(session, opts, log) -> Result:
             counts["packets"] += capture.packets
             counts["flows"] += len(capture.flows)
             counts["names"] += len(names)
+            known = local_of(capture)
+            marked = 0
             for flow in sorted(capture.flows.values(), key=lambda f: (f.first is None, f.first or 0)):
-                yield {"file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
+                side, why = sides(known, flow.a, flow.b, flow.a_mac, flow.b_mac)
+                marked += side is not None
+                yield {"local_side": side, "local_from": why, "file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
@@ -1291,7 +1348,8 @@ def run_pcap(session, opts, log) -> Result:
                     counts["requests_in_exchanges"] = counts.get("requests_in_exchanges", 0) + 1
                     continue
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
-                yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
+                side, why = sides(known, src, dst)
+                yield {"local_side": side, "local_from": why, "file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
@@ -1307,7 +1365,8 @@ def run_pcap(session, opts, log) -> Result:
                 counts["requests_with_bodies"] = counts.get("requests_with_bodies", 0) + bool(
                     bodies["request"].get("size"))
                 (src, _, sport), (dst, _, dport) = client.rpartition(":"), server.rpartition(":")
-                yield {"file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
+                side, why = sides(known, src, dst)
+                yield {"local_side": side, "local_from": why, "file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
                        "protocol": "TCP", "source": src, "source_port": int(sport), "destination": dst,
                        "destination_port": int(dport), "packets": None, "bytes": None, "name": host, "detail": line,
                        "source_mac": None, "destination_mac": None, "user_agents": agent,
@@ -1316,6 +1375,11 @@ def run_pcap(session, opts, log) -> Result:
                        "status": (line.split(" -> ", 1) + [None])[1] if not line.endswith("(no response captured)")
                        else None}
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
+            counts["flows_local"] = counts.get("flows_local", 0) + marked
+            told.append(f"{marked} of {len(capture.flows)} conversations have an end that is this machine's"
+                        if marked else "no conversation has an address the capture or this volume records as its "
+                                       "own: the capturing machine's addresses are not known (it may have captured "
+                                       "other machines' traffic, or been another machine)")
             if capture.undecoded:
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
                             f"layer not read)")
@@ -1335,7 +1399,11 @@ def run_pcap(session, opts, log) -> Result:
                             f"reassembled from their TCP segments (in sequence order, each byte once, stopping at a "
                             f"gap): `http` gives each body's size, SHA-256 (gzip and deflate undone), type and, for "
                             f"text, its first {pcap.PREVIEW} characters; complete false where the capture lacks part "
-                            f"of it")
+                            f"of it. local_side says which end is the capturing machine's, or this volume's machine's, "
+                            f"and local_from why: the capture's own record of its interface (pcapng), or an address "
+                            f"this volume's Windows recorded for an adapter (current, or an earlier lease: an address "
+                            f"can have been another machine's at another time). It is never guessed from which address "
+                            f"is busiest: a capture can hold only other machines' traffic")
         if counts.get("requests_in_exchanges"):
             result.notes.append(f"{counts['requests_in_exchanges']} HTTP request row(s) left out: their exchange rows "
                                 f"carry them (request, host, agent) with the bodies; an http request row is kept only "

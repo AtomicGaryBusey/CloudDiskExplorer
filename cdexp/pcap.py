@@ -80,6 +80,9 @@ class Capture:
     segments: dict = field(default_factory=dict)
     stored: int = 0
     http_sides: dict = field(default_factory=dict)      # flow key -> the side (0: a, 1: b) that sent the request
+    # The capturing interfaces' own addresses, as a pcapng file records them (if_name, if_IPv4addr, if_IPv6addr,
+    # if_MACaddr): each {"name", "addresses", "mac"}
+    interfaces: list = field(default_factory=list)
 
 
 def _packets(reader: Chunks, capture: Capture):
@@ -169,11 +172,20 @@ def _pcapng(reader: Chunks, capture: Capture):
             link = struct.unpack_from(endian + "H", body)[0]
             resolution = 1000                                  # microseconds unless if_tsresol says otherwise
             options = body[8:]
+            recorded = {"name": None, "addresses": [], "mac": None}
             while len(options) >= 4:
                 code, length = struct.unpack_from(endian + "HH", options)
                 value = options[4:4 + length]
                 if code == 0:
                     break
+                if code == 2 and value:                        # if_name
+                    recorded["name"] = value.split(b"\x00", 1)[0].decode("utf-8", "replace")[:MAX_TEXT]
+                elif code == 4 and len(value) == 8 and len(recorded["addresses"]) < 64:     # if_IPv4addr, and mask
+                    recorded["addresses"].append(str(ipaddress.IPv4Address(value[:4])))
+                elif code == 5 and len(value) == 17 and len(recorded["addresses"]) < 64:    # if_IPv6addr, prefix
+                    recorded["addresses"].append(str(ipaddress.IPv6Address(value[:16])))
+                elif code == 6 and len(value) == 6:            # if_MACaddr
+                    recorded["mac"] = ":".join(f"{b:02x}" for b in value)
                 if code == 9 and value:
                     r = value[0]
                     resolution = None if r & 0x80 else 10 ** max(0, 9 - r) if r <= 9 else None
@@ -184,6 +196,8 @@ def _pcapng(reader: Chunks, capture: Capture):
                 options = options[4 + length + (-length % 4):]
             interfaces.append((link, resolution))
             capture.link_types.add(link)
+            if (recorded["addresses"] or recorded["mac"]) and len(capture.interfaces) < 64:
+                capture.interfaces.append(recorded)
         elif kind == 6 and len(body) >= 20:                   # enhanced packet
             iface, high, low, kept, _length = struct.unpack_from(endian + "IIIII", body)
             if iface >= len(interfaces) or 20 + kept > len(body):

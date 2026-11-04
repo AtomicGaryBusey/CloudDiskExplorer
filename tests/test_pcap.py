@@ -231,3 +231,66 @@ def test_a_bodys_decoding_says_how_much_was_undone():
     assert cut["decoded"] == "in part: its stream is cut short"
     assert said(b"not gzip at all")["decoded"].startswith("no: the size and sha256 are of the encoded bytes")
     assert "decoded" not in pcap._entity({"body": text, "headers": {}, "complete": True})
+
+
+def _pcapng_with_interface(packets, options=True):
+    """A pcapng whose interface block records its own name, IPv4 address and MAC (if_name, if_IPv4addr, if_MACaddr),
+    and one Ethernet/IPv4/UDP packet per (source, destination, source MAC)."""
+    import ipaddress
+    import struct
+
+    def block(kind, body):
+        body += b"\x00" * (-len(body) % 4)
+        return struct.pack("<II", kind, len(body) + 12) + body + struct.pack("<I", len(body) + 12)
+
+    def option(code, value):
+        return struct.pack("<HH", code, len(value)) + value + b"\x00" * (-len(value) % 4)
+    out = block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+    opts = (option(2, b"eth0") + option(4, ipaddress.IPv4Address("10.0.0.5").packed + bytes([255, 255, 255, 0]))
+            + option(6, bytes.fromhex("020000000005")) + option(0, b"")) if options else b""
+    out += block(1, struct.pack("<HHI", 1, 0, 65535) + opts)
+    for n, (src, dst, mac) in enumerate(packets):
+        udp = struct.pack(">HHHH", 5000, 9999, 10, 0) + b"hi"
+        ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), n, 0, 64, 17, 0, ipaddress.IPv4Address(src).packed,
+                         ipaddress.IPv4Address(dst).packed) + udp
+        frame = bytes.fromhex("020000000009") + bytes.fromhex(mac) + b"\x08\x00" + ip
+        out += block(6, struct.pack("<IIIII", 0, 0, 1_000_000 + n, len(frame), len(frame)) + frame)
+    return out
+
+
+def test_which_end_is_this_machine(monkeypatch):
+    """The cdexp MCP server's eval runs of 2026-11-04: which addresses are the capturing host's. From the capture's
+    own record of its interface (pcapng), or an address this volume's Windows recorded for an adapter; never guessed
+    from the busiest address, as a capture can hold only other machines' traffic."""
+    import types
+
+    from cdexp import files, ops, winsys
+
+    capture, _ = pcap.read([_pcapng_with_interface([("10.0.0.5", "10.0.0.9", "020000000005")])])
+    assert capture.interfaces == [{"name": "eth0", "addresses": ["10.0.0.5"], "mac": "02:00:00:00:00:05"}]
+    data = {"/a.pcapng": _pcapng_with_interface([("10.0.0.5", "10.0.0.9", "020000000005"),
+                                                 ("192.168.1.111", "10.0.0.9", "020000000111"),
+                                                 ("10.9.9.9", "10.0.0.9", "020000000999")])}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **kw: iter([data[row["path"]]]))
+    monkeypatch.setattr(winsys, "find_network", lambda volume, disk, index: [
+        {"artifact": "/WINDOWS/system32/config/system", "adapters": [
+            {"description": "Xircom CardBus", "addresses": ["192.168.1.111"], "earlier_networks": []}]}])
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=False: [
+        {"path": path, "name": path[1:], "kind": "file", "deleted": 0}])
+    session = types.SimpleNamespace(index=index, case_insensitive=True, volume=None, disk=None)
+    result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None)
+    flows = {r["source"]: r for r in result.rows if r["kind"] == "flow"}
+    assert (flows["10.0.0.5"]["local_side"], flows["10.0.0.5"]["local_from"]) == (
+        "source", "the capture's own record of its interface eth0 (pcapng)")
+    assert flows["192.168.1.111"]["local_side"] == "source"
+    assert flows["192.168.1.111"]["local_from"].startswith("this volume's Windows recorded 192.168.1.111 for its "
+                                                           "adapter Xircom CardBus")
+    assert flows["10.9.9.9"]["local_side"] is None and flows["10.9.9.9"]["local_from"] is None
+    assert any("2 of 3 conversations have an end that is this machine's" in n for n in result.notes)
+    assert result.summary["flows_local"] == 2
+    # nothing recorded, nothing guessed: the busiest address is not marked
+    data["/a.pcapng"] = _pcapng_with_interface([("10.0.0.5", "10.0.0.9", "020000000005")] * 3, options=False)
+    monkeypatch.setattr(winsys, "find_network", lambda volume, disk, index: [])
+    result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None)
+    assert all(r["local_side"] is None for r in result.rows)
+    assert any("the capturing machine's addresses are not known" in n for n in result.notes)

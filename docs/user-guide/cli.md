@@ -2820,6 +2820,14 @@ its first packet, usually the one that opened it; `first`, `last`, `packets`, `b
 | `http request` | the request's `Host` header | method and path |
 | `tls server name` | the server name (SNI) in a TLS ClientHello | |
 
+**Which end is this machine.** Every row's `local_side` says which of its ends (`source`, `destination` or `both`) is
+the capturing machine's, and `local_from` why: the capture's own record of its interface (a pcapng interface block's
+`if_IPv4addr`, `if_IPv6addr` or `if_MACaddr`), or an address this volume's Windows recorded for one of its adapters
+(the SYSTEM hives `network` reads: a current address, an earlier DHCP lease, or an earlier network's, which another
+machine may have had at another time). It is never guessed from the busiest address, as a capture can hold only
+other machines' traffic; where nothing records an address, `local_side` is empty and a note says the capturing
+machine's addresses are not known. `summary.flows_local` counts the conversations with a local end.
+
 **HTTP exchanges.** Each HTTP/1.x request and its response is also a row (`kind` `http exchange`: `name` the Host,
 `detail` `METHOD path -> status line`, and the two apart in `request` and `status`, `user_agents` the request's; an
 `http request` row has its METHOD path in `request` too, and is left out where an exchange row covers it, so a
