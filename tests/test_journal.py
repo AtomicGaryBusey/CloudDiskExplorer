@@ -303,6 +303,18 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert lives["103-1"]["deleted_as"] == lives["104-1"]["deleted_as"] == "deleted"
     assert told.summary["deleted_as"] == {"replaced": 1, "download placeholder": 1, "deleted": 2}
     assert "is not \"deleted by the user\"" in told.notes[-1]
+    # The delete written after the new file took the name, at the same instant (the MCP server's eval round r1104,
+    # W10 run 3: Windows 10 frees a deleted name at once and writes FILE_DELETE when the last handle closes)
+    reverse = [row("200-1", ["FILE_CREATE"], "notes.txt", 0), row("200-1", ["CLOSE"], "notes.txt", 0),
+               row("201-1", ["FILE_CREATE"], "notes.txt", 30), row("200-1", ["FILE_DELETE"], "notes.txt", 30),
+               row("200-1", ["FILE_DELETE", "CLOSE"], "notes.txt", 30),
+               row("202-1", ["FILE_CREATE"], "notes.txt", 40)]       # a later file: not the old one's taker
+    lives = {r["file"]: r for r in ops._lifecycles(iter(reverse), types.SimpleNamespace(summary={}, notes=[]))}
+    assert lives["201-1"]["took_name_of"] == ("200-1: created with its name 0 s before its deleted record (written "
+                                              "when its last handle closed: the name was already free)")
+    assert lives["200-1"]["name_taken_by"] == "201-1, 0 s before this was deleted (the journal's order)"
+    assert lives["200-1"]["deleted_as"].startswith("replaced: its name was taken by 201-1")
+    assert lives["202-1"]["took_name_of"] is None
     # A name taken back more than a minute later is not a replacement
     late = [dict(r, _seconds=r["_seconds"] + (120 if r["file"] == "101-1" and "RENAME_NEW_NAME" in r["reasons"]
                                                   else 0)) for r in records]
@@ -348,6 +360,14 @@ def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsy
         ops._replacement(r, again, pairs, show)
     assert pairs[((301, 1), ((5, 5), "rockyou.txt.crdownload"), "took")] == \
         "300-1: renamed to its name 18 s after it was deleted"
+    # the delete written after the new file took the name (the MCP server's eval round r1104)
+    reverse, pairs = {}, {}
+    for r in (rec(400, 0x100, "notes.txt", 0), rec(401, 0x100, "notes.txt", 30), rec(400, 0x200, "notes.txt", 30)):
+        ops._replacement(r, reverse, pairs, show)
+    assert pairs[((401, 1), ((5, 5), "notes.txt"), "took")] == ("400-1: created with its name 0 s before its deleted "
+                                                                "record (written when its last handle closed: the "
+                                                                "name was already free)")
+    assert pairs[((400, 1), ((5, 5), "notes.txt"), "gave")] == "401-1, 0 s before this was deleted (the journal's order)"
     # On the history fixture: the columns are there on every row, and lifecycles say whether each file is there now
     cli.main(["journal", str(image), "--format", "json"])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]

@@ -113,9 +113,23 @@ def _replacement(record, left: dict, pairs: dict, show) -> None:
     spot = (tuple(record.parent), (record.name or "").lower())
     when = None if record.time is None else record.time // 1_000_000_000
     if record.reason & (0x200 | 0x1000):            # FILE_DELETE, RENAME_OLD_NAME
+        gone = "deleted" if record.reason & 0x200 else "renamed away"
         if len(left) < MAX_REPLACEMENTS or spot in left:
-            left[spot] = (tuple(record.ref), when, "deleted" if record.reason & 0x200 else "renamed away")
+            left[spot] = (tuple(record.ref), when, gone)
+        # the other order: the name taken before this delete's record, which Windows 10 writes when the last handle
+        # closes (the cdexp MCP server's eval round r1104)
+        after = left.get(("took", spot))
+        if after and after[0] != tuple(record.ref) and when is not None and after[1] is not None and \
+                0 <= when - after[1] <= REPLACE_SECONDS and len(pairs) < MAX_REPLACEMENTS:
+            late = when - after[1]
+            pairs.setdefault((after[0], spot, "took"),
+                             f"{show(tuple(record.ref))}: {after[2]} its name {late} s before its {gone} record "
+                             f"(written when its last handle closed: the name was already free)")
+            pairs.setdefault((tuple(record.ref), spot, "gave"),
+                             f"{show(after[0])}, {late} s before this was {gone} (the journal's order)")
     elif record.reason & (0x100 | 0x2000):          # FILE_CREATE, RENAME_NEW_NAME
+        if len(left) < MAX_REPLACEMENTS or ("took", spot) in left:
+            left[("took", spot)] = (tuple(record.ref), when, "created with" if record.reason & 0x100 else "renamed to")
         before = left.get(spot)
         if before and before[0] != tuple(record.ref) and when is not None and before[1] is not None and \
                 0 <= when - before[1] <= REPLACE_SECONDS and len(pairs) < MAX_REPLACEMENTS:
@@ -348,6 +362,10 @@ def _lifecycles(records, result):
     files: dict = {}
     order: list = []
     left: dict = {}                   # (parent, name in lower case) -> (file that gave it up, when)
+    # (parent, name in lower case) -> (file that took it, when, how): a delete whose record comes after the new file's
+    # (Windows 10's POSIX deletes free the name at once, and write FILE_DELETE when the last handle closes), at the
+    # same instant or just after (the cdexp MCP server's eval round r1104, its W10 run 3)
+    taken: dict = {}
     over = 0
     for row in records:
         key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
@@ -383,8 +401,23 @@ def _lifecycles(records, result):
             life["deleted"] = row["time"]
         spot = (row["parent"], (row["name"] or "").lower())
         if "FILE_DELETE" in reasons or "RENAME_OLD_NAME" in reasons:
-            left[spot] = (key, when, "deleted" if "FILE_DELETE" in reasons else "renamed away")
+            gone = "deleted" if "FILE_DELETE" in reasons else "renamed away"
+            if life["name_taken_by"] is None:            # a name already taken is not free again
+                left[spot] = (key, when, gone)
+            after = taken.get(spot)
+            if after and after[0] != key and 0 <= when - after[1] <= REPLACE_SECONDS and after[0] in files and \
+                    files[after[0]]["took_name_of"] is None and life["name_taken_by"] is None:
+                # the other file took the name first, in the journal's order: this one's delete was written after
+                late = when - after[1]
+                files[after[0]]["took_name_of"] = (f"{key}: {after[2]} its name {late} s before its {gone} record "
+                                                   f"(written when its last handle closed: the name was already free)")
+                life["name_taken_by"] = f"{after[0]}, {late} s before this was {gone} (the journal's order)"
+                left.pop(spot, None)
         elif "FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons:
+            how = "created with" if "FILE_CREATE" in reasons else "renamed to"
+            taken[spot] = (key, when, how)
+            if len(taken) > MAX_LIFECYCLES:
+                taken.pop(next(iter(taken)))
             before = left.pop(spot, None)
             if before and before[0] != key and 0 <= when - before[1] <= REPLACE_SECONDS and \
                     life["took_name_of"] is None:
