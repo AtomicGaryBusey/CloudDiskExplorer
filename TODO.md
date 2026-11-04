@@ -697,7 +697,12 @@ the owner on 2026-10-27.
     open: commit 5c385bd); `check-archive`'s `all` defaulting to true over REST is kept (it lists members, not
     what is checked) and documented.
   - MCP lacks: `GET /api/collect-targets`, `DELETE /api/jobs`, export `streams:false`, diff `root_a/root_b`,
-    check-archive `all`, collect `max_size`, unlock `header` (detached LUKS header).
+    check-archive `all`, collect `max_size`, unlock `header` (detached LUKS header). Still so on 2026-11-03
+    (CloudDiskExplorer-MCP at 9bda840), and its `AnalysisKind` has none of the 15 analyses REST added since:
+    `srum`, `tasks`, `tcc`, `biome`, `quarantine`, `fsevents`, `persistence`, `installs`, `recent`, `ds-store`,
+    `spotlight`, `unified-log`, `xfs-deleted`, `xfs-log`, `yara` (options in cdexp/gui/analysis.py and
+    docs/reference/gui-api.md). CramFS and JFFS2 volumes need nothing there: they open as any volume does. To send to
+    the MCP session when it is running (it was not, 2026-11-03).
   - ~~docs/reference/gui-api.md~~ (done 2026-10-31): the parity table has read, volinfo, zone, timezone, accounts,
     network, usb, system, reg and hashsets; the analyses table every kind (12 added); the APFS `password` was
     already documented.
