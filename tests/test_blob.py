@@ -175,10 +175,12 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
 
     from cdexp import blob
 
-    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    waits = []
+    monkeypatch.setattr(blob.time, "sleep", waits.append)
     image = tmp_path / "img"
     image.write_bytes(os.urandom(1024 * 1024))
     server, url, gets = _faulty_server(image, lambda n, r: 502)
+    failed = blob.FAILED_REQUESTS.count
     try:
         disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024)
         with pytest.raises(blob.RemoteError, match="HTTP 502"):
@@ -186,6 +188,10 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
     finally:
         server.shutdown()
     assert len(gets) == blob.RETRIES
+    # a server answering with errors is given about 40 s (archive.org's 500s outlasted the 7.5 s of before), and
+    # the failure is counted, so a job that read past it says so
+    assert waits == list(blob.STATUS_WAITS) and sum(waits) > 30
+    assert blob.FAILED_REQUESTS.count == failed + 1
 
 
 def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fat_image, capsys):
@@ -216,6 +222,8 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     err = capsys.readouterr().err
     assert "! /big.bin: HTTP 500" in err and "the partial copy was removed" in err
     assert "warning: 1 file(s) failed" in err
+    assert err.rstrip().endswith("read(s) from the disk's source failed after every retry: what they held is missing "
+                                 "from this output (the messages above name it); run it again")
     rows = list(csv.DictReader(open(out / "cdexp-manifest.csv", encoding="utf-8")))
     assert [r["path"] for r in rows] == ["/Windows/System32/hello.txt"]
     assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
@@ -271,3 +279,37 @@ def test_redaction_does_not_depend_on_how_a_library_quoted_the_url(monkeypatch):
         RemoteDisk("https://share.example/s/TöKEN x/disk.E01")
     text = str(raised.value)
     assert "KEN" not in text and "disk.E01" in text and "share.example" in text
+
+
+def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
+    """An analysis whose rows are read as they are stored, one of them past a request that failed after every retry:
+    the job finishes, and leads its notes and its summary with the count (agents read a job with a buried "HTTP 500"
+    note, which had left a hive out, as complete)."""
+    import time as _time
+
+    from cdexp import blob, ops
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    class App:
+        jobs = JobManager()
+
+    def rows():
+        yield {"n": 1}
+        blob.FAILED_REQUESTS.add()          # as a RemoteDisk read does when it gives up
+        yield {"n": 2}
+
+    def build(job, log):
+        return ops.Result("test", [("n", "n")], rows(), {}, notes=["/x/NTUSER.DAT: HTTP 500 from the server"])
+
+    analyses = Analyses(App())
+    job = App.jobs.jobs[analyses._run("Test", "test", "d", "0", build)["job"]["id"]]
+    for _ in range(200):
+        if job.status != "running":
+            break
+        _time.sleep(0.01)
+    assert job.status == "done" and job.meta["read_failures"] == 1
+    stored = analyses.results[job.id]
+    assert stored.result.summary["read_failures"] == 1
+    assert stored.result.notes[0].startswith("1 read(s) from the disk's source failed after every retry")
+    assert job.message.startswith("2 row(s). 1 read(s) from the disk's source failed")

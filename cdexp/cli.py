@@ -6201,6 +6201,18 @@ def _utf8_redirected_output():
             pass   # not a TextIOWrapper (a test's capture, an embedding host's stream): leave it
 
 
+def _warn_failed_reads(prog: str, before: int) -> None:
+    """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
+    names that in its own messages, among others, so say it last, where it is seen."""
+    from .blob import FAILED_REQUESTS
+
+    failed = FAILED_REQUESTS.count - before
+    if failed:
+        print(f"{prog}: warning: {failed} read(s) from the disk's source failed after every retry: "
+              "what they held is missing from this output (the messages above name it); run it again",
+              file=sys.stderr)
+
+
 def main(argv=None, prog: str = "cdexp"):
     _utf8_redirected_output()
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user (on Windows: the folders'
@@ -6222,6 +6234,9 @@ def main(argv=None, prog: str = "cdexp"):
             args.path = extras[0]
         else:
             parser.error(f"unrecognized arguments: {' '.join(extras)}")
+    from .blob import FAILED_REQUESTS
+
+    failed_before = FAILED_REQUESTS.count
     try:
         args.func(args)
     except KeyboardInterrupt:
@@ -6244,6 +6259,8 @@ def main(argv=None, prog: str = "cdexp"):
         print(f"{prog}: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
         print("(set CDEXP_DEBUG=1 for details)", file=sys.stderr)
         sys.exit(2)
+    finally:
+        _warn_failed_reads(prog, failed_before)
 
 
 def launcher():

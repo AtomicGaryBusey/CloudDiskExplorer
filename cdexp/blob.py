@@ -46,6 +46,26 @@ RETRIES = 5
 # for now. A Retry-After in seconds is waited for (up to MAX_RETRY_AFTER) instead of the usual back-off.
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
 MAX_RETRY_AFTER = 60
+# After such an answer the back-off grows faster than after a broken connection (0.5, 2, 8, 30 s: about 40 s in
+# all), as a server that answers with errors (archive.org's 500s in agents' runs) often recovers within a minute,
+# while a host that does not answer at all should not hold every read that long.
+STATUS_WAITS = (0.5, 2, 8, 30)
+
+
+class _Failures:
+    """Requests that failed after every retry, in this process: a job compares the count before and after it runs,
+    so one that read past a failure (a file left out, noted only among many notes) says so."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.count = 0
+
+    def add(self) -> None:
+        with self.lock:
+            self.count += 1
+
+
+FAILED_REQUESTS = _Failures()
 PREFETCH_BATCH = 1 << 16   # pages per prefetch pass (4 GiB at 64 KiB), so a huge range never becomes one huge set
 
 
@@ -391,6 +411,7 @@ class RemoteDisk(io.RawIOBase):
                 status = response.status_code
                 if status in RETRY_STATUS and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
+                    wait = STATUS_WAITS[min(attempt, len(STATUS_WAITS) - 1)]
                     after = response.headers.get("Retry-After", "")
                     if after.isdigit():
                         wait = min(int(after), MAX_RETRY_AFTER)
@@ -400,14 +421,17 @@ class RemoteDisk(io.RawIOBase):
                             }.get(status, "")
                     error = RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
                     error.status = status
+                    FAILED_REQUESTS.add()
                     raise error
                 else:
                     if self.auth is not None:
                         self.auth.check(proof, response)
                     if method == "GET" and byte_range is not None and status != 206:
+                        FAILED_REQUESTS.add()
                         raise RemoteError(f"{target} ignored the Range header (HTTP {status})")
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
+                        FAILED_REQUESTS.add()
                         raise RemoteError(f"{target} changed since it was opened (ETag {answered}, not "
                                           f"{self.etag_header}); open it again to read the new version")
                     with self.stats.lock:
@@ -426,10 +450,12 @@ class RemoteDisk(io.RawIOBase):
                         for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
                             last_error = last_error.replace(form, "<redacted>")
                 if attempt == RETRIES - 1:
+                    FAILED_REQUESTS.add()
                     raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             time.sleep(wait)
+        FAILED_REQUESTS.add()
         raise RemoteError(f"giving up on {target} after {RETRIES} attempts: {last_error}")
 
     def _log(self, method, byte_range, status, seconds, headers):

@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import cli, ops, private
+from .. import blob, cli, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -819,6 +819,7 @@ class Analyses:
                 found = re.search(r"\b(?:checked|read) (\d+) of (\d+)\b", message)
                 job.update(message.strip(), int(found[1]) / max(1, int(found[2])) if found else None)
 
+            failed_before = blob.FAILED_REQUESTS.count
             try:
                 result = build(job, log)
                 stored = StoredResult(job, result)
@@ -831,6 +832,16 @@ class Analyses:
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
+            # rows are read as they are stored, so this counts after fill(); a file the analysis could not read is
+            # one note among many, so this is said first. (Counted in this process: another job's failure at the same
+            # time counts here too.)
+            failed = blob.FAILED_REQUESTS.count - failed_before
+            if failed:
+                result.summary["read_failures"] = failed
+                result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
+                                       "job ran (a server error, or the connection lost): what they held is missing "
+                                       "from these results, and the notes below name what was left out. Run it again")
+                job.meta["read_failures"] = failed
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
