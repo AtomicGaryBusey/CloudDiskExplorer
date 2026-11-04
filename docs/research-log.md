@@ -1722,12 +1722,16 @@ finds them, 264 with good CRCs and one partly overwritten; the active part's 37,
 
 On a real system (2026-10-31, with the owner's OK): the RHEL 9 test VM's snapshot (`rhel9`, taken 2026-10-12 after
 a clean shutdown), read through a 2-hour read-only grant that was revoked as soon as the logs were copied. Six XFS
-volumes (`/boot` and five LVs), each with a 64 MiB log, none wrapped: 1,036 records, all as `xfs_logprint -d` finds
-them, every CRC good except the first record of each log (mkfs's, which has none); all 72,172 inode and buffer items
+volumes (`/boot` and five LVs), each with a 64 MiB log, none wrapped: 956 records (16, 10, 71, 14, 765 and 80), all as `xfs_logprint -d` finds
+them, every CRC good except the first record of each log (mkfs's, which has none); all 72,170 inode and buffer items
 and 913 other items as `xfs_logprint -t -i -b -s 0` gives them. 442 files are in the logs and no longer on the
 volumes: on `rootlv`, the lock and backup files `useradd` makes in `/etc`; on `varlv`, mostly the Azure agent's
 RunCommand extension (an initramfs it unpacked and deleted, its event files), 382 of them with their blocks still
 free and so their data's SHA-256.
+
+(Corrected 2026-11-03: these totals first said 1,036 records and 72,172 items, a mistake in adding up; the
+per-volume counts, each checked against `xfs_logprint`, were right, and the 4a283cb commit message repeats the wrong
+totals.)
 
 Read again on 2026-11-03 (a second 2-hour grant, the owner's OK, revoked after 7 minutes) with the folder-path fix of
 4a283cb, and with the code before it for comparison: the same 70,452 rows on the six volumes, and on `varlv` 1,771
