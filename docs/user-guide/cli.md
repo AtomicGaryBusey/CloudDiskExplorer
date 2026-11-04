@@ -4675,8 +4675,11 @@ cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PA
 Every row says whether it is `noise`: a change the system makes on its own, which rarely matters in a diff:
 macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
 files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches
-(INetCache, Chrome's caches, Firefox's cache2) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The Trash and
-the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. The summary's `noise` counts it per
+(Internet Explorer's own: `INetCache/IE` and `Temporary Internet Files/Content.IE5`, and their `Low` copies, and an
+app container's INetCache; Chrome's caches, Firefox's cache2) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The
+Trash and the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. Nor are INetCache's other
+folders: `Content.Outlook` holds copies of attachments opened from Outlook, `Content.Word` Word's AutoRecover and
+temporary files, and `Content.MSO` Office's copies of opened documents. The summary's `noise` counts it per
 kind of change, and a note says how much of each kind it is; `--noise exclude` leaves it out, `--noise only` lists
 it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
 

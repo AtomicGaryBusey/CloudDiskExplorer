@@ -360,3 +360,20 @@ def test_one_time_offset_for_every_file_is_named(tmp_path):
                                         for n, (p, k, s, r, bt, mt, d) in enumerate(files_)])
     _, _, result = _diff(_session(a), _session(scattered))
     assert "time_offset_minutes" not in result.summary and not any("B = A" in n for n in result.notes)
+
+
+@pytest.mark.parametrize("path, noise", [
+    ("INetCache/IE/ABC123/a.gif", True), ("INetCache/Low/IE/X/a.gif", True),
+    ("Temporary Internet Files/Content.IE5/X/a.gif", True),
+    ("INetCache/Content.Outlook/QX1/invoice.pdf", False), ("INetCache/Content.Word/~WRS0001.tmp", False),
+    ("INetCache/Content.MSO/12AB.docx", False), ("Temporary Internet Files/Content.Outlook/Y/b.pdf", False)])
+def test_only_internet_explorers_own_cache_is_noise(path, noise):
+    """The cdexp MCP server's review (2026-11-04): all of INetCache was noise, so --noise exclude left out Outlook's
+    copies of opened attachments (Content.Outlook), Word's AutoRecover and temporary files (Content.Word) and Office's
+    copies of opened documents (Content.MSO), which are evidence."""
+    from cdexp import ops
+
+    assert bool(ops.DIFF_NOISE.search(f"/Users/u/AppData/Local/Microsoft/Windows/{path}")) is noise
+    packaged = "/Users/u/AppData/Local/Packages/App_8wekyb3d8bbwe/AC/INetCache/"
+    assert ops.DIFF_NOISE.search(packaged + "ABCD1234/x.js")
+    assert not ops.DIFF_NOISE.search(packaged + "Content.MSO/x.docx")

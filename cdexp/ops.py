@@ -7764,15 +7764,19 @@ def _acquired(session) -> str | None:
 
 # What an operating system changes on its own, whose changes rarely matter in a diff: macOS's Spotlight index, its
 # file-system event log, AppleDouble (._) files and .DS_Store; Windows Search's index data, browser caches, and the
-# paging, hibernation and swap files. Not the Trash or Recycle Bin, Prefetch or event logs: often evidence.
+# paging, hibernation and swap files. Not the Trash or Recycle Bin, Prefetch or event logs: often evidence. Of
+# INetCache (Temporary Internet Files before Windows 8) only Internet Explorer's own cache, IE and Content.IE5 (and
+# their Low/ copies): its Content.Outlook holds copies of attachments opened from Outlook, Content.Word Word's
+# AutoRecover and temporary files, Content.MSO Office's copies of opened documents (the cdexp MCP server's review,
+# 2026-11-04: the whole folder was noise, so --noise exclude left them out).
 DIFF_NOISE = __import__("re").compile(
     r"(?i)(?:^|/)(?:\.Spotlight-V100|\.fseventsd|\.TemporaryItems|\.DocumentRevisions-V100)(?:/|$)"
     r"|(?:^|/)\._[^/]*$|(?:^|/)\.DS_Store$"
     r"|^/(?:pagefile|hiberfil|swapfile)\.sys$"
     r"|/ProgramData/Microsoft/Search/Data/"
-    r"|/AppData/Local/(?:Microsoft/Windows/(?:INetCache|Temporary Internet Files)|Google/Chrome/User Data/[^/]+/"
-    r"(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
-    r"|/AppData/Local/Packages/[^/]+/AC/INetCache/")
+    r"|/AppData/Local/(?:Microsoft/Windows/(?:INetCache/(?:Low/)?IE|Temporary Internet Files/(?:Low/)?Content\.IE5)"
+    r"|Google/Chrome/User Data/[^/]+/(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
+    r"|/AppData/Local/Packages/[^/]+/AC/INetCache/(?!(?:Low/)?Content\.)")
 
 
 DIFF_OFFSET_FILES = 3        # matching files sharing one modified-time offset before diff names it
