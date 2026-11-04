@@ -272,17 +272,22 @@ def _dhcp_1007(strings: list[str]) -> str | None:
     return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}")
 
 
-_NTP_PEER = re.compile(r"^(?P<name>[^\s(]+) \((?P<how>[^|)]*)\|(?P<flags>[^|)]*)\|(?P<local>[^|)]*?)->(?P<remote>[^|)]*)\)$")
 
 
 def _time_source(source: str) -> str:
     """W32Time's time source, "time.windows.com (ntp.m|0x1|192.168.1.111:123->207.46.130.100:123)" on XP: the name,
     and the addresses in the parentheses (this machine's, then the server's) where it has them."""
-    found = _NTP_PEER.match(source.strip())
-    if not found:
-        return source.strip()
-    return (f"{found['name']} (this machine {found['local'].strip()}, the server {found['remote'].strip()}; "
-            f"W32Time's peer mode and flags: {found['how']}, {found['flags']})")
+    source = source.strip()
+    # split by hand, not with a regular expression: the string is the evidence's, and a pattern with two groups that
+    # can both hold "-" and ">" backtracks quadratically over a long crafted one (the commit security review)
+    name, _, rest = source.partition(" (")
+    parts = rest[:-1].split("|") if len(source) <= 512 and rest.endswith(")") else []
+    if not name or len(parts) != 3 or "->" not in parts[2] or any(c in name for c in " (") or ")" in rest[:-1]:
+        return source
+    how, flags, peers = parts
+    local, _, remote = peers.partition("->")
+    return (f"{name} (this machine {local.strip()}, the server {remote.strip()}; "
+            f"W32Time's peer mode and flags: {how}, {flags})")
 
 
 def _w32time_35(strings: list[str]) -> str | None:
