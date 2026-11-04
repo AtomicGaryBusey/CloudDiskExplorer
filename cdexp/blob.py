@@ -19,6 +19,7 @@ refuses HEAD (403); when HEAD is refused the size comes from a one-byte ranged G
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import re
@@ -66,6 +67,23 @@ class _Failures:
 
 
 FAILED_REQUESTS = _Failures()
+_probing = threading.local()
+ABSENT = (400, 401, 403, 404, 410)   # "not there" (or, for a presigned URL, not signed for that name) to a probe
+
+
+@contextlib.contextmanager
+def probing():
+    """A request that asks whether a file exists (the next part of a split set, the next segment of an E01): its
+    "not there" (ABSENT) is the answer, not a failed read, and is not counted. Every request made by this thread in
+    the block is a probe. Other failures (a server's 5xx, a lost connection) are counted as before: they could hide a
+    part that is there. Before, opening a remote 8-part dd (the Hacking Case) or a 15-segment E01 warned of a failed
+    read every time: the 404 of the part after the last."""
+    before = getattr(_probing, "on", False)
+    _probing.on = True
+    try:
+        yield
+    finally:
+        _probing.on = before
 PREFETCH_BATCH = 1 << 16   # pages per prefetch pass (4 GiB at 64 KiB), so a huge range never becomes one huge set
 
 
@@ -432,7 +450,8 @@ class RemoteDisk(io.RawIOBase):
                     hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
                             }.get(status, "")
-                    FAILED_REQUESTS.add()
+                    if not (status in ABSENT and getattr(_probing, "on", False)):
+                        FAILED_REQUESTS.add()
                     raise _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
                 else:
                     if self.auth is not None:

@@ -2,6 +2,8 @@ import json
 import os
 import types
 
+import pytest
+
 from cdexp.blob import RemoteDisk, redact
 
 
@@ -356,3 +358,40 @@ def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsy
         server.shutdown()
     err = capsys.readouterr().err
     assert "from the disk's source" in err and "/disk.img)" in err and "SECRET" not in err
+
+
+def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
+    """Opening the CFReDS Hacking Case's 8-part dd from NIST warned of a failed read every time, and so did a
+    15-segment E01: the part after the last (SCHARDT.009, .E16) answered 404, and that was counted. A probe's "not
+    there" is its answer; a server error during a probe is still counted, as it could hide a part that is there."""
+    import http.server
+    import threading
+
+    from cdexp import blob, parts
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            code = {"/x.001": 200, "/x.003": 500}.get(self.path, 404)
+            self.send_response(code)
+            self.send_header("Content-Length", "1024" if code == 200 else "0")
+            self.end_headers()
+
+        do_GET = do_HEAD
+
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        before = blob.FAILED_REQUESTS.count
+        assert parts._exists(base + "/x.002") is False and blob.FAILED_REQUESTS.count == before
+        assert parts._exists(base + "/x.003") is False and blob.FAILED_REQUESTS.count == before + 1
+        with pytest.raises(blob.RemoteError):                  # outside a probe, a 404 is a failed read
+            RemoteDisk(base + "/x.002")
+        assert blob.FAILED_REQUESTS.count == before + 2
+    finally:
+        server.shutdown()

@@ -75,8 +75,11 @@ def _exists(source: str, cache_dir: Path | None = None) -> bool:
     if source.startswith(("http://", "https://")):
         from .blob import RemoteDisk, RemoteError
 
+        from .blob import probing
+
         try:   # with the cache folder, so the request is in the audit log (or unopened-requests.jsonl if it fails)
-            RemoteDisk(source, cache_dir=cache_dir).close()
+            with probing():
+                RemoteDisk(source, cache_dir=cache_dir).close()
             return True
         except (RemoteError, OSError):
             return False
@@ -87,8 +90,11 @@ def _head(source: str, n: int, cache_dir: Path | None = None) -> bytes:
     if source.startswith(("http://", "https://")):
         from .blob import RemoteDisk, RemoteError
 
+        from .blob import probing
+
         try:
-            disk = RemoteDisk(source, cache_dir=cache_dir)
+            with probing():
+                disk = RemoteDisk(source, cache_dir=cache_dir)
         except (RemoteError, OSError):
             return b""
         try:
