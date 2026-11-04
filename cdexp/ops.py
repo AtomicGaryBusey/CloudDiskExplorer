@@ -704,8 +704,9 @@ def run_fat_orphans(session, opts, log) -> Result:
 
 # -- recycle-bin -----------------------------------------------------------------------------------------
 
-RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "contents",
-                   "contents_kind", "record_file", "record_file_deleted", "note"]
+RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
+                   "removed_how", "contents", "contents_kind", "record_file", "record_file_deleted", "note"]
+MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
 MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle Bins
 MAX_SHADOW_RECORD_BYTES = 256 << 20   # and their bytes, in all
@@ -770,6 +771,62 @@ def run_recycle_bin(session, opts, log) -> Result:
                 continue
             found.append(f"{label}:{path} ({'a folder' if record.is_dir() else 'a file'})")
         return found
+
+    removals: dict | None = None    # (folder segment, contents name) -> (time, how, restored?) from the change journal
+    journal_notes: list = []
+
+    def journal_removals() -> dict:
+        """When each item's contents left the bin, from the change journal (NTFS), read once and only when an item's
+        contents are gone: its FILE_DELETE (emptied, or deleted from the bin) or a rename out of the bin (restored, or
+        moved out). The cdexp MCP server's eval runs of 2026-11-04 asked for the purge time; no record file keeps it."""
+        nonlocal removals
+        if removals is not None:
+            return removals
+        removals = {}
+        if session.volume.fs_type != "ntfs":
+            return removals
+        from . import journal
+
+        live = dict(index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' "
+                                     "AND ref IS NOT NULL"))
+        pending: dict = {}
+        log("reading the change journal for when the Recycle Bin's items left it")
+        try:
+            for record in journal.read(session.volume, session.disk, log, Counter()):
+                name = (record.name or "").lower()
+                if record.reason & 0x2000 and record.ref in pending:          # RENAME_NEW_NAME: where it went
+                    key, when, usn = pending.pop(record.ref)
+                    folder = live.get(record.parent[0])
+                    to = f"{folder.rstrip('/')}/{record.name}" if folder else f"{record.name} (in folder @{record.parent[0]})"
+                    if not to.lower().startswith(("/$recycle.bin/", "/recycler/", "/recycled/")):
+                        removals[key] = (when, f"renamed out of the bin to {cli._printable(to)} (the change "
+                                               f"journal's RENAME records, USN {usn}): restored, or moved out", True)
+                    continue
+                if not (name.startswith("$r") or re.match(r"d[a-z]\d", name)) or len(removals) >= MAX_BIN_NAMES:
+                    continue
+                key = (record.parent[0], name)
+                if record.reason & 0x200:                                     # FILE_DELETE
+                    removals[key] = (record.time, f"purged: the change journal's FILE_DELETE of {cli._printable(record.name)} "
+                                                  f"(USN {record.usn}): the bin emptied, or the item deleted from it",
+                                     False)
+                elif record.reason & 0x1000 and len(pending) < MAX_BIN_NAMES:  # RENAME_OLD_NAME
+                    pending[record.ref] = (key, record.time, record.usn)
+        except Exception as exc:     # no journal (turned off, or deleted), or one cut short: say so, apart
+            journal_notes.append(f"the change journal could not be read for when items left the bin, so removed is "
+                                 f"empty from where it stopped: {cli._printable(str(exc))[:200]}")
+        return removals
+
+    def removal_of(contents, kind: str):
+        """(time, how, restored) for contents that are gone, or (None, None, None)."""
+        if not contents or kind in ("file", "dir"):
+            return None, None, None
+        folder, name = contents.rsplit("/", 1)
+        here = [r for r in index.lookup_all(folder, case_insensitive=session.case_insensitive)
+                if r["kind"] == "dir" and not r["deleted"] and r["ref"] is not None]
+        if not here:
+            return None, None, None
+        found = journal_removals().get((here[0]["ref"], name.lower()))
+        return found if found else (None, None, None)
 
     def purged_of(item, is_info2: bool, kind: str):
         """INFO2's purged flag as recorded; for a $I record (which keeps none), whether its $R contents are gone from
@@ -867,10 +924,15 @@ def run_recycle_bin(session, opts, log) -> Result:
                 note = f"the record is only in shadow copy {', '.join(labels)}, not on the volume"
                 kind = kind_of(contents)
                 purged, how = purged_of(item, is_info2, kind)
+                when, removed_how, restored = removal_of(contents, kind)
+                if removed_how and not is_info2:        # INFO2 keeps its own purged flag
+                    purged, how = (not restored), None
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
-                       "drive": item.drive, "purged": purged, "contents": contents,
+                       "drive": item.drive, "purged": purged,
+                       "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
+                       "contents": contents,
                        "contents_kind": kind, "record_file": f"{labels[0]}:{path}",
                        "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note, how]))}
 
@@ -890,10 +952,15 @@ def run_recycle_bin(session, opts, log) -> Result:
                 contents = recyclebin.contents_name(item, row["path"])
                 kind = kind_of(contents)
                 purged, how = purged_of(item, is_info2, kind)
+                when, removed_how, restored = removal_of(contents, kind)
+                if removed_how and not is_info2:
+                    purged, how = (not restored), None
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
-                       "drive": item.drive, "purged": purged, "contents": contents,
+                       "drive": item.drive, "purged": purged,
+                       "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
+                       "contents": contents,
                        "contents_kind": kind, "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
                        "note": "; ".join(filter(None, [item.note, how])) or None}
 
@@ -904,8 +971,12 @@ def run_recycle_bin(session, opts, log) -> Result:
                             f"user is the folder's SID (none on removable drives); an item not on the volume is "
                             f"looked for in its shadow copies, which contents_kind names (read one as -v LABEL@vssN), "
                             f"and records only in a shadow copy are listed too, record_file naming it; "
-                            f"a folder's size is that of everything in it")
+                            f"a folder's size is that of everything in it; removed is when an item whose contents "
+                            f"are gone left the bin, from the change journal while it still holds the record "
+                            f"(NTFS): removed_how says whether it was purged (its contents' FILE_DELETE) or renamed "
+                            f"out (restored, or moved), and where to; empty when the journal no longer holds it")
         result.notes.extend(f"not read: {p}" for p in problems)
+        result.notes.extend(journal_notes)
 
     def as_csv(rows, _summary):
         yield _csv_line(RECYCLE_COLUMNS)

@@ -208,3 +208,56 @@ def test_shadow_records_are_read_within_a_budget(tmp_path, monkeypatch):
     found = list(result.rows)
     assert len(found) == 1 and "@vss" not in found[0]["record_file"]
     assert any("past 0 MiB" in n for n in result.notes)
+
+
+def test_when_an_item_left_the_bin_comes_from_the_change_journal(tmp_path, monkeypatch):
+    """The cdexp MCP server's eval runs of 2026-11-04: the purge time, where it can be recovered. No record file keeps
+    it; the change journal does, while it still holds the record: the $R contents' FILE_DELETE (purged), or their
+    rename out of the bin (restored: then the item is not purged, which the missing $R alone had said)."""
+    from cdexp import journal
+
+    sid = "S-1-5-21-1-2-3-1001"
+    contents = {f"/$Recycle.Bin/{sid}/$IV6VA23.txt": (BIN / "win11-$IV6VA23.txt").read_bytes(),
+                f"/$Recycle.Bin/{sid}/$IX9NQ4I": (BIN / "win11-$IX9NQ4I").read_bytes(),
+                f"/$Recycle.Bin/{sid}/$I92XQ2L.txt": (BIN / "win11-$I92XQ2L.txt").read_bytes(),
+                "/RECYCLER/S-1/INFO2": (BIN / "hacking-case-INFO2").read_bytes()}
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 70, 0),
+            (f"/$Recycle.Bin/{sid}", "/$Recycle.Bin", sid, "dir", 0, 71, 0), ("/Users", "/", "Users", "dir", 0, 80, 0),
+            ("/RECYCLER", "/", "RECYCLER", "dir", 0, 72, 0), ("/RECYCLER/S-1", "/RECYCLER", "S-1", "dir", 0, 73, 0)]
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 100 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    T = 1_793_000_000 * NS
+
+    def record(usn, reason, ref, parent, name):
+        return journal.Record(usn, T + usn * NS, reason, (ref, 1), (parent, 1), name, 0, 0, 0, 2)
+    records = [record(1, 0x200, 500, 71, "$RV6VA23.txt"),                  # purged
+               record(2, 0x1000, 501, 71, "$RX9NQ4I"), record(3, 0x2000, 501, 80, "Old project"),   # restored
+               record(4, 0x200, 502, 99, "$R92XQ2L.txt"),                  # another folder's: not this item's
+               record(5, 0x200, 503, 73, "Dc2.exe")]                       # INFO2's: its own purged flag stays
+    reads = []
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: reads.append(1) or iter(records))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    found = {r["original_path"]: r for r in result.rows}
+    purged, restored, other = found[r"E:\report.txt"], found[r"E:\Old project"], found[next(
+        p for p in found if p.endswith("résumé final.txt"))]
+    assert purged["purged"] is True and purged["removed"] == _iso(T + NS)
+    assert purged["removed_how"].startswith("purged: the change journal's FILE_DELETE of $RV6VA23.txt (USN 1)")
+    assert "purged inferred" not in (purged["note"] or "")
+    assert restored["purged"] is False and restored["removed"] == _iso(T + 2 * NS)
+    assert restored["removed_how"].startswith("renamed out of the bin to /Users/Old project")
+    assert other["removed"] is None and other["purged"] is True and "purged inferred" in other["note"]
+    dc2 = next(r for r in found.values() if r["record"] == 2)
+    assert dc2["removed_how"].startswith("purged: the change journal's FILE_DELETE of Dc2.exe") and dc2["purged"] is False
+    assert reads == [1]                                                     # the journal is read once
+    monkeypatch.setattr(journal, "read", lambda *a: (_ for _ in ()).throw(KeyError("$Extend/$UsnJrnl")))
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    assert all(r["removed"] is None for r in result.rows) and result.summary["unreadable"] == 0
+    assert any(n.startswith("the change journal could not be read") for n in result.notes)

@@ -1901,7 +1901,13 @@ It reads every record file the index has, live or deleted: Windows XP and earlie
 `size`, `format` (`INFO2 v5`, `$I v1` to Windows 8.1, `$I v2` from Windows 10), `user` (the SID folder; none on a
 removable drive), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
 zeroed; the UTF-16 copy of the path still names it; a `$I` record keeps no such flag, so for it `purged` is whether
-its `$R` contents are no longer a live file or folder on the volume, and its note says so), `contents` (where the item itself is: `Dc1.exe` beside an
+its `$R` contents are no longer a live file or folder on the volume, and its note says so), `removed` and
+`removed_how` (when an item whose contents are gone left the bin, which no record file keeps: on NTFS, from the
+change journal while it still holds the record, read once and only when some item's contents are gone. Purged is the
+contents' `FILE_DELETE`, the bin emptied or the item deleted from it; restored, or moved out, is their rename out of
+the bin, and `removed_how` names where to. A `$I` item found restored this way has `purged` false, which the missing
+`$R` alone had made true; an INFO2 item keeps its own flag. Empty when the journal no longer holds the record, or the
+volume has none, which a note says), `contents` (where the item itself is: `Dc1.exe` beside an
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
