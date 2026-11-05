@@ -95,14 +95,14 @@ def _deleted_image(v3=False, journal=True, mode=None):
     folder = fs.get("/home/alice").dataruns()[0][0]
     if mode is not None:                                            # (the journal's copy has it too)
         struct.pack_into("<H", data, slot, mode)
+    # i_crtime (in the journal's copy too) before the journal's commits, as one clock writes both (the image was made in 2026, its commits are
+    # COMMIT_SEC's): a name live in a copy committed before the file was made is an earlier file's
+    if fs.sb.s_inode_size >= 0x98:
+        struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC - 3600, 0)
     old_table, old_dir = bytes(data[table_block * bs:(table_block + 1) * bs]), bytes(data[folder * bs:(folder + 1) * bs])
     # the deletion, as ext4 does it
     struct.pack_into("<I", data, slot + 0x04, 0)                    # i_size_lo
     struct.pack_into("<I", data, slot + 0x14, DTIME)                # i_dtime
-    # i_crtime before the journal's commits, as one clock writes both (the image was made in 2026, its commits are
-    # COMMIT_SEC's): a name live in a copy committed before the file was made is an earlier file's
-    if fs.sb.s_inode_size >= 0x98:
-        struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC - 3600, 0)
     struct.pack_into("<H", data, slot + 0x1A, 0)                    # i_links_count
     data[slot + 0x28 + 2:slot + 0x28 + 4] = b"\0\0"                 # eh_entries = 0
     data[slot + 0x28 + 12:slot + 0x28 + 60] = bytes(48)             # the extents
@@ -647,3 +647,25 @@ def test_a_name_live_before_the_file_was_made_is_an_earlier_files():
     later = _run(data, "ext-deleted")[0][0]
     assert later["likely_name"] is None and later["likely_seen"] is None
     assert later["likely_from"].startswith("none: every name heard was in a copy committed before this inode's file")
+
+
+def test_an_earlier_file_of_the_inode_number_is_a_row_of_its_own():
+    """The cdexp MCP server's round 14: the journal's copies of other files that held a deleted inode's number were
+    left out. Here the inode now holds a newer file (another generation, made after the copy), and the journal's copy
+    is the earlier one: its own row, after the inode's, with its times, data and the name it had."""
+    data, facts = _deleted_image()
+    data = bytearray(data)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    generation = struct.unpack_from("<I", data, slot + 0x64)[0]
+    struct.pack_into("<I", data, slot + 0x64, generation + 1)
+    struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)          # the newer file, made after the copy
+    rows, result = _run(data, "ext-deleted")
+    assert [r["earlier_file"] is None for r in rows] == [True, False]
+    newer, earlier = rows
+    assert newer["likely_name"] is None and newer["earlier_from"] is None    # the copy is not its data
+    assert earlier["earlier_file"].startswith(f"an earlier file of inode {facts['inode']} (generation {generation})")
+    assert earlier["likely_name"] == "notes.txt" and earlier["likely_basis"] == "live-while-held"
+    assert earlier["created"].startswith("2019-10-16T") and earlier["size"] == len(facts["content"])
+    assert earlier["recovery"].startswith("recoverable") and earlier["data_runs"]
+    assert result.summary["earlier_files"] == 1 and any("1 earlier file(s)" in n for n in result.notes)

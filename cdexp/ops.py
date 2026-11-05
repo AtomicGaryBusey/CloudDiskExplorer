@@ -6581,7 +6581,8 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "names",
                        "names_json",
                        "likely_name", "likely_from", "likely_basis", "likely_seen", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
-                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
+                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256", "earlier_file"]
+MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries", "changes_json", "entries_json"]
 MAX_NAMES_PER_INODE = 16
@@ -6752,6 +6753,52 @@ def run_ext_deleted(session, opts, log) -> Result:
         return None, None
 
     budget = {"checks": MAX_TOTAL_BITMAP_CHECKS, "bytes": MAX_TOTAL_HASHED}
+    other_files = {"rows": 0}
+
+    def earlier_files(number, now):
+        """A row for each other file the journal's copies show held this inode number before its last file (another
+        generation, or another creation time): its own times, size, data and likely name, from its latest intact
+        copy (the cdexp MCP server's round 14). Not hashed or typed: read data_runs where wanted."""
+        others: dict = {}
+        for tx, inode in copies.get(number, []):
+            if not tx.intact or not inode.get("mode") or (inode["generation"] == now["generation"]
+                                                           and inode.get("crtime") == now.get("crtime")):
+                continue
+            others[(inode["generation"], inode.get("crtime"))] = (tx, inode)     # the latest copy of each
+        ordered = sorted(others.items(), key=lambda kv: kv[0][1] or 0)[:MAX_EARLIER_FILES]
+        for i, ((generation, made), (tx, inode)) in enumerate(ordered):
+            other_files["rows"] += 1
+            # its name: live in a copy committed while it held the inode, from its making to its deletion (with a
+            # second's grace, as the deletion time is whole seconds), and before the next file of the number was made
+            ends = [t for t in (ordered[i + 1][0][1] if i + 1 < len(ordered) else now.get("crtime"),
+                                inode["dtime"] * 1_000_000_000 + 1_000_000_000 if inode["dtime"] else None)
+                    if t is not None]
+            until = min(ends) if ends else None
+            live = [(t.commit_ns, entry["name"]) for t, _, entry in names.get(number, [])
+                    if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
+                    and (until is None or t.commit_ns < until)]
+            name = max(live)[1] if live else None
+            inline = extdeleted.inline_data(inode)
+            runs, recovery = None, None
+            if inline:
+                recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+            elif inode["size"] and extdeleted.extents(inode):
+                recovery, runs, _ = recover(inode, [])
+            yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
+                   "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
+                   "size": inode["size"], "links": inode["links"], "deleted": _ext_dtime(inode["dtime"]),
+                   "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
+                   "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
+                   "likely_name": extdeleted.name_text(name) if name is not None else None,
+                   "likely_from": ("live in the last directory copy committed while it held this inode"
+                                   if name is not None else None),
+                   "likely_basis": "live-while-held" if name is not None else None,
+                   "earlier_from": _tx_text(tx), "recovery": recovery,
+                   "inline_data": (extdeleted.name_text(inline) if inline.isascii() else "hex:" + inline.hex())
+                   if inline else None,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
+                   "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
+                                    f"journal's copy of its inode; the row before is the inode's last file")}
 
     def recover(inode, tree_notes):
         """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
@@ -6976,9 +7023,17 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
-                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None, **kind, "sha256": digest}
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None, **kind, "sha256": digest,
+                   "earlier_file": None}
+            yield from earlier_files(number, now)
         recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
-        result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs))
+        result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
+                              earlier_files=other_files["rows"])
+        if other_files["rows"]:
+            result.notes.append(f"{other_files['rows']} earlier file(s) of the same inode numbers, from the journal's "
+                                f"copies of their inodes (another generation or creation time): listed after the "
+                                f"inode's own row, earlier_file saying so; their likely_name is live in a copy "
+                                f"committed while they held the inode")
         result.notes.extend(dict.fromkeys(layout.notes + notes))
         if since is not None or until is not None:
             result.summary["outside_times"] = outside["count"]
