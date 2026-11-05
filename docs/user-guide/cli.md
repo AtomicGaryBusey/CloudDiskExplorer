@@ -4721,7 +4721,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--folder-depth N] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -4740,6 +4740,13 @@ A note gives the changes by folder: the ten folders with the most, each with its
 and how many are noise (the GUI's API lists up to 100 in its summary's `by_folder`). A change counts in the folder it is in, cut
 to `--folder-depth` levels below the root compared (default 3: a change to `/Users/alice/AppData/Local/x` counts in
 `/Users/alice/AppData`); a change at the top counts in `/`.
+
+**Inside disk images.** A disk image that changed (a `.vhd`, `.vmdk`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso` or
+`.dmg` file) is a `modified` row saying so. With `--into-images` (API `into_images`) what is inside it is compared
+too: each side's image is opened where it lies (as `inner:SOURCE#VOLUME:PATH` would open it), its largest file system
+indexed in the cache, and the two compared as volumes are, one level deep, up to 8 images. Their changes are rows of
+their own, with paths `IMAGE#PATH` (`/disk.img#/home/alice/notes.txt`) and details starting `inside the image`; a note
+counts each image's changes, or says why one could not be opened, and the rest of the diff is kept.
 
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and

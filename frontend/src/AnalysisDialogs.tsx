@@ -353,6 +353,7 @@ export function AnalysisDialog({
   const [diffExclude, setDiffExclude] = useState("");
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
+  const [diffInto, setDiffInto] = useState(false);
   const [diffQuiet, setDiffQuiet] = useState(false);
   const [labelA, setLabelA] = useState("");
   const [labelB, setLabelB] = useState("");
@@ -434,6 +435,7 @@ export function AnalysisDialog({
     setDiffExclude("");
     setDiffDeleted(false);
     setDiffHash(false);
+    setDiffInto(false);
     setLabelA("");
     setLabelB("");
     setPaths("");
@@ -588,6 +590,7 @@ export function AnalysisDialog({
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
                  ...(diffDeleted ? { deleted: true } : {}), ...(diffHash ? { hash: true } : {}),
+                 ...(diffInto ? { into_images: true } : {}),
                  ...(diffQuiet ? { noise: "exclude" } : {}),
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
       case "pageranges":
@@ -1528,6 +1531,8 @@ export function AnalysisDialog({
                             label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
                   <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
                             label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
+                  <Checkbox checked={diffInto} onChange={(_, d) => setDiffInto(!!d.checked)}
+                            label="Compare inside disk images that changed (VHD, VMDK, E01, …): their largest file system, one level deep, up to 8 (--into-images)" />
                   <Checkbox checked={diffQuiet} onChange={(_, d) => setDiffQuiet(!!d.checked)}
                             label="Leave out what the system changes on its own: Spotlight, fseventsd, ._ files, browser caches, the search index, paging files (--noise exclude; counted in the summary)" />
                   <Field label="Only (--only)" hint="None ticked: all changes.">

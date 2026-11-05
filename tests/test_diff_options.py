@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import files, ops
+from cdexp import cli, files, ops
 from cdexp.index import Index
 
 SEC = 1_000_000_000
@@ -233,7 +233,7 @@ def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
     _, rows, _ = _diff(_session(a), _session(b))
     detail = {r["path"]: r["detail"] for r in rows}
     assert detail["/VM.vmdk"].endswith("; a disk image: diff what is inside it with inner:DISK_A#/VM.vmdk "
-                                       "inner:DISK_B#/VM.vmdk")
+                                       "inner:DISK_B#/VM.vmdk (or --into-images)")
     assert "disk image" not in detail["/notes.txt"]
 
 
@@ -419,3 +419,48 @@ def test_the_api_takes_folder_depth():
     for bad in (0, 65, "3", True):
         with pytest.raises(Exception, match="folder_depth"):
             analysis.Analyses._options("diff", {"folder_depth": bad})
+
+
+def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypatch, capsys):
+    """The cdexp MCP server's carried-over ask (diff into nested images): a disk image that changed was named, and
+    comparing inside it was left to the examiner. With --into-images each side's image is opened where it lies and its
+    file system compared: rows IMAGE#PATH. Here two zips hold an ext4 image, and the second's has notes.txt deleted."""
+    import gzip
+    import json
+    import zipfile
+
+    from test_ext_journal import FIXTURES as EXT_FIXTURES, _deleted_image
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    before = gzip.decompress((EXT_FIXTURES / "linux-ext4.img.gz").read_bytes())
+    after = bytes(_deleted_image(journal=False)[0])
+    for name, image, when in (("a.zip", before, (2024, 1, 1, 0, 0, 0)), ("b.zip", after, (2024, 2, 1, 0, 0, 0))):
+        with zipfile.ZipFile(tmp_path / name, "w", compression=zipfile.ZIP_STORED) as z:
+            z.writestr(zipfile.ZipInfo("disk.img", date_time=when), image)
+    cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json"])
+    plain = json.loads(capsys.readouterr().out)
+    assert [r["path"] for r in plain] == ["/disk.img"] and "(or --into-images)" in plain[0]["detail"]
+    cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json", "--into-images"])
+    captured = capsys.readouterr()
+    rows = {r["path"]: r for r in json.loads(captured.out)}
+    assert rows["/disk.img"]["detail"].endswith("a disk image: its contents are compared below, as IMAGE#PATH")
+    inner = rows["/disk.img#/home/alice/notes.txt"]
+    assert inner["change"] == "removed" and inner["detail"].startswith("inside the image")
+    assert "inside /disk.img: volume 0 against 0, 1 removed (its rows' paths are IMAGE#PATH)" in captured.err
+
+
+def test_an_image_that_does_not_open_is_said(tmp_path, monkeypatch, capsys):
+    import json
+    import zipfile
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    for name, data, when in (("a.zip", b"not a disk" * 100, (2024, 1, 1, 0, 0, 0)),
+                             ("b.zip", b"still not" * 120, (2024, 2, 1, 0, 0, 0))):
+        with zipfile.ZipFile(tmp_path / name, "w") as z:
+            z.writestr(zipfile.ZipInfo("disk.img", date_time=when), data)
+    cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json", "--into-images"])
+    captured = capsys.readouterr()
+    assert [r["path"] for r in json.loads(captured.out)] == ["/disk.img"]             # the rest kept
+    assert "inside /disk.img: " in captured.err

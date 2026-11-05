@@ -8332,8 +8332,51 @@ DIFF_NOISE = __import__("re").compile(
 DIFF_OFFSET_FILES = 3        # matching files sharing one modified-time offset before diff names it
 
 
+MAX_INNER_DIFFS = 8          # changed disk images diff --into-images looks inside, at most
+
+
+def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
+    """The changes inside each changed disk image (`images`: (row in A, row in B)), one level deep: each side's
+    image opened where it lies (inner:SOURCE#VOLUME:PATH), its largest file system's index built in the cache, and the
+    two compared as diff compares volumes; their rows' paths IMAGE#PATH (the cdexp MCP server's carried-over ask:
+    diff into nested images). Counted per image in `inside`; an image that cannot be opened says why."""
+    import argparse
+
+    rows = []
+    nested = argparse.Namespace(**{**vars(opts), "into_images": False, "root_a": None, "root_b": None,
+                                   "under": None, "exclude": None, "label_a": None, "label_b": None})
+    for before, after in images[:MAX_INNER_DIFFS]:
+        sides = []
+        try:
+            for session, row in ((a, before), (b, after)):
+                source = f"inner:{session.source}#{session.volume.label}:{row['path']}"
+                log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
+                sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
+            result = run_diff(*sides, nested, log)
+            found = list(result.rows)
+        except (SystemExit, Exception) as exc:   # a damaged or locked image: said, the rest of the diff kept
+            message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
+            inside[after["path"]] = {"error": cli._printable(str(message))[:300]}
+            continue
+        finally:
+            for session in sides:
+                session.close()
+        inside[after["path"]] = dict(result.summary.get("counts", {}), volume_a=sides[0].volume.label,
+                                     volume_b=sides[1].volume.label)
+        for row in found:
+            rows.append({**row, "path": f"{after['path']}#{row['path']}",
+                         **({"from": f"{before['path']}#{row['from']}"} if row.get("from") else {}),
+                         "detail": "inside the image" + (f"; {row['detail']}" if row.get("detail") else "")})
+    if len(images) > MAX_INNER_DIFFS:
+        inside["(more)"] = {"error": f"{len(images) - MAX_INNER_DIFFS} more changed images not looked inside: the "
+                                     f"first {MAX_INNER_DIFFS} were"}
+    return rows
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
+    into_images = bool(getattr(opts, "into_images", False))
+    images: list = []               # changed disk images, (row in A, row in B)
     same_fs =a.volume.fs_type == b.volume.fs_type
     # Each Time Machine backup is in a folder named for its own time, so two backups are compared from inside
     # those folders (or from folders the caller names, e.g. a backup's /<time>.backup/Data against a live volume).
@@ -8519,8 +8562,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     else:
                         hashed[id(after)] = "same"
                 if what and after["kind"] == "file" and after["name"].lower().endswith(INNER_IMAGES):
-                    what.append(f"a disk image: diff what is inside it with inner:DISK_A#{before['path']} "
-                                f"inner:DISK_B#{after['path']}")
+                    images.append((before, after))
+                    if not into_images:
+                        what.append(f"a disk image: diff what is inside it with inner:DISK_A#{before['path']} "
+                                    f"inner:DISK_B#{after['path']} (or --into-images)")
+                    else:
+                        what.append("a disk image: its contents are compared below, as IMAGE#PATH")
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
 
@@ -8603,6 +8650,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if hashing:    # what --hash did with this row: compared files only; null for the rest
             found["hash"] = hashed.get(id(row))
         rows.append(found)
+    inside: dict = {}
+    if into_images and images:
+        rows += _diff_into_images(a, b, images, opts, inside, log)
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
     by_folder = _diff_by_folder(rows, roots, case_insensitive, getattr(opts, "folder_depth", None) or DIFF_FOLDER_DEPTH)
     marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D"}
@@ -8622,6 +8672,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     + [("noise", "noise")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1],
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"]})
+    if inside:
+        result.summary["inside_images"] = inside
+        for image, said in inside.items():
+            result.notes.append(f"inside {cli._printable(image)}: " + (said["error"] if "error" in said else
+                                f"volume {said['volume_a']} against {said['volume_b']}, " + ", ".join(
+                                    f"{said.get(c, 0)} {c}" for c in DIFF_CHANGES if said.get(c)) or "no changes")
+                                + (" (its rows' paths are IMAGE#PATH)" if "error" not in said else ""))
     if by_folder["folders"]:
         top = by_folder["folders"][:10]
         result.notes.append(

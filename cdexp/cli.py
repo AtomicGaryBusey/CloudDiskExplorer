@@ -5454,6 +5454,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--hash", action="store_true",
                    help="compare contents (SHA-256) where size and times are the same, and match moves by contents "
                         "(reads those files on both sides)")
+    p.add_argument("--into-images", action="store_true",
+                   help="for a disk image that changed (VHD, VMDK, E01, ...), compare what is inside it too (its "
+                        "largest file system on each side, one level deep, up to 8 images): rows IMAGE#PATH")
     p.add_argument("--folder-depth", type=int, default=3, metavar="N",
                    help="the by-folder summary groups changes N folder levels below the root compared (default 3)")
     p.add_argument("--noise", choices=["include", "exclude", "only"], default="include",
