@@ -154,3 +154,17 @@ def test_wrong_since_and_the_timeline_corrected(monkeypatch, tmp_path):
     import pytest
     with pytest.raises(SystemExit, match="NTFS"):
         ops.run_timeline(fat, types.SimpleNamespace(no_deleted=False, clock_corrected=True))
+
+
+def test_an_unknown_count_corrects_nothing(monkeypatch):
+    """The commit security review of 4d42d62: logged_again was counted over capped records, so a stretch run again
+    late in a long log read as 0 and its times were corrected. Counted over every record now; and a count not made
+    (None) is taken as run again: the stretch stays ambiguous, never corrected."""
+    def change(again):
+        return {"large": True, "wrong_since": "2015-03-23T06:00:00Z", "old_time": "2015-03-23T12:00:00Z",
+                "jump_seconds": -10800.0, "logged_again": again, "record": 2, "log": "System"}
+
+    for again, corrected in ((None, False), (0, True), (3, False)):
+        monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l, c=change(again): types.SimpleNamespace(rows=[c]))
+        (window,) = ops.clock_windows(types.SimpleNamespace())
+        assert (window["both"] == (1, 0)) == corrected, again

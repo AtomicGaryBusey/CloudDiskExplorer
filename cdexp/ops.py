@@ -5719,8 +5719,10 @@ def run_clock_changes(session, opts, log) -> Result:
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
                 continue
+            # every record, uncapped (they are all in memory already): a cap would drop the later ones, which are the
+            # ones that show a stretch run again, and a stretch would read as not run again (the commit security review)
             written[row["path"]] = [(rec.record, ns(rec.time_created)) for rec in records
-                                    if rec.time_created is not None][:MAX_WINDOW_EVENTS * 5]
+                                    if rec.time_created is not None]
             for rec in records:
                 key = ((rec.provider or "").lower(), rec.event_id)
                 if key in WINDOW_EVENTS and rec.time_created is not None:
@@ -8941,7 +8943,8 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
                         "log": change["log"]}
     for w in windows.values():
         # the clock ran the stretch again only if a record says so; else nothing in it was written after the change
-        w["both"] = (max(w["since"], w["old"] - w["error"]), w["old"]) if w["again"] else (1, 0)
+        # (an unknown count is taken as run again: nothing is corrected on a count that was not made)
+        w["both"] = (1, 0) if w["again"] == 0 else (max(w["since"], w["old"] - w["error"]), w["old"])
     return sorted(windows.values(), key=lambda w: w["since"])
 
 
