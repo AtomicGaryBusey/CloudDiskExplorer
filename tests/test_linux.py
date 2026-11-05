@@ -487,3 +487,22 @@ def test_accounts_against_their_backups(tmp_path, monkeypatch):
     (tmp_path / "p").mkdir()
     plain = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, _etc(tmp_path / "p", monkeypatch))[0]
     assert plain["backup"] is None and "since_backup" not in plain["users"][0]
+
+
+def test_large_groups_compared_at_once(tmp_path, monkeypatch):
+    """The commit security review of f040280: a group of 100,000 members in group and group- was compared item by
+    item (10^10 steps). Sets now, and the members compared capped with a note."""
+    import time
+
+    members = ",".join(f"u{i}" for i in range(50_000))      # under the per-group cap
+    group = f"big:x:5000:{members}\n"
+    ix = _etc(tmp_path, monkeypatch, {"/etc/group": group.encode(), "/etc/passwd-": PASSWD.encode(),
+                                      "/etc/group-": (f"big:x:5000:{members},gone\n" + "big2:x:5001:a\n").encode()})
+    started = time.perf_counter()
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert time.perf_counter() - started < 5
+    changes = {c["group"]: c for c in finding["backup"]["group_changes"]}
+    assert changes["big"]["left"] == ["gone"] and changes["big"]["joined"] == []
+    monkeypatch.setattr(linuxusers, "MAX_WORK", 1000)
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert any("memberships compared" in n for n in finding["notes"])
