@@ -298,11 +298,19 @@ class Layout:
         groups = min(fs.groups_count, -(-self.inodes_count // self.inodes_per_group), MAX_GROUPS)
         if fs.groups_count > MAX_GROUPS:
             self.notes.append(f"{fs.groups_count} block groups: the first {MAX_GROUPS} are read")
-        if self.incompat & INCOMPAT_META_BG:
-            self.notes.append("meta_bg: group descriptors after the first metadata group are not where this reader "
-                              "looks, so later groups may be missing")
-        self.fh.seek(fs.groups_offset)
-        table = self.fh.read(groups * desc_size)
+        from .extfix import group_desc_offset
+
+        if self.incompat & INCOMPAT_META_BG:      # each metadata group keeps its own descriptors (extfix)
+            table = b""
+            for g in range(groups):
+                self.fh.seek(group_desc_offset(fs, g))
+                piece = self.fh.read(desc_size)
+                if len(piece) < desc_size:
+                    break
+                table += piece
+        else:
+            self.fh.seek(fs.groups_offset)
+            table = self.fh.read(groups * desc_size)
         self.groups = []
         tracked = bool(self.ro_compat & (RO_GDT_CSUM | RO_METADATA_CSUM))
         for g in range(len(table) // desc_size):

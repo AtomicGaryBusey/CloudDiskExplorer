@@ -26,6 +26,49 @@ _patched = False
 MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
 
 
+INCOMPAT_META_BG = 0x10
+RO_COMPAT_SPARSE_SUPER, COMPAT_SPARSE_SUPER2 = 0x1, 0x200
+
+
+def _has_super(fs, group: int) -> bool:
+    """Whether a block group holds a superblock backup (and so its first block is the superblock's)."""
+    sb = fs.sb
+    if group == 0:
+        return True
+    if sb.s_feature_compat & COMPAT_SPARSE_SUPER2:
+        return group in tuple(getattr(sb, "s_backup_bgs", ()) or ())
+    if not sb.s_feature_ro_compat & RO_COMPAT_SPARSE_SUPER:
+        return True
+    if group == 1:
+        return True
+    for base in (3, 5, 7):
+        n = base
+        while n < group:
+            n *= base
+        if n == group:
+            return True
+    return False
+
+
+def group_desc_offset(fs, group: int) -> int:
+    """Where block group `group`'s descriptor is, in bytes. Without meta_bg, in the table after the superblock. With
+    meta_bg, from metadata group s_first_meta_bg on, each metadata group (as many block groups as one block holds
+    descriptors) keeps its descriptors in its own first block group: in its first block, or the one after the
+    superblock backup there (resize2fs turns a volume grown past its reserved descriptor blocks into meta_bg).
+    dissect.extfs reads them all from the table after the superblock, so every group past the first metadata group
+    got another group's descriptor, and its files were read wrong."""
+    size, bs, sb = fs._group_desc_size, fs.block_size, fs.sb
+    if not sb.s_feature_incompat & INCOMPAT_META_BG:
+        return fs.groups_offset + group * size
+    per = max(1, bs // size)
+    meta = group // per
+    if meta < sb.s_first_meta_bg:
+        return fs.groups_offset + group * size
+    first = meta * per
+    block = sb.s_first_data_block + first * sb.s_blocks_per_group + (1 if _has_super(fs, first) else 0)
+    return block * bs + (group % per) * size
+
+
 def patch() -> None:
     global _patched
     if _patched:
@@ -33,6 +76,26 @@ def patch() -> None:
     from dissect.extfs import extfs
     from dissect.extfs.c_ext import c_ext
     from dissect.extfs.exceptions import Error
+
+    def _read_group_desc(self, group_num: int):
+        """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset)."""
+        if group_num >= self.groups_count:
+            raise Error("Group number exceeds amount of groups")
+        self.fh.seek(group_desc_offset(self, group_num))
+        group_desc = self._group_desc_struct(self.fh)
+        if self._group_desc_struct == c_ext.ext4_group_desc:
+            block_bitmap = (group_desc.bg_block_bitmap_hi << 32) | group_desc.bg_block_bitmap_lo
+            inode_bitmap = (group_desc.bg_inode_bitmap_hi << 32) | group_desc.bg_inode_bitmap_lo
+            table_block = (group_desc.bg_inode_table_hi << 32) | group_desc.bg_inode_table_lo
+        else:
+            block_bitmap = group_desc.bg_block_bitmap_lo
+            inode_bitmap = group_desc.bg_inode_bitmap_lo
+            table_block = group_desc.bg_inode_table_lo
+        if block_bitmap > self.last_block or inode_bitmap > self.last_block or table_block > self.last_block:
+            raise Error("Group descriptor block locations exceed last block")
+        return group_desc
+
+    extfs.ExtFS._read_group_desc = _read_group_desc
 
     original_dataruns = extfs.INode.dataruns
 
