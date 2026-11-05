@@ -330,12 +330,7 @@ case), and the messages and docs on private files say what each platform does (p
   reopens a raw disk). 2. and 3. done: IE5 `index.dat` history, the skipped index.dat files counted, and search
   rows from search engines' URLs. 4. done: Thunderbird mbox and Outlook Express .dbx in `mail`. 5. done: Office and
   other AppIDs computed from their paths; `<USERS_PROPERTY_VIEW>` and zip items named in round 15. 7. done: prefetch
-  `--files`. Open: 6. usb: pair volume serials with device serials, saying which pairings are proven; 8.
-  small:
-  diff's move rows to say exFAT records no move time, owner to cross-reference the image's "not read" sectors, text
-  from OOXML in recovered ranges. From the ext journal work: report the journal's copies of other files that held a
-  deleted inode's number (another generation) as rows of their own; names from the slack of current directory
-  blocks; meta_bg and external journals; no GUI menu entry for ext-deleted and ext-journal yet.
+  `--files`. 6. (usb pairing) done since (the usb-pairing feature). 8. small, all done 2026-11-04: diff's move rows say a FAT or exFAT move keeps no time (02c6a32); owner names the image's unread sectors (done earlier, 4fb7e91); text from OOXML (doc-meta's text_preview, 822d6ef, 63f62cf). From the ext journal work, all done 2026-11-04: the journal's copies of other files of an inode number as rows (8aeb570, ce3c83d); names from the slack of the live directories' blocks (names_now, ce3c83d); meta_bg (ab738a3, d512134, 131c728, f1e45cd: dissect.extfs did not read it at all, every command affected) and external journals (dc90676, --journal-volume; the GUI field 25a54f8); the GUI menu entries for ext-deleted and ext-journal were there already.
 - **The MCP server's real-world round 13 (2026-10-22; Africa DFIR CTF 2021 Win10, OSDFCon 2019 Linux, CFReDS Data
   Leakage PC).** No hallucinations; misses were for want of parsers. Most useful first: 1. EXIF/GPS (the Win10 photo's
   location; to be cdexp's, beside file types); 2. browser history SQLite with visits and keyword_search_terms (WebKit
