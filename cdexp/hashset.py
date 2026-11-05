@@ -50,6 +50,8 @@ class HashSet:
     table: str | None = None    # SQLite sets: the table, its hash columns by algorithm, its name column
     columns: dict = field(default_factory=dict)
     name_column: str | None = None
+    indexed: set = field(default_factory=set)       # SQLite sets: the algorithms whose column leads an index
+    every_sha256: bool = False  # SQLite sets: the sha256 column is NOT NULL (every row has one, as in NIST's RDS v3)
     notes: list = field(default_factory=list)
 
     @property
@@ -74,18 +76,33 @@ class HashSet:
                         found[(algorithm, digest)] = held[digest] or ""
             return found
         connection = _open_sqlite(self.path)
+        # NIST's RDS v3 indexes sha256 only (FILE's primary key starts with it): an MD5 or SHA-1 lookup there reads the
+        # whole table (91 s for the 35 GB iOS minimal set). Each of its rows holds all three, so where SHA-256 is
+        # looked up through an index, the unindexed ones are not: a match on them alone would be a collision, another
+        # file passing for a known one (checked on RDS 2026.03.1, 2026-11-05)
+        skip = set()
+        if "sha256" in self.indexed and self.every_sha256 and wanted.get("sha256"):
+            skip = {a for a in self.columns if a not in self.indexed and wanted.get(a)}
+            if skip and not any("not indexed" in n for n in self.notes):
+                self.notes.append(f"hash set {self.name}: {', '.join(sorted(skip))} not looked up: the set indexes "
+                                  f"sha256 only, each of its rows has all its hashes, and a match on "
+                                  f"{' or '.join(sorted(skip))} alone would be another file's (a collision)")
         try:
             connection.execute("CREATE TEMP TABLE wanted (h TEXT PRIMARY KEY, lower TEXT)")
             for algorithm, column in self.columns.items():
                 digests = wanted.get(algorithm) or ()
-                if not digests:
+                if not digests or algorithm in skip:
                     continue
                 connection.execute("DELETE FROM temp.wanted")
                 connection.executemany("INSERT OR IGNORE INTO temp.wanted VALUES (?, ?)",
                                        [(v, d) for d in digests for v in (d, d.upper())])
                 name = f"f.{_quote(self.name_column)}" if self.name_column else "''"
+                # through the index, the wanted hashes first (CROSS JOIN fixes the order: SQLite, with no statistics
+                # on the temporary table, scanned the 35 GB table instead: 91 s, not 1 ms); with no index, one scan of
+                # the table probing the wanted hashes
+                join = "CROSS JOIN" if algorithm in self.indexed else "JOIN"
                 for lower, held_name in connection.execute(
-                        f"SELECT w.lower, {name} FROM temp.wanted w JOIN {_quote(self.table)} f "
+                        f"SELECT w.lower, {name} FROM temp.wanted w {join} {_quote(self.table)} f "
                         f"ON f.{_quote(column)} = w.h"):
                     found.setdefault((algorithm, lower), str(held_name) if held_name is not None else "")
         except sqlite3.Error as exc:
@@ -131,7 +148,9 @@ def _load_sqlite(hash_set: HashSet) -> None:
         tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         best = None
         for table in sorted(tables, key=lambda t: (t.upper() != "FILE", t)):
-            names = [row[1] for row in connection.execute(f"PRAGMA table_info({_quote(table)})")]
+            info = connection.execute(f"PRAGMA table_info({_quote(table)})").fetchall()
+            names = [row[1] for row in info]
+            not_null = {row[1] for row in info if row[3]}
             columns = {}
             for column in names:
                 algorithm = COLUMN_NAMES.get(column.lower())
@@ -139,7 +158,13 @@ def _load_sqlite(hash_set: HashSet) -> None:
                     columns[algorithm] = column
             if columns:
                 named = next((c for c in names if c.lower() in NAME_COLUMNS), None)
-                best = (table, columns, named)
+                leading = set()
+                for index in connection.execute(f"PRAGMA index_list({_quote(table)})").fetchall():
+                    first = connection.execute(f"PRAGMA index_info({_quote(index[1])})").fetchone()
+                    if first is not None:
+                        leading.add(first[2])
+                best = (table, columns, named, {a for a, c in columns.items() if c in leading},
+                        columns.get("sha256") in not_null)
                 break
     except sqlite3.Error as exc:
         raise HashSetError(f"{hash_set.path}: {exc}") from None
@@ -147,7 +172,7 @@ def _load_sqlite(hash_set: HashSet) -> None:
         connection.close()
     if best is None:
         raise HashSetError(f"{hash_set.path}: a SQLite database with no table of md5, sha1 or sha256 columns")
-    hash_set.table, hash_set.columns, hash_set.name_column = best
+    hash_set.table, hash_set.columns, hash_set.name_column, hash_set.indexed, hash_set.every_sha256 = best
 
 
 def _load_text(hash_set: HashSet) -> None:

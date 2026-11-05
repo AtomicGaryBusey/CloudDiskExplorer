@@ -2361,6 +2361,12 @@ to install or import:
 
 - NSRL RDS version 3, a SQLite database: looked up in place, never loaded (the full sets hold hundreds of millions of
   rows). The table is found by its columns (`FILE`, with `sha256`, `sha1`, `md5` and `file_name`, in NIST's layout).
+  NIST indexes `sha256` only (`FILE`'s primary key starts with it), so files are looked up by SHA-256 through that
+  index; their MD5 and SHA-1 are not looked up, as every row has all three and a match on those alone would be a
+  collision (another file passing for a known one); a note says so. Checked on NIST's RDS 2026.03.1 iOS minimal set
+  (a 35.5 GiB database, its zip's SHA-1 NIST's own): a lookup takes 1 ms, where a scan of the table, which an MD5
+  lookup needs and which SQLite had chosen for SHA-256 too, took 91 s. A SQLite set whose `sha256` may be empty, or is
+  not indexed, has each hash looked up, an unindexed one by one scan of the table.
 - A CSV file with a header: NSRL RDS 2.x's `NSRLFile.txt`, and hashdeep's output (`%%%% size,md5,sha256,filename`).
 - A list of hashes, one per line, anything after the hash taken as the file's name (`md5sum`, `sha256sum`,
   `md5deep`); `#` starts a comment. Text sets are loaded into memory, up to 20 million hashes (a note says when more

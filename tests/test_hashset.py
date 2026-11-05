@@ -137,3 +137,44 @@ def test_the_api_names_registered_sets_only(volume, tmp_path, server, capsysbina
         ("/owned.txt", "known-bad", "bad (known-bad, by sha256: owned.txt)")]
     assert {"hashset", "hashsets-list", "check-archive-path", "registry-out-of-sequence"} <= set(
         server.json("GET", "/api/info")["features"])
+
+
+def _rds(tmp_path, not_null=True):
+    """A database in NIST's RDS v3 layout (its schema.sql: FILE's primary key leads with sha256, nothing else indexed)."""
+    import sqlite3
+
+    path = tmp_path / ("rds.db" if not_null else "loose.db")
+    con = sqlite3.connect(path)
+    nn = "NOT NULL" if not_null else ""
+    con.execute(f"CREATE TABLE FILE (sha256 VARCHAR {nn}, sha1 VARCHAR {nn}, md5 VARCHAR {nn}, crc32 VARCHAR, "
+                f"file_name VARCHAR, file_size INTEGER, package_id INTEGER, "
+                f"CONSTRAINT PK PRIMARY KEY (sha256, sha1, md5, crc32, file_name, file_size, package_id))")
+    con.execute("INSERT INTO FILE VALUES (?, ?, ?, '0', 'color.png', 15165, 1)",
+                ("00000157B542E85FA221E6AA58E88E62EAF8D05E5B6B563A1EFBCE9DD65D56E9",
+                 "FB4686BE2C0F6809078EA09C3F9AE166FD6BB2E0", "4BF551832B45331C02EE3E825ABF8735"))
+    con.execute("INSERT INTO FILE VALUES (?, ?, ?, '0', 'other', 1, 1)", ("AA" * 32, "BB" * 20, "CC" * 16))
+    con.commit()
+    con.close()
+    return path
+
+
+def test_nist_rds_v3_is_looked_up_through_its_sha256_index(tmp_path):
+    """NIST's RDS v3 (checked on 2026.03.1's iOS minimal set, 35 GB, 2026-11-05) indexes sha256 only: the join had
+    SQLite scan the whole table even for SHA-256 (91 s), and MD5 and SHA-1 always do. SHA-256 now goes through the
+    index (1 ms there); the unindexed ones are not looked up where SHA-256 is, every row having all three: a match
+    on them alone would be a collision."""
+    import sqlite3
+
+    rds = hashset.load("nsrl", "known-good", str(_rds(tmp_path)))
+    assert rds.indexed == {"sha256"} and rds.every_sha256
+    good = "00000157b542e85fa221e6aa58e88e62eaf8d05e5b6b563a1efbce9dd65d56e9"
+    found = rds.lookup({"sha256": {good, "ab" * 32}, "md5": {"cc" * 16}, "sha1": {"fb4686be2c0f6809078ea09c3f9ae166fd6bb2e0"}})
+    assert found == {("sha256", good): "color.png"}                       # the MD5 of another row alone: not a match
+    assert any("md5, sha1 not looked up" in n for n in rds.notes)
+    con = sqlite3.connect(tmp_path / "rds.db")
+    plan = con.execute('EXPLAIN QUERY PLAN SELECT 1 FROM (SELECT ? AS h) w CROSS JOIN FILE f ON f.sha256 = w.h',
+                       (good.upper(),)).fetchall()
+    assert any("USING COVERING INDEX" in str(step) or "USING INDEX" in str(step) for step in plan)
+    loose = hashset.load("loose", "known-good", str(_rds(tmp_path, not_null=False)))    # hashes may be missing
+    assert not loose.every_sha256
+    assert loose.lookup({"sha256": {"ab" * 32}, "md5": {"cc" * 16}}) == {("md5", "cc" * 16): "other"}
