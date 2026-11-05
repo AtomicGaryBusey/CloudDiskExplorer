@@ -47,3 +47,16 @@ def test_the_cli_lists_and_reads_them(env, image, capsys):
     assert capsys.readouterr().out == "hidden\n"
     cli.main(["find", str(image), "*.txt"])
     assert len([line for line in capsys.readouterr().out.splitlines() if line.endswith(".txt")]) == 701
+
+
+def test_a_descriptor_size_ext4_does_not_allow_is_refused(image):
+    """The commit security review of 131c728: a crafted descriptor size times a million groups made the table huge;
+    ext4 allows only a power of two from 32 to 1024, no larger than a block. Only 64 bytes of each are kept."""
+    extfix.patch()
+    from dissect.extfs import ExtFS
+
+    fs = ExtFS(io.BytesIO(image.read_bytes()))
+    assert len(extdeleted.Layout(fs).groups) == 38
+    fs._group_desc_size = 96
+    layout = extdeleted.Layout(fs)
+    assert layout.groups == [] and any("is not one ext4 allows" in n for n in layout.notes)

@@ -29,6 +29,7 @@ BG_BLOCK_UNINIT = 0x2
 RO_GDT_CSUM, RO_METADATA_CSUM = 0x10, 0x400
 INCOMPAT_FILETYPE, INCOMPAT_64BIT, INCOMPAT_META_BG = 0x2, 0x80, 0x10
 MAX_GROUPS = 1 << 20
+KEEP_DESC = 64                 # bytes of each group descriptor kept: every field read is in them
 MAX_INODES_SCANNED = 1 << 27      # inode slots read, at most (32 GiB of 256-byte inodes)
 MAX_DELETED = 1 << 20             # deleted inodes reported, at most
 MAX_EXTENTS = 4096                # extents (or block runs) followed for one inode
@@ -300,10 +301,17 @@ class Layout:
             self.notes.append(f"{fs.groups_count} block groups: the first {MAX_GROUPS} are read")
         from .extfix import group_desc_offset
 
+        # Only the first KEEP bytes of each descriptor are kept (all that is parsed), so a crafted descriptor size
+        # cannot make the table large; and the size must be one ext4 allows (the commit security review)
+        keep = min(desc_size, KEEP_DESC)
+        pieces: list = []
+        if desc_size < 32 or desc_size > min(1024, self.block_size) or desc_size & (desc_size - 1):
+            self.notes.append(f"the group descriptor size {desc_size} is not one ext4 allows (a power of two from 32 "
+                              f"to 1024, no larger than a block): the group descriptors are not read")
+            groups = 0
         if self.incompat & INCOMPAT_META_BG:      # each metadata group keeps its own descriptors (extfix)
-            # one read per descriptor block, pieces joined once (the commit security review: += was quadratic)
+            # one read per descriptor block (the commit security review: += was quadratic)
             blocks: dict = {}
-            pieces = []
             for g in range(groups):
                 at = group_desc_offset(fs, g)
                 start = at - at % self.block_size
@@ -312,19 +320,22 @@ class Layout:
                         blocks.clear()
                     self.fh.seek(start)
                     blocks[start] = self.fh.read(self.block_size)
-                piece = blocks[start][at - start:at - start + desc_size]
-                if len(piece) < desc_size:                # across a block's end (a crafted descriptor size)
-                    self.fh.seek(at)
-                    piece = self.fh.read(desc_size)
-                if len(piece) < desc_size:
+                piece = blocks[start][at - start:at - start + keep]
+                if len(piece) < keep:
                     self.notes.append(f"the group descriptors end at group {g} of {groups} (past the volume's end): "
                                       f"the groups after it are not read")
                     break
                 pieces.append(piece)
-            table = b"".join(pieces)
-        else:
+        else:                                     # one table after the superblock, read 1 MiB at a time
             self.fh.seek(fs.groups_offset)
-            table = self.fh.read(groups * desc_size)
+            per_read = max(1, (1 << 20) // desc_size)
+            for first in range(0, groups, per_read):
+                chunk = self.fh.read(min(per_read, groups - first) * desc_size)
+                pieces.extend(chunk[i:i + keep] for i in range(0, len(chunk) - desc_size + 1, desc_size))
+                if len(chunk) < min(per_read, groups - first) * desc_size:
+                    break
+        table = b"".join(pieces)
+        desc_size = keep
         self.groups = []
         tracked = bool(self.ro_compat & (RO_GDT_CSUM | RO_METADATA_CSUM))
         for g in range(len(table) // desc_size):
@@ -345,7 +356,7 @@ class Layout:
         self.per_block = max(1, self.block_size // self.inode_size)
         self._bitmaps: dict = {}
         self.sb_block = 1024 // self.block_size
-        gdt_bytes = fs.groups_count * desc_size
+        gdt_bytes = fs.groups_count * fs._group_desc_size      # the table on disk (desc_size is now the kept part)
         self.gdt = (fs.groups_offset // self.block_size, -(-gdt_bytes // self.block_size))
         self._tables = sorted((g["inode_table"], n) for n, g in enumerate(self.groups))
         self._special = {}
