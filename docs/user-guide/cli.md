@@ -2376,6 +2376,7 @@ Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA
 
 ```
 cdexp hashsets add NAME PATH --known-good|--known-bad
+cdexp hashsets import NAME SOURCE postgresql://USER@HOST:PORT/DATABASE#TABLE --known-good|--known-bad [--replace]
 cdexp hashsets list
 cdexp hashsets remove NAME
 cdexp hashset [-v LABEL] [--set NAME] [--known-good PATH] [--known-bad PATH] [--show WHICH] [--deleted]
@@ -2384,6 +2385,15 @@ cdexp hashset [-v LABEL] [--set NAME] [--known-good PATH] [--known-bad PATH] [--
 
 `hashsets add` registers a set under a name (kept in the configuration folder's `hashsets.json`; the file itself is
 left where it is), so `--set NAME` names it; `--known-good` and `--known-bad` use a set file without registering it.
+
+**Shared sets in PostgreSQL.** `hashsets import` copies a set file (an RDS v3 SQLite, a CSV, a list) into a table of a
+PostgreSQL database (`sha256`, `sha1`, `md5`, `file_name`, lower-case hex), indexes each hash column, and registers
+it under NAME, so several machines or agents look up one set. `hashsets add NAME postgresql://...#TABLE` registers a
+table imported elsewhere. The URL never holds a password: one there is refused, so none is kept in `hashsets.json`;
+give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no
+table; `--replace` drops an existing one first. As with NIST's SQLite, where every row has a SHA-256, MD5 and SHA-1
+are not looked up when SHA-256 is. Needs `pip install "CloudDiskExplorer[postgres]"` (psycopg). A million rows of
+NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms.
 With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
 
 | Option | Meaning |

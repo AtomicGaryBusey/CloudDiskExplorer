@@ -19,6 +19,8 @@ READERS = [
      "an LZFSE DMG does not open; compressed Apple files are read by a slower Python decoder"),
     ("zstandard", "zstandard", "zstd", "Zstandard archives and members (.zst, .tar.zst) before Python 3.14",
      "a Zstandard archive or member is not read"),
+    ("psycopg", "psycopg[binary]", "postgres", "hash sets in PostgreSQL (hashsets import, hashset)",
+     "a hash set kept in Postgres is not read"),
     ("indexed_gzip", "indexed_gzip", "gzip", "seek points for large .gz and .tar.gz, saved in the cache",
      "a large .gz is decompressed again each time it is opened (slower, nothing missed)"),
 ]

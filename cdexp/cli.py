@@ -2950,6 +2950,14 @@ def cmd_hashsets(args):
             print(f"registered {found.describe()}")
             for note in found.notes:
                 log(note)
+        elif args.hashsets_command == "import":
+            from . import hashset_pg
+
+            kind = "known-bad" if args.known_bad else "known-good"
+            hashset_pg.parse(args.url)                      # a password or bad table refused before any copy
+            copied = hashset_pg.import_set(args.source, args.url, replace=args.replace, log=log)
+            found = hashset.register(CONFIG, args.name, kind, args.url)
+            print(f"imported {copied} rows; registered {found.describe()}")
         elif args.hashsets_command == "remove":
             hashset.unregister(CONFIG, args.name)
             print(f"removed hash set {args.name} (its file is untouched)")
@@ -5587,10 +5595,22 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     hs_sub = p.add_subparsers(dest="hashsets_command", required=True)
     q = hs_sub.add_parser("add", help="register a hash set file under a name")
     q.add_argument("name", help="letters, digits, '.', '_' and '-'")
-    q.add_argument("path", help="the hash set file")
+    q.add_argument("path", help="the hash set file, or a Postgres table: postgresql://USER@HOST:PORT/DATABASE#TABLE "
+                                "(no password in it: ~/.pgpass or PGPASSWORD)")
     kind = q.add_mutually_exclusive_group(required=True)
     kind.add_argument("--known-good", action="store_true", help="its files are known-good (set aside)")
     kind.add_argument("--known-bad", action="store_true", help="its files are known-bad (flagged)")
+    q.set_defaults(func=cmd_hashsets)
+    q = hs_sub.add_parser("import", help="copy a hash set file into a Postgres table (indexed), and register it: one "
+                                         "set several machines or agents share")
+    q.add_argument("name", help="letters, digits, '.', '_' and '-'")
+    q.add_argument("source", help="the hash set file (NSRL RDS v3 SQLite, a CSV, a list)")
+    q.add_argument("url", help="postgresql://USER@HOST:PORT/DATABASE#TABLE (no password in it: ~/.pgpass or "
+                               "PGPASSWORD)")
+    kind = q.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--known-good", action="store_true", help="its files are known-good (set aside)")
+    kind.add_argument("--known-bad", action="store_true", help="its files are known-bad (flagged)")
+    q.add_argument("--replace", action="store_true", help="drop the table first, if it is there")
     q.set_defaults(func=cmd_hashsets)
     q = hs_sub.add_parser("list", help="the registered hash sets")
     q.set_defaults(func=cmd_hashsets)

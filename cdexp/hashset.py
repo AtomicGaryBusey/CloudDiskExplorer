@@ -59,6 +59,8 @@ class HashSet:
         return sorted(self.columns if self.table else (a for a, h in self.hashes.items() if h))
 
     def describe(self) -> str:
+        if self.table and self.path.startswith(("postgresql://", "postgres://")):
+            return f"{self.name} ({self.kind}): Postgres table {self.table}, {', '.join(self.algorithms)}"
         if self.table:
             return f"{self.name} ({self.kind}): SQLite table {self.table}, {', '.join(self.algorithms)}"
         counts = ", ".join(f"{len(self.hashes[a])} {a}" for a in self.algorithms)
@@ -68,6 +70,10 @@ class HashSet:
         """{(algorithm, lower-case hex): the file's name in the set, or ""} for each of `wanted` ({algorithm: set of
         lower-case hex}) the set holds."""
         found = {}
+        if self.path.startswith(("postgresql://", "postgres://")):
+            from . import hashset_pg
+
+            return hashset_pg.lookup(self, wanted)
         if self.table is None:
             for algorithm, digests in wanted.items():
                 held = self.hashes.get(algorithm) or {}
@@ -128,6 +134,11 @@ def load(name: str, kind: str, path: str) -> HashSet:
     if kind not in KINDS:
         raise HashSetError(f"a hash set is known-good or known-bad, not {kind!r}")
     hash_set = HashSet(name, kind, str(path))
+    if str(path).startswith(("postgresql://", "postgres://")):
+        from . import hashset_pg
+
+        hashset_pg.load(hash_set)
+        return hash_set
     try:
         with open(path, "rb") as fh:
             head = fh.read(16)
@@ -175,15 +186,16 @@ def _load_sqlite(hash_set: HashSet) -> None:
     hash_set.table, hash_set.columns, hash_set.name_column, hash_set.indexed, hash_set.every_sha256 = best
 
 
-def _load_text(hash_set: HashSet) -> None:
+def text_entries(path: str):
+    """Each line's [(algorithm, lower-case hex, name or None)] of a CSV or plain-list hash set, in order."""
     counted = 0
     header = None
-    with open(hash_set.path, "rb") as raw:
+    with open(path, "rb") as raw:
         text = io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="")
         for number, line in enumerate(text, 1):
             if len(line) > MAX_LINE:
                 continue
-            line = line.strip().lstrip("﻿")
+            line = line.strip().lstrip("\ufeff")
             if not line or line.startswith("#"):
                 continue
             if line.startswith("%%%%"):         # hashdeep: its column header, or its other remarks
@@ -197,13 +209,22 @@ def _load_text(hash_set: HashSet) -> None:
                     header = fields
                     continue
             entries = _csv_entries(line, header) if header else _line_entries(line)
-            for algorithm, digest, held_name in entries:
-                if counted >= MAX_TEXT_HASHES:
-                    hash_set.notes.append(f"{hash_set.name}: only the first {MAX_TEXT_HASHES} hashes loaded "
-                                          f"(the file holds more; NSRL RDS v3's SQLite is looked up in place)")
-                    return
-                hash_set.hashes.setdefault(algorithm, {}).setdefault(digest, held_name)
+            if entries:
                 counted += 1
+                yield entries
+
+
+def _load_text(hash_set: HashSet) -> None:
+    counted = 0
+    for entries in text_entries(hash_set.path):
+        for algorithm, digest, held_name in entries:
+            if counted >= MAX_TEXT_HASHES:
+                hash_set.notes.append(f"{hash_set.name}: only the first {MAX_TEXT_HASHES} hashes loaded "
+                                      f"(the file holds more; NSRL RDS v3's SQLite is looked up in place, and "
+                                      f"`hashsets import` puts a set in Postgres)")
+                return
+            hash_set.hashes.setdefault(algorithm, {}).setdefault(digest, held_name)
+            counted += 1
 
 
 def _algorithm(value: str) -> str | None:
@@ -253,7 +274,7 @@ def registry(config: Path) -> dict:
 def register(config: Path, name: str, kind: str, path: str) -> HashSet:
     if not SET_NAME.fullmatch(name):
         raise HashSetError(f"a set's name is letters, digits, '.', '_' and '-', at most 64, not {name!r}")
-    full = str(Path(path).expanduser().resolve())
+    full = path if str(path).startswith(("postgresql://", "postgres://")) else str(Path(path).expanduser().resolve())
     hash_set = load(name, kind, full)
     sets = registry(config)
     sets[name] = {"kind": kind, "path": full}

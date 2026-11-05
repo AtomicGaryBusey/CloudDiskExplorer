@@ -38,7 +38,7 @@ dependencies = [
 # playwright, pillow: the GUI sweep in a headless browser (tests/gui/sweep.py); its Chromium once with
 # `python -m playwright install chromium`.
 dev = ["pytest>=8", "yara-x>=1.21", "boto3[crt]>=1.34", "lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1", "zstandard>=0.22", "indexed_gzip>=1.8",
-       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13"]
+       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13", "psycopg[binary]>=3.2"]
 # AWS: EBS snapshots through the EBS direct APIs (`pip install "CloudDiskExplorer[aws]"`).
 aws = ["boto3[crt]>=1.34"]
 # Apple disk images and file systems: LZFSE-compressed DMGs, HFS+ (libfshfs), APFS (dissect.apfs).
@@ -51,6 +51,8 @@ mail = ["libpff-python>=20240000"]
 zstd = ["zstandard>=0.22"]
 # Large .tar.gz and .gz: seek points saved in the cache, so a reopened archive is not decompressed again.
 gzip = ["indexed_gzip>=1.8"]
+# Hash sets in PostgreSQL, shared by several machines or agents (`cdexp hashsets import`).
+postgres = ["psycopg[binary]>=3.2"]
 
 [project.scripts]
 CloudDiskExplorer = "cdexp.cli:launcher"
