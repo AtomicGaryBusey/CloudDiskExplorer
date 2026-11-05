@@ -464,3 +464,24 @@ def test_an_image_that_does_not_open_is_said(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert [r["path"] for r in json.loads(captured.out)] == ["/disk.img"]             # the rest kept
     assert "inside /disk.img: " in captured.err
+
+
+def test_an_image_path_that_would_parse_elsewhere_is_refused_and_errors_are_scrubbed(monkeypatch):
+    """The commit security review of be15488: an evidence path holding "#/" made the inner: source split elsewhere;
+    and a side's SAS URL could reach the note through an error."""
+    from cdexp import ops
+
+    side = types.SimpleNamespace(source="https://acct.blob.core.windows.net/c/disk.vhd?sig=SECRET",
+                                 volume=types.SimpleNamespace(label="0"))
+    inside = {}
+    rows = ops._diff_into_images(side, side, [({"path": "/a#/b.vhd"}, {"path": "/a#/b.vhd"})],
+                                 types.SimpleNamespace(), inside, lambda m: None)
+    assert rows == [] and "cannot name unambiguously" in inside["/a#/b.vhd"]["error"]
+
+    def fail(args):
+        raise SystemExit(f"could not open {args.disk}")
+    monkeypatch.setattr(cli, "Session", fail)
+    inside = {}
+    ops._diff_into_images(side, side, [({"path": "/x.vhd"}, {"path": "/x.vhd"})], types.SimpleNamespace(), inside,
+                          lambda m: None)
+    assert "SECRET" not in inside["/x.vhd"]["error"] and "<redacted>" in inside["/x.vhd"]["error"]

@@ -8348,15 +8348,23 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
     for before, after in images[:MAX_INNER_DIFFS]:
         sides = []
         try:
+            from . import inner as inner_mod
+
             for session, row in ((a, before), (b, after)):
                 source = f"inner:{session.source}#{session.volume.label}:{row['path']}"
+                # the path is the evidence's: a name holding "#/" or ":/" would split elsewhere when the source is
+                # parsed again, so the parse must give back exactly these parts (the commit security review)
+                if inner_mod.split(source) != (session.source, session.volume.label, row["path"]):
+                    raise ValueError("its path holds \"#/\" or \":/\", which an inner: source cannot name "
+                                     "unambiguously: compare it by hand")
                 log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
                 sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
             result = run_diff(*sides, nested, log)
             found = list(result.rows)
         except (SystemExit, Exception) as exc:   # a damaged or locked image: said, the rest of the diff kept
             message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
-            inside[after["path"]] = {"error": cli._printable(str(message))[:300]}
+            # a side's source can be a URL with a SAS token, which an error can quote (the commit security review)
+            inside[after["path"]] = {"error": cli._printable(cli.scrub(str(message)))[:300]}
             continue
         finally:
             for session in sides:
