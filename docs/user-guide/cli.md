@@ -4772,7 +4772,9 @@ one candidate matches it, and the detail says how:
 - `same contents (SHA-256) and size`: with `--hash`, for a copy made at the new place and the old one removed.
 
 A match is evidence, not proof: two files with the same size and creation time are rare but possible, and a reused
-MFT record can carry another file's number.
+MFT record can carry another file's number. On FAT and exFAT a move row also says that when it moved is not recorded: a move writes a new
+directory entry carrying the file's own times, and neither keeps a change time, so its modified time is not the
+move's.
 
 **Deleted entries.** With `--deleted`, deleted entries are read on both sides. A file live in A that B has only as a
 deleted entry is `deleted` (`live in A, deleted in B`); a deleted entry in B that A does not have was made and deleted

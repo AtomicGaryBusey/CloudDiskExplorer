@@ -8421,6 +8421,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if gone[0] == "deleted":
             how += "; the old one is a deleted entry in B" + (
                 ", not in A: made and moved between them" if gone[2].startswith("not in A") else "")
+        if b.volume.fs_type in ("fat", "exfat"):
+            # a move there writes a new entry carrying the file's own times; nothing keeps when (the cdexp MCP
+            # server's round 14: an agent read the move's time from the file's modified time)
+            how += (f"; when it moved is not recorded: {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'} keeps no "
+                    f"change time, and the moved entry carries the file's own times")
         changes.append(("moved", arrived[1], how, gone[1]["path"]))
     for source, target in sorted(moved_dirs.items()):
         row = next(r for r in new[target] if r["kind"] == "dir")

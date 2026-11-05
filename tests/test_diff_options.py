@@ -57,7 +57,10 @@ def test_moves_by_record_and_by_creation_time(tmp_path):
                                      ("/other.txt", "file", 3, 2000, 9 * SEC, 9 * SEC, 0)])   # the same slot, reused
     changes, rows, _ = _diff(_session(fat_a, "fat"), _session(fat_b, "fat"))
     assert ("moved", "/sub/x.txt", "/x.txt") in changes
-    assert next(r for r in rows if r["change"] == "moved")["detail"] == "same created time and size"
+    # and says that nothing records when it moved (the cdexp MCP server's round 14)
+    assert next(r for r in rows if r["change"] == "moved")["detail"] == (
+        "same created time and size; when it moved is not recorded: FAT keeps no change time, and the moved entry "
+        "carries the file's own times")
     assert ("removed", "/slot.txt", None) in changes and ("added", "/other.txt", None) in changes
 
 
@@ -212,7 +215,8 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
     changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True)
     assert ("moved", "/NGDC things/s1.pdf", "/s1.pdf") in changes
     assert next(r for r in rows if r["change"] == "moved")["detail"] == (
-        "same created time and size; the old one is a deleted entry in B, not in A: made and moved between them")
+        "same created time and size; the old one is a deleted entry in B, not in A: made and moved between them; "
+        "when it moved is not recorded: exFAT keeps no change time, and the moved entry carries the file's own times")
     assert ("added", "/NGDC things/sr.pdf", None) in changes and ("deleted", "/sr.pdf", None) in changes
     assert ("deleted", "/brief.txt", None) in changes
     # With --hash the deleted entry's contents are read from B, where it is: the same contents make it a move.
