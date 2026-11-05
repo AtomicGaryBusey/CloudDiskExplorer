@@ -37,6 +37,8 @@ def _rds(path):
     con.execute("INSERT INTO FILE VALUES (?, 'FB4686BE2C0F6809078EA09C3F9AE166FD6BB2E0', "
                 "'4BF551832B45331C02EE3E825ABF8735', '0', 'color.png', 15165, 1)", (GOOD.upper(),))
     con.execute("INSERT INTO FILE VALUES (?, ?, ?, '0', 'it''s \"quoted\"', 1, 1)", ("AA" * 32, "BB" * 20, "CC" * 16))
+    con.execute("INSERT INTO FILE VALUES (?, 'FB4686BE2C0F6809078EA09C3F9AE166FD6BB2E0', "     # the same file, another
+                "'4BF551832B45331C02EE3E825ABF8735', '0', 'color.png', 15165, 2)", (GOOD.upper(),))   # package
     con.commit()
     con.close()
     return path
@@ -59,7 +61,15 @@ def test_an_rds_set_imported_and_looked_up(tmp_path, pg_url, capsys):
     source = _rds(tmp_path / "rds.db")
     cli.main(["hashsets", "import", "nsrl", str(source), pg_url, "--known-good"])
     out = capsys.readouterr().out
-    assert out.startswith("imported 2 rows; registered nsrl (known-good): Postgres table")
+    assert out.startswith("imported 2 rows; registered nsrl (known-good): Postgres table")   # 3 rows, 2 hashes
+    import psycopg
+
+    table = pg_url.rsplit("#", 1)[1]
+    with psycopg.connect(SERVER) as con:                                  # bytes, and only sha256 indexed
+        types = dict(con.execute("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = %s",
+                                 (table,)).fetchall())
+        indexed = {r[0] for r in con.execute("SELECT indexdef FROM pg_indexes WHERE tablename = %s", (table,))}
+    assert types["sha256"] == types["md5"] == "bytea" and len(indexed) == 1 and "(sha256)" in next(iter(indexed))
     assert hashset.registry(cli.CONFIG)["nsrl"]["path"] == pg_url                 # the URL, never a password
     found = hashset.named(cli.CONFIG, "nsrl")
     assert found.every_sha256 and set(found.columns) == {"sha256", "sha1", "md5"}
@@ -79,6 +89,7 @@ def test_a_list_with_md5s_only_is_looked_up_by_md5(tmp_path, pg_url):
     copied = hashset_pg.import_set(str(source), pg_url)
     assert copied == 2
     found = hashset.load("bad", "known-bad", pg_url)
+    assert found.indexed == {"sha256", "sha1", "md5"}                        # rows with no SHA-256: all indexed
     assert not found.every_sha256                                              # no SHA-256 there: MD5 is looked up
     assert found.lookup({"sha256": {GOOD}, "md5": {"cc" * 16, "ee" * 16}}) == {("md5", "cc" * 16): "evil.exe"}
 

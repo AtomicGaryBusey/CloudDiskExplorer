@@ -5,7 +5,9 @@ imports the sets and then reads them).
 A set is named by a URL, `postgresql://USER@HOST:PORT/DATABASE#TABLE`. The URL never holds a password: one there is
 refused, so none reaches cdexp's config (hashsets.json) or a message; the password comes the way PostgreSQL's own
 tools take it (~/.pgpass, PGPASSWORD, PGPASSFILE). `import_set` copies a hash set file (NSRL RDS v3's SQLite, a CSV,
-a plain list) into the table, lower-case hex, and indexes each hash column; `load` and `lookup` read it, every query
+a plain list) into the table, each hash as its bytes (bytea: half the room of hex text), and an RDS set's rows once
+per SHA-256 (NIST lists a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes); it
+indexes sha256, and md5 and sha1 only where a row has no SHA-256 (else they are not looked up); `load` and `lookup` read it, every query
 parameterized and the table name quoted by the driver (psycopg's sql.Identifier). Needs psycopg (the [postgres]
 extra)."""
 
@@ -73,7 +75,9 @@ def load(hash_set: HashSet) -> None:
         hash_set.table = table
         hash_set.columns = {a: a for a in HASH_COLUMNS if a in columns}
         hash_set.name_column = "file_name" if "file_name" in columns else None
-        hash_set.indexed = set(hash_set.columns)              # import_set indexes each one
+        hash_set.indexed = {row[0] for row in connection.execute(
+            "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = "
+            "i.indkey[0] WHERE i.indrelid = to_regclass(%s)", (table,))}
         if "sha256" in hash_set.columns:
             missing = connection.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE sha256 IS NULL)").format(
                 sql.Identifier(table))).fetchone()[0]
@@ -101,7 +105,7 @@ def lookup(hash_set: HashSet, wanted: dict) -> dict:
     connection, table = _connect(hash_set.path)
     try:
         for algorithm in hash_set.columns:
-            digests = sorted(d.lower() for d in wanted.get(algorithm) or ())
+            digests = sorted(bytes.fromhex(d) for d in wanted.get(algorithm) or ())
             if not digests or algorithm in skip:
                 continue
             name = sql.Identifier("file_name") if hash_set.name_column else sql.Literal("")
@@ -109,7 +113,7 @@ def lookup(hash_set: HashSet, wanted: dict) -> dict:
                 col=sql.Identifier(algorithm), name=name, table=sql.Identifier(table))
             for start in range(0, len(digests), 10_000):
                 for digest, held in connection.execute(query, (digests[start:start + 10_000],)):
-                    found.setdefault((algorithm, digest), "" if held is None else str(held))
+                    found.setdefault((algorithm, bytes(digest).hex()), "" if held is None else str(held))
     except psycopg.Error as exc:
         raise HashSetError(f"hash set {hash_set.name}: {_said(exc)}") from None
     finally:
@@ -118,7 +122,8 @@ def lookup(hash_set: HashSet, wanted: dict) -> dict:
 
 
 def _rows(source: str, log):
-    """(sha256, sha1, md5, name) of each entry of a hash set file, lower-case hex, None where it has no such hash."""
+    """(sha256, sha1, md5, name) of each entry of a hash set file, each hash as bytes, None where it has none; an RDS
+    set's entries once per SHA-256."""
     from . import hashset
 
     with open(source, "rb") as fh:
@@ -129,8 +134,17 @@ def _rows(source: str, log):
         try:
             picks = [hashset._quote(found.columns[a]) if a in found.columns else "NULL" for a in HASH_COLUMNS]
             name = hashset._quote(found.name_column) if found.name_column else "NULL"
-            for row in connection.execute(f"SELECT {', '.join(picks)}, {name} FROM {hashset._quote(found.table)}"):
-                yield tuple(v.lower() if isinstance(v, str) and i < 3 else v for i, v in enumerate(row))
+            # in SHA-256 order where the set has one (NIST's primary key leads with it: read in index order, no sort),
+            # each SHA-256 once, with the first name the set gives it
+            order = f" ORDER BY {picks[0]}" if "sha256" in found.columns else ""
+            last = None
+            for row in connection.execute(f"SELECT {', '.join(picks)}, {name} FROM {hashset._quote(found.table)}"
+                                          f"{order}"):
+                hashes = [_bytes(v) for v in row[:3]]
+                if hashes[0] is not None and hashes[0] == last:
+                    continue
+                last = hashes[0]
+                yield (*hashes, row[3])
         finally:
             connection.close()
         return
@@ -141,7 +155,17 @@ def _rows(source: str, log):
             if algorithm in ALGORITHMS.values():
                 row[algorithm] = digest
             held = held or name
-        yield row["sha256"], row["sha1"], row["md5"], held
+        yield _bytes(row["sha256"]), _bytes(row["sha1"]), _bytes(row["md5"]), held
+
+
+def _bytes(value):
+    """A hash as its bytes, from its hex (either case); None for none or anything not hex."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        return None
 
 
 def import_set(source: str, url: str, replace: bool = False, log=lambda message: None) -> int:
@@ -160,7 +184,7 @@ def import_set(source: str, url: str, replace: bool = False, log=lambda message:
         with connection.transaction():
             if exists:
                 connection.execute(sql.SQL("DROP TABLE {}").format(name))
-            connection.execute(sql.SQL("CREATE TABLE {} (sha256 text, sha1 text, md5 text, file_name text)")
+            connection.execute(sql.SQL("CREATE TABLE {} (sha256 bytea, sha1 bytea, md5 bytea, file_name text)")
                                .format(name))
             with connection.cursor().copy(sql.SQL("COPY {} (sha256, sha1, md5, file_name) FROM STDIN")
                                           .format(name)) as copy:
@@ -172,8 +196,12 @@ def import_set(source: str, url: str, replace: bool = False, log=lambda message:
             if not copied:            # nothing kept: the transaction is undone, the table not made
                 raise HashSetError(f"{source}: no MD5, SHA-1 or SHA-256 hashes found: nothing imported")
         log(f"copied {copied} rows; indexing")
-        for column in HASH_COLUMNS:
-            connection.execute(sql.SQL("CREATE INDEX ON {} ({})").format(name, sql.Identifier(column)))
+        connection.execute(sql.SQL("CREATE INDEX ON {} (sha256)").format(name))
+        lacking = connection.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE sha256 IS NULL)").format(name)
+                                     ).fetchone()[0]
+        if lacking:                   # only then are MD5 and SHA-1 looked up (lookup's rule)
+            for column in ("sha1", "md5"):
+                connection.execute(sql.SQL("CREATE INDEX ON {} ({})").format(name, sql.Identifier(column)))
         connection.execute(sql.SQL("ANALYZE {}").format(name))
     except psycopg.Error as exc:
         raise HashSetError(f"import into {table}: {_said(exc)}") from None
