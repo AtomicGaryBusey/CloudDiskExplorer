@@ -418,20 +418,15 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
     if group_text is not None:
         old_groups = {g["name"]: g for g in parse_group(group_text, own)}
         new_groups = {g["name"]: g for g in groups}
-        work = 0
         for name in sorted(set(old_groups) | set(new_groups)):
             then, now = old_groups.get(name), new_groups.get(name)
             if then is None or now is None:
                 group_changes.append({"group": name, "change": "added" if then is None else "removed",
                                       "gid": (now or then)["gid"], "members": (now or then)["members"]})
                 continue
-            # set lookups, and the members compared counted (the commit security review of f040280: two lists of a
-            # hundred thousand members compared item by item was 10^10 steps)
-            work += len(now["members"]) + len(then["members"])
-            if work > MAX_WORK:
-                own.append(f"/etc/group-: more than {MAX_WORK} memberships compared; the groups after "
-                           f"{name} not compared")
-                break
+            # set lookups (the commit security review of f040280: two lists of a hundred thousand members compared
+            # item by item was 10^10 steps). No cap on the groups compared: one would let a padded file stop the
+            # comparison before a sudo change (the review of 44c5890); the files' own 4 MiB limit bounds the work
             was, kept = set(then["members"]), set(now["members"])
             joined = [m for m in now["members"] if m not in was]
             left = [m for m in then["members"] if m not in kept]

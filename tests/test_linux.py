@@ -491,7 +491,8 @@ def test_accounts_against_their_backups(tmp_path, monkeypatch):
 
 def test_large_groups_compared_at_once(tmp_path, monkeypatch):
     """The commit security review of f040280: a group of 100,000 members in group and group- was compared item by
-    item (10^10 steps). Sets now, and the members compared capped with a note."""
+    item (10^10 steps). Sets now; and no cap on the groups compared, which padding could reach before sudo."""
+    (tmp_path / "p").mkdir()
     import time
 
     members = ",".join(f"u{i}" for i in range(50_000))      # under the per-group cap
@@ -503,6 +504,11 @@ def test_large_groups_compared_at_once(tmp_path, monkeypatch):
     assert time.perf_counter() - started < 5
     changes = {c["group"]: c for c in finding["backup"]["group_changes"]}
     assert changes["big"]["left"] == ["gone"] and changes["big"]["joined"] == []
-    monkeypatch.setattr(linuxusers, "MAX_WORK", 1000)
+    # no cap stops it: a group sorted after a padded one is still compared (the review of 44c5890)
+    padded = "".join(f"pad{i}:x:{6000 + i}:{members}\n" for i in range(3))
+    ix = _etc(tmp_path / "p", monkeypatch, {"/etc/group": (padded + "sudo:x:27:alice,mallory\n").encode(),
+                                            "/etc/passwd-": PASSWD.encode(),
+                                            "/etc/group-": (padded + "sudo:x:27:alice\n").encode()})
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
-    assert any("memberships compared" in n for n in finding["notes"])
+    changes = {c["group"]: c for c in finding["backup"]["group_changes"]}
+    assert changes["sudo"]["joined"] == ["mallory"]
