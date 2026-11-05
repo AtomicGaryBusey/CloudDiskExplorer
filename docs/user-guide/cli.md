@@ -2393,7 +2393,9 @@ table imported elsewhere. The URL never holds a password: one there is refused, 
 give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no
 table; `--replace` drops an existing one first. As with NIST's SQLite, where every row has a SHA-256, MD5 and SHA-1
 are not looked up when SHA-256 is. Needs `pip install "CloudDiskExplorer[postgres]"` (psycopg). A million rows of
-NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms.
+NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms. The whole set, 94 million rows, imports in 4 minutes as 32,588,475 hashes (NIST's own count of its distinct SHA-256 values), 5.7 GB with its index, and 2,000 hashes are looked up in about 30 ms.
+
+A long-lived deployment is best given two roles: one that owns the tables and imports, and one that can only read them, which `hashsets add` registers for lookups. A known-good set someone can write to could be used to set malware aside. For example, in PostgreSQL: `CREATE ROLE cdexp_writer LOGIN ...; CREATE ROLE cdexp_reader LOGIN ...; CREATE DATABASE hashsets OWNER cdexp_writer;` then, in it, `REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO cdexp_reader; ALTER DEFAULT PRIVILEGES FOR ROLE cdexp_writer IN SCHEMA public GRANT SELECT ON TABLES TO cdexp_reader;`. Import as the writer, then register the table again with the reader's URL.
 With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
 
 | Option | Meaning |
