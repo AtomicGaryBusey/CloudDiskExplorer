@@ -456,3 +456,34 @@ def test_btmps_failed_logins_are_summarised_per_user_and_host(tmp_path, monkeypa
         {"user": "UNKNOWN", "from": "tty1 (local)", "attempts": 1, "first": "2020-09-13T12:28:40.0000000Z",
          "last": "2020-09-13T12:28:40.0000000Z"}]
     assert any(n.startswith("btmp: 3 failed login(s), 2 user and host pair(s)") for n in result.notes)
+
+
+def test_accounts_against_their_backups(tmp_path, monkeypatch):
+    """The cdexp MCP server's carried-over ask (accounts against passwd-): /etc/passwd-, shadow- and group- are the
+    files as they were before the last useradd, usermod, passwd and the like. Dave was added, mallory removed, bob's
+    shell and alice's password changed (said as "password", never its hash), alice joined sudo, group old removed."""
+    old_passwd = PASSWD.replace("dave:x:1003:1003::/home/dave:/bin/bash\n", "mallory:x:1005:1005::/home/m:/bin/bash\n") \
+        .replace("/home/bob:/bin/sh", "/home/bob:/bin/bash")
+    old_shadow = SHADOW.replace(f"alice:$y$j9T${SALT}${HASH}", "alice:$y$j9T$OLDSALTVALUE$OLDHASHVALUE")
+    old_group = GROUP.replace("sudo:x:27:alice", "sudo:x:27:") + "old:x:99:mallory\n"
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd-": old_passwd.encode(), "/etc/shadow-": old_shadow.encode(),
+                                      "/etc/group-": old_group.encode()})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    users = {u["name"]: u for u in finding["users"]}
+    assert users["dave"]["since_backup"] == "added"
+    assert users["bob"]["since_backup"] == ["shell"] and users["alice"]["since_backup"] == ["password"]
+    assert users["root"]["since_backup"] is None
+    backup = finding["backup"]
+    assert [u["name"] for u in backup["removed"]] == ["mallory"] and (backup["added"], backup["changed"]) == (1, 2)
+    changes = {c["group"]: c for c in backup["group_changes"]}
+    assert changes["sudo"]["joined"] == ["alice"] and changes["old"]["change"] == "removed"
+    text = json.dumps(finding) + "\n".join(cli.accounts_lines(finding))
+    for secret in (SALT, HASH, "OLDSALTVALUE", "OLDHASHVALUE"):
+        assert secret not in text
+    lines = cli.accounts_lines(finding)
+    assert "  since backup:     changed: password" in lines and "  since backup:     added (not in passwd-)" in lines
+    assert any(line.startswith("  removed:          1005: mallory") for line in lines)
+    assert "  group sudo: joined alice" in lines
+    (tmp_path / "p").mkdir()
+    plain = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, _etc(tmp_path / "p", monkeypatch))[0]
+    assert plain["backup"] is None and "since_backup" not in plain["users"][0]

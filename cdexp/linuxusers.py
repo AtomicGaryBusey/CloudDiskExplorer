@@ -346,6 +346,99 @@ def read_sudoers(volume, disk, index, notes: list[str]) -> tuple[list[dict], dic
     return rules, aliases, read
 
 
+def _when(row) -> str | None:
+    import datetime as _dt
+
+    ns = row["mtime"] if row is not None else None
+    if ns is None:
+        return None
+    try:
+        return _dt.datetime.fromtimestamp(int(ns) / 1e9, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _shadow_fields(text: str) -> dict[str, list[str]]:
+    """name -> shadow's fields, for comparing two copies only: never put in the output (the hash is among them)."""
+    found = {}
+    for _, line in _lines(text):
+        fields = line.split(":")
+        if len(fields) >= 2 and len(found) < MAX_ACCOUNTS:
+            found[fields[0]] = (fields + [""] * 9)[:9]
+    return found
+
+
+PASSWD_FIELDS = (("password field", "password"), ("uid", "uid"), ("gid", "gid"), ("gecos", "gecos"),
+                 ("home", "home"), ("shell", "shell"))
+SHADOW_FIELDS = {1: "password", 2: "password last changed", 3: "min days", 4: "max days", 5: "warn days",
+                 6: "inactive days", 7: "expiry"}
+
+
+def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_text, groups: list[dict],
+                    notes) -> dict | None:
+    """The accounts against /etc/passwd-, shadow- and group-: the copies shadow-utils (useradd, usermod, userdel,
+    passwd, groupadd, vipw ...) write of each file as it was before their change, so what the last change did. Each
+    user gets `since_backup` (None: as in the backup; "added"; or the fields changed, a password only as "password",
+    never its hash); the result lists the accounts the backup has and the file does not, and group memberships
+    changed. None when there is no passwd-."""
+    backup_row = _row(index, "/etc/passwd-")
+    if backup_row is None:
+        return None
+    own: list[str] = []
+    text = _read_text(volume, disk, backup_row, own)
+    if text is None:
+        notes.extend(own or ["/etc/passwd-: not read"])
+        return None
+    before = {u["name"]: u for u in parse_passwd(text, own)}
+    as_read = {u["name"]: u for u in parse_passwd(passwd, [])}     # passwd's own fields (users' password is shadow's)
+    shadow_row = _row(index, "/etc/shadow-")
+    old_shadow_text = _read_text(volume, disk, shadow_row, own)
+    old_shadow = _shadow_fields(old_shadow_text) if old_shadow_text is not None else None
+    new_shadow = _shadow_fields(shadow_text) if shadow_text is not None else None
+    for user in users:
+        was = before.get(user["name"])
+        if was is None:
+            user["since_backup"] = "added"
+            continue
+        now = as_read.get(user["name"], user)
+        changed = [label for label, key in PASSWD_FIELDS if now.get(key) != was.get(key)]
+        if old_shadow is not None and new_shadow is not None:
+            now, then = new_shadow.get(user["name"]), old_shadow.get(user["name"])
+            if (now is None) != (then is None):
+                changed.append("shadow line " + ("added" if then is None else "removed"))
+            elif now is not None:
+                changed += [label for i, label in SHADOW_FIELDS.items() if now[i] != then[i]]
+        user["since_backup"] = changed or None
+    current = {u["name"] for u in users}
+    removed = [{k: u.get(k) for k in ("name", "uid", "gid", "gecos", "home", "shell")}
+               for name, u in before.items() if name not in current]
+    group_row = _row(index, "/etc/group-")
+    group_text = _read_text(volume, disk, group_row, own)
+    group_changes = []
+    if group_text is not None:
+        old_groups = {g["name"]: g for g in parse_group(group_text, own)}
+        new_groups = {g["name"]: g for g in groups}
+        for name in sorted(set(old_groups) | set(new_groups)):
+            then, now = old_groups.get(name), new_groups.get(name)
+            if then is None or now is None:
+                group_changes.append({"group": name, "change": "added" if then is None else "removed",
+                                      "gid": (now or then)["gid"], "members": (now or then)["members"]})
+                continue
+            joined = [m for m in now["members"] if m not in then["members"]]
+            left = [m for m in then["members"] if m not in now["members"]]
+            if joined or left or now["gid"] != then["gid"]:
+                group_changes.append({"group": name, "change": "changed", "gid": now["gid"], "joined": joined,
+                                      "left": left, **({"gid_was": then["gid"]} if now["gid"] != then["gid"] else {})})
+    notes.extend(f"backup: {n}" for n in own)
+    return {"passwd": backup_row["path"], "passwd_backup_written": _when(backup_row),
+            "passwd_written": _when(_row(index, "/etc/passwd")),
+            "shadow": shadow_row["path"] if shadow_row is not None and old_shadow is not None else None,
+            "group": group_row["path"] if group_row is not None and group_text is not None else None,
+            "added": sum(1 for u in users if u.get("since_backup") == "added"),
+            "changed": sum(1 for u in users if isinstance(u.get("since_backup"), list)),
+            "removed": removed, "group_changes": group_changes}
+
+
 def find_accounts(volume, disk, index) -> list[dict]:
     """The accounts of a Linux root on the volume (/etc/passwd), with shadow, group and sudoers; [] if none."""
     passwd_row = _row(index, "/etc/passwd")
@@ -392,6 +485,13 @@ def find_accounts(volume, disk, index) -> list[dict]:
             user["notes"].append(f"sudo rules not matched: more than {MAX_WORK} account and rule pairs in all")
         user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"],
                          "membership_incomplete": r.get("membership_incomplete", False)} for r in applying]
+    backup = compare_backups(volume, disk, index, users, passwd, shadow_text, groups, notes) if passwd is not None \
+        else None
+    if backup is not None:
+        notes.append("since_backup: each account against /etc/passwd- (and shadow-, group-), the copies useradd, "
+                     "usermod, userdel, passwd, vipw and the like write before their change: what the last such "
+                     "change did. A hand edit of /etc/passwd leaves the backup as it was, so the difference then "
+                     "spans more than one change, and an editor that wrote no backup leaves no trace in it")
     known = {u["name"] for u in users}
     for name in shadow:
         if name not in known:
@@ -400,7 +500,7 @@ def find_accounts(volume, disk, index) -> list[dict]:
         notes.append("/etc/passwd not read")
     return [{"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
              "shadow": shadow_row["path"] if shadow_row else None, "sudoers": sudoers, "users": users,
-             "groups": groups, "sudo_rules": len(rules), "notes": notes}]
+             "groups": groups, "sudo_rules": len(rules), "backup": backup, "notes": notes}]
 
 
 # -- ext inode owner and mode ---------------------------------------------------------------------------------------

@@ -1508,6 +1508,7 @@ Windows ones:
 | Groups | `/etc/group`: the primary group, then every group that lists the account |
 | Password: the hash algorithm, `locked`, `empty`; last change, must change, min, max, warn and inactive days, expiry | `/etc/shadow` (or a password field in `/etc/passwd` itself) |
 | Sudo rules that apply: by name, `#uid`, `%group`, `%#gid`, `ALL` or a `User_Alias`, with file, line and NOPASSWD | `/etc/sudoers` and what it includes |
+| Since the backup: `added`, or the fields changed (`shell`, `uid`, `home`, `password`, `password last changed`, ...), and the accounts and group memberships removed or added | `/etc/passwd-`, `/etc/shadow-`, `/etc/group-` |
 
 **The hash and its salt are never output**, only what the password field's form says: the algorithm from its
 `$id$` prefix (`1` md5crypt, `2a`/`2b`/`2y` bcrypt, `5` sha256crypt, `6` sha512crypt, `7` scrypt, `y` yescrypt,
@@ -1518,6 +1519,16 @@ next login. Sudoers' `#include`, `@include`, `#includedir` and `@includedir` are
 folder's names that end in `~` or hold a dot are skipped), at most 8 deep and 64 files; `Defaults` lines and
 Host, Runas and Cmnd aliases are not interpreted. Lines that cannot be read, and shadow entries passwd does not
 name, are listed as notes.
+
+`/etc/passwd-`, `shadow-` and `group-` are the copies `useradd`, `usermod`, `userdel`, `passwd`, `groupadd`, `vipw`
+and the like write of each file as it was before their change, so comparing them shows what the last such change
+did. Each account gets `since_backup` (absent from the backup: `added`; else the fields changed, a password only as
+`password`, never its hash), and the finding a `backup` part: when the backup and passwd were last written, the
+accounts the backup has and passwd does not (`removed`), and group changes (joined, left, a group added or removed).
+A hand edit of `/etc/passwd` leaves the backup as it was, so the difference then spans more than one change; an edit
+by a tool that writes no backup leaves no trace in it. On the OSDFCon webserver image, the system account `mail`
+was given a password and `/bin/bash` and joined `sudo` between the backup (2019-10-05 11:06 UTC) and passwd
+(11:14 UTC).
 
 ### network
 

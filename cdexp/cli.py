@@ -2645,8 +2645,27 @@ def linux_accounts_lines(finding: dict) -> list[str]:
                          + (", NOPASSWD" if rule["nopasswd"] else "")
                          + (", membership incomplete: an alias was cut at a cap" if rule.get("membership_incomplete")
                             else "") + ")")
+        since = user.get("since_backup")
+        if since:
+            lines.append(f"  since backup:     " + ("added (not in passwd-)" if since == "added" else
+                                                     "changed: " + _printable(", ".join(since))))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
     lines.append(f"groups:          {len(finding['groups'])}")
+    backup = finding.get("backup")
+    if backup:
+        lines.append(f"backup:          {_printable(backup['passwd'])} (written {backup['passwd_backup_written'] or '?'};"
+                     f" passwd {backup['passwd_written'] or '?'}): {backup['added']} added, {backup['changed']} "
+                     f"changed, {len(backup['removed'])} removed since")
+        for user in backup["removed"]:
+            lines.append(f"  removed:          {user['uid'] if user['uid'] is not None else '?'}: "
+                         f"{_printable(user['name'])}, home {_printable(user['home'] or '-')}, shell "
+                         f"{_printable(user['shell'] or '-')}")
+        for change in backup["group_changes"]:
+            what = change["change"] if change["change"] != "changed" else ", ".join(filter(None, [
+                ("joined " + ", ".join(change["joined"])) if change["joined"] else None,
+                ("left " + ", ".join(change["left"])) if change["left"] else None,
+                f"gid was {change['gid_was']}" if "gid_was" in change else None]))
+            lines.append(f"  group {_printable(change['group'])}: {_printable(what)}")
     lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
     return lines
 
