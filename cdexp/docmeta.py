@@ -25,8 +25,9 @@ MAX_STREAM = 1 << 20            # bytes of a property-set stream read
 MAX_PROPERTIES = 1024
 MAX_TEXT = 4096
 MAX_XML = 1 << 20
-MAX_BODY_XML = 8 << 20          # bytes of one OOXML part read for the document's text (word/document.xml, a slide)
+MAX_BODY_XML = 8 << 20          # bytes of OOXML parts read for a document's text, in all (word/document.xml, slides)
 MAX_SLIDES = 200                # slides read for a presentation's text
+MAX_TEXT_ELEMENTS = 1_000_000   # XML elements read for a document's text, in all its parts
 FILETIME_EPOCH = 116_444_736_000_000_000
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 MAXREGSECT = 0xFFFFFFFA            # the highest sector number; above it are FREESECT, ENDOFCHAIN, FATSECT, DIFSECT
@@ -233,33 +234,48 @@ _TEXT_PARTS = ("word/document.xml", "xl/sharedStrings.xml")
 def ooxml_text(data: bytes) -> str | None:
     """The text of an OOXML document, in its order: a Word document's body, a workbook's shared strings (its cells'
     text), a presentation's slides in their numbered order. Paragraphs become line breaks. None when it has none.
-    For a document recovered from a range, whose words are otherwise not shown (the cdexp MCP server's round 14)."""
+    For a document recovered from a range, whose words are otherwise not shown (the cdexp MCP server's round 14).
+    One pass over each part (iterparse, elements cleared as read), within MAX_BODY_XML bytes for the whole document
+    and MAX_TEXT_ELEMENTS elements, and no further than the text a preview needs (the commit security review: a
+    paragraph walk per paragraph was quadratic, and the cap was per part)."""
     import re as _re
 
-    from defusedxml import ElementTree
+    from defusedxml.ElementTree import iterparse
 
+    lines: list = []
+    size = elements = read = 0
     with zipfile.ZipFile(io.BytesIO(data)) as package:
         names = set(package.namelist())
         slides = sorted((n for n in names if _re.fullmatch(r"ppt/slides/slide\d{1,6}\.xml", n)),
                         key=lambda n: int(n[len("ppt/slides/slide"):-4]))[:MAX_SLIDES]
-        parts = [n for n in _TEXT_PARTS if n in names] + slides
-        lines: list = []
-        size = 0
-        for name in parts:
+        for name in [n for n in _TEXT_PARTS if n in names] + slides:
             info = package.getinfo(name)
-            if info.file_size > MAX_BODY_XML:
-                continue
-            root = ElementTree.fromstring(package.read(name))
-            for paragraph in root.iter():
-                tag = paragraph.tag.rsplit("}", 1)[-1]
-                if tag not in ("p", "si"):        # w:p and a:p paragraphs; a shared string
+            if read + info.file_size > MAX_BODY_XML:
+                break
+            read += info.file_size
+            depth, words = 0, []                      # inside how many paragraphs; the innermost's text so far
+            for event, element in iterparse(io.BytesIO(package.read(name)), events=("start", "end")):
+                elements += 1
+                if elements > MAX_TEXT_ELEMENTS:
+                    return "\n".join(lines) or None
+                tag = element.tag.rsplit("}", 1)[-1]
+                if event == "start":
+                    if tag in ("p", "si"):             # w:p and a:p paragraphs; a shared string
+                        depth += 1
                     continue
-                words = "".join(t.text or "" for t in paragraph.iter() if t.tag.rsplit("}", 1)[-1] == "t")
-                if words.strip():
-                    lines.append(words.strip())
-                    size += len(words)
-                    if size > 64 * 1024:          # far more than a preview needs
-                        return "\n".join(lines)
+                if tag == "t" and depth:
+                    words.append(element.text or "")
+                elif tag in ("p", "si") and depth:
+                    depth -= 1
+                    if not depth:
+                        text = "".join(words).strip()
+                        words = []
+                        if text:
+                            lines.append(text)
+                            size += len(text)
+                            if size > 64 * 1024:          # far more than a preview needs
+                                return "\n".join(lines)
+                element.clear()
     return "\n".join(lines) or None
 
 

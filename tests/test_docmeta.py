@@ -391,3 +391,20 @@ def test_the_text_of_an_ooxml_document():
     assert "text_preview" not in docmeta.read(broken)
     bomb = _package({"word/document.xml": f'<!DOCTYPE d [<!ENTITY a "x">]><w:document {W}>&a;</w:document>'})
     assert "text_preview" not in docmeta.read(bomb)                           # entities refused (defusedxml)
+
+
+def test_ooxml_text_is_one_pass_within_one_budget(monkeypatch):
+    """The commit security review of 822d6ef: each paragraph walked its subtree again (nested paragraphs made it
+    quadratic), and the size cap was per part (200 slides of 8 MiB). Now one pass, one budget for all the parts, and
+    an element budget."""
+    nested = "<w:p>" * 2000 + "<w:t>deep</w:t>" + "</w:p>" * 2000
+    deep = _package({"word/document.xml": f"<w:document {W}><w:body>{nested}</w:body></w:document>"})
+    assert docmeta.ooxml_text(deep) == "deep"
+    slides = _package({f"ppt/slides/slide{n}.xml": f'<p:sld xmlns:p="x" {A}><a:p><a:r><a:t>s{n}</a:t></a:r></a:p>'
+                                                  f'{"<b/>" * 100}</p:sld>' for n in range(1, 6)})
+    one = len(f'<p:sld xmlns:p="x" {A}><a:p><a:r><a:t>s1</a:t></a:r></a:p>{"<b/>" * 100}</p:sld>')
+    monkeypatch.setattr(docmeta, "MAX_BODY_XML", 2 * one + 1)                # room for two slides in all
+    assert docmeta.ooxml_text(slides) == "s1\ns2"
+    monkeypatch.setattr(docmeta, "MAX_BODY_XML", 8 << 20)
+    monkeypatch.setattr(docmeta, "MAX_TEXT_ELEMENTS", 150)                   # the elements of about one slide
+    assert docmeta.ooxml_text(slides) == "s1"
