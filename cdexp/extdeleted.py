@@ -301,13 +301,22 @@ class Layout:
         from .extfix import group_desc_offset
 
         if self.incompat & INCOMPAT_META_BG:      # each metadata group keeps its own descriptors (extfix)
-            table = b""
+            # one read per descriptor block, pieces joined once (the commit security review: += was quadratic)
+            blocks: dict = {}
+            pieces = []
             for g in range(groups):
-                self.fh.seek(group_desc_offset(fs, g))
-                piece = self.fh.read(desc_size)
+                at = group_desc_offset(fs, g)
+                start = at - at % self.block_size
+                if start not in blocks:
+                    if len(blocks) >= 1024:          # cached blocks kept small: groups are in order
+                        blocks.clear()
+                    self.fh.seek(start)
+                    blocks[start] = self.fh.read(self.block_size)
+                piece = blocks[start][at - start:at - start + desc_size]
                 if len(piece) < desc_size:
                     break
-                table += piece
+                pieces.append(piece)
+            table = b"".join(pieces)
         else:
             self.fh.seek(fs.groups_offset)
             table = self.fh.read(groups * desc_size)
