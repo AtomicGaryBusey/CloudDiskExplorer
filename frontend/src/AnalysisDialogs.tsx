@@ -369,6 +369,7 @@ export function AnalysisDialog({
   const [carveFree, setCarveFree] = useState(false);
   const [historyKinds, setHistoryKinds] = useState<string[]>([]);
   const [bodies, setBodies] = useState(false);
+  const [clockCorrected, setClockCorrected] = useState(false);
   const [byContent, setByContent] = useState(false);
   const [recovered, setRecovered] = useState(false);
   const [loadedFiles, setLoadedFiles] = useState(false);
@@ -448,6 +449,7 @@ export function AnalysisDialog({
     setByTime(false);
     setHistoryKinds([]);
     setBodies(false);
+    setClockCorrected(false);
     setByContent(false);
     setRecovered(false);
     setLoadedFiles(false);
@@ -575,7 +577,7 @@ export function AnalysisDialog({
       case "check-archive":
         return {};
       case "timeline":
-        return { deleted };
+        return { deleted, ...(clockCorrected ? { clock_corrected: true } : {}) };
       case "collect": {
         const gib = Number(maxSizeGiB.trim() || "0");
         if (!Number.isFinite(gib) || gib < 0) return "The size limit must be a number of GiB (0: no limit).";
@@ -1403,11 +1405,20 @@ export function AnalysisDialog({
               )}
 
               {kind === "timeline" && (
-                <Checkbox
-                  checked={deleted}
-                  onChange={(_, d) => setDeleted(!!d.checked)}
-                  label="Include deleted entries (clear for --no-deleted)"
-                />
+                <>
+                  <Checkbox
+                    checked={deleted}
+                    onChange={(_, d) => setDeleted(!!d.checked)}
+                    label="Include deleted entries (clear for --no-deleted)"
+                  />
+                  {request?.fsType === "ntfs" && (
+                    <Checkbox
+                      checked={clockCorrected}
+                      onChange={(_, d) => setClockCorrected(!!d.checked)}
+                      label="Correct times written on a fast clock that Windows later set back (--clock-corrected; an inference, said in each name)"
+                    />
+                  )}
+                </>
               )}
 
               {kind === "collect" && (

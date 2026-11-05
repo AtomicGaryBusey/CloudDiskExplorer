@@ -2455,6 +2455,15 @@ jumped forward 674 s on 2015-03-23 and 2,640 s on 2015-03-25: a guest resumed wi
 new time: set back, the clock ran those times twice, so such an event may come from before or after the change; set
 forward, it never showed them. On the Data Leakage PC, the 2.8 days setup set back hold 182 of them.
 
+`wrong_since`, for a clock set back, is when it had gone fast if the change set it right: the last boot logged before
+the change (a clock set wrong at boot from the hardware clock), or the last large change before it. This is an
+inference. A clock set forward gets none: it had most often stopped while the machine slept or a VM was paused, a
+moment nothing logs. `logged_again` counts the records the same log wrote after the change with times in that
+stretch: 0 means the clock did not run it again while the log was kept, so a time in it was written on the fast clock.
+`timeline --clock-corrected` corrects those times (below). On a Windows 11 VM in Parallels, 16 of 898 large changes
+were set back (Windows Time and Parallels Tools, by an hour to 12 days, about a minute after a boot), none run again;
+the 882 forward ones were resumes.
+
 ### packages
 
 List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.
@@ -4743,6 +4752,13 @@ cdexp timeline web01 -o web01.body
 mactime -b web01.body -d -z UTC > web01-timeline.csv
 ```
 
+
+`--clock-corrected` (NTFS) corrects the times Windows wrote on a fast clock that a large clock change later set back:
+those from `clock-changes`' `wrong_since` to the change's old time, less the jump. The entry's name says which times
+and by how much (`/a.txt (clock: crtime -10800 s)`). Where the log shows the clock ran that stretch again after the
+change (`logged_again`), a time there may have been written either before or after it: it is left as written, and
+the name gives the corrected time as the alternative. A note lists each stretch and its counts. It rests on the
+inference that each change set the clock right; the bodyfile's times are otherwise as recorded.
 ### diff
 
 Compare the indexes of two volumes and list the files that were added, removed, changed, moved or deleted. Typical

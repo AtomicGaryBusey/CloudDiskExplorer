@@ -5657,9 +5657,9 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
-CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "events_in_window", "source", "reason",
-                 "process", "user",
-                 "log", "record"]
+CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
+                 "events_in_window", "source", "reason", "process", "user", "log", "record"]
+STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
 CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
 # Logons, logoffs, startups and shutdowns: their logged times inside a large jump's window are on a clock that ran
 # that stretch twice (set back) or never (set forward)
@@ -5711,6 +5711,7 @@ def run_clock_changes(session, opts, log) -> Result:
         capped = False
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
+        written: dict = {}              # log path: [(record number, UTC ns)] of every record, for logged_again
         for row in logs:
             try:
                 data = _read_capped(session, row, evtx.MAX_EVTX)
@@ -5718,6 +5719,8 @@ def run_clock_changes(session, opts, log) -> Result:
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
                 continue
+            written[row["path"]] = [(rec.record, ns(rec.time_created)) for rec in records
+                                    if rec.time_created is not None][:MAX_WINDOW_EVENTS * 5]
             for rec in records:
                 key = ((rec.provider or "").lower(), rec.event_id)
                 if key in WINDOW_EVENTS and rec.time_created is not None:
@@ -5736,12 +5739,29 @@ def run_clock_changes(session, opts, log) -> Result:
                 large += big
                 changes.append(({"logged": rec.time_created.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if rec.time_created
                                  else None, "old_time": _ns_text(old), "new_time": _ns_text(new),
-                                 "jump_seconds": jump, "large": big, "events_in_window": None, "source": source,
+                                 "jump_seconds": jump, "large": big, "wrong_since": None, "logged_again": None,
+                                 "events_in_window": None,
+                                 "source": source,
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
                                  "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
                                 old, new))
         events.sort()
         times = [e[0] for e in events]
+        boots = [at for at, what, _ in events if what in STARTS and at is not None]
+        # When a clock a large change set back had gone fast: the last boot logged before the change (set wrong at
+        # boot from the hardware clock), or the last large change before it, whichever is later. A clock set forward
+        # is most often one that stopped while the machine slept or a VM was paused, which nothing logs: its start
+        # is not inferred. logged_again: the records the same log wrote after the change with times in that stretch
+        # (the clock ran it again while they were written; 0: it did not, as far as the log was kept)
+        corrected_to = sorted(new for change, old, new in changes if change["large"] and new is not None)
+        for change, old, new in changes:
+            if change["large"] and old is not None and new is not None and new < old:
+                since = [at for at in boots if at <= old] + [at for at in corrected_to if at <= old and at != new]
+                if since:
+                    start = max(since)
+                    change["wrong_since"] = _ns_text(start)
+                    change["logged_again"] = sum(1 for record, at in written.get(change["log"], ())
+                                                 if record > change["record"] and at is not None and start <= at <= old)
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:
@@ -5768,6 +5788,14 @@ def run_clock_changes(session, opts, log) -> Result:
                                 f"large jump's window (events_in_window): set back, the clock ran those times twice, so "
                                 f"such an event may come from before or after the change; set forward, it never "
                                 f"showed them, so the event was logged on the clock before the change")
+        if large:
+            result.notes.append("wrong_since, for a clock set back: when it had gone fast, if the change set it right: "
+                                "the last boot logged before it, or the last large change before it (an inference). "
+                                "logged_again: records the same log wrote after the change with times in that "
+                                "stretch; 0 means the clock did not run it again while the log was kept, so a time in "
+                                "it was written on the fast clock (`timeline --clock-corrected` corrects those). A "
+                                "clock set forward had stopped (sleep, a paused VM) at a moment nothing logs: no "
+                                "wrong_since")
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")
@@ -8891,15 +8919,63 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}
 
 
-def run_timeline(session, opts) -> Result:
+def clock_windows(session, log=lambda message: None) -> list[dict]:
+    """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
+    wrong_since to old_time), each with its error and its part the clock ran twice. A clock e seconds fast wrote
+    W = real + e from `since` to `old`; after the change it ran from old - e again, and where the log shows it reached
+    that stretch again (logged_again), a time there may be either: it is not corrected. One change both logs record
+    is one stretch."""
+    windows: dict = {}
+    for change in run_clock_changes(session, None, log).rows:
+        if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
+            continue
+        since, old = cli._when(change["wrong_since"]), cli._when(change["old_time"])
+        error = -int(round(change["jump_seconds"] * 1e9))       # what the old clock was ahead by (> 0: set back)
+        key = (old, error)                                       # the System and Security logs' record of one change
+        again = change.get("logged_again")
+        if key in windows:
+            if again is not None and (windows[key]["again"] is None or again > windows[key]["again"]):
+                windows[key]["again"] = again
+            continue
+        windows[key] = {"since": since, "old": old, "error": error, "record": change["record"], "again": again,
+                        "log": change["log"]}
+    for w in windows.values():
+        # the clock ran the stretch again only if a record says so; else nothing in it was written after the change
+        w["both"] = (max(w["since"], w["old"] - w["error"]), w["old"]) if w["again"] else (1, 0)
+    return sorted(windows.values(), key=lambda w: w["since"])
+
+
+def run_timeline(session, opts, log=lambda message: None) -> Result:
     from . import zoneofrecord
 
     fs_type = session.volume.fs_type
+    if getattr(opts, "clock_corrected", False) and fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     # FAT (and exFAT without an offset) recorded the writer's wall clock: put on UTC with the zone of record, or, with
     # none, left as that clock (and said so), as a bodyfile has no field for a zone.
     zone = session.zone() if fs_type in ("fat", "exfat") else None
     wall_seen = [0]
     fractions = bool(getattr(opts, "fractions", False))
+    windows = None
+    corrected, ambiguous = collections.Counter(), collections.Counter()
+    if getattr(opts, "clock_corrected", False):
+        windows = clock_windows(session, log)
+
+    def correct(ns, said: list, key: str):
+        """The time, less its clock's error where it falls in a wrong clock's stretch (noted in `said`)."""
+        if not windows or ns is None:
+            return ns
+        for w in windows:
+            if w["since"] <= ns <= w["old"]:
+                if w["both"][0] <= ns <= w["both"][1]:
+                    ambiguous[w["record"]] += 1
+                    said.append(f"{key} may be on a clock {w['error'] / 1e9:+.0f} s off, then "
+                                f"{_ns_text(ns - w['error'])}")
+                    return ns
+                corrected[w["record"]] += 1
+                said.append(f"{key} {-w['error'] / 1e9:+.0f} s")
+                return ns - w["error"]
+        return ns
 
     def seconds(ns, wall=False):
         if ns is None:
@@ -8915,18 +8991,24 @@ def run_timeline(session, opts) -> Result:
             return f"{whole}.{part:09d}".rstrip("0").rstrip(".") if part else whole
         return int(ns) // 1_000_000_000
 
+    def times(row, keys, wall):
+        said: list = []
+        out = {out: seconds(correct(row[key], said, out), key in wall) for out, key in keys}
+        return out, (f" (clock: {', '.join(said)})" if said else "")
+
     def rows():
         for row in session.index.timeline(include_deleted=not opts.no_deleted):
             name = cli._printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
             mode = TIMELINE_MODES.get(row["kind"], "-/----------")
             wall = zoneofrecord.wall_keys(row, fs_type) if fs_type in ("fat", "exfat") else set()
-            yield {"name": name, "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
-                   "atime": seconds(row["atime"], "atime" in wall), "mtime": seconds(row["mtime"], "mtime" in wall),
-                   "ctime": seconds(row["ctime"], "ctime" in wall), "crtime": seconds(row["btime"], "btime" in wall)}
+            found, said = times(row, (("atime", "atime"), ("mtime", "mtime"), ("ctime", "ctime"), ("crtime", "btime")),
+                                wall)
+            yield {"name": name + said, "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0, **found}
             if row["fn_btime"] is not None:  # NTFS $FILE_NAME times, useful for spotting timestomping
-                yield {"name": name + " ($FILE_NAME)", "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
-                       "atime": seconds(row["fn_atime"]), "mtime": seconds(row["fn_mtime"]),
-                       "ctime": seconds(row["fn_ctime"]), "crtime": seconds(row["fn_btime"])}
+                found, said = times(row, (("atime", "fn_atime"), ("mtime", "fn_mtime"), ("ctime", "fn_ctime"),
+                                          ("crtime", "fn_btime")), set())
+                yield {"name": name + " ($FILE_NAME)" + said, "inode": row["ref"] or 0, "mode": mode,
+                       "size": row["size"] or 0, **found}
 
     def as_bodyfile(rows, _summary):
         for r in rows:
@@ -8939,6 +9021,17 @@ def run_timeline(session, opts) -> Result:
 
     def noted():
         yield from rows()
+        if windows is not None:
+            shown = "; ".join(f"{_ns_text(w['since'])} to {_ns_text(w['old'])}, {w['error'] / 1e9:+.0f} s "
+                              f"(record {w['record']}): {corrected[w['record']]} corrected, "
+                              f"{ambiguous[w['record']]} left as written, their names giving the corrected time (the clock ran "
+                              f"those times twice: written before the change or after it)" for w in windows)
+            result.notes.append(
+                "--clock-corrected: " + (f"times written on a wrong clock corrected, on the inference that each "
+                                         f"large clock change set the clock right, and the clock had been wrong since "
+                                         f"the boot or change before it (clock-changes' wrong_since); a corrected "
+                                         f"entry's name says which times and by how much: {shown}"
+                                         if windows else "no large clock change with a known start: nothing corrected"))
         if wall_seen[0]:
             result.notes.append(
                 f"{wall_seen[0]} times are the writer's wall clock: put on UTC with {zone.name} ({zone.source})"

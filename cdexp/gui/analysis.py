@@ -110,7 +110,7 @@ KINDS = {
                            "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
-    "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
+    "timeline": (None, {"no_deleted": False, "fractions": False, "clock_corrected": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
@@ -601,7 +601,8 @@ class Analyses:
             opts.update(path=text("path") or "/", all=bool(body.get("all")), old_pages=bool(body.get("old_pages")),
                         extract=folder("extract"))
         elif kind == "timeline":
-            opts.update(no_deleted=not body.get("deleted", True), fractions=body.get("fractions") is True)
+            opts.update(no_deleted=not body.get("deleted", True), fractions=body.get("fractions") is True,
+                        clock_corrected=body.get("clock_corrected") is True)
         elif kind == "collect":
             opts.update(target=strings("targets"), deleted=bool(body.get("deleted")),
                         no_streams=not body.get("streams", True), dry_run=bool(body.get("dry_run")),
@@ -819,7 +820,7 @@ class Analyses:
             if kind == "execution":
                 return ops.run_execution(session, opts, log)
             if kind == "timeline":
-                return ops.run_timeline(session, opts)
+                return ops.run_timeline(session, opts, log)
             return ops.run_collect_dry(session, opts)
         return self._run(title, kind, name, label, work)
 

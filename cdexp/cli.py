@@ -4202,7 +4202,7 @@ def cmd_timeline(args):
     from . import ops
 
     session = Session(args)
-    _emit(ops.run_timeline(session, args), "bodyfile", args.output)
+    _emit(ops.run_timeline(session, args, log), "bodyfile", args.output)
     session.close()
 
 
@@ -6120,6 +6120,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--fractions", action="store_true",
                    help="write fractions of a second (1234567890.1234567) where a time has them; the bodyfile's "
                         "own form, as the Sleuth Kit's fls writes it, is whole seconds")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: correct the times Windows wrote on a wrong clock that a large clock change later set "
+                        "right (clock-changes' wrong_since to old_time); a corrected entry's name says by how much")
 
     azure = sub.add_parser("azure", help="list Azure disks/snapshots and open them (uses your `az login`)")
     azure_sub = azure.add_subparsers(dest="azure_command", required=True)

@@ -92,3 +92,65 @@ def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
     assert time.perf_counter() - began < 10 and len(rows) == 3000
     assert any("only the first 40000 read are checked" in n for n in result.notes)
     assert result.summary["events_in_windows"] <= 40_000
+
+
+def test_wrong_since_and_the_timeline_corrected(monkeypatch, tmp_path):
+    """The cdexp MCP server's carried-over ask (clock-corrected times): a guest booted 3 h fast (its boot logged at
+    06:00 on that clock, 03:00 real) and set back at 12:00 (to 09:00). wrong_since is the boot. A time written at 07:00
+    on that clock is corrected to 04:00. One at 10:00: the clock ran 09:00-12:00 again after the change, and the log
+    wrote a record at 10:30 then, so it may be either: kept, its corrected time in the name; without that record it is
+    corrected. One at 13:00 is after the change, as written. A clock set forward (stopped while a VM was paused) gets
+    no wrong_since."""
+    from cdexp.index import Index
+
+    def at(hour, minute=0):
+        return datetime.datetime(2015, 3, 23, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)
+    boot = event(1, "EventLog", 6005, at(6))
+    change = _rec(2, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(12), "NewTime": at(9)})
+    later = event(3, "User32", 1074, at(10, 30))
+    forward = _rec(4, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(14), "NewTime": at(15)})
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [boot, change, later, forward]}
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/a.txt", "/", "a.txt", "file", 1, 2, 0)])
+    ix._finish({})
+    ns = lambda h: int(at(h).timestamp()) * 1_000_000_000      # noqa: E731
+    ix.db.execute("UPDATE entries SET btime = ?, mtime = ?, ctime = ?, atime = ? WHERE path = '/a.txt'",
+                  (ns(7), ns(10), ns(13), ns(7)))
+    ix.db.commit()
+    real_lookup = ix.lookup
+    ix.lookup = lambda p: {"path": p, "kind": "file"} if p in logs else real_lookup(p)
+    session = types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+    changes = {r["record"]: r for r in ops.run_clock_changes(session, None, lambda m: None).rows}
+    assert changes[2]["wrong_since"].startswith("2015-03-23T06:00:00") and changes[2]["logged_again"] == 1
+    assert changes[4]["large"] and changes[4]["wrong_since"] is None
+
+    def timeline():
+        result = ops.run_timeline(session, types.SimpleNamespace(no_deleted=False, clock_corrected=True))
+        rows = list(result.rows)                                               # all read: the notes are said
+        return next(r for r in rows if r["name"].startswith("/a.txt")), result.notes
+
+    row, notes = timeline()
+    assert row["crtime"] == ns(4) // 10**9 and row["atime"] == ns(4) // 10**9     # 07:00 on the fast clock
+    assert row["mtime"] == ns(10) // 10**9 and "mtime may be on a clock +10800 s off, then 2015-03-23T07:00" in row["name"]
+    assert row["ctime"] == ns(13) // 10**9 and "ctime" not in row["name"]
+    assert "2 corrected, 1 left as written" in notes[0]
+
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = [boot, change, forward]   # nothing logged in 09:00-12:00 again
+    row, notes = timeline()
+    assert row["mtime"] == ns(7) // 10**9 and "mtime -10800 s" in row["name"] and "3 corrected, 0 left" in notes[0]
+
+    plain = next(r for r in ops.run_timeline(session, types.SimpleNamespace(no_deleted=False)).rows
+                 if r["name"].startswith("/a.txt"))
+    assert plain["name"] == "/a.txt" and plain["crtime"] == ns(7) // 10**9
+    fat = types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="fat", label="0"))
+    import pytest
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.run_timeline(fat, types.SimpleNamespace(no_deleted=False, clock_corrected=True))
