@@ -25,6 +25,8 @@ MAX_STREAM = 1 << 20            # bytes of a property-set stream read
 MAX_PROPERTIES = 1024
 MAX_TEXT = 4096
 MAX_XML = 1 << 20
+MAX_BODY_XML = 8 << 20          # bytes of one OOXML part read for the document's text (word/document.xml, a slide)
+MAX_SLIDES = 200                # slides read for a presentation's text
 FILETIME_EPOCH = 116_444_736_000_000_000
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 MAXREGSECT = 0xFFFFFFFA            # the highest sector number; above it are FREESECT, ENDOFCHAIN, FATSECT, DIFSECT
@@ -214,7 +216,51 @@ def from_ooxml(data: bytes) -> dict:
                 pass
     if isinstance(found.get("editing_time"), str) and found["editing_time"].isdigit():
         found["editing_time"] = f"{found['editing_time']} min"
+    try:
+        text = ooxml_text(data)
+    except Exception:          # a damaged or crafted part: the properties are still given
+        text = None
+    if text:
+        from .mailstore import PREVIEW, preview
+
+        found["text_preview"] = preview(text, PREVIEW)
     return found
+
+
+_TEXT_PARTS = ("word/document.xml", "xl/sharedStrings.xml")
+
+
+def ooxml_text(data: bytes) -> str | None:
+    """The text of an OOXML document, in its order: a Word document's body, a workbook's shared strings (its cells'
+    text), a presentation's slides in their numbered order. Paragraphs become line breaks. None when it has none.
+    For a document recovered from a range, whose words are otherwise not shown (the cdexp MCP server's round 14)."""
+    import re as _re
+
+    from defusedxml import ElementTree
+
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        names = set(package.namelist())
+        slides = sorted((n for n in names if _re.fullmatch(r"ppt/slides/slide\d{1,6}\.xml", n)),
+                        key=lambda n: int(n[len("ppt/slides/slide"):-4]))[:MAX_SLIDES]
+        parts = [n for n in _TEXT_PARTS if n in names] + slides
+        lines: list = []
+        size = 0
+        for name in parts:
+            info = package.getinfo(name)
+            if info.file_size > MAX_BODY_XML:
+                continue
+            root = ElementTree.fromstring(package.read(name))
+            for paragraph in root.iter():
+                tag = paragraph.tag.rsplit("}", 1)[-1]
+                if tag not in ("p", "si"):        # w:p and a:p paragraphs; a shared string
+                    continue
+                words = "".join(t.text or "" for t in paragraph.iter() if t.tag.rsplit("}", 1)[-1] == "t")
+                if words.strip():
+                    lines.append(words.strip())
+                    size += len(words)
+                    if size > 64 * 1024:          # far more than a preview needs
+                        return "\n".join(lines)
+    return "\n".join(lines) or None
 
 
 def is_document_start(head: bytes) -> bool:

@@ -1971,7 +1971,8 @@ LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host"
 DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved",
                     "last_printed", "editing_time", "revision", "application", "producer", "company", "manager",
                     "template",
-                    "pages", "words", "characters", "slides", "comments", "keywords", "category", "note"]
+                    "pages", "words", "characters", "slides", "comments", "keywords", "category", "text_preview",
+                    "note"]
 DOC_EXTENSIONS = ("doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "vsd", "pub", "docx", "docm", "dotx", "dotm",
                   "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "pdf")
 

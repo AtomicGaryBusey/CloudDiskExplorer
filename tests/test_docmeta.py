@@ -353,3 +353,41 @@ def test_the_api_takes_recovered():
     assert analysis.Analyses._options("doc-meta", {}).recovered is False
     with pytest.raises(ApiError):
         analysis.Analyses._options("doc-meta", {"recovered": "yes"})
+
+
+def _package(parts: dict) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        for name, text in parts.items():
+            z.writestr(name, text)
+    return out.getvalue()
+
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+
+
+def test_the_text_of_an_ooxml_document():
+    """The cdexp MCP server's round 14: a Word, Excel or PowerPoint file recovered from a range gave its properties and
+    none of its words. text_preview gives the first 300 characters: a document's paragraphs, a workbook's shared
+    strings, a presentation's slides in their numbered order."""
+    docx = _package({"word/document.xml": f'<w:document {W}><w:body><w:p><w:r><w:t>Project </w:t></w:r><w:r><w:t>'
+                                          f'Aurora</w:t></w:r></w:p><w:p><w:r><w:t>budget: 4 M</w:t></w:r></w:p>'
+                                          f'</w:body></w:document>'})
+    assert docmeta.ooxml_text(docx) == "Project Aurora\nbudget: 4 M"
+    assert docmeta.read(docx)["text_preview"] == "Project Aurora budget: 4 M"         # a preview folds the lines
+    xlsx = _package({"xl/sharedStrings.xml": '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                                             '<si><t>Name</t></si><si><r><t>Salary</t></r></si></sst>'})
+    assert docmeta.ooxml_text(xlsx) == "Name\nSalary"
+    pptx = _package({f"ppt/slides/slide{n}.xml": f'<p:sld xmlns:p="x" {A}><a:p><a:r><a:t>slide {n}</a:t></a:r></a:p>'
+                                                f'</p:sld>' for n in (10, 2)})
+    assert docmeta.ooxml_text(pptx) == "slide 2\nslide 10"                     # by number, not by name
+    long = _package({"word/document.xml": f'<w:document {W}><w:body><w:p><w:r><w:t>{"word " * 200}</w:t></w:r>'
+                                          f'</w:p></w:body></w:document>'})
+    assert docmeta.read(long)["text_preview"].endswith("…") and len(docmeta.read(long)["text_preview"]) <= 301
+    assert docmeta.ooxml_text(_package({})) is None
+    broken = _package({"word/document.xml": "<w:document"})                  # damaged: the properties still come
+    assert "text_preview" not in docmeta.read(broken)
+    bomb = _package({"word/document.xml": f'<!DOCTYPE d [<!ENTITY a "x">]><w:document {W}>&a;</w:document>'})
+    assert "text_preview" not in docmeta.read(bomb)                           # entities refused (defusedxml)
