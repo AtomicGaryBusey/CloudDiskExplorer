@@ -373,6 +373,7 @@ export function AnalysisDialog({
   const [sources, setSources] = useState<string[]>([]);
   const [srumTables, setSrumTables] = useState<string[]>([]);
   const [hashing, setHashing] = useState(true);
+  const [journalVolume, setJournalVolume] = useState("");
   const [f2fsEarlier, setF2fsEarlier] = useState(false);
   const [grep, setGrep] = useState("");
   const [ulProcess, setUlProcess] = useState("");
@@ -592,13 +593,14 @@ export function AnalysisDialog({
       case "pageranges":
         return {};
       case "ext-journal":
-        return {};
+        return journalVolume.trim() ? { journal_volume: journalVolume.trim() } : {};
       case "packages":
       case "clock-changes":
       case "burns":
         return {};
       case "ext-deleted":
-        return { ...(hashing ? {} : { hash: false }), ...times() };
+        return { ...(hashing ? {} : { hash: false }), ...times(),
+                 ...(journalVolume.trim() ? { journal_volume: journalVolume.trim() } : {}) };
       case "f2fs-deleted":
         return { ...(hashing ? {} : { hash: false }), ...(f2fsEarlier ? { earlier: true } : {}) };
       case "reiserfs-deleted":
@@ -1369,6 +1371,12 @@ export function AnalysisDialog({
               )}
               {kind === "ext-journal" && (
                 <span>Lists the jbd2 journal's transactions, the blocks each logged and what they held.</span>
+              )}
+              {(kind === "ext-deleted" || kind === "ext-journal") && (
+                <Field label="Journal on another volume (--journal-volume)"
+                       hint="Only for an external journal: the label of this disk's volume that holds it (a note says so when the journal is elsewhere). Leave empty otherwise">
+                  <Input className="mono" value={journalVolume} onChange={(_, d) => setJournalVolume(d.value)} />
+                </Field>
               )}
               {kind === "zipscan" && (
                 <>

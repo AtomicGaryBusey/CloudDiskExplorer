@@ -126,6 +126,8 @@ class Sweep:
             shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "xfs-log-clean.img.xz") as src, open(img / "xfs-log.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
+        with gzip.open(FIXTURES / "ext4-external-journal.img.gz") as src, open(img / "ext-xjournal.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
             shutil.copyfileobj(src, dst)
         self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text(encoding="utf-8"))["password"]
@@ -143,7 +145,7 @@ class Sweep:
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -196,7 +198,7 @@ class Sweep:
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
-                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"),
+                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("ext-xjournal", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -740,6 +742,26 @@ class Sweep:
         self.record("xfs-log", "XFS log has the --no-hash choice, and lists /fresh/f1.txt, made and deleted within "
                     "one mount, from the log", has_hash and page.get_by_text("/fresh/f1.txt").count() > 0)
 
+    def step_ext_journal(self, page):
+        """ext journal on a volume whose journal is on another (an external journal): the form names that volume,
+        and the transaction the journal device holds is listed."""
+        self.open_volume(page, "ext-xjournal")
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        page.get_by_role("menuitem", name="ext journal…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        field = dialog.get_by_role("textbox", name=re.compile("Journal on another volume"))
+        has_field = field.count() > 0
+        if has_field:
+            field.first.fill("1")
+        self.shot(page, "ext-journal-dialog")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "ext-journal-results")
+        self.record("ext-journal", "ext journal takes the volume an external journal is on, and lists its "
+                    "transaction (the root directory's block)", has_field and page.get_by_text("a.txt -> 12").count() > 0)
+
     def step_yara(self, page):
         """YARA scan: the form wants rules, says why rules that do not compile are refused, and a rule over the FAT
         fixture's files gives rows."""
@@ -1155,7 +1177,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
