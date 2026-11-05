@@ -6581,7 +6581,10 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "names",
                        "names_json",
                        "likely_name", "likely_from", "likely_basis", "likely_seen", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
-                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256", "earlier_file"]
+                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256", "earlier_file",
+                       "names_now"]
+MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
+MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries", "changes_json", "entries_json"]
@@ -6677,6 +6680,29 @@ def run_ext_deleted(session, opts, log) -> Result:
                                     and len(dir_name) < MAX_PARENT_DIRS:
                                 dir_name[e["inode"]] = (e["name"], tag.fs_block)
     bs = layout.block_size
+    # Names on the volume now: deleted entries left in the slack of the live directories' blocks, naming a deleted
+    # inode (the cdexp MCP server's round 14). Read through the index's directories, whose blocks indexing read.
+    now_names: dict = collections.defaultdict(list)
+    index = getattr(session, "index", None)
+    if found and index is not None:
+        log("reading the live directories' blocks for deleted names")
+        read_bytes = 0
+        for count, row in enumerate(index.db.execute(
+                "SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL")):
+            if count >= MAX_PARENT_DIRS or read_bytes >= MAX_NOW_NAME_BYTES:
+                notes.append(f"names in the live directories' slack: read in the first {count} directories only")
+                break
+            try:
+                data = fs.get_inode(row["ref"]).open().read(MAX_DIR_READ)
+            except Exception:
+                continue
+            read_bytes += len(data)
+            for at in range(0, len(data) - bs + 1, bs):
+                for entry in extdeleted.dir_entries(data[at:at + bs], layout.inodes_count, layout.filetype) or ():
+                    if entry["state"] == "slack" and entry["inode"] in found and \
+                            len(now_names[entry["inode"]]) < MAX_NAMES_PER_INODE:
+                        now_names[entry["inode"]].append(row["path"].rstrip("/") + "/" + extdeleted.name_text(
+                            entry["name"]))
     result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
     owners: list | None = None
     owner_starts: list = []
@@ -6753,7 +6779,7 @@ def run_ext_deleted(session, opts, log) -> Result:
         return None, None
 
     budget = {"checks": MAX_TOTAL_BITMAP_CHECKS, "bytes": MAX_TOTAL_HASHED}
-    other_files = {"rows": 0}
+    other_files = {"rows": 0, "omitted": 0}
 
     def earlier_files(number, now):
         """A row for each other file the journal's copies show held this inode number before its last file (another
@@ -6765,7 +6791,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                                                            and inode.get("crtime") == now.get("crtime")):
                 continue
             others[(inode["generation"], inode.get("crtime"))] = (tx, inode)     # the latest copy of each
-        ordered = sorted(others.items(), key=lambda kv: kv[0][1] or 0)[:MAX_EARLIER_FILES]
+        # the newest by the journal's own order (not by crtime, which is the inode's: an edit could move it), and
+        # what the cap leaves out counted and said (the commit security review)
+        by_order = sorted(others.items(), key=lambda kv: kv[1][0].order)
+        newest = by_order[max(0, len(by_order) - MAX_EARLIER_FILES):]      # ([-0:] would keep them all)
+        other_files["omitted"] += len(others) - len(newest)
+        ordered = sorted(newest, key=lambda kv: kv[1][0].order)
         for i, ((generation, made), (tx, inode)) in enumerate(ordered):
             other_files["rows"] += 1
             # its name: live in a copy committed while it held the inode, from its making to its deletion (with a
@@ -7024,11 +7055,22 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None, **kind, "sha256": digest,
-                   "earlier_file": None}
+                   "earlier_file": None,
+                   "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
+                   if now_names.get(number) else None}
             yield from earlier_files(number, now)
         recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
-                              earlier_files=other_files["rows"])
+                              earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
+                              named_now=len(now_names))
+        if other_files["omitted"]:
+            result.notes.append(f"{other_files['omitted']} earlier file(s) not listed: more than {MAX_EARLIER_FILES} "
+                                f"of one inode number; the newest by the journal's order are listed")
+        if now_names:
+            result.notes.append(f"{len(now_names)} deleted inode(s) are named by deleted entries left in the slack of "
+                                f"the live directories' blocks, on the volume now (names_now, a JSON list of paths): "
+                                f"such an entry keeps no time, so it may be an earlier file's of the same inode "
+                                f"number, and it does not set likely_name")
         if other_files["rows"]:
             result.notes.append(f"{other_files['rows']} earlier file(s) of the same inode numbers, from the journal's "
                                 f"copies of their inodes (another generation or creation time): listed after the "

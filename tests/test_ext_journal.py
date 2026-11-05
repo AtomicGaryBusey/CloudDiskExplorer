@@ -669,3 +669,38 @@ def test_an_earlier_file_of_the_inode_number_is_a_row_of_its_own():
     assert earlier["created"].startswith("2019-10-16T") and earlier["size"] == len(facts["content"])
     assert earlier["recovery"].startswith("recoverable") and earlier["data_runs"]
     assert result.summary["earlier_files"] == 1 and any("1 earlier file(s)" in n for n in result.notes)
+
+
+def test_names_left_in_the_live_directories_slack(tmp_path):
+    """The cdexp MCP server's round 14: deleted names left in the slack of the directories on the volume now were not
+    read, only the journal's copies. names_now lists them (paths), without setting likely_name: such an entry keeps no
+    time, so it may be an earlier file's of the same inode number."""
+    from cdexp.index import Index
+
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 2, 0), ("/home", "/", "home", "dir", 0, fs.get("/home").inum, 0),
+                ("/home/alice", "/home", "alice", "dir", 0, fs.get("/home/alice").inum, 0)])
+    ix._finish({})
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fs=fs), index=ix)
+    result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
+    row = next(r for r in list(result.rows) if r["inode"] == facts["inode"])
+    assert json.loads(row["names_now"]) == ["/home/alice/notes.txt"]
+    assert row["likely_name"] is None                                     # not from the volume's slack alone
+    assert result.summary["named_now"] == 1 and any("names_now" in n for n in result.notes)
+
+
+def test_earlier_files_past_the_cap_are_counted(monkeypatch):
+    """The commit security review of 8aeb570: the cap on earlier files per inode dropped them silently, and by crtime."""
+    data, facts = _deleted_image()
+    data = bytearray(data)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x64, struct.unpack_from("<I", data, slot + 0x64)[0] + 1)
+    struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)
+    monkeypatch.setattr(ops, "MAX_EARLIER_FILES", 0)
+    rows, result = _run(data, "ext-deleted")
+    assert len(rows) == 1 and result.summary["earlier_files_omitted"] == 1
+    assert any(n.startswith("1 earlier file(s) not listed: more than 0") for n in result.notes)
