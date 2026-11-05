@@ -6613,11 +6613,66 @@ def _ext_layout(session, what):
     return session.volume.fs, extdeleted.Layout(session.volume.fs, notes), notes
 
 
-def _ext_journal(fs, notes, log):
-    """(journal, its transactions oldest first), or (None, []) with a note."""
+JOURNAL_DEV = 0x8                # ext incompat: this volume is an external journal device
+COMPAT_HAS_JOURNAL = 0x4
+
+
+def _external_journal(session, opts, fs, notes):
+    """The jbd2 journal's bytes on another volume of the same disk, named with --journal-volume (an external journal:
+    mke2fs -O journal_dev, its own ext superblock, the jbd2 superblock in the block after it), checked to be the one
+    this file system names (s_journal_uuid); or None. With no volume named, an external journal gets a note saying where
+    it is (the round 14 item: external journals)."""
+    import uuid as _uuid
+
+    from .disk import SubFile, get_volume
+
+    sb = fs.sb
+    wanted = bytes(sb.s_journal_uuid)
+    external = bool(sb.s_feature_compat & COMPAT_HAS_JOURNAL) and not sb.s_journal_inum
+    label = getattr(opts, "journal_volume", None)
+    if not label:
+        if external:
+            notes.append(f"the journal is on another device (an external journal, UUID {_uuid.UUID(bytes=wanted)}), "
+                         f"not read: name its volume with --journal-volume LABEL (API journal_volume)")
+        return None
+    if not external:
+        raise SystemExit("--journal-volume: this volume's journal is inside it, not on another device")
+    try:
+        other = get_volume(session.disk, label, getattr(session, "keys", None) or {})
+    except Exception as exc:
+        raise SystemExit(f"--journal-volume {label}: {cli._printable(str(exc))[:200]}")
+    other.fh.seek(1024)
+    head = other.fh.read(1024)
+    if len(head) < 1024 or struct.unpack_from("<H", head, 0x38)[0] != 0xEF53 or \
+            not struct.unpack_from("<I", head, 0x60)[0] & JOURNAL_DEV:
+        raise SystemExit(f"--journal-volume {label}: not an ext external journal device (no journal_dev superblock)")
+    if head[0x68:0x78] != wanted:
+        raise SystemExit(f"--journal-volume {label}: its UUID {_uuid.UUID(bytes=head[0x68:0x78])} is not the one "
+                         f"this file system's journal has ({_uuid.UUID(bytes=wanted)})")
+    block = 1024 << min(struct.unpack_from("<I", head, 0x18)[0], 6)
+    # the jbd2 superblock is in the block after the ext superblock's; the journal's block numbers (s_first, s_maxlen)
+    # count from the device's start, as the kernel's do (ext4_get_dev_journal)
+    start = (1024 // block + 1) * block
+    notes.append(f"the journal read from volume {cli._printable(label)}, an external journal device (UUID "
+                 f"{_uuid.UUID(bytes=wanted)})")
+    return SubFile(other.fh, 0, other.size), start
+
+
+def _ext_journal(fs, notes, log, external=None):
+    """(journal, its transactions oldest first), or (None, []) with a note. `external`: the journal's bytes on another
+    device (_external_journal)."""
     from . import jbd2
 
-    journal = jbd2.Journal.open(fs, notes)
+    if external is not None:
+        try:
+            journal = jbd2.Journal(external[0], notes, superblock_at=external[1])
+        except (ValueError, OSError, EOFError) as exc:
+            notes.append(f"no journal read: {exc}")
+            journal = None
+    elif fs.sb.s_feature_compat & COMPAT_HAS_JOURNAL and not fs.sb.s_journal_inum:
+        return None, []                             # an external journal not named: _external_journal noted it
+    else:
+        journal = jbd2.Journal.open(fs, notes)
     if journal is None:
         return None, []
     log("reading the journal")
@@ -6656,7 +6711,7 @@ def run_ext_deleted(session, opts, log) -> Result:
     dir_name: dict = {}             # a directory inode's name, and the block that named it
     txs = []
     if found:
-        journal, txs = _ext_journal(fs, notes, log)
+        journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
         if journal is not None:
             for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
                 if kind == "inode table":
@@ -7109,7 +7164,7 @@ def run_ext_journal(session, opts, log) -> Result:
     from . import extdeleted, jbd2
 
     fs, layout, notes = _ext_layout(session, "ext-journal")
-    journal, txs = _ext_journal(fs, notes, log)
+    journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
     result = Result("ext-journal", [(c, c.replace("_", " ")) for c in EXT_JOURNAL_COLUMNS], [], {})
     counts: Counter = Counter()
 

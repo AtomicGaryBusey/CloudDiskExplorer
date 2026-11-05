@@ -5495,6 +5495,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-hash", action="store_true", help="do not read the recoverable files' data for SHA-256")
     p.add_argument("--after", metavar="TIME", help="deleted at or after this time (ISO 8601, UTC unless it says)")
     p.add_argument("--before", metavar="TIME", help="deleted before this time")
+    p.add_argument("--journal-volume", metavar="LABEL", help="an external journal: the volume of this disk that holds "
+                                                             "it (mke2fs -O journal_dev), checked by its UUID")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -5502,6 +5504,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "time) and the blocks each logged, classified, with inode "
                                                      "changes against the volume now and directory entries, deleted "
                                                      "ones included")
+    p.add_argument("--journal-volume", metavar="LABEL", help="an external journal: the volume of this disk that holds "
+                                                             "it (mke2fs -O journal_dev), checked by its UUID")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

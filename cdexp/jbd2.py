@@ -62,10 +62,13 @@ class Transaction:
 class Journal:
     """A jbd2 journal read from a stream of its blocks (the journal inode's data)."""
 
-    def __init__(self, fh, notes: list | None = None):
+    def __init__(self, fh, notes: list | None = None, superblock_at: int = 0):
+        """`fh`: the journal's blocks, block 0 first. `superblock_at`: the byte where the jbd2 superblock is: 0 in a
+        journal inode; on an external journal device the block after its ext superblock, its block numbers counting
+        from the device's start (s_first and s_maxlen are the device's)."""
         self.fh = fh
         self.notes = notes if notes is not None else []
-        fh.seek(0)
+        fh.seek(superblock_at)
         sb = fh.read(1024)
         if len(sb) < 0x60:
             raise ValueError("the journal superblock is cut short")

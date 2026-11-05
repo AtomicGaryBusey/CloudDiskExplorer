@@ -50,8 +50,9 @@ KINDS = {
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
     "reiserfs-deleted": (("reiserfs",), {"no_hash": False, "format": "csv", "output": None}),
     "f2fs-deleted": (("f2fs",), {"earlier": False, "no_hash": False, "format": "csv", "output": None}),
-    "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "format": "csv", "output": None}),
-    "ext-journal": (("ext",), {"format": "csv", "output": None}),
+    "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "journal_volume": None,
+                               "format": "csv", "output": None}),
+    "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
@@ -296,7 +297,9 @@ class Analyses:
             opts["no_hash"] = body.get("hash", True) is False
         elif kind == "f2fs-deleted":
             opts.update(no_hash=body.get("hash", True) is False, earlier=body.get("earlier") is True)
-        elif kind == "ext-deleted":
+        if kind in ("ext-deleted", "ext-journal"):
+            opts["journal_volume"] = text("journal_volume") or None     # an external journal's volume, this disk's
+        if kind == "ext-deleted":
             opts["no_hash"] = body.get("hash", True) is False
             for key in ("after", "before"):
                 try:
