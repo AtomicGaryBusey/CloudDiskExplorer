@@ -313,7 +313,12 @@ class Layout:
                     self.fh.seek(start)
                     blocks[start] = self.fh.read(self.block_size)
                 piece = blocks[start][at - start:at - start + desc_size]
+                if len(piece) < desc_size:                # across a block's end (a crafted descriptor size)
+                    self.fh.seek(at)
+                    piece = self.fh.read(desc_size)
                 if len(piece) < desc_size:
+                    self.notes.append(f"the group descriptors end at group {g} of {groups} (past the volume's end): "
+                                      f"the groups after it are not read")
                     break
                 pieces.append(piece)
             table = b"".join(pieces)
