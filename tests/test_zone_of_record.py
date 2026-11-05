@@ -373,3 +373,37 @@ def test_tzdata_is_a_dependency():
 
     deps = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]["dependencies"]
     assert any(d.split(">")[0].split(";")[0].strip() == "tzdata" for d in deps)
+
+
+def test_check_times_lists_the_entries_accessed_before_created(tmp_path):
+    """The cdexp MCP server's carried-over ask (exFAT atime-before-btime flags): the flag `times` gives each entry,
+    listed for the whole volume by check-times on FAT and exFAT, deleted entries too."""
+    import json
+    from types import SimpleNamespace
+
+    from cdexp import ops
+    from cdexp.index import Index
+
+    sec = 1_000_000_000
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/copied.txt", "/", "copied.txt", "file", 1, 2, 0),
+                ("/same.txt", "/", "same.txt", "file", 1, 3, 0), ("/mixed.txt", "/", "mixed.txt", "file", 1, 4, 0),
+                ("/gone.txt", "/", "gone.txt", "file", 1, 5, 1)])
+    ix._finish({})
+    both = json.dumps({"utc_offsets": [-240, None, -240]})
+    for path, b, a, ntfs in (("/copied.txt", 100_000, 90_000, both), ("/same.txt", 100_001, 100_000, both),
+                             ("/mixed.txt", 100_000, 90_000, json.dumps({"utc_offsets": [-240, None, None]})),
+                             ("/gone.txt", 100_000, 50_000, both)):
+        ix.db.execute("UPDATE entries SET btime = ?, atime = ?, ntfs = ? WHERE path = ?", (b * sec, a * sec, ntfs, path))
+    ix.db.commit()
+    session = SimpleNamespace(index=ix, volume=SimpleNamespace(fs_type="exfat", label="0"),
+                              entry=lambda path: {"path": "/"})
+    result = ops.run_check_times(session, SimpleNamespace(path="/", only=None, history=False, also=[]), lambda m: None)
+    found = {r["path"]: r for r in result.rows}
+    assert set(found) == {"/copied.txt", "/gone.txt (deleted)"}       # same instant within 2 s; clocks not compared
+    assert found["/copied.txt"]["check"] == "exfat-order"
+    assert found["/copied.txt"]["detail"].startswith("accessed before it was created")
+    assert result.summary["coverage"]["exfat"] == {"entries checked": 4, "accessed before created": 2}
+    with pytest.raises(SystemExit, match="are NTFS checks"):
+        ops.run_check_times(session, SimpleNamespace(path="/", only=["usn"], history=False, also=[]), lambda m: None)

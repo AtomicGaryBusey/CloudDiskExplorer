@@ -8105,6 +8105,8 @@ def run_check_times(session, opts, log) -> Result:
 
     if session.volume.fs_type == "apfs":
         return _check_times_apfs(session, opts)
+    if session.volume.fs_type in ("fat", "exfat"):
+        return _check_times_fat(session, opts)
     _require_ntfs(session, "check-times")
     root = session.entry(opts.path)["path"]
     db = session.index.db
@@ -8253,6 +8255,60 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 # keep their files' times), 69 of them under /Users. Times forged with touch -t or Foundation's NSFileCreationDate
 # gave that last pattern, all three tested.
 APFS_ADDED_SLACK_NS = 60 * 1_000_000_000
+
+
+def _check_times_fat(session, opts) -> Result:
+    """check-times on FAT and exFAT: each entry whose accessed time is earlier than its created time (a copy sets the
+    access time, so it was carried over by a tool, set by hand, or a clock changed), at the access time's resolution
+    (a day on FAT, 2 s on exFAT) and on the same clock (exFAT times with and without a UTC offset are not compared):
+    the flag `times` gives each entry, listed for the volume (the cdexp MCP server's carried-over ask). From the
+    index alone, deleted entries too."""
+    import time
+
+    from . import timecheck, zoneofrecord
+
+    started = time.perf_counter()
+    fs_type = session.volume.fs_type
+    if opts.only or getattr(opts, "history", False) or getattr(opts, "also", None):
+        raise SystemExit(f"--only, --history and --also are NTFS checks; on {fs_type.upper()} check-times compares "
+                         f"each entry's accessed time with its created time")
+    root = session.entry(opts.path)["path"]
+    query = "SELECT * FROM entries WHERE btime IS NOT NULL AND atime IS NOT NULL"
+    params: tuple = ()
+    if root != "/":
+        query += " AND (path = ? OR substr(path, 1, ?) = ?)"
+        params = (root, len(root) + 1, root + "/")
+    findings, checked = [], 0
+    for row in session.index.db.execute(query, params):
+        checked += 1
+        said = zoneofrecord.times(row, fs_type, None)
+        for key, value in said.items():
+            if isinstance(value, dict) and value.get("flag"):
+                shown = lambda ns: cli._time_full(int(ns), True)  # noqa: E731
+                findings.append(timecheck.Finding(
+                    f"{fs_type}-order", row["ref"], row["path"] + (" (deleted)" if row["deleted"] else ""),
+                    f"{value['flag']} (accessed {shown(row['atime'])}, created {shown(row['btime'])}, both as "
+                    f"written)"))
+    summary = {"volume": session.volume.label, "path": root, "copies": [],
+               "coverage": {fs_type: {"entries checked": checked, "accessed before created": len(findings)}}}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        yield f"{fs_type}: " + "; ".join(f"{k} {v}" for k, v in summary["coverage"][fs_type].items()) + "\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in sorted(rows, key=lambda f: f["path"]):
+            yield (f"[{f['check']}] {f['severity']}: {cli._shown(f['path'], path=True)}  @{f['ref']}\n"
+                   f"    {cli._printable(f['detail'])}\n")
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "path": summary["path"], "coverage": summary["coverage"],
+                          "findings": list(rows)}, indent=2) + "\n"
+
+    result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
+                    {"txt": as_text, "json": as_json}, summary)
+    result.notes.append(f"{checked} entries with both times; {len(findings)} accessed before created; "
+                        f"{time.perf_counter() - started:.1f} s")
+    return result
 
 
 def _check_times_apfs(session, opts) -> Result:

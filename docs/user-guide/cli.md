@@ -4626,6 +4626,14 @@ writes the MFT directly, such as SetMace, changes `$STANDARD_INFORMATION` and `$
 updating them; timestomping through the Windows API (`SetFileTime`) updates them as NTFS itself does,
 so it is not reported here (`find --with truncated-times` and the time pattern cover that).
 
+On other file systems it checks what those keep. On APFS, each entry's times against each other and against when it
+was added to its folder (`apfs-order`, `apfs-added`). On FAT and exFAT, each entry whose accessed time is earlier than
+its created time (`fat-order`, `exfat-order`): a copy sets the access time, so one before the creation was carried
+over by a tool, set by hand, or a clock changed. It is compared at the access time's resolution (a day on FAT, 2 s on
+exFAT, whose created time has hundredths) and only on one clock (exFAT times with a UTC offset and without are not
+compared). This is the flag `stat` and the entry's `times` give, listed for the whole volume, deleted entries too,
+from the index alone. `--only`, `--history` and `--also` are NTFS's.
+
 ```
 cdexp check-times [-v LABEL] [--only mftmirr|i30|records|usn|logfile|history ...] [--json]
                   [--history] [--also SOURCE[:VOLUME] ...] DISK [PATH]

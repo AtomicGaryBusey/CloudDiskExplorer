@@ -39,7 +39,7 @@ KINDS = {
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     "check-image": (None, {"json": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False, "path": None}),
-    "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
+    "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                                    "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False, "lifecycles": False,
                        "summary": False, "format": "csv", "output": None}),
