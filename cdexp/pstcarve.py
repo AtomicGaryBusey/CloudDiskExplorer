@@ -532,6 +532,7 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
                     "sender": m.get("sender") or m.get("sent_representing"), "sender_address": smtp or email,
                     "sender_exchange_dn": email if email and email != smtp and email.startswith("/") else None,
                     "display_to": m.get("display_to"), "display_cc": m.get("display_cc"),
+                    "internet_message_id": m.get("internet_message_id"),
                     "recipients": _recipients(m.get("recipients")),
                     "delivered": m.get("delivered"), "submitted": m.get("submitted"), "created": m.get("created"),
                     "modified": m.get("modified"), "conversation_topic": m.get("conversation_topic"),

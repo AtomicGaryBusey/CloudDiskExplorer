@@ -66,6 +66,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
+  "mail-diff": "Compare mail",
   pageranges: "Page ranges",
   "check-disk": "Check disk",
   "check-image": "Check image",
@@ -166,6 +167,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "tasks", label: "Scheduled tasks…", icon: <CalendarLtr16Regular />, hint: "cdexp tasks: each scheduled task's file and registry copy, its last run and result, and hidden, removed or altered tasks" },
   { group: "Windows artifacts", kind: "srum", label: "SRUM…", icon: <Clock16Regular />, hint: "cdexp srum: per program and user, about hourly, the bytes each sent and received, its CPU and disk use, and the network connections (SRUDB.dat)" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
+  { group: "Windows artifacts", kind: "mail-diff", label: "Compare mail with…", icon: <SplitVertical16Regular />, hint: "cdexp mail-diff: this volume's mail against another's, message by message: added, removed, moved, deleted" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "macOS", kind: "tcc", label: "Privacy grants (TCC)…", icon: <ShieldCheckmark16Regular />, hint: "cdexp tcc: which apps the system or a user allowed or denied Full Disk Access, the camera, the microphone, the screen, control of other apps and so on, and when (TCC.db)" },
   { group: "macOS", kind: "biome", label: "Biome streams…", icon: <History16Regular />, hint: "cdexp biome: what was used and when (macOS 14 and later): apps in focus, web usage, Safari visits, menu items, and every other Biome stream's records" },
@@ -658,6 +660,9 @@ export function AnalysisDialog({
         return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times() };
       case "mail":
         return { ...withPaths(), ...(bodies ? { bodies: true } : {}) };
+      case "mail-diff":
+        if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
+        return { other_disk: otherDisk, other_volume: otherVolume };
       case "doc-meta":
         if (byContent && !lines(paths).length) return "Reading by contents needs a folder: enter one.";
         return { ...withPaths(), ...(byContent ? { by_content: true } : {}), ...(recovered ? { recovered: true } : {}) };
@@ -1457,11 +1462,12 @@ export function AnalysisDialog({
                 </>
               )}
 
-              {kind === "diff" && (
+              {(kind === "diff" || kind === "mail-diff") && (
                 <>
                   <span>
-                    This volume is A. Lists what was added, removed, modified, moved or (with deleted entries) deleted
-                    in B.
+                    {kind === "mail-diff"
+                      ? "This volume is A. Lists the messages added, removed, moved to other folders or deleted in B, matched by Message-ID (else by subject, sender and time)."
+                      : "This volume is A. Lists what was added, removed, modified, moved or (with deleted entries) deleted in B."}
                   </span>
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Disk B" style={{ flex: 1 }}>
@@ -1499,6 +1505,7 @@ export function AnalysisDialog({
                       </Dropdown>
                     </Field>
                   </div>
+                  {kind === "diff" && (<>
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Folder in A (--root-a)" style={{ flex: 1 }}>
                       <Input className="mono" value={rootA} placeholder="/" onChange={(_, d) => setRootA(d.value)} />
@@ -1547,6 +1554,7 @@ export function AnalysisDialog({
                       ))}
                     </div>
                   </Field>
+                  </>)}
                 </>
               )}
 

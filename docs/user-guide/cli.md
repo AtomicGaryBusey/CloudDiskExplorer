@@ -117,6 +117,7 @@ through unchanged (checked on Windows 11, 2026-10-30).
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
 | [`diff`](#diff) | Compare two volumes: files added, removed and changed | yes (both) |
+| [`mail-diff`](#mail-diff) | Compare two volumes' mail message by message: added, removed, moved, deleted | yes (both) |
 | [`unlock`](#unlock) | Verify and save a key for a BitLocker or LUKS volume, or the password of an archive (zip, 7z, RAR) | no |
 | [`azure tenants`](#azure-tenants) | List the tenants and subscriptions your `az login` can see | no |
 | [`azure blobs`](#azure-blobs) | List storage accounts, their containers, or the disk images in a container | no |
@@ -3069,6 +3070,26 @@ store,user,deleted,folder,orphan,subject,sender,from,...
 
 `kind` is `news` for a newsgroup post (its `Newsgroups` header, or for Outlook Express the groups its `Xref` names,
 in `newsgroups`), else `mail`: Outlook Express keeps newsgroups and mail in the same kind of folder file.
+
+
+### mail-diff
+
+Compare two volumes' mail, message by message: the same machine on two dates, a shadow copy against the live
+volume, or two machines.
+
+```
+cdexp mail-diff [-a LABEL] [-b LABEL] [--format csv|json] [-o FILE] DISK_A DISK_B [PATH ...]
+```
+
+`mail` is run on each side (Outlook's `.pst` and `.ost` with what their unused space still holds, Outlook Express's
+`.dbx`, mbox files), over the PATHs given or every store, and the messages matched: by Message-ID (Outlook's own
+property, so sent and draft mail match too, else the transport headers'), and a message with none by its subject,
+sender and time, which `matched_by` says. One row per message that changed: `added` (in B only), `removed` (in A
+only), `moved` (in both, its stores or folders other), or `deleted` (live in A, in B only a deleted or orphaned copy:
+Thunderbird's expunged, Outlook's recovered from unused space); with its `message_id`, `subject`, `from`, `date`,
+and `in_a` and `in_b`, each copy's `store :: folder`. The unchanged are counted in a note, not listed. A store either
+side could not read is said first: its messages are missing from the comparison. API: the analysis `mail-diff`, with
+`other_disk` and `other_volume` as `diff` takes them (feature `mail-diff`).
 
 ### lnk
 

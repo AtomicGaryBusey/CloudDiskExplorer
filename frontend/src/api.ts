@@ -200,6 +200,7 @@ export interface DiskInfo extends DiskSummary {
 }
 
 export type AnalysisKind =
+  | "mail-diff"
   | "check-volume"
   | "check-archive"
   | "check-times"

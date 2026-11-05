@@ -112,6 +112,7 @@ KINDS = {
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
+    "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
                     "folder_depth": 3, "into_images": False,
                     "label_a": None,
@@ -395,7 +396,8 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
                         after=text("after"), before=text("before"))
-        elif kind in ("lnk", "jumplists", "shellbags", "mail", "doc-meta", "explorer", "sticky-notes", "google-drive"):
+        elif kind in ("lnk", "jumplists", "shellbags", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
+                      "google-drive"):
             path = body.get("path")
             if isinstance(path, str):
                 path = [path] if path else None
@@ -680,11 +682,11 @@ class Analyses:
         opts = self._options(kind, body)
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
-                 "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
+                 "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
                  "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
-        if kind == "diff":
+        if kind in ("diff", "mail-diff"):
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
             if not isinstance(other_disk, str) or not isinstance(other_label, str):
                 raise ApiError(400, "other_disk and other_volume are required", "bad_request")
@@ -696,7 +698,7 @@ class Analyses:
             def work(job, log):
                 a, b = GuiSession(state), GuiSession(other)
                 job.sessions = [a, b]
-                return ops.run_diff(a, b, opts)
+                return ops.run_mail_diff(a, b, opts, log) if kind == "mail-diff" else ops.run_diff(a, b, opts)
             return self._run(title, kind, name, label, work)
         if kind == "collect" and not opts.dry_run:
             return self._collect(state, name, label, opts)

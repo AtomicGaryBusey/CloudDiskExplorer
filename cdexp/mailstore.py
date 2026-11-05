@@ -46,6 +46,7 @@ MAX_OUTPUT = 512 << 20         # bytes the worker may write back in all
 PR_DISPLAY_NAME = 0x3001
 PR_EMAIL_ADDRESS = 0x3003
 PR_SMTP_ADDRESS = 0x39FE
+PR_INTERNET_MESSAGE_ID = 0x1035     # the Message-ID, on sent and draft mail too (they have no transport headers)
 PR_RECIPIENT_TYPE = 0x0C15
 PR_ADDRTYPE = 0x3002
 RECIPIENT_TYPES = {1: "to", 2: "cc", 3: "bcc"}
@@ -161,7 +162,17 @@ def _properties(message, wanted: dict) -> dict:
 
 SENDER_PROPERTIES = {PR_SENDER_ADDRTYPE: "sender_addrtype", PR_SENDER_EMAIL_ADDRESS: "sender_email",
                      PR_SENDER_SMTP_ADDRESS: "sender_smtp", PR_SENT_REPRESENTING_SMTP_ADDRESS: "sent_representing_smtp",
-                     PR_DISPLAY_TO: "display_to", PR_DISPLAY_CC: "display_cc"}
+                     PR_DISPLAY_TO: "display_to", PR_DISPLAY_CC: "display_cc",
+                     PR_INTERNET_MESSAGE_ID: "internet_message_id"}
+
+
+def message_id(m: dict) -> str | None:
+    """A message's Message-ID, as mail diff matches it: the property Outlook keeps (sent mail has no headers), else
+    the transport headers'; without its angle brackets and spaces. None when it has none."""
+    for value in (m.get("internet_message_id"), m.get("header_message_id")):
+        if isinstance(value, str) and value.strip():
+            return value.strip().strip("<>").strip()[:998] or None
+    return None
 
 
 def _headers(text) -> dict:
@@ -331,6 +342,7 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "sender_exchange_dn": email if email and email != smtp and (
                 (props.get("sender_addrtype") or "").upper() == "EX" or email.startswith("/")) else None,
             "display_to": props.get("display_to"), "display_cc": props.get("display_cc"),
+            "internet_message_id": props.get("internet_message_id"),
             **{f"header_{k}": v for k, v in _headers(_call(message, "transport_headers")).items()},
             "recipients": _recipients(message),
             "delivered": _ns(_call(message, "get_delivery_time_as_integer")),

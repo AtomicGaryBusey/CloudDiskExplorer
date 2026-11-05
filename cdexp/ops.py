@@ -5044,8 +5044,8 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "from_owner", "note",
-                "body"]
+                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "message_id",
+                "from_owner", "note", "body"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
 UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
@@ -5172,7 +5172,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "submitted": _ns_text(item["sent"]), "created": None, "modified": None, "conversation_topic": None,
             "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
-            "from_owner": None,
+            "from_owner": None, "message_id": None,
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
             "body": None}
@@ -5354,7 +5354,7 @@ def run_mail(session, opts, log) -> Result:
                        or None, "attachment_count": None if m.get("attachments_unknown") else len(attachments),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
-                       "identifier": m.get("identifier"),
+                       "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
                        "from_owner": None if owner is None or (address := _mail_address(m)) is None
                        else address == owner,
                        "note": m.get("note"), "body": m.get("body")}
@@ -5438,6 +5438,82 @@ def run_mail(session, opts, log) -> Result:
                                       if no_reader else ""))
 
     return _simple_result("mail", MAIL_COLUMNS, rows)
+
+
+MAIL_DIFF_COLUMNS = ["change", "message_id", "matched_by", "subject", "from", "date", "in_a", "in_b", "detail"]
+MAX_MAIL_DIFF_MESSAGES = 2_000_000      # messages a side gives mail diff, at most
+
+
+def run_mail_diff(a, b, opts, log) -> Result:
+    """Two volumes' mail (run_mail on each: Outlook, Outlook Express, mbox), compared message by message: by
+    Message-ID, else by subject, sender and time. Each message added, removed, moved (its stores or folders differ) or
+    deleted (live in A, only an orphaned or deleted copy in B); the unchanged counted (the cdexp MCP server's
+    carried-over ask: mail diff by Message-ID)."""
+    import argparse
+
+    side_opts = argparse.Namespace(**{**vars(opts), "bodies": False})
+    sides, said = [], []
+    for name, session in (("A", a), ("B", b)):
+        log(f"reading side {name}'s mail")
+        result = run_mail(session, side_opts, log)
+        messages: dict = {}
+        for count, row in enumerate(result.rows):
+            if count >= MAX_MAIL_DIFF_MESSAGES:
+                said.append(f"{name}: more than {MAX_MAIL_DIFF_MESSAGES} messages: the rest are not compared")
+                break
+            if row.get("kind") not in ("mail", "news") or row.get("store") is None:
+                continue
+            ident = row.get("message_id")
+            key = ("id", ident) if ident else ("guess", ((row.get("subject") or "").strip().casefold(),
+                                                         (row.get("from") or row.get("sender") or "").casefold(),
+                                                         row.get("date") or row.get("submitted") or row.get("delivered")))
+            messages.setdefault(key, []).append(row)
+        sides.append(messages)
+        said += [f"{name}: {n}" for n in result.notes]
+        if result.summary.get("stores_not_read"):
+            said.insert(0, f"{name}: {result.summary['stores_not_read']} mail store(s) not read: their messages are "
+                           f"missing from this comparison (the notes from {name} below say which and why)")
+
+    def where(rows) -> str:
+        return "; ".join(sorted({f"{r['store']} :: {r.get('folder') or ''}" + (" (deleted)" if r.get("deleted")
+                                 or r.get("orphan") else "") for r in rows}))
+
+    def live(rows) -> bool:
+        return any(not r.get("deleted") and not r.get("orphan") for r in rows)
+
+    counts = {c: 0 for c in ("added", "removed", "moved", "deleted", "unchanged")}
+
+    def rows(result):
+        old, new = sides
+        for key in sorted(set(old) | set(new), key=lambda k: (k[0], str(k[1]))):
+            in_a, in_b = old.get(key, []), new.get(key, [])
+            first = (in_a or in_b)[0]
+            if in_a and not in_b:
+                change, detail = "removed", "in A, not in B"
+            elif in_b and not in_a:
+                change, detail = "added", "in B, not in A"
+            elif live(in_a) and not live(in_b):
+                change, detail = "deleted", "live in A; in B only as a deleted or orphaned copy"
+            elif where(in_a) != where(in_b):
+                change, detail = "moved", "in both, in other stores or folders"
+            else:
+                counts["unchanged"] += 1
+                continue
+            counts[change] += 1
+            yield {"change": change, "message_id": key[1] if key[0] == "id" else None,
+                   "matched_by": "Message-ID" if key[0] == "id" else "subject, sender and time (no Message-ID)",
+                   "subject": first.get("subject"), "from": first.get("from") or first.get("sender"),
+                   "date": first.get("date") or first.get("submitted") or first.get("delivered"),
+                   "in_a": where(in_a) or None, "in_b": where(in_b) or None, "detail": detail}
+        result.summary.update(counts, a=len(old), b=len(new))
+        result.notes.append(f"messages compared: {len(old)} in A, {len(new)} in B; {counts['added']} added, "
+                            f"{counts['removed']} removed, {counts['moved']} moved, {counts['deleted']} deleted, "
+                            f"{counts['unchanged']} unchanged (not listed). Matched by Message-ID (Outlook's own "
+                            f"property, else the transport headers'); a message with none by subject, sender and "
+                            f"time, which matched_by says. in_a and in_b give each copy's store :: folder")
+        result.notes.extend(said)
+
+    return _simple_result("mail-diff", MAIL_DIFF_COLUMNS, rows)
 
 
 def run_lnk(session, opts, log) -> Result:

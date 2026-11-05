@@ -318,7 +318,12 @@ class Sweep:
             if name.startswith("Check timestamps"):
                 self.record("analyses", "Check timestamps offers the records check, which needs no log",
                             page.get_by_role("checkbox", name="records").count() == 1)
-            if name.startswith("Compare"):
+            if name.startswith("Compare mail"):
+                self.record("analyses", "Compare mail asks for disk and volume B, and has none of diff's folder options",
+                            page.get_by_text("Disk B").count() == 1 and page.get_by_text("Volume B").count() == 1
+                            and page.get_by_label("Folder in A (--root-a)").count() == 0
+                            and page.get_by_text(re.compile("matched by Message-ID")).count() == 1)
+            elif name.startswith("Compare"):
                 self.record("analyses", "Compare offers a folder on each side (--root-a, --root-b)",
                             page.get_by_label("Folder in A (--root-a)").count() == 1
                             and page.get_by_label("Folder in B (--root-b)").count() == 1)

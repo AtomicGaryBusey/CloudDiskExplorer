@@ -3874,6 +3874,19 @@ def cmd_collect(args):
         sys.exit(1)
 
 
+def cmd_mail_diff(args):
+    """Two volumes' mail compared message by message (see ops.run_mail_diff)."""
+    import argparse as _argparse
+
+    from . import ops
+
+    a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
+    b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
+    _emit(ops.run_mail_diff(a, b, args, log), args.format, args.output)
+    a.close()
+    b.close()
+
+
 def cmd_diff(args):
     """Compare two volumes' indexes: files added, removed and modified (live entries only)."""
     import argparse as _argparse
@@ -5434,6 +5447,17 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
                    help="skip (and list) files larger than this; 0 for no limit (default: 16 GiB)")
     p.set_defaults(func=cmd_collect)
+
+    p = sub.add_parser("mail-diff", help="compare two volumes' mail message by message (by Message-ID, else subject, "
+                                         "sender and time): added, removed, moved, deleted")
+    p.add_argument("disk_a")
+    p.add_argument("disk_b", help="may be the same disk as disk_a, with another volume (a shadow copy)")
+    p.add_argument("--volume-a", "-a", default="auto", help="volume of disk_a (e.g. 1@vss1)")
+    p.add_argument("--volume-b", "-b", default="auto")
+    p.add_argument("path", nargs="*", help="mail stores, or folders of them, on both sides (default: every one)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p.set_defaults(func=cmd_mail_diff)
 
     p = sub.add_parser("diff", help="compare two volumes (e.g. a shadow copy and the live volume, or two snapshots)")
     p.add_argument("disk_a")
