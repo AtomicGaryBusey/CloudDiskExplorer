@@ -373,7 +373,7 @@ case), and the messages and docs on private files say what each platform does (p
   and data_runs on fat-orphans and udf-history rows, and fat-orphans' progress. New and open: 1. recovered files as
   entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. (done in round 11: diff pairs a "made and deleted
   between them" row with an added one as a move); 4. (done 2026-11-06: `ls`'s notes on a live exFAT directory, `exfat_dir` in the index) a coverage note when a
-  directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
+  directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. (done: check-image's `files` in round 9; check-disk's Storage Spaces mirror and parity ranges 2026-11-06, the rest of its ranges lie outside every partition) place check-image/check-disk ranges in the
   file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. (done: labels'
   raw bytes in hex in volinfo).
 - **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans

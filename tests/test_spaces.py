@@ -8,6 +8,8 @@ reader without Azure: it stripes a known disk image across two sparse "member" f
 import gzip
 import hashlib
 import io
+import json
+import re
 import struct
 from pathlib import Path
 
@@ -690,3 +692,25 @@ def test_gui_reads_a_mirror_and_checks_its_copies(mirror_pool, env, server):  # 
 
     text = _saved(server, job, "txt").decode()
     assert "mirror copies: 2 range(s) differ, 524288 bytes" in text
+
+
+def test_check_disk_names_the_files_in_the_stripes_that_do_not_match(stale_pool, tmp_path, monkeypatch, capsys):
+    """The MCP server's eval round 7 (item 5): check-disk's ranges inside the space name the files whose data is
+    there, as check-image's do. The three files that read wrong with m1 given are the ones named."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    spec = "spaces:" + "+".join(str(stale_pool / f"away-m{i}.vhdx") for i in (1, 2, 3)) + "#Stale"
+    cli.main(["check-disk", spec, "--json"])
+    rows = json.loads(capsys.readouterr().out)["regions"]
+    assert all("not indexed" in r["files"] for r in rows if r["what"].startswith("stripe does not match"))
+    from cdexp.disk import volumes
+
+    label = next(v.label for v in volumes(cli.open_any(spec)) if v.fs_type == "ntfs")
+    cli.main(["index", spec, "-v", label])
+    capsys.readouterr()
+    cli.main(["check-disk", spec, "--json"])
+    rows = [r for r in json.loads(capsys.readouterr().out)["regions"] if r["what"].startswith("stripe does not match")]
+    named = {name for r in rows for name in re.findall(r"/away/\S+?\.bin", r["files"])}
+    assert len(rows) == 17 and named == {"/away/f054_1048576.bin", "/away/f055_3000000.bin", "/away/f056_6291456.bin"}

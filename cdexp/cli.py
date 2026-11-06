@@ -4202,7 +4202,7 @@ def cmd_check_disk(args):
     from . import ops
 
     session = Session(args, need_volume=False)
-    _emit(ops.run_check_disk(session.disk, args, log), "json" if args.json else "txt")
+    _emit(ops.run_check_disk(session.disk, args, log, session.indexed_volumes()), "json" if args.json else "txt")
     session.close()
 
 

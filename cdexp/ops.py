@@ -9530,8 +9530,10 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
 
 # -- check-disk --------------------------------------------------------------------------------------
 
-def run_check_disk(disk, opts, log) -> Result:
-    """Space outside every partition: what was written there and what explains it (see cdexp/diskcheck.py)."""
+def run_check_disk(disk, opts, log, volumes=None) -> Result:
+    """Space outside every partition: what was written there and what explains it (see cdexp/diskcheck.py). A Storage
+    Spaces space's mirror copies that differ and stripes that do not match their parity lie inside its volumes: with
+    `volumes` (see place_findings), each such range also names the files whose data is there."""
     from . import diskcheck
 
     log("surveying the space outside the partitions")
@@ -9561,6 +9563,10 @@ def run_check_disk(disk, opts, log) -> Result:
                          "what": "stripe does not match its parity (Storage Spaces: a member holds older data than "
                                  "the others, or a write was cut off; what reads return there depends on which "
                                  "members are given)" + who, "finding": True})
+    inside = rows[len(report["regions"]):]          # the mirror and parity rows: ranges of the space itself
+    if inside and volumes:
+        log(f"naming the files in {len(inside)} range(s) of the space")
+        place_findings(inside, volumes, log)
     chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or diskcheck.unexplained_kind(r.kind))]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
@@ -9621,7 +9627,8 @@ def run_check_disk(disk, opts, log) -> Result:
             mark = "!" if r["finding"] else " "
             nonzero = " " * 17 if r["nonzero"] is None else f"{r['nonzero']:>8} non-zero"
             yield f"{mark} {r['offset']:>16} +{r['length']:<10} {nonzero}  {r['what']}" + \
-                  (f"  [{r['first_bytes']}]" if r["finding"] else "") + "\n"
+                  (f"  [{r['first_bytes']}]" if r["finding"] and r["first_bytes"] else "") + \
+                  (f"  files: {r['files']}" if r.get("files") else "") + "\n"
         for item in summary["extracted"]:
             yield f"extracted {item['offset']}+{item['length']} to {item['file']}  sha256={item['sha256']}\n"
 
@@ -9629,7 +9636,8 @@ def run_check_disk(disk, opts, log) -> Result:
         yield json.dumps({**summary, "regions": list(rows)}, indent=2) + "\n"
 
     result = Result("check-disk", [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"),
-                                   ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")],
+                                   ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")]
+                    + ([("files", "files")] if any("files" in r for r in rows) else []),
                     rows, {"txt": as_text, "json": as_json}, summary)
     if report["unexplained"]:
         result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "

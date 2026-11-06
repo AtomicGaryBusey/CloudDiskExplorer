@@ -662,7 +662,8 @@ class Analyses:
                                  lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
                                                                       self._indexed_volumes(disk_state)))
             return self._run(f"Check disk {name}", "check-disk", name, None,
-                             lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log))
+                             lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log,
+                                                                     self._indexed_volumes(disk_state)))
         if kind not in KINDS or kind in ("check-disk", "check-image"):  # disk-level
             raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
