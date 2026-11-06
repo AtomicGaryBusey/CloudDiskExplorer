@@ -579,3 +579,36 @@ def test_the_logon_screens_last_logon_against_the_sams():
     logon = {"source": winsys.LOGONUI, "user": "CORP\\informant", "sid": None, "written": 1427294759 * sec}
     winsys.compare_logons(logon, users, notes)                # a domain account is not the local one of that name
     assert logon["sam"]["user_last_logon"] is None
+
+
+def test_profiles_and_their_last_logon_and_logoff():
+    """The cdexp MCP server's round 12: profiles' last logon. ProfileList keeps each profile's last load (a logon) and
+    unload (a logoff) as two DWORDs each, Windows 7 and later; a domain account the SAM lacks is listed too, and
+    Windows' own service profiles are kept but not shown."""
+    from cdexp import cli, registry
+
+    software = hw.Key("SOFTWARE")
+    current = software.key("Microsoft").key("Windows NT").key("CurrentVersion").value("ProductName", hw.REG_SZ, "10")
+    profiles = current.key("ProfileList")
+    load = 133_000_000_000_000_000                         # a FILETIME: 2022-06-15
+    profiles.key("S-1-5-21-1-2-3-1001").value("ProfileImagePath", hw.REG_SZ, "C:\\Users\\alice") \
+        .value("LocalProfileLoadTimeHigh", hw.REG_DWORD, load >> 32) \
+        .value("LocalProfileLoadTimeLow", hw.REG_DWORD, load & 0xFFFFFFFF) \
+        .value("LocalProfileUnloadTimeHigh", hw.REG_DWORD, (load + 36_000_000_000) >> 32) \
+        .value("LocalProfileUnloadTimeLow", hw.REG_DWORD, (load + 36_000_000_000) & 0xFFFFFFFF)
+    profiles.key("S-1-5-21-7-7-7-2001").value("ProfileImagePath", hw.REG_SZ, "C:\\Users\\bob.CORP") \
+        .value("LocalProfileLoadTimeHigh", hw.REG_DWORD, 5)        # no Low: not decoded
+    profiles.key("S-1-5-18").value("ProfileImagePath", hw.REG_SZ, "%systemroot%\\system32\\config\\systemprofile")
+    found = winsys.summary(registry.open_hive(hw.hive(software))[0])
+    by_sid = {p["sid"]: p for p in found["profiles"]}
+    alice = by_sid["S-1-5-21-1-2-3-1001"]
+    assert alice["loaded"] == winsys.filetime(load) and alice["unloaded"] - alice["loaded"] == 3600 * 10**9
+    assert by_sid["S-1-5-21-7-7-7-2001"]["loaded"] is None and by_sid["S-1-5-18"]["service"] == "LocalSystem"
+    alice["user"] = "alice"
+    lines = cli.system_lines({**found, "artifact": "/Windows/System32/config/SOFTWARE", "location": "",
+                              "system": None, "shutdown_key": None, "replay": {"dirty": False, "format": None, "applied": 0, "notes": []}, "logs": []})
+    assert "profiles:        2 (ProfileList; loaded at logon, unloaded at logoff), latest first" in lines
+    assert lines[lines.index("profiles:        2 (ProfileList; loaded at logon, unloaded at logoff), latest first") + 1] \
+        .startswith("  S-1-5-21-1-2-3-1001: C:\\Users\\alice  (alice)")
+    assert any("bob.CORP  (not in the SAM" in line for line in lines)
+    assert not any("systemprofile" in line for line in lines)

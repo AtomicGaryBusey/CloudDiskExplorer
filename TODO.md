@@ -343,8 +343,8 @@ case), and the messages and docs on private files say what each platform does (p
   is "not on the volume", timezone's earlier zones.
 - **The MCP server's real-world round 12 (2026-10-22).** Done: pcap types, NTFS times before NTFS, the FAT label's
   time, fills named in check-disk (still unexplained: a pattern can carry data). Open: 4. hash_files on a deleted
-  exFAT entry whose clusters are in use again to name the live owner; 8. accounts: a "last user" summary (Winlogon
-  DefaultUserName and profiles' last logon); 9. decoders for zip headers, LNK and loose $I files. Also from its
+  exFAT entry whose clusters are in use again to name the live owner; 8. (done: the last user, 2644023; profiles' last logon and logoff from ProfileList, 2026-11-05, `system`'s
+  `profiles`) accounts: a "last user" summary (Winlogon DefaultUserName and profiles' last logon); 9. decoders for zip headers, LNK and loose $I files. Also from its
   scouting: a configurable User-Agent for HTTP sources (dfirmadness.com answers 406 to python-requests').
   From its adversarial review (low priority): udf-history's data_runs leave out unrecorded (sparse, allocated
   but not recorded) extents, so summing run lengths to place a byte in the file comes out low: mark the gaps or give

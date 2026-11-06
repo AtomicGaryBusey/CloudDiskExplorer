@@ -2795,6 +2795,15 @@ def system_lines(finding: dict) -> list[str]:
                          + (f"; {_printable(logon['user'])}'s own at {_time(sam['user_last_logon'])}"
                             if sam.get("user_last_logon") and sam.get("latest_last_logon") != sam["user_last_logon"]
                             else ""))
+    shown = [p for p in finding.get("profiles") or [] if not p.get("service")]
+    if shown:
+        lines.append(f"profiles:        {len(shown)} (ProfileList; loaded at logon, unloaded at logoff), latest first")
+        for p in sorted(shown, key=lambda p: p.get("loaded") or p.get("written") or 0, reverse=True):
+            who = _printable(p["user"]) if p.get("user") else "not in the SAM (a domain account, or deleted)"
+            lines.append(f"  {_printable(p['sid'])}: {_printable(p['path'] or '-')}  ({who})"
+                         + ("  [a .bak copy: a profile Windows could not load]" if p.get("backup") else ""))
+            lines.append(f"    loaded {_time(p['loaded'])}, unloaded {_time(p['unloaded'])}, key written "
+                         f"{_time(p['written'])}")
     lines.append(f"values from:     {finding['key']}")
     if finding.get("shutdown_key"):
         lines.append(f"last shutdown:   {_time(finding['shutdown_time'])} ({_printable(finding['system'])}, "

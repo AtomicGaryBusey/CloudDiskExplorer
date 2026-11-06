@@ -577,6 +577,38 @@ def _profile_sids(software, user: str) -> list[str]:
     return found
 
 
+MAX_PROFILES = 10_000
+SERVICE_SIDS = {"S-1-5-18": "LocalSystem", "S-1-5-19": "LocalService", "S-1-5-20": "NetworkService"}
+
+
+def _dword_pair(values, name: str) -> int | None:
+    """A FILETIME kept as two REG_DWORDs, NAMEHigh and NAMELow (ProfileList's LocalProfileLoadTime and Unload); None
+    when either is missing or not a DWORD."""
+    high, low = values.get(name + "High"), values.get(name + "Low")
+    if not isinstance(high, int) or not isinstance(low, int) or not 0 <= high < 1 << 32 or not 0 <= low < 1 << 32:
+        return None
+    return filetime(high << 32 | low)
+
+
+def profiles(software) -> list[dict]:
+    """Each user profile ProfileList keeps (the cdexp MCP server's round 12: profiles' last logon): its SID and folder,
+    when it was last loaded (LocalProfileLoadTime: a logon) and unloaded (LocalProfileUnloadTime: a logoff), Windows 7
+    and later, and the key's time. Domain accounts, which the SAM does not hold, are here too."""
+    key = _open(software, PROFILE_LIST)
+    found = []
+    for i, sub in enumerate(key.subkeys() if key is not None else ()):
+        if i >= MAX_PROFILES:
+            break
+        values = _values(sub)
+        path = _text(values, "ProfileImagePath")
+        found.append({"sid": sub.name, "path": path, "written": registry.filetime_ns(sub.timestamp),
+                      "loaded": _dword_pair(values, "LocalProfileLoadTime"),
+                      "unloaded": _dword_pair(values, "LocalProfileUnloadTime"),
+                      "service": SERVICE_SIDS.get(sub.name.upper()),
+                      "backup": sub.name.lower().endswith(".bak"), "user": None})
+    return found
+
+
 def summary(software, system=None) -> dict:
     """The product, version, owner and install date from SOFTWARE, the last shutdown from SYSTEM, and the installed
     programs."""
@@ -610,6 +642,7 @@ def summary(software, system=None) -> dict:
         if found["install_date"] is not None and abs(found["install_date"] - found["install_time"]) >= 1_000_000_000:
             found["notes"].append("InstallDate and InstallTime differ by a second or more")
     found["last_logon"] = last_logon(software)
+    found["profiles"] = profiles(software)
     if system is not None:
         shutdown = _shutdown(system)
         found["notes"] += shutdown.pop("notes")
@@ -705,12 +738,17 @@ def find_system(volume, disk, index) -> list[dict]:
                 except Exception as exc:
                     finding["system_error"] = _hive_error(system_row["path"], exc)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **summary(software, system))
-            if finding.get("last_logon"):
+            if finding.get("last_logon") or finding.get("profiles"):
                 sam_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SAM")
                 if sam_row is not None and sam_row["kind"] == "file":
                     try:
                         sam, _, _ = timezone.load_hive(volume, disk, index, sam_row)
-                        compare_logons(finding["last_logon"], accounts(sam)["users"], finding["notes"])
+                        users = accounts(sam)["users"]
+                        if finding.get("last_logon"):
+                            compare_logons(finding["last_logon"], users, finding["notes"])
+                        named = {u.get("sid"): u.get("name") for u in users if u.get("sid")}
+                        for profile in finding["profiles"]:
+                            profile["user"] = named.get(profile["sid"].removesuffix(".bak"))
                     except Exception as exc:
                         finding["notes"].append(f"SAM hive not read for its last logons: {_hive_error(sam_row['path'], exc)}")
         except Exception as exc:
