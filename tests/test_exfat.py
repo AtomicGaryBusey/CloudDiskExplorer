@@ -121,6 +121,11 @@ def test_oversized_directory_is_refused(volume):
     huge = exfat.Entry("big", 0, exfat.ATTR_DIRECTORY, False, 1 << 40, 1 << 40, 2, True, True, None, None, None)
     with pytest.raises(exfat.ExfatError, match="256 MiB"):
         fs.directory(huge)
+    from cdexp import index
+
+    fs.clusters = lambda entry: pytest.fail("an oversized directory's clusters were followed")   # the review of 905e64e
+    assert index._exfat_dir_state(fs, huge) == {"cluster": 2, "clusters": 0, "free": None,
+                                                "error": f"it claims {1 << 40} bytes (the maximum is 256 MiB)"}
 
 
 def test_contiguous_runs_are_one_range(volume):

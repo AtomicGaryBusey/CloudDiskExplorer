@@ -963,9 +963,12 @@ def _exfat_dir_state(fs, entry) -> dict:
     the volume's metadata disagreeing with itself (an unclean removal, a crafted volume, or a directory left behind
     when its parent was deleted): its entries may be overwritten by the next file written."""
     from .blob import scrub
-    from .exfat import ExfatError
+    from .exfat import MAX_DIRECTORY, ExfatError
 
     found = {"cluster": entry.first_cluster if entry.allocated else None, "clusters": 0, "free": None}
+    if entry.size > MAX_DIRECTORY:      # as ExFAT.directory refuses it (the listing's own error says so too)
+        found["error"] = f"it claims {entry.size} bytes (the maximum is 256 MiB)"
+        return found
     try:
         clusters = fs.clusters(entry)
         if fs.has_bitmap():
