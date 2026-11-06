@@ -637,7 +637,7 @@ then by name without regard to case (then by row, so pages never overlap or skip
 `X-Cdexp-Truncated` is `1` when more entries follow, else `0`. If `path` is a file, the array holds just
 that entry. A deleted directory that lists nothing because its first cluster is in use again (exFAT) comes with
 `X-Cdexp-Note` (percent-encoded) saying so, and naming the live directory that starts there now when there is one (a
-move, or the Recycle Bin): the entry's `exfat_recovery` holds the same. A deleted UDF directory whose own file entry
+move, or the Recycle Bin): the entry's `exfat_recovery` holds the same. A live exFAT directory that lists nothing gets a note naming the clusters read and the first one's volume offset, and one with clusters the allocation bitmap marks free gets a note on every page. A deleted UDF directory whose own file entry
 is gone (no times) lists nothing either, and its note points to the `udf-history` analysis, where earlier versions of
 the directories may still list it. A directory the index build could not list comes with an `X-Cdexp-Note` saying
 that what it holds is missing from the index, not absent from the volume, and why; a path under one that is not

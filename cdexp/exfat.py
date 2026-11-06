@@ -145,6 +145,11 @@ class ExFAT:
             cluster = struct.unpack("<I", raw)[0]
         return chain
 
+    def has_bitmap(self) -> bool:
+        """Whether the volume has an allocation bitmap cdexp could read (is_free answers False without one)."""
+        self.is_free(2)
+        return bool(self._bitmap)
+
     def is_free(self, cluster: int) -> bool:
         """Whether the allocation bitmap marks a cluster free (False when there is no readable bitmap)."""
         if self._bitmap is None:

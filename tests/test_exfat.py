@@ -205,3 +205,43 @@ def test_utc_offset_text():
         with pytest.raises(ValueError):
             parse_utc_offset(bad)
     assert parse_utc_offset("-16:00") == -960 and parse_utc_offset("+15:45") == 945
+
+
+def test_a_live_directory_that_lists_nothing_or_whose_clusters_are_free(tmp_path, monkeypatch, capsys):
+    """The MCP server's eval round 7: an empty listing says what was read (its clusters and where they are), and a
+    live directory the allocation bitmap marks free says so, listing or not. Made from the Linux image: /a/b/c's one
+    cluster zeroed (it lists nothing), and /many's first cluster cleared in the bitmap."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "exfat.img"
+    image.write_bytes(gzip.decompress((FIX / "exfat.img.gz").read_bytes()))
+    disk = LocalDisk(str(image))
+    vol = get_volume(disk, "0")
+    index = build_index(vol, disk, tmp_path / "first.sqlite", log=lambda *_: None)
+    state = {path: json.loads(index.lookup(path)["ntfs"])["exfat_dir"] for path in ("/a/b/c", "/many")}
+    assert state["/a/b/c"]["clusters"] == 1 and state["/a/b/c"]["free"] == 0
+    fs, place = vol.fs, getattr(vol, "offset", 0) or 0
+    bitmap_cluster, _ = fs._bitmap_at
+    index.db.close()
+    disk.close()
+    with open(image, "r+b") as fh:
+        fh.seek(place + state["/a/b/c"]["offset"])
+        fh.write(bytes(fs.cluster_size))
+        bit = state["/many"]["cluster"] - 2
+        fh.seek(place + fs.cluster_offset(bitmap_cluster) + bit // 8)
+        byte = fh.read(1)[0]
+        fh.seek(-1, 1)
+        fh.write(bytes([byte & ~(1 << bit % 8)]))
+    cli.main(["ls", str(image), "/a/b/c"])
+    out, err = capsys.readouterr()
+    assert out == "" and f"nothing listed from its 1 cluster (from cluster {state['/a/b/c']['cluster']}, at volume " \
+        f"offset {state['/a/b/c']['offset']}): they were read" in err
+    cli.main(["ls", str(image), "/many"])
+    out, err = capsys.readouterr()
+    assert len(out.splitlines()) == 300                                    # still listed: the note does not hide it
+    assert f"1 of its {state['/many']['clusters']} clusters (from cluster {state['/many']['cluster']}) is marked " \
+        "free in the allocation bitmap, though the directory is live" in err
+    cli.main(["ls", str(image), "/a"])
+    assert "note:" not in capsys.readouterr().err                          # nothing to say of a sound directory

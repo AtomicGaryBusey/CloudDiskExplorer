@@ -55,8 +55,9 @@ SCHEMA_VERSION = "20"  # 20: a non-resident NTFS attribute header cut off by its
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
-# 2: deleted directories entered while their clusters are free.
-EXFAT_READER = "2"
+# 2: deleted directories entered while their clusters are free; 3: each live directory's clusters and how many of them
+# the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns).
+EXFAT_READER = "3"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
@@ -914,6 +915,8 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             # kept in the ntfs column (the per-entry JSON of every file system that has such details).
             details = {"utc_offsets": list(child.offsets)} if any(
                 t is not None for t in (child.btime, child.mtime, child.atime)) else {}
+            if child.is_dir and not child.deleted:
+                details["exfat_dir"] = _exfat_dir_state(fs, child)
             if child.deleted:
                 details["exfat_deleted"] = _exfat_deleted_state(fs, child)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
@@ -952,6 +955,28 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
     return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+
+
+def _exfat_dir_state(fs, entry) -> dict:
+    """A live exFAT directory's clusters as its entry gives them: the first, how many, and how many the allocation
+    bitmap marks free (None without a readable bitmap). A live directory's clusters are all in use, so a free one is
+    the volume's metadata disagreeing with itself (an unclean removal, a crafted volume, or a directory left behind
+    when its parent was deleted): its entries may be overwritten by the next file written."""
+    from .blob import scrub
+    from .exfat import ExfatError
+
+    found = {"cluster": entry.first_cluster if entry.allocated else None, "clusters": 0, "free": None}
+    try:
+        clusters = fs.clusters(entry)
+        if fs.has_bitmap():
+            found["free"] = sum(1 for c in clusters if fs.is_free(c))
+    except (ExfatError, OSError) as exc:     # the listing itself says so too, if it fails the same way
+        found["error"] = scrub(str(exc))[:200]
+        return found
+    found["clusters"] = len(clusters)
+    if clusters:
+        found["offset"] = fs.cluster_offset(clusters[0])     # in the volume: where `read -v` finds its entries
+    return found
 
 
 def _exfat_deleted_state(fs, entry) -> dict:

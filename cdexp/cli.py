@@ -1916,8 +1916,14 @@ def unread_note(index, path: str) -> str | None:
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:
-    """Why a deleted directory lists nothing, where the volume tells (ls, and the API's X-Cdexp-Note)."""
-    if entry["kind"] != "dir" or not entry["deleted"] or rows:
+    """Why a deleted directory lists nothing, where the volume tells; what a live exFAT directory that lists nothing
+    was read from; and a live exFAT directory whose clusters the allocation bitmap marks free, listing or not (ls, and
+    the API's X-Cdexp-Note)."""
+    if entry["kind"] != "dir":
+        return None
+    if not entry["deleted"]:
+        return _exfat_dir_note(_ntfs_extra(entry).get("exfat_dir"), rows) if fs_type == "exfat" else None
+    if rows:
         return None
     state = _ntfs_extra(entry).get("exfat_deleted") if fs_type == "exfat" else None
     if state and state["contents"] == "first cluster in use again":
@@ -1927,6 +1933,27 @@ def empty_listing_note(entry, rows, fs_type) -> str | None:
         return ("a deleted UDF directory whose own file entry is gone (no times, nothing listed here); earlier "
                 "versions of the directories may still list it and what it held: udf-history")
     return None
+
+
+def _exfat_dir_note(state, rows) -> str | None:
+    """The note on a live exFAT directory (index.py's exfat_dir; none in an index built before EXFAT_READER 3)."""
+    if not state:
+        return None
+    if state.get("error"):
+        return None if rows else f"its clusters could not be followed ({state['error']}), so nothing was read"
+    count, free = state.get("clusters") or 0, state.get("free")
+    said = []
+    if free:
+        said.append(f"{free} of its {count} cluster{'s' if count != 1 else ''} (from cluster {state['cluster']}) "
+                    f"{'is' if free == 1 else 'are'} marked free in the allocation bitmap, though the directory is "
+                    f"live: the volume disagrees with itself (removed uncleanly, or crafted), and the next file "
+                    f"written may overwrite what it lists")
+    if not rows:
+        said.append("no first cluster, so nothing was read: an empty directory, or its entry was damaged" if not count
+                    else f"nothing listed from its {count} cluster{'s' if count != 1 else ''} (from cluster "
+                         f"{state['cluster']}, at volume offset {state.get('offset')}): they were read, and the "
+                         f"directory is not missing from the index (its raw bytes: read -v VOLUME DISK OFFSET)")
+    return "; ".join(said) or None
 
 
 def _held_now(session, row, cluster, table=None) -> str | None:
