@@ -1002,6 +1002,7 @@ Raw bytes at a byte offset, as JSON: `cdexp read`. Read-only.
 | `offset` | Required. Bytes, decimal or hex with `0x` |
 | `length` | Bytes to read, at most 65536 (default 512); decimal or `0x` hex |
 | `volume` | A volume label (from the disk's `volumes`, or `at:OFFSET[:SIZE]`): read from its first byte, decrypted when unlocked. Absent: the disk the image describes |
+| `decode` | `fat`: also `fat_entries`, the bytes decoded as FAT directory entries (`read --fat-entries`: the same objects as its `--json` lines). Anything else: `400` |
 
 Response `200`:
 
@@ -1011,7 +1012,7 @@ Response `200`:
 ```
 
 `read` is less than `length` when the read reaches the end (`size` bytes). `hex` holds `hexdump -C` style lines
-(offset of the disk or volume, 16 bytes, printable ASCII, everything else as `.`).
+(offset of the disk or volume, 16 bytes, printable ASCII, everything else as `.`). The feature `fat-entries` in `GET /api/info` says the server offers `decode`.
 
 | Status | Code | When |
 |---|---|---|

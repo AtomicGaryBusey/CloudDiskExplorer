@@ -1887,7 +1887,7 @@ For evidence you intend to keep, use `cp`, which also records hashes.
 Write raw bytes at a byte offset of the disk, or of one volume, to stdout. Nothing is written to the evidence.
 
 ```
-cdexp read [-v LABEL] [--hex] DISK OFFSET [LENGTH]
+cdexp read [-v LABEL] [--hex | --fat-entries [--json]] DISK OFFSET [LENGTH]
 ```
 
 Without `-v`, `OFFSET` counts from the start of the disk the image describes (a VHD's, VHDX's or E01's contents, not
@@ -1904,6 +1904,24 @@ to a terminal, where they could act as control sequences. Redirect or pipe the o
 cdexp read web01 0 512 --hex                 # the MBR
 cdexp read web01 -v 1 0x0 0x200 > boot.bin    # the volume's boot sector
 cdexp read web01 -v at:32256 1024 1024 --hex  # an ext superblock where the partition table lists nothing
+```
+
+`--fat-entries` decodes the bytes as FAT directory entries instead, 32 bytes each, with no file system needed: a
+directory cluster found in unallocated space, a carved image, or a damaged volume (carving). Each slot gets a row
+whatever its state: `live`, `deleted` (first byte E5), or `unused` (first byte 00, which ends a live directory, though
+carved data past it can still be an old entry). For each 8.3 entry: the offset of its slot, attributes, first cluster,
+size, modified and created times (the writer's wall clock: FAT keeps no zone), the 8.3 name, and the long name from
+the long-name entries before it when their checksum matches. A deleted entry's lost first character comes back from
+the long name, checked by the checksum, as in [Deleted FAT entries](#deleted-fat-entries); without one it is `?`. A
+deleted entry whose cluster's high 16 bits are 0 is marked: Windows clears them on FAT32. Long-name entries that no 8.3
+entry claims are a row of their own (`long name only`), runs of all-zero slots are one row (`empty`), and the bytes
+left over past the last full slot are a `partial` row. A slot that breaks FAT's rules (attribute bits FAT does not
+define, a character no 8.3 name may hold, a date or time out of range) is still decoded and shown, marked
+`IMPLAUSIBLE` with the reasons: random data decodes into such rows too, so judge them by those reasons, not by the
+fact that a row exists. `--json` prints one object per row. At most 2 MiB (65536 entries) are decoded at a time.
+
+```sh
+cdexp read usb -v 0 0x1a2000 4096 --fat-entries          # one 4 KiB cluster of a FAT32 volume
 ```
 
 ### recycle-bin

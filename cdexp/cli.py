@@ -3416,6 +3416,10 @@ def cmd_read(args):
     if offset >= size and length:
         raise SystemExit(f"{_printable(what)} has {size} bytes; offset {offset} is past its end")
     read = 0
+    if getattr(args, "fat_entries", False):
+        _read_fat_entries(args, fh, size, offset, length, what)
+        session.close()
+        return
 
     def counted():
         nonlocal read
@@ -3436,6 +3440,29 @@ def cmd_read(args):
     if read < length:
         log(f"{read} of {length} bytes: {_printable(what)} ends at byte {size}")
     session.close()
+
+
+def _read_fat_entries(args, fh, size, offset, length, what) -> None:
+    """read --fat-entries: the bytes decoded as FAT directory entries (cdexp/fatdirent.py), as text or JSON lines."""
+    from . import fatdirent, rawread
+
+    if length > fatdirent.MAX_BYTES:
+        raise SystemExit(f"--fat-entries decodes at most {fatdirent.MAX_BYTES} bytes at a time (65536 entries, FAT's "
+                         f"limit for one directory); read the range in pieces")
+    data = b"".join(rawread.chunks(fh, size, offset, length))
+    rows = fatdirent.decode(data, offset)
+    if args.json:
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False))
+    else:
+        print(f"{'offset':>14}  {'state':<7} {'attrs'}  {'cluster':>10}  {'size':>10}  {'modified':<19}  "
+              f"{'created':<22}  8.3 name  long name")
+        for line in fatdirent.as_text(rows):
+            print(_printable(line))
+    if len(data) < length:
+        log(f"{len(data)} of {length} bytes: {_printable(what)} ends at byte {size}")
+    log("note: times are the writer's wall clock (FAT keeps no zone); offsets are of the "
+        + ("volume" if args.volume is not None else "disk"))
 
 
 def _with_streams(rows, streams: bool = True, fs_type: str = "ntfs") -> list:
@@ -5386,7 +5413,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "it, the disk")
     p.add_argument("offset", help="byte offset, decimal or hex with 0x")
     p.add_argument("length", nargs="?", default="512", help="bytes to read (default 512); decimal or 0x hex")
-    p.add_argument("--hex", action="store_true", help="a hexdump -C style dump instead of the bytes")
+    shown = p.add_mutually_exclusive_group()
+    shown.add_argument("--hex", action="store_true", help="a hexdump -C style dump instead of the bytes")
+    shown.add_argument("--fat-entries", action="store_true",
+                       help="decode the bytes as FAT directory entries, 32 bytes each, live, deleted or unused, with "
+                            "their long names (carving: no file system needed); at most 2 MiB")
+    p.add_argument("--json", action="store_true", help="with --fat-entries: one JSON object per line")
 
     p = disk_command("volinfo", cmd_volinfo, "what a volume records about itself: label, serial number, identifiers, "
                                              "the software that formatted or last wrote it, and when (FAT, exFAT, "
