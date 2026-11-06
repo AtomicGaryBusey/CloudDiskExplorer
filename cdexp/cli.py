@@ -3452,8 +3452,8 @@ def _read_fat_entries(args, fh, size, offset, length, what) -> None:
     data = b"".join(rawread.chunks(fh, size, offset, length))
     rows = fatdirent.decode(data, offset)
     if args.json:
-        for row in rows:
-            print(json.dumps(row, ensure_ascii=False))
+        for row in rows:      # every non-ASCII character escaped: a carved name can hold C1 controls (U+009B, CSI)
+            print(json.dumps(row))
     else:
         print(f"{'offset':>14}  {'state':<7} {'attrs'}  {'cluster':>10}  {'size':>10}  {'modified':<19}  "
               f"{'created':<22}  8.3 name  long name")

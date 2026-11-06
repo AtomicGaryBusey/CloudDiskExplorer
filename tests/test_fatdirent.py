@@ -115,3 +115,17 @@ def test_the_api_decodes_on_request(server, image):
     assert "fat_entries" not in server.json("GET", f"/api/disks/f/bytes?volume=0&offset={at}&length=512")
     server.json("GET", f"/api/disks/f/bytes?volume=0&offset={at}&length=512&decode=ntfs", expect=400)
     assert "fat-entries" in server.json("GET", "/api/info")["features"]
+
+
+def test_a_name_with_terminal_controls_is_escaped_in_both_outputs(env, tmp_path, capsys):
+    """The commit security review of ce6b45b: --json had kept non-ASCII as is, so a long name holding U+009B (CSI, a
+    C1 control json.dumps does not escape) reached the terminal raw."""
+    name11 = b"EVIL    TXT"
+    image = tmp_path / "carved.bin"
+    image.write_bytes(_long("a\u009b2Jb", fatdeleted.short_checksum(name11)) + _slot(name11) + bytes(448))
+    for extra in (["--json"], []):
+        cli.main(["read", str(image), "0", "512", "--fat-entries", *extra])
+        out = capsys.readouterr().out
+        assert "\x9b" not in out and "\x1b" not in out
+    cli.main(["read", str(image), "0", "512", "--fat-entries", "--json"])
+    assert json.loads(capsys.readouterr().out.splitlines()[0])["long_name"] == "a\u009b2Jb"
