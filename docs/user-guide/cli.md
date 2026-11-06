@@ -5625,6 +5625,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
+| `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
 
 The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are unset.

@@ -398,3 +398,36 @@ def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
         assert blob.FAILED_REQUESTS.count > refused
     finally:
         server.shutdown()
+
+
+def test_the_user_agent_is_cdexps_or_the_one_configured(tmp_path, range_server, monkeypatch):
+    """The MCP server's round 12: dfirmadness.com answers 406 to requests' own User-Agent. cdexp sends its name and
+    version, or CDEXP_USER_AGENT; one a header cannot carry is refused before any request."""
+    from cdexp import __version__, blob
+
+    agents = []
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(200_000))
+    url = range_server(image)
+    monkeypatch.setattr(range_server.handler, "handle_one_request", _seeing(agents), raising=False)
+    monkeypatch.delenv("CDEXP_USER_AGENT", raising=False)
+    RemoteDisk(url, page=64 * 1024).read(10)
+    monkeypatch.setenv("CDEXP_USER_AGENT", "Mozilla/5.0 (examiner)")
+    RemoteDisk(url, page=64 * 1024).read(10)
+    assert agents[0] == f"cdexp/{__version__}" and agents[-1] == "Mozilla/5.0 (examiner)"
+    assert set(agents) == {f"cdexp/{__version__}", "Mozilla/5.0 (examiner)"}
+    seen = len(agents)
+    monkeypatch.setenv("CDEXP_USER_AGENT", "x\r\nX-Injected: 1")
+    with pytest.raises(blob.RemoteError, match="control character"):
+        RemoteDisk(url, page=64 * 1024)
+    assert len(agents) == seen
+
+
+def _seeing(agents):
+    import http.server
+
+    def handle_one_request(self):
+        http.server.BaseHTTPRequestHandler.handle_one_request(self)
+        if getattr(self, "headers", None) is not None and self.headers.get("User-Agent"):
+            agents.append(self.headers["User-Agent"])
+    return handle_one_request

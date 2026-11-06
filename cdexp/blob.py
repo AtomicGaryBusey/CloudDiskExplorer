@@ -51,6 +51,9 @@ MAX_RETRY_AFTER = 60
 # all), as a server that answers with errors (archive.org's 500s in agents' runs) often recovers within a minute,
 # while a host that does not answer at all should not hold every read that long.
 STATUS_WAITS = (0.5, 2, 8, 30)
+# The User-Agent every request carries: CDEXP_USER_AGENT when set, else cdexp's name and version. requests' own
+# ("python-requests/2.x") is refused by some servers (dfirmadness.com answers 406, round 12 of the MCP server's).
+USER_AGENT_ENV = "CDEXP_USER_AGENT"
 
 
 class _Failures:
@@ -114,6 +117,24 @@ class RemoteError(OSError):
 
 
 SOURCE = "the disk's source"
+
+
+def user_agent() -> str:
+    """The User-Agent header cdexp sends: CDEXP_USER_AGENT, else "cdexp/VERSION". ValueError for a value a header
+    cannot hold (a line break or other control character)."""
+    from . import __version__
+
+    value = os.environ.get(USER_AGENT_ENV, "").strip() or f"cdexp/{__version__}"
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise RemoteError(f"{USER_AGENT_ENV} holds a control character: a header cannot carry it")
+    return value
+
+
+def http_session() -> requests.Session:
+    """A requests.Session sending cdexp's User-Agent (one per thread: a Session is not thread-safe)."""
+    session = requests.Session()
+    session.headers["User-Agent"] = user_agent()
+    return session
 
 
 def _remote_error(message: str, target: str, status: int | None = None) -> RemoteError:
@@ -418,7 +439,7 @@ class RemoteDisk(io.RawIOBase):
         # requests.Session is not thread-safe, so keep one per thread.
         session = getattr(self._local, "session", None)
         if session is None:
-            session = self._local.session = requests.Session()
+            session = self._local.session = http_session()
             session.headers["x-ms-version"] = X_MS_VERSION
         return session
 

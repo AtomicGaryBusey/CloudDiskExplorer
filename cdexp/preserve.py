@@ -41,6 +41,8 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from .blob import http_session
+
 API_VERSION = "2023-11-03"
 SAMPLE = 1 << 20
 SAMPLES = 16
@@ -72,7 +74,7 @@ class Storage:
     """The few Blob service calls preserve needs, with a bearer token."""
 
     def __init__(self, token: str):
-        self.session = requests.Session()
+        self.session = http_session()
         self.token = token
 
     def call(self, method: str, url: str, headers: dict | None = None, data: bytes | None = None,
@@ -180,7 +182,7 @@ def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers
             return bytes(length)
         session = getattr(local, "session", None)
         if session is None:
-            session = local.session = requests.Session()
+            session = local.session = http_session()
         for attempt in range(4):
             try:
                 headers = {"Range": f"bytes={offset}-{offset + length - 1}", "x-ms-version": API_VERSION}
