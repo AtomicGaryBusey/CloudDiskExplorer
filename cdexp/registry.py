@@ -21,6 +21,7 @@ read for comparison, and regipy is the independent reader the tests check this m
 
 from __future__ import annotations
 
+import collections
 import struct
 from dataclasses import dataclass, field
 
@@ -266,7 +267,7 @@ def value_json(value) -> dict:
 MAX_SEGMENTS = 512
 MAX_SIBLINGS = 100_000       # subkeys of one key indexed to open them by name (each kept while the hive is)
 MAX_LOOKUP_NOTES = 1000      # notes kept on a hive (lookup_notes)
-MAX_INDEXED = 1_000_000      # subkeys indexed and kept per hive, all keys together; past it an index is not kept
+MAX_INDEXED = 1_000_000      # subkeys indexed and kept per hive, all keys together (least recently used go)
 
 
 def fold(name: str) -> str:
@@ -275,41 +276,44 @@ def fold(name: str) -> str:
 
 
 def _names(key) -> tuple[dict, dict, bool]:
-    """({name: [subkeys]}, {folded name: [subkeys]}, whether some were left out) of `key`, made once per key object
-    and kept on it: a loop opening many subkeys of one key reads its subkey list once, not once a name (the commit
-    security review of 1f32e0b)."""
-    index = getattr(key, "_cdexp_names", None)
-    if index is None:
-        exact: dict = {}
-        folded: dict = {}
-        capped = False
-        for i, sub in enumerate(key.subkeys()):
-            if i >= MAX_SIBLINGS:
-                capped = True
-                break
-            exact.setdefault(sub.name, []).append(sub)
-            folded.setdefault(fold(sub.name), []).append(sub)
-        index = (exact, folded, capped)
-        # Kept within a budget for the whole hive, as each key's subkey list can name the same cells again and
-        # again: a small crafted hive could otherwise make the kept indexes far larger than itself (the commit
-        # security review of 2264a9c). Past it, each lookup builds its index and lets it go.
-        hive = getattr(key, "hive", None)
-        used = getattr(hive, "_cdexp_indexed", 0)
+    """({name: [subkeys]}, {folded name: [subkeys]}, whether some were left out) of `key`. Made once per key and kept
+    in its hive's cache, so a loop opening many subkeys of one key reads its subkey list once, not once a name (the
+    commit security review of 1f32e0b). The cache holds at most MAX_INDEXED subkeys for the whole hive, as each
+    key's list can name the same cells again and again (that of 2264a9c): the least recently used indexes go first,
+    never the one in use, so a loop over one wide key still reads it once (that of 0a6fe08)."""
+    hive = getattr(key, "hive", None)
+    cache = getattr(hive, "_cdexp_index_cache", None)
+    if cache is None and hive is not None:
+        cache = collections.OrderedDict()
+        try:
+            hive._cdexp_index_cache = cache
+            hive._cdexp_indexed = 0
+        except AttributeError:
+            cache = None
+    if cache is not None and id(key) in cache:
+        cache.move_to_end(id(key))
+        return cache[id(key)][1]
+    exact: dict = {}
+    folded: dict = {}
+    capped = False
+    for i, sub in enumerate(key.subkeys()):
+        if i >= MAX_SIBLINGS:
+            capped = True
+            break
+        exact.setdefault(sub.name, []).append(sub)
+        folded.setdefault(fold(sub.name), []).append(sub)
+    index = (exact, folded, capped)
+    if cache is not None:
         count = sum(len(v) for v in exact.values())
-        if used + count <= MAX_INDEXED:
-            try:
-                key._cdexp_names = index
-                if hive is not None:
-                    hive._cdexp_indexed = used + count
-            except AttributeError:
-                pass
-        elif not getattr(hive, "_cdexp_budget_noted", False):
-            _note(key, None, f"more than {MAX_INDEXED} subkeys looked up in this hive: later lookups read each "
-                             f"key's subkey list again")
-            try:
+        cache[id(key)] = (key, index, count)          # the key held too, so its id is not reused while cached
+        hive._cdexp_indexed += count
+        while hive._cdexp_indexed > MAX_INDEXED and len(cache) > 1:
+            _, (_, _, dropped) = cache.popitem(last=False)
+            hive._cdexp_indexed -= dropped
+            if not getattr(hive, "_cdexp_budget_noted", False):
                 hive._cdexp_budget_noted = True
-            except AttributeError:
-                pass
+                _note(key, None, f"more than {MAX_INDEXED} subkeys looked up in this hive: the least recently "
+                                 f"used keys' indexes were let go, and are read again if wanted")
     return index
 
 

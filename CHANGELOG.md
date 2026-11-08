@@ -19,7 +19,8 @@ measured and validated.
   the hive, so none is lost where a reader keeps no list). Each key's subkeys are indexed once by name, so a loop
   opening many subkeys of one key no longer reads the whole list each time, and every shellbag value, empty or
   unreadable too, counts toward the shellbags limit (the commit security review of 1f32e0b). The kept indexes
-  stay within a million subkeys per hive; past that a lookup's index is not kept, and a note says so.
+  stay within a million subkeys per hive, the least recently used let go first (never the one in use), with a
+  note when any is.
 
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`
