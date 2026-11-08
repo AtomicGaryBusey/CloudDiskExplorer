@@ -578,7 +578,7 @@ listed here.
 | [libyal libesedb](https://github.com/libyal/libesedb)'s `esedbtools/windows_search.c` by Joachim Metz (LGPL-3.0) | How Windows Search scrambles and compresses its indexed text (the XOR mask, the value types), which `search-index` reimplements | Documentation |
 | Joachim Metz's ["Apple Unified Logging and Activity Tracing formats"](https://github.com/libyal/dtformats/blob/main/documentation/Apple%20Unified%20Logging%20and%20Activity%20Tracing%20formats.asciidoc) (libyal dtformats) and Mandiant's [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) | The tracev3, timesync, uuidtext and dsc layouts and the log record fields `cdexp/unifiedlog.py` reads (written from them; no code copied), checked against `log show` on an archive macOS collected | Documentation (Mandiant's: Apache-2.0) |
 | David Cowen's [FSEventsParser](https://github.com/dlcowen/FSEventsParser) and Yogesh Khatri's [mac_apt](https://github.com/ydkhatri/mac_apt) | The FSEvents page and record layouts (1SLD, 2SLD, 3SLD) `fsevents` reads (written from them; no code copied); the flag names were worked out again against Apple's FSEvents API on a macOS 27 VM | Documentation |
-| The [Android Open Source Project](https://source.android.com)'s `BinaryXmlSerializer` and `BinaryXmlPullParser` (frameworks/base, `com.android.internal.util`) | The Android Binary XML (ABX) layout `cdexp/abx.py` reads Android 12 and later settings files in (written from those classes; no code copied), checked against files built to its layout; not yet against a real phone's | Apache-2.0; used as documentation |
+| The [Android Open Source Project](https://source.android.com)'s `BinaryXmlSerializer` and `BinaryXmlPullParser` (frameworks/base, `com.android.internal.util`) | The Android Binary XML (ABX) layout `cdexp/abx.py` reads Android 12 and later settings files in (written from those classes; no code copied), checked against files built to its layout and against a Pixel 7a's on Android 14 (Josh Hickman's image, below) | Apache-2.0; used as documentation |
 | [ccl-segb](https://github.com/cclgroupltd/ccl-segb) by Alex Caithness (CCL Forensics) | The SEGB segment layouts (versions 1 and 2) `biome` reads macOS Biome streams from (written from that description; no code copied; version 2 checked on a macOS 27 VM's streams) | MIT; used as documentation |
 | Alastair Houghton's [mac_alias](https://github.com/dmgbuild/mac_alias) and Sarah Edwards's [mac4n6](https://www.mac4n6.com/) research on shared file lists | The bookmark data layout and keys `cdexp/bookmark.py` reads (written from it; no code copied), and where the recent item lists are; checked against Foundation's reading of the same bookmarks on a macOS 27 VM | Documentation (mac_alias: MIT) |
 | Yogesh Khatri's [spotlight_parser](https://github.com/ydkhatri/spotlight_parser) | The Spotlight store.db and dbStr map layouts, the item and value encodings `cdexp/spotlight.py` reads (written from it; no code copied); checked against the volume's own inodes on a macOS 27 VM | GPL-3.0; used as documentation |
@@ -906,6 +906,7 @@ them into `.cache`; the test skips without them); Android tablet volumes still t
 | 2019 Tuck Scenario | Digital Corpora | A macOS APFS system, read as the Mac boots it |
 | NPS 2009 Casper RW; NPS 2010 Emails; NPS 2013 Canon1; NPS 2011 Weapon Deletion, Weapons 2 and Control Scenarios | Digital Corpora | Read as published |
 | NPS 2009 Domexusers | Digital Corpora | In the test pass |
+| Android 14 Image (a Pixel 7a) | **Josh Hickman** ([The Binary Hick](https://thebinaryhick.blog)), hosted by Digital Corpora | The first real Android Binary XML files `cdexp/abx.py` was checked on: `settings_global.xml`, `settings_secure.xml`, `settings_system.xml` and `packages.xml` of its Cellebrite UFED extraction (369 packages), each read whole; `tests/fixtures/android14-pixel7a-settings_global.xml` is that `settings_global.xml`, one file of the image |
 | NPS 2009 HFS Journal Test | Simson Garfinkel | DMG images with HFS+, read as published |
 | Media Samples 10 (Video) | Arizona State University | In the test pass |
 | Magnet Virtual Summit 2023 | Magnet Forensics | A Windows 10 registry: transaction logs older than the hive (regipy#356), a Microsoft account in the SAM, and the network a laptop last joined |
@@ -920,7 +921,8 @@ Other public datasets used:
 | [Africa DFIR CTF 2021, week 1](https://archive.org/details/africa-dfirctf-2021-WK01) (CC BY-NC-ND 4.0) | DFIR.Science | A Windows 10 desktop in a 15-segment E01 on the Internet Archive; the cdexp MCP server's agents test against it, and its timeouts showed a failed read taken for "not this format" |
 
 No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their
-publishers' servers. Findings about the images themselves are in [docs/research-log.md](docs/research-log.md).
+publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, the Android 14 image's
+`settings_global.xml`), its row above says which part. Findings about the images themselves are in [docs/research-log.md](docs/research-log.md).
 
 ### Test data and documentation tools
 

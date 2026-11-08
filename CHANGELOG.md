@@ -28,6 +28,11 @@ measured and validated.
   stay within a million subkeys per hive, the least recently used let go first (never the one in use), with a
   note when any is.
 
+### Android Binary XML checked on a real phone's files
+- **Tested:** `abx.py` reads Android 14's `settings_global.xml`, `settings_secure.xml`, `settings_system.xml` and
+  `packages.xml` from Josh Hickman's Pixel 7a image (Digital Corpora) whole, every tag closed; its
+  `settings_global.xml` is now a test fixture, and the time zone's `auto_time` and `auto_time_zone` are read from it.
+
 ### on_volume: one set of words in search-index, spotlight and installs
 - **Changed:** `on_volume` is `live` (there) and `missing` (nothing there) in all three, where search-index said
   `yes`/`no`, spotlight `yes`/`no` and installs `not found`; search-index's `no` (nothing at the path) and

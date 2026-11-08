@@ -1,7 +1,11 @@
-"""Android Binary XML (cdexp/abx.py), from files written here as AOSP's BinaryXmlSerializer writes them (no phone's
-own file to test against yet)."""
+"""Android Binary XML (cdexp/abx.py), from files written here as AOSP's BinaryXmlSerializer writes them, and from a
+phone's own file: tests/fixtures/android14-pixel7a-settings_global.xml, /data/system/users/0/settings_global.xml of
+Josh Hickman's Android 14 image (a Pixel 7a, build UQ1A.240105.004; Digital Corpora, corpora/mobile/android_14),
+taken from its Cellebrite UFED extraction."""
 
+import hashlib
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -102,3 +106,28 @@ def test_bad_utf8_and_a_lone_surrogate_are_replaced_not_raised():
         data = abx.MAGIC + bytes([abx.T_INTERNED << 4 | abx.START_TAG]) + b"\xff\xff\x00\x01x" + \
             bytes([abx.T_STRING << 4 | abx.ATTRIBUTE]) + b"\xff\xff\x00\x01v" + struct.pack(">H", len(raw)) + raw
         assert list(abx.events(data)) == [("start", "x", {"v": shown})]
+
+
+REAL = Path(__file__).parent / "fixtures" / "android14-pixel7a-settings_global.xml"
+REAL_SHA256 = "3ae8f916b3b4956141ca7a74c5dc7313150cbd5f6555fef6f63ba8de916a1f66"
+
+
+def test_a_phones_own_settings_file_reads_whole():
+    """The first real file: Android 14's settings_global.xml, every token read and every tag closed."""
+    data = REAL.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == REAL_SHA256 and abx.is_abx(data)
+    events = list(abx.events(data))
+    assert len(events) == 498 and events[0] == ("start", "settings", {"version": "220"})
+    assert sum(e[0] == "start" for e in events) == sum(e[0] == "end" for e in events) == 249
+    settings = {e[2]["name"]: e[2] for e in events if e[0] == "start" and e[1] == "setting"}
+    assert settings["device_name"]["value"] == "Pixel 7a"           # as the image's documentation gives the phone
+    assert settings["carrier_app_names"]["value"] == "com.google.android.apps.tycho:Google Fi"
+    assert (settings["auto_time"]["value"], settings["auto_time_zone"]["value"]) == ("1", "1")
+    assert settings["auto_time"]["package"] == "android" and settings["auto_time"]["id"].isdigit()
+
+
+def test_the_time_zone_reads_the_phones_own_settings():
+    from cdexp import timezone
+
+    assert timezone._abx_settings(REAL.read_bytes(), ("auto_time_zone", "auto_time")) == {
+        "auto_time_zone": "1", "auto_time": "1"}

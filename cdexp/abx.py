@@ -1,6 +1,8 @@
 """Android Binary XML (ABX): how Android 12 and later store many of its XML files (settings_global.xml,
 packages.xml, ...). Read from the layout AOSP's BinaryXmlSerializer and BinaryXmlPullParser define
-(frameworks/base/core/java/com/android/internal/util/, Apache 2.0); not yet checked against a phone's own file.
+(frameworks/base/core/java/com/android/internal/util/, Apache 2.0). Checked against a phone's own files: Android
+14's settings_global.xml, settings_secure.xml, settings_system.xml and packages.xml on a Pixel 7a (Josh Hickman's
+image on Digital Corpora; tests/test_abx.py).
 
 The file starts with "ABX\\0". Then tokens, each one byte: the low four bits the token (START_DOCUMENT 0,
 END_DOCUMENT 1, START_TAG 2, END_TAG 3, TEXT 4 ... DOCDECL 10, ATTRIBUTE 15), the high four the type of what follows
