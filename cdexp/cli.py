@@ -1977,6 +1977,21 @@ def _held_now(session, row, cluster, table=None) -> str | None:
     return ", ".join(live) + (f" and {more} more" if more else "") if live else None
 
 
+def reused_note(session, row) -> str | None:
+    """For a deleted FAT or exFAT entry whose clusters are in use again: the live files that hold them now, as a
+    clause to add to the error of a read that failed for it (the cdexp MCP server's round 12: hash_files said only
+    that the clusters were in use, not by what). None for any other entry."""
+    if not row["deleted"] or session.volume.fs_type not in ("fat", "exfat"):
+        return None
+    extra = _ntfs_extra(row)
+    state = extra.get("exfat_deleted") or extra.get("fat_deleted") or {}
+    if "in use again" not in str(state.get("contents") or ""):
+        return None
+    held = _held_now(session, row, state.get("cluster"))
+    return (f"its clusters are held now by {held}" if held else
+            "its clusters are in use again by data no indexed file holds (an orphaned directory's file, or metadata)")
+
+
 def _exif_fields(session, row, file_type: str | None = None, opened=None) -> list[tuple[str, str]]:
     """stat's lines for a photo: where its GPS says it was taken, and when (exif.py); none when it says neither."""
     from . import exif
@@ -3362,9 +3377,15 @@ def cmd_cat(args):
     if args.before_recall and (ads or attr_type is not None or args.raw):
         raise SystemExit("--before-recall reads a file's main contents, without --raw")
     start, length = _cat_range(args, size if size is not None else entry["size"] or 0)
-    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                             raw=args.raw, before_recall=args.before_recall, start=start, length=length):
-        out.write(data)
+    try:
+        for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
+                                 raw=args.raw, before_recall=args.before_recall, start=start, length=length):
+            out.write(data)
+    except Exception as exc:
+        note = None if isinstance(exc, BrokenPipeError) else reused_note(session, entry)
+        if note:
+            raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
+        raise
     out.flush()
     log(str(session.disk.stats))
     session.close()

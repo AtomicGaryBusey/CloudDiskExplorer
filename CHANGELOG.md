@@ -610,6 +610,11 @@ measured and validated.
   the OSDFCon 2019 webserver, its 64 USER_PROCESS rows: vulnosadmin (1000) 36, root (0) 16, webmin (1001) 4, mail (8)
   4, and 4 `UNKNOWN` with no uid. (The commit that added this said all 60 were vulnosadmin's; they are not.)
 
+### Reads of deleted FAT and exFAT files whose clusters are in use again
+- **Changed:** `cat` and the download route (which the MCP server's `hash_files` and `read_file` use) fail as before
+  for such a file, and their error now names the live files that hold the clusters now (`its clusters are held now
+  by /extended.bin`), as `stat` and `doc-meta` already did. The cdexp MCP server's round 12.
+
 ### recycle-bin: record files anywhere
 - **Added:** `recycle-bin PATH`: `$I` and `INFO2` files outside a Recycle Bin folder (copied out of one, or carved and
   saved), or every one under a folder; a file named directly is read by its name, or, renamed, as `$I` and then as

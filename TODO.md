@@ -342,7 +342,7 @@ case), and the messages and docs on private files say what each platform does (p
   ext last_mounted_on cut at the NUL with the rest as residue, find exclude as a list, recycle-bin to say why an item
   is "not on the volume", timezone's earlier zones.
 - **The MCP server's real-world round 12 (2026-10-22).** Done: pcap types, NTFS times before NTFS, the FAT label's
-  time, fills named in check-disk (still unexplained: a pattern can carry data). Open: 4. hash_files on a deleted
+  time, fills named in check-disk (still unexplained: a pattern can carry data). Open: 4. (done 2026-11-07: the download route's 502 and `cat`'s error name the live files, `its clusters are held now by ...`) hash_files on a deleted
   exFAT entry whose clusters are in use again to name the live owner; 8. (done: the last user, 2644023; profiles' last logon and logoff from ProfileList, 2026-11-05, `system`'s
   `profiles`) accounts: a "last user" summary (Winlogon DefaultUserName and profiles' last logon); 9. (done 2026-11-07: zip headers were `zipscan`, LNK files `lnk PATH`; loose $I files now `recycle-bin PATH`, a renamed one read by its content) decoders for zip headers, LNK and loose $I files. Also from its
   scouting: (done 2026-11-06: `CDEXP_USER_AGENT`, default `cdexp/VERSION`) a configurable User-Agent for HTTP sources (dfirmadness.com answers 406 to python-requests').

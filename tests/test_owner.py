@@ -295,3 +295,24 @@ def test_aff4_names_its_unreadable_ranges(tmp_path):
     assert disk.unread_sectors(799000, 5000) == [(1562, 7)]
     assert disk.unread_sectors(0, 4096) == [] and disk.unread_sectors(600000, 100) == []    # data, a symbolic 61
     disk.close()
+
+
+def test_a_read_of_a_deleted_file_whose_clusters_are_in_use_again_names_who_holds_them(env, server, tmp_path, capsys):
+    """The cdexp MCP server's round 12: hash_files (the download route) on a deleted exFAT entry whose clusters are
+    in use again said only that they were, not by what; stat and doc-meta already could. cat says it too."""
+    image = _image(tmp_path, "exfat.img.gz")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["cat", str(image), "/staging/stale.bin"])
+    assert "in use again" in str(exc.value) and "its clusters are held now by /extended.bin" in str(exc.value)
+    server.json("POST", "/api/disks", {"name": "x", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("x", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    ticket = server.json("POST", vol_url("x", label, "download-ticket"), {"path": "/staging/stale.bin"},
+                         expect=201)["ticket"]
+    response, raw = server.request("GET", vol_url("x", label, "download", ticket=ticket), token=False)
+    assert response.status == 502 and "its clusters are held now by /extended.bin" in json.loads(raw)["error"]
+    # a live file's read is not touched
+    ticket = server.json("POST", vol_url("x", label, "download-ticket"), {"path": "/extended.bin"},
+                         expect=201)["ticket"]
+    assert server.request("GET", vol_url("x", label, "download", ticket=ticket), token=False)[0].status == 200

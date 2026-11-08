@@ -1860,10 +1860,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 first = next(chunks, b"")
             except Exception as exc:
-                raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}", "read_failed") from None
+                note = self._reused_note(state, volume, entry)
+                raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}" + (f"; {note}" if note else ""),
+                               "read_failed") from None
             # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
             self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                       "Cache-Control": "no-store", **told}, first, chunks)
+
+    @staticmethod
+    def _reused_note(state, volume, entry) -> str | None:
+        """A deleted FAT or exFAT file whose clusters are in use again: which live files hold them now (cli.reused_note;
+        the cdexp MCP server's round 12, hash_files). Called with fs_lock held; index_lock is taken after it."""
+        try:
+            with state.index_lock:
+                return cli.reused_note(SimpleNamespace(volume=volume, index=state.require_index()), entry)
+        except Exception:
+            return None
 
     @staticmethod
     def _range(query, entry, stream, variant) -> tuple[int, int | None]:
