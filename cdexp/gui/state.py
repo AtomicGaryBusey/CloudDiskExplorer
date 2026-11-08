@@ -136,6 +136,8 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         extra = _ntfs_extra(row)
         if "fat_deleted" in extra:
             found["fat_recovery"] = {"short_name": extra.get("fat_short"), **extra["fat_deleted"]}
+        if extra.get("carved"):     # not in the index: the directory entry at its ref, decoded where it is
+            found["carved"] = extra["carved"]
     return found
 
 
@@ -415,6 +417,24 @@ class VolumeState:
         if index is None:
             raise ApiError(409, f"volume {self.label} is not indexed yet", "not_indexed", job=self.index_job)
         return index
+
+    def carved_entry(self, path, ref=None):
+        """FAT: for "@N" that the index has no entry for, the directory entry at volume byte N decoded where it is
+        (cli.carved_fat_entry: a file fat-orphans recovered, by its entry_offset); None otherwise. Takes fs_lock, so
+        call it with index_lock released (the order is fs_lock, then index_lock). 404 when no entry can be there."""
+        path = str(path or "")
+        if ref is None and re.fullmatch(r"@\d+", path):
+            offset = int(path[1:])
+        elif ref is not None and re.fullmatch(r"\d+", str(ref)) and path.startswith(f"/(directory entry at {ref})/"):
+            offset = int(ref)           # the path and ref such an entry was given as (a download ticket keeps both)
+        else:
+            return None
+        with self.fs_lock:
+            volume = self.open_volume()
+            try:
+                return cli.carved_fat_entry(volume, offset)
+            except ValueError as exc:
+                raise ApiError(404, f"not found: {path}: {scrub(str(exc))}", "not_found") from None
 
     def reset_index(self):
         with self.index_lock:

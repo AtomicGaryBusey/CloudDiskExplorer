@@ -549,3 +549,46 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
             yield from batch()
     if pending:
         yield from batch()
+
+
+# -- an entry at a given offset -----------------------------------------------------------------
+
+CARVED_PIECES = 20          # long-name slots looked for before an 8.3 entry (a 255-character name takes 20)
+
+
+def entry_at(fs, offset: int) -> Deleted:
+    """The 8.3 directory entry at volume byte `offset`, wherever it is (an orphaned directory's file, which
+    fat-orphans names by its entry_offset, or one carved from free space), with its long name from the long-name
+    slots before it in the same cluster (or the FAT12/16 root directory), as the index reads a deleted one. Raises
+    ValueError when no 8.3 entry can be there."""
+    root_start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
+    data_start = fs.first_data_sector * fs.sector_size
+    end = data_start + (data_clusters(fs) - 2) * fs.cluster_size
+    if offset % 32 or not root_start <= offset < end - 31:
+        raise ValueError(f"byte {offset} is not a directory entry's place: entries are 32 bytes at multiples of 32 "
+                         f"in the root directory or the data area (bytes {root_start} to {end})")
+    fs.fh.seek(offset)
+    slot = fs.fh.read(32)
+    if len(slot) < 32:
+        raise ValueError(f"byte {offset} is past the volume's end")
+    if slot == bytes(32):
+        raise ValueError(f"the 32 bytes at {offset} are all zero: no directory entry")
+    if slot[11] == ATTR_LONG_NAME:
+        raise ValueError(f"the entry at {offset} is a long-name slot: its 8.3 entry follows it (a multiple of 32 "
+                         f"bytes later)")
+    if slot[11] & ATTR_VOLUME_ID and not slot[11] & ATTR_DIRECTORY:
+        raise ValueError(f"the entry at {offset} is the volume label")
+    if slot[:2] in (b". ", b".."):
+        raise ValueError(f"the entry at {offset} is a directory's own \".\" or \"..\" entry")
+    floor = max(root_start, offset - CARVED_PIECES * 32) if offset < data_start else \
+        max(offset - CARVED_PIECES * 32, offset - (offset - data_start) % fs.cluster_size)
+    fs.fh.seek(floor)
+    before = fs.fh.read(offset - floor)
+    pieces: list[bytes] = []
+    for at in range(len(before) - 32, -1, -32):
+        piece = before[at:at + 32]
+        if piece[11] != ATTR_LONG_NAME:
+            break
+        pieces.insert(0, piece)
+    name = recover_name(slot, pieces, kept=slot[0] != DELETED)
+    return Deleted(fs, slot, name, offset)

@@ -442,3 +442,33 @@ def test_the_continuation_is_budgeted_for_the_volume(long_folder, monkeypatch):
         assert len(looked) == 3
     finally:
         disk.close()
+
+
+def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, windows, capsysbinary):
+    """The cdexp MCP server's eval round 7: fat-orphans' files were rows only, not entries the file commands and
+    routes take. On FAT, @N for an offset the index has no entry at is the directory entry at that byte, decoded
+    there: fat-orphans' entry_offset."""
+    image = windows / "winorph.vhd"
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    secret = [json.loads(line) for line in _out(capsysbinary).splitlines()][1]
+    at = secret["entry_offset"]
+    assert _cat(image, f"@{at}", capsysbinary) == b"child secret"
+    cli.main(["stat", str(image), f"@{at}"])
+    out, err = capsysbinary.readouterr()
+    assert b"secret notes.txt" in out and b"not in the index" in err
+    for bad, why in ((at + 1, "multiples of 32"), (at - 32, "long-name slot"), (1, "multiples of 32")):
+        with pytest.raises(SystemExit, match=why):
+            cli.main(["cat", str(image), f"@{bad}"])
+    server.json("POST", "/api/disks", {"name": "c", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("c", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    entry = server.json("GET", vol_url("c", "0", "entry", path=f"@{at}"))
+    assert entry["name"] == "secret notes.txt" and entry["deleted"] and entry["size"] == 12
+    assert "not in the index" in entry["carved"] and entry["fat_recovery"]["contents"] == fatdeleted.READABLE
+    response, raw = server.request("GET", vol_url("c", "0", "download", path=f"@{at}"))
+    assert response.status == 200 and raw == b"child secret"
+    ticket = server.json("POST", vol_url("c", "0", "download-ticket"), {"path": f"@{at}"}, expect=201)["ticket"]
+    assert server.request("GET", vol_url("c", "0", "download", ticket=ticket), token=False)[1] == b"child secret"
+    server.json("GET", vol_url("c", "0", "entry", path=f"@{at + 1}"), expect=404)
+    listed = server.json("GET", vol_url("c", "0", "ls", path=f"@{at}"))
+    assert [e["name"] for e in listed] == ["secret notes.txt"]

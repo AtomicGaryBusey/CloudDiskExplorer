@@ -813,7 +813,7 @@ filesystem.
 | Form | Example | Meaning |
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
-| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume) is `N`. |
+| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume, also one the index does not list, such as fat-orphans' `entry_offset`) is `N`. |
 | `@N-S` | `@115912-3` | NTFS: the file of MFT segment N with sequence number S, as the change journal and `$LogFile` name files: only while its record still holds it. In use with sequence S, that file; free with S or S+1 (NTFS adds one when it frees a record), that file, deleted, with a note; otherwise refused (`MFT segment N now holds sequence ..., not S`), as the record holds another file now: `journal --ref N-S` lists what the journal kept of it. The API's `ls` and `entry` take it too (`404` when refused) |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+); HFS+ and APFS: its extended attribute (`setup.pkg:com.apple.quarantine`). `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
@@ -4130,6 +4130,17 @@ gives them, for [`read`](#read)), `file_type` and `type_mismatch` (see [File typ
 (`--no-hash` skips reading the files). `parent` is the
 directory `..` names when the volume still knows it (the root, a live directory, or a deleted one with `(deleted)`),
 another orphan (`orphan@N`), or the bare cluster number.
+
+Each entry is also a file the other commands take, by its byte offset: `cat DISK @ENTRY_OFFSET`, `stat`, `cp`, and
+the API's `entry`, `ls` and `download` (so the MCP server's `read_file` and `hash_files`). On FAT, `@N` for an offset
+the index has no entry at is the 8.3 directory entry at byte N of the volume, decoded where it is: its long name from
+the long-name entries before it in the same cluster, its contents read as a [deleted entry's](#deleted-fat-entries)
+(one contiguous run from its first cluster, while those clusters are free). Its path is
+`/(directory entry at N)/NAME`, and a note says it is not in the index (the API's `carved`). An offset no entry can be
+at (not a multiple of 32, outside the root directory and the data area, all zeros, a long-name entry, the volume label
+or a `.` entry) is refused with the reason. Any 8.3 entry works this way, carved ones too (see
+[`read --fat-entries`](#read)). Not for udf-history's files, whose `@N` is cdexp's own entry number on UDF: hash or
+export them by `data_runs`.
 
 It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
 reading across all of its free space. A deleted directory's FAT chain was freed, so where its first cluster is full of

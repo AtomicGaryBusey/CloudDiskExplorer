@@ -610,6 +610,12 @@ measured and validated.
   the OSDFCon 2019 webserver, its 64 USER_PROCESS rows: vulnosadmin (1000) 36, root (0) 16, webmin (1001) 4, mail (8)
   4, and 4 `UNKNOWN` with no uid. (The commit that added this said all 60 were vulnosadmin's; they are not.)
 
+### FAT: any directory entry by its offset
+- **Added:** on FAT, `@N` for an offset the index has no entry at is the 8.3 directory entry at byte N, decoded where
+  it is (long name from the slots before it, contents as a deleted entry's): fat-orphans' files by `entry_offset`, or
+  carved entries, in `cat`, `stat` and the API's `entry`, `ls` and `download`. Its path is `/(directory entry at N)/NAME`
+  and it carries a note (`carved`). The cdexp MCP server's eval round 7. Feature `fat-carved-ref`.
+
 ### Reads of deleted FAT and exFAT files whose clusters are in use again
 - **Changed:** `cat` and the download route (which the MCP server's `hash_files` and `read_file` use) fail as before
   for such a file, and their error now names the live files that hold the clusters now (`its clusters are held now

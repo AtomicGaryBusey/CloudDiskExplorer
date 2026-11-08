@@ -1218,9 +1218,14 @@ class Session:
         one is used, with a warning listing the others so they can be addressed as @N.
         """
         if re.fullmatch(r"@\d+", path):
-            row = self.index.lookup_ref(int(path[1:]))
+            try:
+                row = ref_entry(self.volume, self.index, int(path[1:]))
+            except ValueError as exc:
+                raise SystemExit(f"no entry with reference {path[1:]}: {exc}") from None
             if row is None:
                 raise SystemExit(f"no entry with reference {path[1:]}")
+            if row["id"] is None:
+                getattr(self, "note", log)(f"note: @{path[1:]}: {CARVED_NOTE}")
             return row
         if REF_WITH_SEQUENCE.fullmatch(path):
             try:
@@ -1347,6 +1352,39 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 REF_WITH_SEQUENCE = re.compile(r"@(\d+)-(\d+)")
+
+CARVED_NOTE = ("not in the index: the directory entry at this byte of the volume, decoded where it is (an orphaned "
+               "directory's file, as fat-orphans names it by entry_offset, or an entry carved from free space). Read "
+               "as a deleted entry: one contiguous run from its first cluster while those clusters are free")
+
+
+def carved_fat_entry(volume, ref: int) -> dict | None:
+    """FAT: an index-row-shaped entry for the 8.3 directory entry at volume byte `ref` when the index has none there
+    (the cdexp MCP server's eval round 7: files fat-orphans recovers, as entries the file commands and routes take
+    by @N). None on other file systems; ValueError when no entry can be at that byte."""
+    if volume is None or volume.fs_type != "fat":
+        return None
+    from . import fatdeleted
+    from .index import _time
+    from .names import escape_component, escape_lone_surrogates
+
+    found = fatdeleted.entry_at(volume.fs, ref)
+    name = escape_component(escape_lone_surrogates(found.name)) or "?"
+    folder = f"/(directory entry at {ref})"
+    is_dir = found.is_directory()
+    return {"id": None, "path": f"{folder}/{name}", "parent_path": folder, "name": name,
+            "kind": "dir" if is_dir else "file", "size": 0 if is_dir else found.size, "ref": ref, "deleted": 1,
+            "btime": _time(found, "ctime"), "mtime": _time(found, "mtime"), "ctime": None,
+            "atime": _time(found, "atime"), "fn_btime": None, "fn_mtime": None, "link": None, "streams": None,
+            "attributes": None, "reparse_tag": None, "ntfs": json.dumps({**found.extra(), "carved": CARVED_NOTE}),
+            "fn_ctime": None, "fn_atime": None, "added": None}
+
+
+def ref_entry(volume, index, ref: int):
+    """The index's entry with ref N, or on FAT the directory entry at byte N decoded where it is (carved_fat_entry);
+    None when neither. ValueError says why nothing can be at that byte."""
+    row = index.lookup_ref(ref)
+    return row if row is not None else carved_fat_entry(volume, ref)
 
 
 def entry_with_sequence(volume, index, path: str):
