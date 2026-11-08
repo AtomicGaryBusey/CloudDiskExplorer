@@ -453,6 +453,7 @@ def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, win
     secret = [json.loads(line) for line in _out(capsysbinary).splitlines()][1]
     at = secret["entry_offset"]
     assert _cat(image, f"@{at}", capsysbinary) == b"child secret"
+    assert _cat(image, f"@at:{at}", capsysbinary) == b"child secret"         # FAT's @N is that byte already
     cli.main(["stat", str(image), f"@{at}"])
     out, err = capsysbinary.readouterr()
     assert b"secret notes.txt" in out and b"not in the index" in err
@@ -470,5 +471,6 @@ def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, win
     ticket = server.json("POST", vol_url("c", "0", "download-ticket"), {"path": f"@{at}"}, expect=201)["ticket"]
     assert server.request("GET", vol_url("c", "0", "download", ticket=ticket), token=False)[1] == b"child secret"
     server.json("GET", vol_url("c", "0", "entry", path=f"@{at + 1}"), expect=404)
+    assert server.json("GET", vol_url("c", "0", "entry", path=f"@at:{at}"))["name"] == "secret notes.txt"
     listed = server.json("GET", vol_url("c", "0", "ls", path=f"@{at}"))
     assert [e["name"] for e in listed] == ["secret notes.txt"]

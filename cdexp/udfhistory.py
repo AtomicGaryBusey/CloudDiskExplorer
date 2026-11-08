@@ -93,10 +93,61 @@ def _times(fe: bytes) -> dict:
     return dict(atime=_timestamp(fe[72:84]), mtime=_timestamp(fe[84:96]), ctime=_timestamp(fe[96:108]))
 
 
+def _partref(fs) -> int:
+    """The partition map File Entries are read through: the virtual one where there is one (VAT discs), else the
+    first."""
+    return next((i for i, m in enumerate(fs.maps) if m[0] == "virtual"), 0)
+
+
+def _version(fs, raw: bytes, offset: int, partref: int) -> Version:
+    """The File Entry `raw`, at volume byte `offset`: its data, and a directory's names."""
+    try:
+        runs, embedded = fs._data(raw, partref)
+    except UdfError:
+        runs, embedded = [], None
+    version = Version(offset=offset, unique_id=_unique_id(raw), is_dir=raw[27] == FILE_DIR,
+                      size=struct.unpack_from("<Q", raw, 56)[0], times=_times(raw), runs=runs, embedded=embedded)
+    if version.is_dir:
+        try:
+            listing = fs._read_recorded(runs, embedded, 4 << 20, "an earlier directory version")
+        except UdfError:
+            listing = b""
+        for name, characteristics, icb, unique in _fids(listing):
+            if characteristics & CHAR_PARENT:
+                version.parent = unique if icb[0] & 0x3FFFFFFF else None
+                continue
+            cleared = not icb[0] & 0x3FFFFFFF
+            version.names.append((name, None if cleared else unique,
+                                  bool(characteristics & CHAR_DELETED), bool(characteristics & CHAR_DIR)))
+    return version
+
+
+def entry_at(fs, offset: int) -> Version:
+    """The (Extended) File Entry at volume byte `offset`, as `scan` finds it: what udf-history's `entry_offset`
+    names, so a file it recovers is read as an entry (`@at:OFFSET`). ValueError says why none is there."""
+    if offset % fs.block:
+        raise ValueError(f"{offset} is not a multiple of the volume's block size, {fs.block}: a File Entry starts "
+                         f"a block")
+    fs.fh.seek(0, 2)
+    end = (getattr(fs.fh, "size", None) or fs.fh.tell())
+    starts = sorted(fs.partition_starts.values())
+    if not starts or offset < starts[0] * fs.block or offset + fs.block > end:
+        raise ValueError(f"byte {offset} is outside the volume's partitions")
+    fs.fh.seek(offset)
+    raw = fs.fh.read(fs.block)
+    if _tag(raw) not in (TAG_FE, TAG_EFE):
+        raise ValueError(f"no File Entry at byte {offset} (its descriptor tag is not one)")
+    if not descriptor_ok(raw):
+        raise ValueError(f"the File Entry at byte {offset} fails its tag checksum or descriptor CRC")
+    if raw[27] not in LISTED:
+        raise ValueError(f"the File Entry at byte {offset} is of file type {raw[27]}: one of the volume's own "
+                         f"(the VAT's, a stream directory's), not a file or folder")
+    return _version(fs, raw, offset, _partref(fs))
+
+
 def scan(fs, log=lambda message: None) -> list[Version]:
     """Every File Entry in the volume's physical partitions, in disc order."""
-    # The partition map File Entries are read through: the virtual one where there is one (VAT discs), else the first.
-    partref = next((i for i, m in enumerate(fs.maps) if m[0] == "virtual"), 0)
+    partref = _partref(fs)
     found: list[Version] = []
     size = getattr(fs.fh, "size", None)
     for number, start in sorted(fs.partition_starts.items()):
@@ -111,26 +162,7 @@ def scan(fs, log=lambda message: None) -> list[Version]:
                 raw = data[i * fs.block:(i + 1) * fs.block]
                 if _tag(raw) not in (TAG_FE, TAG_EFE) or raw[27] not in LISTED or not descriptor_ok(raw):
                     continue    # not a file entry, or one of the volume's own (the VAT's, a stream directory's)
-                try:
-                    runs, embedded = fs._data(raw, partref)
-                except UdfError:
-                    runs, embedded = [], None
-                version = Version(offset=(batch + i) * fs.block, unique_id=_unique_id(raw),
-                                  is_dir=raw[27] == FILE_DIR, size=struct.unpack_from("<Q", raw, 56)[0],
-                                  times=_times(raw), runs=runs, embedded=embedded)
-                if version.is_dir:
-                    try:
-                        listing = fs._read_recorded(runs, embedded, 4 << 20, "an earlier directory version")
-                    except UdfError:
-                        listing = b""
-                    for name, characteristics, icb, unique in _fids(listing):
-                        if characteristics & CHAR_PARENT:
-                            version.parent = unique if icb[0] & 0x3FFFFFFF else None
-                            continue
-                        cleared = not icb[0] & 0x3FFFFFFF
-                        version.names.append((name, None if cleared else unique,
-                                              bool(characteristics & CHAR_DELETED), bool(characteristics & CHAR_DIR)))
-                found.append(version)
+                found.append(_version(fs, raw, (batch + i) * fs.block, partref))
             log(f"read {batch + count - first} of {end - first} blocks of partition {number}: {len(found)} file "
                 f"entries")
     return found

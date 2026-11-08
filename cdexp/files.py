@@ -223,6 +223,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         # Prefetch ranges, in bytes from the start of the volume: data stored there unchanged, or a member's
         # compressed bytes when they are contiguous (fh.prefetch_size: stream() fetches them in one go).
         return fh, fs.volume_runs(member), 1
+    if volume.fs_type == "udf" and is_carved(entry):
+        return _open_udf_carved(fs, entry)
     if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs",
                           "cramfs", "jffs2"):
         from .apple import AppleError
@@ -279,6 +281,35 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return _open_fat(fs, entry)
     node = fs.get(entry["path"])
     return node.open(), [], 1
+
+
+def is_carved(entry) -> bool:
+    """An entry not in the index: decoded where it is (cli.carved_fat_entry, cli.carved_udf_entry), its id None.
+    Index rows are sqlite3.Row, others dicts; a row with no id is not one."""
+    try:
+        return entry["id"] is None and entry["ref"] is None
+    except (KeyError, IndexError):
+        return False
+
+
+def _open_udf_carved(fs, entry):
+    """A file udf-history recovers, by the File Entry at the volume byte its row names (cli.carved_udf_entry):
+    decoded again where it is, never trusted from the row, and read as UDF reads it (extents not recorded as
+    zeros)."""
+    from . import udfhistory
+    from .optical import SECTOR, RunStream
+
+    try:
+        offset = json.loads(entry["ntfs"] or "{}")["entry_offset"]
+        found = udfhistory.entry_at(fs, int(offset))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ContentsUnavailable(f"{entry['path']}: {exc}") from None
+    if found.is_dir:
+        return io.BytesIO(b""), [], 1
+    if found.embedded is not None:
+        return io.BytesIO(found.embedded[:found.size]), [], 1
+    runs = [(o // SECTOR, -(-n // SECTOR)) for o, n in found.runs if o is not None and o % SECTOR == 0]
+    return RunStream(fs.fh, found.runs, found.size), runs, SECTOR
 
 
 def _open_fat(fs, entry):

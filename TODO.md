@@ -370,7 +370,7 @@ case), and the messages and docs on private files say what each platform does (p
   boot-sector-like regions (FAT32 boot sector, serial), as volinfo at:OFFSET does; 8. flag a VM guest's latest times
   against its container file's mtime on the host (clock skew).
 - **The MCP server's eval round 7 (2026-10-21).** Done: the file-type column with an extension-mismatch flag, sha256
-  and data_runs on fat-orphans and udf-history rows, and fat-orphans' progress. New and open: 1. (FAT done 2026-11-07: `@ENTRY_OFFSET` is the entry at that byte, decoded there, in cat, stat and the API's entry, ls and download; UDF open: its @N is cdexp's entry number, so udf-history's files need a ref form of their own, the owner's call) recovered files as
+  and data_runs on fat-orphans and udf-history rows, and fat-orphans' progress. New and open: 1. (FAT done 2026-11-07: `@ENTRY_OFFSET` is the entry at that byte, decoded there, in cat, stat and the API's entry, ls and download; UDF done 2026-11-08: `@at:ENTRY_OFFSET`, udf-history's `entry_offset`, the File Entry decoded there) recovered files as
   entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. (done in round 11: diff pairs a "made and deleted
   between them" row with an added one as a move); 4. (done 2026-11-06: `ls`'s notes on a live exFAT directory, `exfat_dir` in the index) a coverage note when a
   directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. (done: check-image's `files` in round 9; check-disk's Storage Spaces mirror and parity ranges 2026-11-06, the rest of its ranges lie outside every partition) place check-image/check-disk ranges in the

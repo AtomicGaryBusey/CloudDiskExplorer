@@ -814,6 +814,7 @@ filesystem.
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
 | `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume, also one the index does not list, such as fat-orphans' `entry_offset`) is `N`. |
+| `@at:OFFSET` | `@at:104861696` | The entry recorded at byte `OFFSET` of the volume. UDF: the (Extended) File Entry there, decoded where it is: an earlier directory version's file, as udf-history names it by `entry_offset` (its path `/(file entry at OFFSET)`, with a note; its name is in udf-history's row); extents not recorded read as zeros. An offset with no File Entry (not a block's start, outside the partitions, a bad checksum or CRC, one of the volume's own) is refused with the reason. FAT and exFAT: the same as `@N`. Other file systems refuse it. The API's `entry`, `ls`, `download-ticket` and `download` take it too |
 | `@N-S` | `@115912-3` | NTFS: the file of MFT segment N with sequence number S, as the change journal and `$LogFile` name files: only while its record still holds it. In use with sequence S, that file; free with S or S+1 (NTFS adds one when it frees a record), that file, deleted, with a note; otherwise refused (`MFT segment N now holds sequence ..., not S`), as the record holds another file now: `journal --ref N-S` lists what the journal kept of it. The API's `ls` and `entry` take it too (`404` when refused) |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+); HFS+ and APFS: its extended attribute (`setup.pkg:com.apple.quarantine`). `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
@@ -4088,6 +4089,7 @@ the current tree does not reach, with:
 | `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
 | `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
+| `entry_offset` | The volume byte of the File Entry its row describes: `cat`, `stat`, `cp` and the API read the file as `@at:ENTRY_OFFSET` |
 | `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
@@ -4150,8 +4152,8 @@ the long-name entries before it in the same cluster, its contents read as a [del
 `/(directory entry at N)/NAME`, and a note says it is not in the index (the API's `carved`). An offset no entry can be
 at (not a multiple of 32, outside the root directory and the data area, all zeros, a long-name entry, the volume label
 or a `.` entry) is refused with the reason. Any 8.3 entry works this way, carved ones too (see
-[`read --fat-entries`](#read)). Not for udf-history's files, whose `@N` is cdexp's own entry number on UDF: hash or
-export them by `data_runs`.
+[`read --fat-entries`](#read)). udf-history's files, whose `@N` would be cdexp's own entry number on UDF, open as
+`@at:ENTRY_OFFSET` (see [Path syntax](#path-syntax)).
 
 It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
 reading across all of its free space. A deleted directory's FAT chain was freed, so where its first cluster is full of

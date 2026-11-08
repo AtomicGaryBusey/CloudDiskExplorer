@@ -6585,7 +6585,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
 
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
-                       "unique_id", "versions",
+                       "unique_id", "entry_offset", "versions",
                        "contents", "inside", "data_runs", "data_map", "runs_complete", "modified", "created", "changed",
                        "accessed", "sha256", "extracted"]
 
@@ -6682,7 +6682,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "size": None if version.is_dir else version.size, **kind,
                    "earlier_names": " | ".join(item.names[:-1]) or None,
                    "earlier_names_json": json.dumps(item.names[:-1], ensure_ascii=False) if item.names[:-1] else None,
-                   "unique_id": item.unique_id,
+                   "unique_id": item.unique_id, "entry_offset": version.offset,
                    "versions": item.versions, "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,
@@ -6696,7 +6696,9 @@ def run_udf_history(session, opts, log) -> Result:
                             f"file's sha256 is in its row (unless hashing is off), and extract (--extract) writes "
                             f"the files with a manifest; its data_runs are volume byte OFFSET+LENGTH ranges, read with "
                             f"{rawread.how_to_read()}; they leave out unrecorded extents, so data_map gives each run "
-                            f"its place in the file (FILEOFF@VOLOFF+LEN) and runs_complete whether they cover it")
+                            f"its place in the file (FILEOFF@VOLOFF+LEN) and runs_complete whether they cover it. "
+                            f"A row's file opens as @at:ENTRY_OFFSET (its File Entry, by entry_offset) in cat, stat, "
+                            f"cp and the API's entry, download-ticket and download")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")

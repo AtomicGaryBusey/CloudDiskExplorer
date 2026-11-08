@@ -191,3 +191,52 @@ def test_an_unrecorded_extent_moves_no_later_run(env, disc, capsys, monkeypatch)
     monkeypatch.setattr(udfhistory, "history", real)
     storm = next(r for r in _rows(capsys, str(disc)) if r["path"] == "/de/winter_storm.amr")
     assert storm["data_map"] == "0@669696+14547968" and storm["runs_complete"] is True
+
+
+def test_a_file_udf_history_recovers_is_an_entry_by_its_file_entry(env, disc, capsysbinary, server):
+    """The cdexp MCP server's eval round 7, for UDF: udf-history's files existed only as rows, so read_file and
+    hash_files could not take them. `@at:ENTRY_OFFSET` is the (Extended) File Entry at that byte, decoded where it
+    is, in cat, stat, cp and the API (on UDF, @N stays cdexp's own entry number)."""
+    cli.main(["udf-history", "--format", "json", str(disc), "--no-hash"])
+    rows = [json.loads(line) for line in capsysbinary.readouterr().out.decode().splitlines()]
+    diary = next(r for r in rows if r["path"] == "/tr/diary_#1d.txt")
+    at = diary["entry_offset"]
+    assert at % 2048 == 0
+    cli.main(["cat", str(disc), f"@at:{at}"])
+    out, err = capsysbinary.readouterr()
+    assert hashlib.sha256(out).hexdigest() == DIARY_SHA256 and b"udf-history names it by entry_offset" in err
+    cli.main(["stat", str(disc), f"@at:{at}"])
+    out, _ = capsysbinary.readouterr()
+    assert f"(file entry at {at})".encode() in out
+    folder = next(r for r in rows if r["path"] == "/de")
+    cli.main(["stat", str(disc), f"@at:{folder['entry_offset']}"])
+    assert b"dir" in capsysbinary.readouterr()[0]
+    for bad, why in ((at + 1, "multiple of the volume's block size"), (at + 2048 * 4096, "outside|no File Entry"),
+                     (0, "outside")):
+        with pytest.raises(SystemExit, match=why):
+            cli.main(["cat", str(disc), f"@at:{bad}"])
+    server.json("POST", "/api/disks", {"name": "rm3", "url": str(disc)}, expect=201)
+    job = server.json("POST", vol_url("rm3", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    entry = server.json("GET", vol_url("rm3", "0", "entry", path=f"@at:{at}"))
+    assert entry["size"] == diary["size"] and entry["deleted"] and "entry_offset" in entry["carved"]
+    response, raw = server.request("GET", vol_url("rm3", "0", "download", path=f"@at:{at}"))
+    assert response.status == 200 and hashlib.sha256(raw).hexdigest() == DIARY_SHA256
+    ticket = server.json("POST", vol_url("rm3", "0", "download-ticket"), {"path": f"@at:{at}"}, expect=201)["ticket"]
+    raw = server.request("GET", vol_url("rm3", "0", "download", ticket=ticket), token=False)[1]
+    assert hashlib.sha256(raw).hexdigest() == DIARY_SHA256
+    by_path = server.request("GET", vol_url("rm3", "0", "download", path=f"/(file entry at {at})"))[1]
+    assert hashlib.sha256(by_path).hexdigest() == DIARY_SHA256          # the path the entry was given, passed back
+    server.json("GET", vol_url("rm3", "0", "entry", path=f"@at:{at + 1}"), expect=404)
+    assert [e["name"] for e in server.json("GET", vol_url("rm3", "0", "ls", path=f"@at:{at}"))] == \
+        [f"(file entry at {at})"]
+    assert "at-ref" in server.json("GET", "/api/info")["features"]
+
+
+def test_at_refs_are_refused_where_entries_are_not_found_by_their_byte(env, tmp_path):
+    """@at:OFFSET names an entry by the byte it is recorded at: UDF's File Entries, FAT's and exFAT's directory
+    entries. On ext, whose @N is an inode, it says so."""
+    image = tmp_path / "ext4.img"
+    fixturecopy.unpack(FIXTURES / "linux-ext4.img.gz", image)
+    with pytest.raises(SystemExit, match="on UDF, FAT and exFAT; this volume is ext"):
+        cli.main(["cat", str(image), "@at:4096"])

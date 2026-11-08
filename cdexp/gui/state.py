@@ -22,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from .. import cli
+from .. import cli, files
 from ..blob import RemoteDisk
 from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volume_at, volumes
 from ..index import SCHEMA, Index
@@ -138,6 +138,13 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["fat_recovery"] = {"short_name": extra.get("fat_short"), **extra["fat_deleted"]}
         if extra.get("carved"):     # not in the index: the directory entry at its ref, decoded where it is
             found["carved"] = extra["carved"]
+    if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
+        from ..cli import _ntfs_extra
+
+        extra = _ntfs_extra(row)
+        if extra.get("carved"):
+            found["carved"] = extra["carved"]
+            found["udf_recovery"] = {k: extra.get(k) for k in ("entry_offset", "unique_id", "contents")}
     return found
 
 
@@ -306,6 +313,9 @@ def resolve_entry(index: Index, path: str, ref=None, volume=None):
     """
     if ref is None and re.fullmatch(r"@\d+", path or ""):
         return index.lookup_ref(int(path[1:]))
+    if ref is None and cli.AT_REF.fullmatch(path or ""):
+        # FAT and exFAT: @at:N is @N, the entry's directory entry byte; UDF's are decoded there (carved_entry)
+        return index.lookup_ref(int(path[4:])) if index.meta().get("fs_type") in ("fat", "exfat") else None
     if ref is None and cli.REF_WITH_SEQUENCE.fullmatch(path or ""):
         if volume is None:
             raise ApiError(400, "@SEGMENT-SEQUENCE is not taken here: use @N", "bad_request")
@@ -423,8 +433,12 @@ class VolumeState:
         (cli.carved_fat_entry: a file fat-orphans recovered, by its entry_offset); None otherwise. Takes fs_lock, so
         call it with index_lock released (the order is fs_lock, then index_lock). 404 when no entry can be there."""
         path = str(path or "")
+        at = cli.AT_REF.fullmatch(path) if ref is None else None
+        udf = cli.UDF_CARVED_PATH.fullmatch(path) if ref is None else None
         if ref is None and re.fullmatch(r"@\d+", path):
             offset = int(path[1:])
+        elif at or udf:
+            offset = int((at or udf)[1])   # UDF: the File Entry at that byte (udf-history's entry_offset)
         elif ref is not None and re.fullmatch(r"\d+", str(ref)) and path.startswith(f"/(directory entry at {ref})/"):
             offset = int(ref)           # the path and ref such an entry was given as (a download ticket keeps both)
         else:
@@ -432,6 +446,14 @@ class VolumeState:
         with self.fs_lock:
             volume = self.open_volume()
             try:
+                if volume.fs_type == "udf" and (at or udf):
+                    return cli.carved_udf_entry(volume, offset)
+                if udf:
+                    return None
+                if at and volume.fs_type != "fat":
+                    if volume.fs_type == "exfat":
+                        return None             # in the index or nowhere (resolve_entry looked)
+                    raise ValueError(f"@at:OFFSET is taken on UDF, FAT and exFAT; this volume is {volume.fs_type}")
                 return cli.carved_fat_entry(volume, offset)
             except ValueError as exc:
                 raise ApiError(404, f"not found: {path}: {scrub(str(exc))}", "not_found") from None

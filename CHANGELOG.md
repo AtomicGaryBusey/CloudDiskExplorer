@@ -28,6 +28,12 @@ measured and validated.
   stay within a million subkeys per hive, the least recently used let go first (never the one in use), with a
   note when any is.
 
+### udf-history: its files open as @at:ENTRY_OFFSET
+- **Added:** `@at:OFFSET`, the entry recorded at that byte of the volume. On UDF it is the File Entry there, decoded
+  where it is, so the files udf-history recovers open in `cat`, `stat`, `cp` and the API's `entry`, `ls`,
+  `download-ticket` and `download` (the MCP server's `read_file` and `hash_files`) by its new `entry_offset`
+  column; on FAT and exFAT it is `@N`. UDF's `@N` keeps its meaning (the cdexp MCP server's eval round 7).
+
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`
   leave out unrecorded extents, so summing their lengths placed a later byte too early. `doc-meta --recovered`

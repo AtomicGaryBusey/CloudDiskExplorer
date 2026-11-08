@@ -1227,6 +1227,19 @@ class Session:
             if row["id"] is None:
                 getattr(self, "note", log)(f"note: @{path[1:]}: {CARVED_NOTE}")
             return row
+        at = AT_REF.fullmatch(path) or (UDF_CARVED_PATH.fullmatch(path) if self.volume is not None
+                                        and self.volume.fs_type == "udf" else None)
+        if at:
+            try:
+                row = at_entry(self.volume, self.index, int(at[1]))
+            except ValueError as exc:
+                raise SystemExit(f"no entry at byte {at[1]}: {exc}") from None
+            if row is None:
+                raise SystemExit(f"no entry at byte {at[1]}")
+            if row["id"] is None:
+                note = UDF_CARVED_NOTE if self.volume.fs_type == "udf" else CARVED_NOTE
+                getattr(self, "note", log)(f"note: @at:{at[1]}: {note}")
+            return row
         if REF_WITH_SEQUENCE.fullmatch(path):
             try:
                 row, note = entry_with_sequence(self.volume, self.index, path)
@@ -1264,7 +1277,8 @@ class Session:
         index). The full path is tried first, so a POSIX-namespace file whose name contains ":"
         still resolves as a file.
         """
-        if re.fullmatch(r"@\d+", path) or REF_WITH_SEQUENCE.fullmatch(path) or self._exists(path):
+        if re.fullmatch(r"@\d+", path) or REF_WITH_SEQUENCE.fullmatch(path) or AT_REF.fullmatch(path) \
+                or UDF_CARVED_PATH.fullmatch(path) or self._exists(path):
             return self.entry(path), "", None
         if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs"):
             prefix, _, last = path.rpartition("/")
@@ -1378,6 +1392,47 @@ def carved_fat_entry(volume, ref: int) -> dict | None:
             "atime": _time(found, "atime"), "fn_btime": None, "fn_mtime": None, "link": None, "streams": None,
             "attributes": None, "reparse_tag": None, "ntfs": json.dumps({**found.extra(), "carved": CARVED_NOTE}),
             "fn_ctime": None, "fn_atime": None, "added": None}
+
+
+AT_REF = re.compile(r"@at:(\d+)")
+UDF_CARVED_PATH = re.compile(r"/\(file entry at (\d+)\)")
+UDF_CARVED_NOTE = ("the File Entry at this byte of the volume, decoded where it is: an earlier directory version's file, "
+                   "as udf-history names it by entry_offset. Its name is in the directory version that listed it, "
+                   "not here: udf-history's row gives it. Extents not recorded read as zeros")
+
+
+def carved_udf_entry(volume, offset: int) -> dict:
+    """UDF: an index-row-shaped entry for the (Extended) File Entry at volume byte `offset` (udfhistory.entry_at):
+    the files udf-history recovers, as entries the file commands and routes take by `@at:OFFSET`. ValueError when
+    none is there."""
+    from . import udfhistory
+
+    found = udfhistory.entry_at(volume.fs, offset)
+    name = f"(file entry at {offset})"
+    times = found.times
+    unrecorded = found.embedded is None and any(o is None for o, _ in found.runs)
+    extra = {"carved": UDF_CARVED_NOTE, "entry_offset": offset, "unique_id": found.unique_id,
+             "contents": "recorded (in the file entry)" if found.embedded is not None else
+             "not recorded" if unrecorded or not found.runs and found.size else "recorded"}
+    return {"id": None, "path": f"/{name}", "parent_path": "/", "name": name,
+            "kind": "dir" if found.is_dir else "file", "size": 0 if found.is_dir else found.size, "ref": None,
+            "deleted": 1, "btime": times.get("btime"), "mtime": times.get("mtime"), "ctime": times.get("ctime"),
+            "atime": times.get("atime"), "fn_btime": None, "fn_mtime": None, "link": None, "streams": None,
+            "attributes": None, "reparse_tag": None, "ntfs": json.dumps(extra), "fn_ctime": None, "fn_atime": None,
+            "added": None}
+
+
+def at_entry(volume, index, offset: int):
+    """`@at:OFFSET`: the entry recorded at that byte of the volume. On UDF the File Entry there (carved_udf_entry);
+    on FAT and exFAT, whose @N is already that byte, the same as @N. ValueError on other file systems, or when no
+    entry can be there; None when neither the index nor the volume has one."""
+    fs_type = getattr(volume, "fs_type", None)
+    if fs_type == "udf":
+        return carved_udf_entry(volume, offset)
+    if fs_type in ("fat", "exfat"):
+        return ref_entry(volume, index, offset)
+    raise ValueError(f"@at:OFFSET names an entry by the byte it is recorded at, on UDF, FAT and exFAT; this volume "
+                     f"is {fs_type}: use @N")
 
 
 def ref_entry(volume, index, ref: int):
