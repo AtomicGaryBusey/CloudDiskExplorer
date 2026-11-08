@@ -49,7 +49,7 @@ def _written(key):
 
 def _value(key, name):
     try:
-        return key.value(name).value
+        return registry.value(key, name)
     except Exception:
         return None
 

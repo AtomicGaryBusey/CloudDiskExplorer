@@ -553,7 +553,7 @@ class Bag:
 
 def _mru_list(key) -> list[int]:
     try:
-        raw = bytes(key.value("MRUListEx").value)
+        raw = bytes(registry.value(key, "MRUListEx"))
     except Exception:
         return []
     slots = [v for (v,) in struct.iter_unpack("<I", raw[:len(raw) // 4 * 4])]

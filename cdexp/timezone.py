@@ -169,7 +169,7 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
     finding = {"source": "Windows registry", "artifact": hive_path, "location": location(hive_path), "logs": log_paths,
                "replay": replay_json(replayed), "notes": []}
     try:
-        select = {v.name: v.value for v in registry.open_path(hive, "Select", finding["notes"]).values()}
+        select = registry.values(registry.open_path(hive, "Select", finding["notes"]), finding["notes"])
         current = int(select["Current"])
     except Exception:
         raise TimezoneError(f"{hive_path} has no Select\\Current value: not a SYSTEM hive, or damaged") from None
@@ -178,12 +178,9 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
         key = registry.open_path(hive, key_path, finding["notes"])
     except Exception:
         raise TimezoneError(f"{hive_path} has no {key_path} key") from None
-    values = {}
-    for value in key.values():
-        try:
-            values[value.name] = value.value
-        except Exception:
-            finding["notes"].append(f"value {value.name!r} could not be read")
+    unreadable: list = []
+    values = registry.values(key, finding["notes"], unreadable)
+    finding["notes"].extend(f"value {name!r} could not be read" for name in unreadable)
     bias = _signed(values.get("Bias"))
     if not isinstance(bias, int):
         raise TimezoneError(f"{key_path} has no Bias value")
@@ -347,7 +344,7 @@ def _zone_list(volume, disk, index, system_path: str, notes: list | None = None)
         if n >= MAX_ZONES:
             break
         try:
-            values = {v.name: v.value for v in key.values()}
+            values = registry.values(key, notes)
         except Exception:
             continue
         tzi = values.get("TZI")
@@ -391,14 +388,7 @@ def dynamic_rules(volume, disk, index, system_path: str, key_name: str, notes: l
         key = registry.open_path(hive, f"{ZONES_KEY}\\{key_name}\\Dynamic DST", notes)
     except Exception:
         return None
-    values = {}
-    for n, value in enumerate(key.values()):
-        if n > MAX_DYNAMIC_YEARS + 2:
-            break
-        try:
-            values[value.name] = value.value
-        except Exception:
-            continue
+    values = registry.values(key, notes, limit=MAX_DYNAMIC_YEARS + 3)
     first, last = values.get("FirstEntry"), values.get("LastEntry")
     if not isinstance(first, int) or not isinstance(last, int) or not 1600 <= first <= last <= 3000:
         return None

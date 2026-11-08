@@ -348,7 +348,7 @@ case), and the messages and docs on private files say what each platform does (p
   scouting: (done 2026-11-06: `CDEXP_USER_AGENT`, default `cdexp/VERSION`) a configurable User-Agent for HTTP sources (dfirmadness.com answers 406 to python-requests').
   From its adversarial review (low priority): (done 2026-11-08: `data_map` and `runs_complete`, and doc-meta --recovered reads by them) udf-history's data_runs leave out unrecorded (sparse, allocated
   but not recorded) extents, so summing run lengths to place a byte in the file comes out low: mark the gaps or give
-  each run its file offset; and (done 2026-11-08: keys found from the subkeys themselves, `case_duplicate` and `notes`; the analyses that read keys by path open them the same way since 2026-11-08 too; their notes reach every analysis's output through the hive's own list; values whose names differ only in case are still read as the first) `reg` reads a key through dissect.regf's case-insensitive `subkey()`, so a crafted
+  each run its file offset; and (done 2026-11-08: keys found from the subkeys themselves, `case_duplicate` and `notes`; the analyses that read keys by path open them the same way since 2026-11-08 too; their notes reach every analysis's output through the hive's own list; values too since 2026-11-08, the first as Windows reads it, checked on Windows 11: research log 89) `reg` reads a key through dissect.regf's case-insensitive `subkey()`, so a crafted
   hive with both `Run` and `RUN` shows the first one's values under both names: flag case-duplicate siblings in the
   key's JSON.
 - **The MCP server's real-world round 11 (2026-10-22).** 1. (done: diff pairs a file made and moved between them,

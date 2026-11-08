@@ -461,7 +461,9 @@ def test_keys_whose_names_differ_only_in_case_are_each_read_and_flagged():
     run = registry.key_json(hive, base + "Run")
     upper = registry.key_json(hive, base + "RUN")
     assert [v["name"] for v in run["values"]] == ["OneDrive"] and [v["name"] for v in upper["values"]] == ["Updater"]
-    assert run["notes"] and "the first named exactly 'Run'" in run["notes"][0]
+    assert run["notes"] and "this is the first, 'Run', as Windows opens it" in run["notes"][0]
+    # reg opens the one named exactly, and says what Windows itself opens (checked on Windows 11: the first)
+    assert "named exactly 'RUN'; Windows opens the first, 'Run'" in upper["notes"][0]
     listing = registry.key_json(hive, base)
     assert {s["name"]: s.get("case_duplicate") for s in listing["subkeys"]} == {"Run": True, "RUN": True,
                                                                               "Explorer": None}
@@ -492,7 +494,8 @@ def test_a_key_listed_under_a_wrong_name_hint_still_opens():
 def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
     """After a826212 `reg` found keys from the subkeys themselves; the analyses still went through dissect.regf's
     hive.open(). A crafted SYSTEM hive whose real TimeZoneInformation key has a wrong lf name hint, beside a decoy
-    TIMEZONEINFORMATION, made the time zone come from the decoy. Now the exact name is opened and the decoy named."""
+    TIMEZONEINFORMATION after it, made the time zone come from the decoy. Now the first in the list is opened, as
+    Windows opens it, and the decoy named."""
     root = _system(XP_CENTRAL)
     control = root.subkeys[1].subkeys[0]                       # ControlSet001\Control
     control.list_kind = "lf"
@@ -503,7 +506,8 @@ def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
         decoy.value(name, kind, data)
     found, = _windows({"/Windows/System32/config/SYSTEM": hw.hive(root)}, monkeypatch, tmp_path)
     assert found["name"] == "Central Standard Time" and found["standard_offset"] == -360
-    assert any("TIMEZONEINFORMATION" in n and "the first named exactly" in n for n in found["notes"])
+    assert any("TIMEZONEINFORMATION" in n and "this is the first, 'TimeZoneInformation', as Windows opens it" in n
+               for n in found["notes"])
     hive, _ = registry.open_hive(hw.hive(root))
     assert hive.open("ControlSet001\\Control\\TimeZoneInformation").name == "TIMEZONEINFORMATION"   # regf's own
 
@@ -539,7 +543,7 @@ def test_a_lookup_note_is_kept_on_the_hive_when_the_caller_keeps_none():
     registry.open_path(hive, "run")
     registry.open_path(hive, "run")
     noted = registry.lookup_notes(hive)
-    assert len(noted) == 1 and "give the name exactly" in noted[0]
+    assert len(noted) == 1 and "this is the first, 'Run', as Windows opens it" in noted[0]
     assert registry.add_lookup_notes([noted[0]], hive) == noted             # never twice
 
 
@@ -584,3 +588,38 @@ def test_keys_with_no_subkeys_count_against_the_budget(monkeypatch):
         except KeyError:
             pass
     assert len(hive._cdexp_index_cache) <= 50 and hive._cdexp_indexed <= 150
+
+
+def test_values_whose_names_differ_only_in_case_are_read_as_windows_reads_them(monkeypatch, tmp_path):
+    """Values whose names differ only in case (Windows writes none; a crafted hive can): Windows' search takes the
+    first in the key's value list. The time zone took the last, as a plain dict does, and other readers the first,
+    with nothing said. Every reader now takes the first and names the others."""
+    rules = {"bias": (hw.REG_DWORD, -540), **XP_CENTRAL}        # a decoy first, the real Bias after it
+    found, = _windows({"/Windows/System32/config/SYSTEM": hw.hive(_system(rules))}, monkeypatch, tmp_path)
+    assert found["standard_offset"] == 540
+    assert any("'bias', 'Bias'" in n and "the first, 'bias', is read, as Windows reads it" in n
+               for n in found["notes"])
+    root = hw.Key("ROOT")
+    key = root.key("K").value("Path", hw.REG_SZ, "first").value("PATH", hw.REG_SZ, "second")
+    key.value("Other", hw.REG_SZ, "x")
+    hive, _ = registry.open_hive(hw.hive(root))
+    values = registry.values(registry.open_path(hive, "K"))
+    assert list(values) == ["Path", "Other"] and values["path"] == "first" and "OTHER" in values
+    assert registry.value(registry.open_path(hive, "K"), "pAtH") == "first"
+    assert any("'Path', 'PATH'" in n for n in registry.lookup_notes(hive))
+    with pytest.raises(KeyError):
+        registry.value(registry.open_path(hive, "K"), "missing")
+
+
+def test_a_task_whose_value_names_are_in_another_case_is_read():
+    """schedtasks compared value names exactly, so a TaskCache entry written as path or id (Windows reads them
+    ignoring case) was missed."""
+    from cdexp import schedtasks
+
+    root = hw.Key("ROOT")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    cache.key("Tasks").key("{1234}").value("path", hw.REG_SZ, "\\Updater")
+    cache.key("Tree").key("Updater").value("id", hw.REG_SZ, "{1234}")
+    hive, _ = registry.open_hive(hw.hive(root))
+    tasks, tree = schedtasks.registry_tasks(hive, [])
+    assert tasks["\\updater"]["guid"] == "{1234}" and tree["\\updater"]["id"] == "{1234}"

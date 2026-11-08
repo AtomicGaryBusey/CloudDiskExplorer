@@ -89,7 +89,7 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
         keys = []
     for key in keys[:MAX_TASKS]:
         try:
-            values = {v.name: v.value for v in key.values()}
+            values = registry.values(key, notes)
         except Exception:
             notes.append(f"TaskCache\\Tasks\\{key.name}: its values cannot be read")
             continue
@@ -104,7 +104,7 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
         for sub in key.subkeys():
             here = f"{path}\\{sub.name}"
             try:
-                values = {v.name: v.value for v in sub.values()}
+                values = registry.values(sub, notes)
             except Exception:
                 values = {}
             if "Id" in values:

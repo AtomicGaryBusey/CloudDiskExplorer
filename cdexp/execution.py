@@ -210,7 +210,7 @@ def shimcache_values(system) -> tuple[list[tuple[str, bytes]], list[str]]:
     for sub in ("AppCompatCache", "AppCompatibility"):
         path = f"ControlSet{current:03}\\Control\\Session Manager\\{sub}"
         try:
-            data = registry.open_path(system, path).value("AppCompatCache").value
+            data = registry.value(registry.open_path(system, path), "AppCompatCache")
         except Exception:
             continue
         if isinstance(data, (bytes, bytearray)):
@@ -232,7 +232,7 @@ BAM_CONTROL = {"version", "sequencenumber"}
 
 def _current_control_set(system) -> int | None:
     try:
-        return int({v.name.lower(): v.value for v in registry.open_path(system, "Select").values()}["current"])
+        return int(registry.values(registry.open_path(system, "Select"))["Current"])
     except Exception:
         return None
 
@@ -289,14 +289,8 @@ def _sha1(value) -> str | None:
     return value[4:] if len(value) == 44 and value.startswith("0000") else value or None
 
 
-def _values(key) -> dict:
-    found = {}
-    for value in key.values():
-        try:
-            found.setdefault(value.name.lower(), value.value)
-        except Exception:
-            continue
-    return found
+def _values(key) -> registry.Values:
+    return registry.values(key)
 
 
 def amcache(hive) -> tuple[list[dict], list[str]]:

@@ -1819,7 +1819,27 @@ versions below 405 erased, a partial node rewritten, nodes copied with their ver
   truncation example above (`hello\0\0\0X`) reads right here: the kernel wrote that file as one 9-byte node, as it
   writes whole pages, so that sequence came from the test writer, not the kernel.
 
-## 89. Open questions
+## 89. Registry names that differ only in case, against Windows 11 (2026-11-08)
+
+Windows never writes two subkeys, or two values, of one key whose names differ only in case; a crafted hive can,
+and cdexp has to say which one Windows used. dissect.regf answered differently by reader: its `subkey()` caches by
+the lower-cased name (after `Run`, `RUN` returned `Run`), and cdexp's readers took the first or the last value of
+a name depending on whether they built a dict. Checked on the owner's Parallels VM (Windows 11 Pro, build 26200):
+Windows wrote a hive with `reg save` (values `Path`, `PATX`, `bias`, `BIAX`; subkeys `Run`, `RUX`, in an `lf` list),
+and the names were patched on the Mac to `PATH`, `BIAS` and `RUN` (in the key and in its `lf` name hint), so the
+list stays sorted. `reg load` took it; the unpatched copy was the control.
+
+- **Values:** `reg query /v` with `path`, `Path` or `PATH` gave the first's data, `first`, and `BIAS` the first's
+  `0x1`. Listing the key showed both names, each with the first's data.
+- **Subkeys:** `reg query` of `Run`, `RUN` and `run` all opened `Run`, even `RUN`, the second's exact name; and the
+  root's listing named `K` and `Run` only (the control listed `RUX` too). Windows opens the first and hides the other.
+
+So cdexp's analyses (`registry.open_path`, `registry.child`, `registry.values`) take the first in the key's list,
+with a note naming the others; `reg` opens the one named exactly, for the examiner, with a note saying Windows opens
+the first. Not checked: a list where the duplicate sorts first, `lh` lists (Windows 10 and later's other kind),
+and whether Windows' own load check removed the hidden key or only left it out of the listing.
+
+## 90. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

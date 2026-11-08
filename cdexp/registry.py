@@ -349,38 +349,42 @@ def add_lookup_notes(notes: list, *hives) -> list:
     return notes
 
 
-def _child(key, name: str, shown: str, notes: list | None):
+def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = False):
     """The subkey `name` of `key`, from the subkeys themselves. dissect.regf's subkey() goes by the list's hash or
     name hint and caches by the lower-cased name, so a crafted hive holding both Run and RUN showed the first one's
-    values under both names, and a key whose hint or hash is wrong was listed but could not be opened. Here an
-    exact match wins; a name only Windows' case rule matches is taken when it is the only one, and the first of
-    several is taken with a note, never silently."""
+    values under both names, and a key whose hint or hash is wrong was listed but could not be opened.
+
+    Of several whose names differ only in case (Windows writes none; a crafted hive can), the analyses take the
+    first in the key's list, as Windows does: on Windows 11 (build 26200) a hive with Run then RUN opened Run for
+    `reg query` of Run, RUN and run alike, and listed no RUN (docs/research-log.md). `exact_first` (`reg`, where
+    the examiner names the key) takes the one named exactly instead. Either way a note names them all."""
     by_name, by_fold, capped = _names(key)
-    exact = by_name.get(name, [])
-    folded = [k for k in by_fold.get(fold(name), []) if k.name != name]
+    matches = by_fold.get(fold(name), [])
     if capped:
         _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
-    if exact:
-        if len(exact) > 1 or folded:
-            _note(key, notes, f"{shown}: {len(exact) + len(folded)} subkeys have this name in some case "
-                              f"({', '.join(repr(k.name) for k in (exact + folded)[:8])}); this is the first named "
-                              f"exactly {name!r}")
-        return exact[0]
-    if folded:
-        if len(folded) > 1:
-            _note(key, notes, f"{shown}: {len(folded)} subkeys match {name!r} in another case "
-                              f"({', '.join(repr(k.name) for k in folded[:8])}); this is the first, "
-                              f"{folded[0].name!r}: give the name exactly to choose")
-        return folded[0]
-    raise KeyError(name)
+    if not matches:
+        raise KeyError(name)
+    exact = by_name.get(name, [])
+    chosen = exact[0] if exact_first and exact else matches[0]
+    if len(matches) > 1:
+        listed = ", ".join(repr(k.name) for k in matches[:8])
+        if chosen is not matches[0]:
+            how = (f"this is the one named exactly {name!r}; Windows opens the first, {matches[0].name!r}, by any "
+                   f"of these names, and lists only it")
+        elif exact_first and not exact:
+            how = f"this is the first, {chosen.name!r}, as Windows opens it: give the name exactly to choose"
+        else:
+            how = f"this is the first, {chosen.name!r}, as Windows opens it by any of these names, listing only it"
+        _note(key, notes, f"{shown}: {len(matches)} subkeys have this name in some case ({listed}); {how}")
+    return chosen
 
 
-def open_key(hive, parts: list[str]):
+def open_key(hive, parts: list[str], exact_first: bool = False):
     """(the key at `parts` from the root, notes on any name more than one subkey has)."""
     key, notes, path = hive.root(), [], []
     for name in parts:
         path.append(name)
-        key = _child(key, name, "\\".join(path), notes)
+        key = _child(key, name, "\\".join(path), notes, exact_first)
     return key, notes
 
 
@@ -400,6 +404,71 @@ def child(key, name: str, notes: list | None = None):
     if notes is not None:
         notes.extend(found)
     return sub
+
+
+MAX_VALUES = 100_000         # values of one key read by values()
+
+
+class Values(dict):
+    """A key's values by their own names, looked up by Windows' case rule (XP writes Hostname, Windows 10
+    HostName): `get`, `[]` and `in` take any case; iterating gives the names as the hive has them."""
+
+    def __init__(self):
+        super().__init__()
+        self._by_fold: dict = {}
+
+    def _key(self, name):
+        return self._by_fold.get(fold(name), name) if isinstance(name, str) else name
+
+    def _put(self, name: str, data) -> None:
+        dict.__setitem__(self, name, data)
+        self._by_fold[fold(name)] = name
+
+    def get(self, name, default=None):
+        return super().get(self._key(name), default)
+
+    def __getitem__(self, name):
+        return super().__getitem__(self._key(name))
+
+    def __contains__(self, name):
+        return super().__contains__(self._key(name))
+
+
+def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES) -> Values:
+    """{name: data} of a key's values, as Windows reads them by name: of several whose names differ only in case
+    (Windows writes none; a crafted hive can), the first in the key's value list, as Windows' search goes, with a
+    note naming the others. Before, readers here took the first or the last, depending on the reader. A value that
+    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name."""
+    found, first, others = Values(), {}, {}
+    for i, value in enumerate(key.values()):
+        if i >= limit:
+            _note(key, notes, f"key {key.name!r}: more than {limit} values, the rest not read")
+            break
+        name = value.name or ""
+        folded = fold(name)
+        if folded in first:
+            others.setdefault(folded, []).append(name)
+            continue
+        first[folded] = name
+        try:
+            found._put(name, value.value)
+        except Exception:
+            if unreadable is not None:
+                unreadable.append(name)
+    for folded, names in others.items():
+        _note(key, notes, f"key {key.name!r}: {len(names) + 1} values whose names differ only in case "
+                          f"({', '.join(repr(n) for n in [first[folded], *names][:8])}); the first, "
+                          f"{first[folded]!r}, is read, as Windows reads it")
+    return found
+
+
+def value(key, name: str, notes: list | None = None):
+    """The data of the value `name` as Windows reads it (values()); KeyError when there is none or it cannot be
+    read."""
+    found = values(key, notes)
+    if name not in found:
+        raise KeyError(name)
+    return found[name]
 
 
 def _case_duplicates(items: list[dict]) -> None:
@@ -425,7 +494,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
     else:
         parts = [p for p in path.replace("/", "\\").split("\\") if p]
     try:
-        key, notes = open_key(hive, parts)
+        key, notes = open_key(hive, parts, exact_first=True)
     except Exception:
         raise KeyError(parts if segments is not None else path) from None
     subkeys = []

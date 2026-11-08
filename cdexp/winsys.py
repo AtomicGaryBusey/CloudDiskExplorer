@@ -74,25 +74,11 @@ def _open(hive, path: str, notes: list | None = None):
         return None
 
 
-class _Values(dict):
-    """A key's values by name, looked up ignoring case as Windows does (XP writes Hostname, Windows 10 HostName)."""
-
-    def get(self, name, default=None):
-        return super().get(name.lower(), default)
-
-    def __getitem__(self, name):
-        return super().__getitem__(name.lower())
-
-
-def _values(key) -> _Values:
-    """{name: data} of a key's values; a value that cannot be read is left out."""
-    found = _Values()
-    for value in key.values():
-        try:
-            found.setdefault(value.name.lower(), value.value)
-        except Exception:
-            continue
-    return found
+def _values(key) -> registry.Values:
+    """{name: data} of a key's values, looked up ignoring case as Windows does (XP writes Hostname, Windows 10
+    HostName); a value that cannot be read is left out. registry.values: of names that differ only in case, the
+    first, with a note on the hive."""
+    return registry.values(key)
 
 
 def _utf16(data: bytes) -> str:
@@ -409,12 +395,7 @@ def _wzc_profiles(software) -> list[dict]:
     profiles = []
     key = _open(software, WZC)
     for sub in key.subkeys() if key is not None else ():
-        values = {}
-        for value in sub.values():
-            try:
-                values.setdefault(value.name, value.value)
-            except Exception:
-                continue
+        values = registry.values(sub)
         active = _wzc_config(values.get("ActiveSettings"))
         rows = []
         for name in sorted(n for n in values if n.lower().startswith("static#")):
