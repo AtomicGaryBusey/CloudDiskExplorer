@@ -5995,7 +5995,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--files", nargs="+", metavar="PACKAGE",
                    help="list these packages' files (identifiers, or patterns such as 'com.apple.pkg.*' or '*') "
                         "from their bills of materials (.bom), each compared with the volume: same, differs or "
-                        "not found")
+                        "missing")
     p.add_argument("--check", action="store_true",
                    help="with --files, also read each file and compare its checksum with the bill of materials'")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
