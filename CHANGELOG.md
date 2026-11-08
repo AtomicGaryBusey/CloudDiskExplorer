@@ -28,6 +28,13 @@ measured and validated.
   stay within a million subkeys per hive, the least recently used let go first (never the one in use), with a
   note when any is.
 
+### on_volume: one set of words in search-index, spotlight and installs
+- **Changed:** `on_volume` is `live` (there) and `missing` (nothing there) in all three, where search-index said
+  `yes`/`no`, spotlight `yes`/`no` and installs `not found`; search-index's `no` (nothing at the path) and
+  spotlight's (no live file with the inode) had read alike. `deleted` and `renamed` keep their meanings. The summary
+  keys follow (`on_volume_live`, `on_volume_missing`, installs' `missing`); feature `on-volume-words` (the cdexp MCP
+  server's eval round r1104).
+
 ### udf-history: its files open as @at:ENTRY_OFFSET
 - **Added:** `@at:OFFSET`, the entry recorded at that byte of the volume. On UDF it is the File Entry there, decoded
   where it is, so the files udf-history recovers open in `cat`, `stat`, `cp` and the API's `entry`, `ls`,

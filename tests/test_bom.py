@@ -185,11 +185,11 @@ def test_installs_lists_and_checks_a_packages_files(tmp_path, monkeypatch):
     got = {r["path"]: (r["on_volume"], r["differences"]) for r in listed}
     assert len(listed) == 9
     assert got == {"/": ("same", None), "/Library": ("same", None), "/Library/hello.txt": ("same", None),
-                   "/Library/gone.txt": ("not found", None), "/Library/changed.txt": ("differs", "size 10"),
+                   "/Library/gone.txt": ("missing", None), "/Library/changed.txt": ("differs", "size 10"),
                    "/Library/edited.txt": ("differs", f"checksum {cksum(EDITED)}"),
                    "/Library/link": ("differs", "kind file"),       # the test index has no links
                    "..": ("outside the package's root", None), "../outside": ("outside the package's root", None)}
-    assert result.summary == {"packages": 2, "same": 3, "differs": 3, "not_found": 1, "outside_root": 2,
+    assert result.summary == {"packages": 2, "same": 3, "differs": 3, "missing": 1, "outside_root": 2,
                               "checksums_compared": 2}
     assert any("com.example.nobom: no .bom" in n for n in result.notes)
 

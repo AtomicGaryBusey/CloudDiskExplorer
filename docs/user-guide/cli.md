@@ -2058,7 +2058,8 @@ content), `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`
 `--grep` the paths holding a text.
 
 - **This volume's store** (`/.Spotlight-V100/Store-V2/UUID`): an item's ID is its file's inode, so `on_volume` says
-  whether it is still there (`no`: deleted; `renamed`: the inode has another name). A deleted file keeps its path,
+  whether it is still there (`live`; `missing`: no live file has the inode, deleted; `renamed`: the inode has another
+  name). A deleted file keeps its path,
   dates, kind and download source here.
 - **The boot and Preboot volumes' stores** (macOS 27 keeps them in `/private/var/db/Spotlight-V100`): items of
   those volumes, whose IDs on the sealed system volume are not inodes; no paths.
@@ -2162,7 +2163,7 @@ ran unattended.
   target. A folder's size and time are not compared.
 - `differs`: `differences` says how (`size N`, `mtime T`, `target X`, `kind K`, `checksum N`). A file updated since
   the install differs too: macOS's own updates replace files that the template or an earlier package installed.
-- `not found`: removed, or on another volume (open macOS as it boots to see the system and data volumes together).
+- `missing`: removed, or on another volume (open macOS as it boots to see the system and data volumes together).
 - `outside the package's root`: a record the BOM keeps beside `.` (`..` and what is under it, in
   `com.apple.files.data-template`), or a `.` or `..` name under it, listed as the BOM names it and not compared.
 
@@ -2392,9 +2393,10 @@ of informant's replies to it.
 One row per item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`,
 `accessed`, `indexed` (when Windows Search read it), `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`,
 `attachments`, `ie_title`, `ie_visit_count`, `deleted`, and the indexed text's `text_length` and `text_preview` (its
-first 120 characters); `--text` adds the whole text in `text`; and for a file item, `on_volume`: `yes` (at its path on
-this volume), `deleted` (only a deleted entry there), `no` (nothing there: a file the index still knows after it was
-deleted, moved or renamed), or empty on another drive. It is looked up by the item's `url`, its path on the volume
+first 120 characters); `--text` adds the whole text in `text`; and for a file item, `on_volume`: `live` (a live entry at its path
+on this volume), `deleted` (only a deleted entry there), `missing` (nothing there: a file the index still knows after
+it was deleted, moved or renamed), or empty on another drive. `live` and `missing` mean the same in `spotlight`'s and
+`installs`' `on_volume` (there by inode, and by a package's path). It is looked up by the item's `url`, its path on the volume
 (`path` is the display path, whose names Windows localizes: `Chess.lnk` shows as "Chess Titans.lnk"); a drive letter
 counts as this volume's once one of its paths is found here. On the Data Leakage PC: 333 yes, 2 deleted, 29 no, among
 them the Desktop's `S data/Secret Project Data` documents and `temp` folder. `--store` keeps the items of one store (repeatable),

@@ -2216,7 +2216,10 @@ MAX_UNPLACED_ROWS = 1000        # search-index rows held while their drive lette
 
 class _OnVolume:
     """search-index's on_volume for file items (the cdexp MCP server's round 31: deleted files the index still knows):
-    "yes" (live at its path on this volume), "deleted" (only a deleted entry there), "no" (nothing there), or None
+    "live" (a live entry at its path on this volume), "deleted" (only a deleted entry there), "missing" (nothing
+    there: deleted, moved or renamed), or None. The words are spotlight's and installs' too, each meaning one thing
+    in all three (the cdexp MCP server's eval round r1104: "no" meant nothing at the path here, a deleted inode
+    there)
     (not a file item, or on another drive). A drive letter is taken as this volume's once one of its paths is found
     on it; rows wait (in order) until their letter is decided, at most MAX_UNPLACED_ROWS of them, after which the
     letter is taken as another drive's."""
@@ -2228,7 +2231,7 @@ class _OnVolume:
     def _look(self, path: str) -> str:
         rel = "/" + path[3:].replace("\\", "/").strip("/") if len(path) > 2 else "/"
         found = self.session.index.lookup_all(rel, case_insensitive=self.session.case_insensitive)
-        return "yes" if any(not e["deleted"] for e in found) else "deleted" if found else "no"
+        return "live" if any(not e["deleted"] for e in found) else "deleted" if found else "missing"
 
     def feed(self, row: dict):
         """The rows ready to be given, in order (none while some wait for their drive letter)."""
@@ -2240,7 +2243,7 @@ class _OnVolume:
         if (row.get("store") or "").lower() == "file" and len(path) >= 2 and path[1] == ":" and path[0].isalpha():
             letter = path[0].upper()
             status = self._look(path)
-            if status != "no":
+            if status != "missing":
                 self.drives[letter] = True
             row["on_volume"] = status
             row["_letter"] = letter
@@ -2252,7 +2255,7 @@ class _OnVolume:
         while self.waiting:
             row = self.waiting[0]
             letter = row.get("_letter")
-            if letter and row["on_volume"] == "no" and self.drives.get(letter) is None:
+            if letter and row["on_volume"] == "missing" and self.drives.get(letter) is None:
                 if not final and len(self.waiting) <= MAX_UNPLACED_ROWS:
                     break                       # its letter is not decided yet
                 self.drives[letter] = False     # none of its paths found: another drive
@@ -2336,10 +2339,11 @@ def run_search_index(session, opts, log) -> Result:
         result.summary.update(databases=len(found), items=items, shown=shown)
         if placed.counts:
             result.summary["on_volume"] = dict(placed.counts)
-        if placed.counts.get("no") or placed.counts.get("deleted"):
+        if placed.counts.get("missing") or placed.counts.get("deleted"):
             result.notes.append(
-                f"on_volume: of the indexed files on this volume's drive, {placed.counts.get('no', 0)} are no longer "
-                f"on it and {placed.counts.get('deleted', 0)} only as a deleted entry: files the index still knows "
+                f"on_volume: of the indexed files on this volume's drive, {placed.counts.get('missing', 0)} are "
+                f"missing from their path and {placed.counts.get('deleted', 0)} there only as a deleted entry (the "
+                f"rest live): files the index still knows "
                 f"after they were deleted, moved or renamed (their path, times and indexed text here)")
         result.notes.append(f"{len(found)} Windows Search database(s), {items} item(s), {shown} shown; times are UTC; "
                             f"the index keeps items deleted from the volume or a mail store until it is updated; "
@@ -3523,9 +3527,9 @@ def run_spotlight(session, opts, log) -> Result:
                     if not here or it["id"] == 1:
                         state = None
                     elif not live:
-                        state = "no"
+                        state = "missing"
                     elif name is None or unicodedata.normalize("NFC", name) in live:
-                        state = "yes"
+                        state = "live"
                     else:
                         state = "renamed"
                     if not name:
@@ -3533,7 +3537,7 @@ def run_spotlight(session, opts, log) -> Result:
                         name = text(title) if isinstance(title, (str, list)) else None
                     if state:
                         counts[f"on_volume_{state}"] += 1
-                    if gone_only and state != "no" and state != "renamed" or \
+                    if gone_only and state != "missing" and state != "renamed" or \
                             grep and grep not in (path or name or "").lower():
                         continue
                     url = v.get("kMDItemContentURL") or v.get("kMDItemURL")
@@ -3567,8 +3571,8 @@ def run_spotlight(session, opts, log) -> Result:
         result.notes.append(
             "times are UTC; path is built from the store's own parents and names; scope is what the store indexes "
             "(this volume, the boot or Preboot volume, or an app's content, whose items are not files); on_volume, "
-            "for this volume's store, says whether the item's ID (its inode) is on the volume now (no: deleted; "
-            "renamed: the inode has another name); created, modified, added, last_used, use_count and where_froms "
+            "for this volume's store, says whether the item's ID (its inode) is on the volume now (live; missing: no "
+            "live file has it, deleted; renamed: the inode has another name); created, modified, added, last_used, use_count and where_froms "
             "are what Spotlight recorded when it last indexed the item (updated); copy .store.db rows are items only "
             "in the store's second copy")
         if not by_folder:
@@ -3921,7 +3925,7 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Re
                 if path is None:
                     path, state, differs = e.path, "outside the package's root", []
                 elif row is None:
-                    state, differs = "not found", []
+                    state, differs = "missing", []
                 else:
                     differs = compare(e, row, sums)
                     state = "differs" if differs else "same"
@@ -3935,11 +3939,11 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Re
                        "on_volume": state, "differences": "; ".join(differs) or None,
                        "bom": cli._printable(bom_row["path"])}
         result.summary.update(packages=len(chosen), same=counts["same"], differs=counts["differs"],
-                              not_found=counts["not found"], outside_root=counts["outside the package's root"],
+                              missing=counts["missing"], outside_root=counts["outside the package's root"],
                               checksums_compared=sums[0])
         result.notes.append("on_volume compares each path with this volume: same, differs (kind, size, "
                             "modification time to the second, link target" + (", checksum" if check else
-                            "; --check also compares each file's checksum, which reads it") + ") or not found "
+                            "; --check also compares each file's checksum, which reads it") + ") or missing "
                             "(removed, or on another volume: open macOS as it boots to see the system and data "
                             "volumes together); a folder's size and time are not compared; a record outside the "
                             "package's root (.) is listed as the bill of materials names it and not compared. The "

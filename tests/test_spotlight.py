@@ -211,11 +211,11 @@ def test_the_spotlight_command(tmp_path, monkeypatch):
     rows = {(r["scope"], r["id"]): r for r in result.rows}
     picture = rows[("this volume", 500)]
     assert (picture["path"], picture["on_volume"], picture["kind"], picture["use_count"]) == \
-        ("/Users/picture.jpg", "yes", "JPEG image", 3)
+        ("/Users/picture.jpg", "live", "JPEG image", 3)
     assert picture["where_froms"] == "https://example.org/picture.jpg | https://example.org/"
     assert picture["created"] == "2026-10-21T00:52:44.5000000Z" and picture["updated"] == "2026-10-21T00:52:44.0000000Z"
     deleted = rows[("this volume", 900)]
-    assert (deleted["path"], deleted["on_volume"]) == ("/Users/deleted.txt", "no")
+    assert (deleted["path"], deleted["on_volume"]) == ("/Users/deleted.txt", "missing")
     reminder = rows[("app content (CoreSpotlight)", 77)]
     assert (reminder["app"], reminder["on_volume"], reminder["path"]) == ("com.apple.reminders", None, None)
     only_gone = list(ops.run_spotlight(session, types.SimpleNamespace(deleted_only=True), lambda m: None).rows)

@@ -180,6 +180,6 @@ def test_on_volume_says_which_indexed_files_the_volume_no_longer_holds():
         rows.extend(placed.feed(row))
     rows.extend(placed.finish())
     assert [(r["url"], r["on_volume"]) for r in rows] == [
-        ("file:D:/elsewhere.txt", None), ("file:C:/Users/a/missing.txt", "no"), ("file:C:/Users/a/kept.txt", "yes"),
+        ("file:D:/elsewhere.txt", None), ("file:C:/Users/a/missing.txt", "missing"), ("file:C:/Users/a/kept.txt", "live"),
         ("file:C:/Users/a/gone-but-listed.txt", "deleted"), ("mapi15://x", None)]
-    assert placed.counts == {"no": 1, "yes": 1, "deleted": 1}
+    assert placed.counts == {"missing": 1, "live": 1, "deleted": 1}   # the words spotlight and installs use too
