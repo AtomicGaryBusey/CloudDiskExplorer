@@ -337,7 +337,7 @@ case), and the messages and docs on private files say what each platform does (p
   jump lists, shellbags; 5. Linux: uid/gid/mode on ext entries, utmp/wtmp/btmp/lastlog, accounts from
   passwd/shadow/group, deleted ext4 inodes and jbd2, journal for ext; 6. USN filters: `ref` with a sequence number
   (Filter.match compares the segment only), `under` keeping unresolved "?" paths on request, RENAME old/new pairing,
-  an exclude list; 7. a byte range on the file download route (and a tail); 8. OST/PST; 9. a USB device summary
+  an exclude list; 7. a byte range on the file download route (and a tail); 8. (done 2026-10-22, fe31f69: `mail` reads PST and OST through libpff; their unused space since round 23, `pstcarve`) OST/PST; 9. a USB device summary
   (USBSTOR, EMDMgmt, MountedDevices, MountPoints2, setupapi.dev.log, DEVPKEY 0064-0067 times); 10. small: volinfo
   ext last_mounted_on cut at the NUL with the rest as residue, find exclude as a list, recycle-bin to say why an item
   is "not on the volume", timezone's earlier zones.
