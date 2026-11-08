@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### udf-history: each run's place in the file
+- **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`
+  leave out unrecorded extents, so summing their lengths placed a later byte too early. `doc-meta --recovered`
+  reads by `data_map`, stopping at a hole instead of joining the next run on (the cdexp MCP server's round 12
+  adversarial review).
+
 ### AFF4 images
 - **Added:** AFF4 containers (Standard v1.0, as Evimetry and pyaff4 write them) are read as the disk inside: maps,
   image streams (snappy, LZ4, zlib, DEFLATE, stored), symbolic streams, gaps, and striped sets from any of their files.

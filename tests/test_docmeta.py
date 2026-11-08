@@ -340,6 +340,13 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     assert any(n.startswith("2 document(s) among the files udf-history recovers (4 looked at") for n in result.notes)
     under = ops.run_doc_meta(session, types.SimpleNamespace(path=["/elsewhere"], recovered=True), lambda m: None)
     assert list(under.rows) == []
+    # data_map puts each run at its place in the file: a hole (an unrecorded extent) ends what is read, where
+    # data_runs, which leave it out, would join the run after it on (the round 12 adversarial review)
+    ole_first, ole_second = rows[0]["data_runs"].split(";")
+    holed = [{**rows[0], "data_map": f"0@{ole_first};{len(ole) // 2 + 512}@{ole_second}"}]
+    monkeypatch.setattr(ops, "run_udf_history", lambda session, opts, log: types.SimpleNamespace(rows=iter(holed)))
+    item, = ops.recovered_documents(session, types.SimpleNamespace(path=None), lambda m: None)["items"]
+    assert item["read"]() == ole[:len(ole) // 2]
     ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fh=None))
     result = ops.run_doc_meta(ntfs, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
     assert list(result.rows) == [] and any("in the index already" in n for n in result.notes)

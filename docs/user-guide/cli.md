@@ -4080,7 +4080,8 @@ the current tree does not reach, with:
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
 | `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
-| `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read) |
+| `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
+| `data_map`, `runs_complete` | each recorded run with its place in the file, `FILEOFF@VOLOFF+LEN` (an unrecorded extent never moves a later run), and whether the runs cover the whole file |
 | times, `size` | From its latest File Entry that has recorded extents |
 
 Each file whose data is recorded also gets `file_type` and `type_mismatch` (see [File types](#file-types)) and its

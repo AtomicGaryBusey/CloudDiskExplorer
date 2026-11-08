@@ -2176,7 +2176,18 @@ def recovered_documents(session, opts, log) -> dict:
             break
         checked += 1
         try:
-            runs = [(int(a), int(b)) for a, b in (part.split("+") for part in runs_text.split(";"))]
+            if row.get("data_map"):   # each run at its place in the file: a hole ends what is read, not shifts it
+                runs, at = [], 0
+                for part in row["data_map"].split(";"):
+                    start, rest = part.split("@")
+                    offset, length = rest.split("+")
+                    if int(start) != at:
+                        runs.append((None, 0))
+                        break
+                    runs.append((int(offset), int(length)))
+                    at += int(length)
+            else:
+                runs = [(int(a), int(b)) for a, b in (part.split("+") for part in runs_text.split(";"))]
         except ValueError:
             continue
         read, _ = filetype.runs_reader(fh, runs, size)
@@ -6572,7 +6583,8 @@ def run_f2fs_deleted(session, opts, log) -> Result:
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
                        "unique_id", "versions",
-                       "contents", "inside", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
+                       "contents", "inside", "data_runs", "data_map", "runs_complete", "modified", "created", "changed",
+                       "accessed", "sha256", "extracted"]
 
 
 def run_udf_history(session, opts, log) -> Result:
@@ -6656,6 +6668,13 @@ def run_udf_history(session, opts, log) -> Result:
                 if target is not None:
                     written.append((item.path, str(target), version.size, digest))
             times = version.times
+            pieces, at = [], 0      # each extent at its place in the file: an unrecorded one moves no later run
+            for offset, length in version.runs:
+                pieces.append((at, length, offset, None))
+                at += length
+            if version.embedded is not None:
+                pieces = [(0, version.size, None, version.embedded)]
+            _, data_map, complete = _run_columns(pieces, version.size or 0)
             yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
                    "size": None if version.is_dir else version.size, **kind,
                    "earlier_names": " | ".join(item.names[:-1]) or None,
@@ -6663,6 +6682,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "unique_id": item.unique_id,
                    "versions": item.versions, "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
+                   "data_map": data_map, "runs_complete": complete,
                    "modified": cli._time_full(times.get("mtime")), "created": cli._time_full(times.get("btime")),
                    "changed": cli._time_full(times.get("ctime")), "accessed": cli._time_full(times.get("atime")),
                    "sha256": digest, "extracted": str(target) if target else None}
@@ -6672,7 +6692,8 @@ def run_udf_history(session, opts, log) -> Result:
                             f"earlier versions of the directories and no longer in the current tree. A recorded "
                             f"file's sha256 is in its row (unless hashing is off), and extract (--extract) writes "
                             f"the files with a manifest; its data_runs are volume byte OFFSET+LENGTH ranges, read with "
-                            f"{rawread.how_to_read()}")
+                            f"{rawread.how_to_read()}; they leave out unrecorded extents, so data_map gives each run "
+                            f"its place in the file (FILEOFF@VOLOFF+LEN) and runs_complete whether they cover it")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")

@@ -163,3 +163,31 @@ def test_owner_names_udfs_descriptors_and_earlier_sessions_vats(disc):
     assert fs.space_at(319 * 2048) == ("block 31 of partition 8192: a Virtual Allocation Table's file entry (tag 261, "
                                        "sector 319), no current entry's (an earlier session's; see udf-history)")
     assert fs.space_at(52511 * 2048) == "the Virtual Allocation Table's file entry"        # the current one
+
+
+def test_an_unrecorded_extent_moves_no_later_run(env, disc, capsys, monkeypatch):
+    """The cdexp MCP server's round 12 adversarial review: data_runs leave out unrecorded (allocated but not
+    recorded, or sparse) extents, so summing their lengths to place a byte in the file came out low. data_map gives
+    each run its place in the file, and runs_complete says the runs do not cover it."""
+    import dataclasses
+
+    real = udfhistory.history
+
+    def history(fs, log):
+        found = real(fs, log)
+        for i, item in enumerate(found):
+            if item.path == "/de/winter_storm.amr":     # one extent at 669696 (sector 327): a hole after 2 KiB
+                (at, n), = item.version.runs
+                runs = [(at, 2048), (None, 4096), (at + 6144, n - 6144)]
+                found[i] = dataclasses.replace(item, version=dataclasses.replace(item.version, runs=runs),
+                                               contents="not recorded")
+        return found
+
+    monkeypatch.setattr(udfhistory, "history", history)
+    storm = next(r for r in _rows(capsys, str(disc)) if r["path"] == "/de/winter_storm.amr")
+    assert storm["data_runs"] == "669696+2048;675840+14541824"          # as before: recorded runs only
+    assert storm["data_map"] == "0@669696+2048;6144@675840+14541824" and storm["runs_complete"] is False
+    assert storm["sha256"] is None
+    monkeypatch.setattr(udfhistory, "history", real)
+    storm = next(r for r in _rows(capsys, str(disc)) if r["path"] == "/de/winter_storm.amr")
+    assert storm["data_map"] == "0@669696+14547968" and storm["runs_complete"] is True
