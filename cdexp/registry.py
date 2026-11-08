@@ -266,6 +266,7 @@ def value_json(value) -> dict:
 MAX_SEGMENTS = 512
 MAX_SIBLINGS = 100_000       # subkeys of one key indexed to open them by name (each kept while the hive is)
 MAX_LOOKUP_NOTES = 1000      # notes kept on a hive (lookup_notes)
+MAX_INDEXED = 1_000_000      # subkeys indexed and kept per hive, all keys together; past it an index is not kept
 
 
 def fold(name: str) -> str:
@@ -289,10 +290,26 @@ def _names(key) -> tuple[dict, dict, bool]:
             exact.setdefault(sub.name, []).append(sub)
             folded.setdefault(fold(sub.name), []).append(sub)
         index = (exact, folded, capped)
-        try:
-            key._cdexp_names = index
-        except AttributeError:
-            pass
+        # Kept within a budget for the whole hive, as each key's subkey list can name the same cells again and
+        # again: a small crafted hive could otherwise make the kept indexes far larger than itself (the commit
+        # security review of 2264a9c). Past it, each lookup builds its index and lets it go.
+        hive = getattr(key, "hive", None)
+        used = getattr(hive, "_cdexp_indexed", 0)
+        count = sum(len(v) for v in exact.values())
+        if used + count <= MAX_INDEXED:
+            try:
+                key._cdexp_names = index
+                if hive is not None:
+                    hive._cdexp_indexed = used + count
+            except AttributeError:
+                pass
+        elif not getattr(hive, "_cdexp_budget_noted", False):
+            _note(key, None, f"more than {MAX_INDEXED} subkeys looked up in this hive: later lookups read each "
+                             f"key's subkey list again")
+            try:
+                hive._cdexp_budget_noted = True
+            except AttributeError:
+                pass
     return index
 
 

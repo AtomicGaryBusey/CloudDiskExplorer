@@ -18,7 +18,8 @@ measured and validated.
   `system`'s, `usb`'s, `execution`'s, `tasks`', `shellbags`' and the MRU lists' notes: a lookup note is kept on
   the hive, so none is lost where a reader keeps no list). Each key's subkeys are indexed once by name, so a loop
   opening many subkeys of one key no longer reads the whole list each time, and every shellbag value, empty or
-  unreadable too, counts toward the shellbags limit (the commit security review of 1f32e0b).
+  unreadable too, counts toward the shellbags limit (the commit security review of 1f32e0b). The kept indexes
+  stay within a million subkeys per hive; past that a lookup's index is not kept, and a note says so.
 
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`

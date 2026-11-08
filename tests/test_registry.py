@@ -541,3 +541,21 @@ def test_a_lookup_note_is_kept_on_the_hive_when_the_caller_keeps_none():
     noted = registry.lookup_notes(hive)
     assert len(noted) == 1 and "give the name exactly" in noted[0]
     assert registry.add_lookup_notes([noted[0]], hive) == noted             # never twice
+
+
+def test_the_kept_indexes_stay_within_a_budget_for_the_hive(monkeypatch):
+    """The commit security review of 2264a9c: the per-key cap left the kept indexes unbounded for the hive; a
+    crafted hive's lists can name the same cells again and again. Past the budget an index is used and let go."""
+    monkeypatch.setattr(registry, "MAX_INDEXED", 50)
+    root = hw.Key("ROOT")
+    for name in ("A", "B"):
+        key = root.key(name)
+        for i in range(40):
+            key.key(f"K{i}")
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert registry.open_path(hive, "A\\K3").name == "K3"
+    assert registry.open_path(hive, "B\\K39").name == "K39"           # still found, past the budget
+    a, b = registry.open_path(hive, "A"), registry.open_path(hive, "B")
+    assert hasattr(a, "_cdexp_names") and not hasattr(b, "_cdexp_names")
+    assert hive._cdexp_indexed == 42                                   # ROOT's 2 and A's 40
+    assert any("later lookups read" in n for n in registry.lookup_notes(hive))
