@@ -15,7 +15,10 @@ measured and validated.
   `execution`, `tasks`, `shellbags`, Explorer's MRU lists) open them the same way. A crafted SYSTEM hive whose
   `TimeZoneInformation` had a wrong `lf` name hint, beside a decoy `TIMEZONEINFORMATION`, gave the decoy's zone;
   the exact name is now opened, and the decoy named in the finding's notes (and in `accounts`', `network`'s,
-  `system`'s, `usb`'s, `execution`'s and `tasks`' notes where they keep them).
+  `system`'s, `usb`'s, `execution`'s, `tasks`', `shellbags`' and the MRU lists' notes: a lookup note is kept on
+  the hive, so none is lost where a reader keeps no list). Each key's subkeys are indexed once by name, so a loop
+  opening many subkeys of one key no longer reads the whole list each time, and every shellbag value, empty or
+  unreadable too, counts toward the shellbags limit (the commit security review of 1f32e0b).
 
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`

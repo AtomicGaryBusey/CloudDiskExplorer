@@ -506,3 +506,38 @@ def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
     assert any("TIMEZONEINFORMATION" in n and "the first named exactly" in n for n in found["notes"])
     hive, _ = registry.open_hive(hw.hive(root))
     assert hive.open("ControlSet001\\Control\\TimeZoneInformation").name == "TIMEZONEINFORMATION"   # regf's own
+
+
+def test_opening_many_subkeys_of_one_key_reads_its_list_once(monkeypatch):
+    """The commit security review of 1f32e0b: each lookup looked through all of a key's subkeys, so a loop opening
+    each of N subkeys (network's interfaces, usb's devices, shellbags' slots) did N * N work on a crafted hive."""
+    from dissect.regf import regf
+
+    root = hw.Key("ROOT")
+    big = root.key("Software").key("Big")
+    for i in range(3000):
+        big.key(f"K{i:05}")
+    hive, _ = registry.open_hive(hw.hive(root))
+    calls = []
+    real = regf.KeyNode.subkeys
+    monkeypatch.setattr(regf.KeyNode, "subkeys", lambda self: calls.append(self.name) or real(self))
+    for i in range(3000):
+        assert registry.open_path(hive, f"Software\\Big\\K{i:05}").name == f"K{i:05}"
+    parent = registry.open_path(hive, "Software\\Big")
+    for i in range(0, 3000, 7):
+        assert registry.child(parent, f"k{i:05}").name == f"K{i:05}"      # in another case: one match, as Windows
+    assert calls.count("Big") == 1 and len(calls) == 3                     # ROOT, Software and Big, once each
+
+
+def test_a_lookup_note_is_kept_on_the_hive_when_the_caller_keeps_none():
+    """The commit security review of 1f32e0b: open_path(notes=None) dropped the note on a name several subkeys
+    have; each analysis now adds the hive's own list (lookup_notes) to what it reports."""
+    root = hw.Key("ROOT")
+    root.key("Run")
+    root.key("RUN")
+    hive, _ = registry.open_hive(hw.hive(root))
+    registry.open_path(hive, "run")
+    registry.open_path(hive, "run")
+    noted = registry.lookup_notes(hive)
+    assert len(noted) == 1 and "give the name exactly" in noted[0]
+    assert registry.add_lookup_notes([noted[0]], hive) == noted             # never twice

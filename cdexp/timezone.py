@@ -213,11 +213,11 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
     key_name = values.get("TimeZoneKeyName")
     if isinstance(key_name, str) and key_name and not finding["dynamic_daylight_disabled"]:
         try:
-            finding["dynamic"] = dynamic_rules(volume, disk, index, hive_path, key_name)
+            finding["dynamic"] = dynamic_rules(volume, disk, index, hive_path, key_name, finding["notes"])
         except Exception as exc:                # never at the cost of the zone itself
             finding["notes"].append(f"the zone's per-year rules (Dynamic DST) not read: {type(exc).__name__}")
     try:
-        finding["earlier"] = earlier_values(volume, disk, index, hive_path, key)
+        finding["earlier"] = earlier_values(volume, disk, index, hive_path, key, finding["notes"])
     except Exception as exc:                    # never at the cost of the zone itself
         finding["earlier"] = []
         finding["notes"].append(f"earlier values not looked for: {type(exc).__name__}")
@@ -229,6 +229,7 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
             finding["notes"].append(f"the System log's zone history not read: {type(exc).__name__}")
         for old in finding["earlier"]:
             old["changed"] = _changeover(finding.get("history"), old.get("candidates") or [], old.get("remains"))
+    registry.add_lookup_notes(finding["notes"], hive)
     return finding
 
 
@@ -329,7 +330,7 @@ def remains(value) -> tuple[str, int] | None:
     return None                                 # no terminator: not a whole earlier value
 
 
-def _zone_list(volume, disk, index, system_path: str) -> dict | None:
+def _zone_list(volume, disk, index, system_path: str, notes: list | None = None) -> dict | None:
     """{every name a zone is known by (key name, display and MUI names): (key name, standard and daylight offsets)}
     from the same installation's SOFTWARE hive, or None."""
     folder = system_path.rpartition("/")[0]
@@ -338,7 +339,7 @@ def _zone_list(volume, disk, index, system_path: str) -> dict | None:
         return None
     try:
         hive, _, _ = load_hive(volume, disk, index, row)
-        zones = registry.open_path(hive, ZONES_KEY)
+        zones = registry.open_path(hive, ZONES_KEY, notes)
     except Exception:
         return None
     found = {}
@@ -377,7 +378,7 @@ def tzi_rules(tzi) -> dict | None:
             "rules": rules if usable else None}
 
 
-def dynamic_rules(volume, disk, index, system_path: str, key_name: str) -> dict | None:
+def dynamic_rules(volume, disk, index, system_path: str, key_name: str, notes: list | None = None) -> dict | None:
     """The zone's per-year rules ("Dynamic DST" under its key in the same installation's SOFTWARE hive): {"first",
     "last", "years": {year: tzi_rules}}, or None. Windows applies a year's own rules where it has them, the first
     year's before them and the last year's after (US Eastern: before 2007 daylight time ran from April to October)."""
@@ -387,7 +388,7 @@ def dynamic_rules(volume, disk, index, system_path: str, key_name: str) -> dict 
         return None
     hive, _, _ = load_hive(volume, disk, index, row)
     try:
-        key = registry.open_path(hive, f"{ZONES_KEY}\\{key_name}\\Dynamic DST")
+        key = registry.open_path(hive, f"{ZONES_KEY}\\{key_name}\\Dynamic DST", notes)
     except Exception:
         return None
     values = {}
@@ -410,7 +411,7 @@ def dynamic_rules(volume, disk, index, system_path: str, key_name: str) -> dict 
     return {"first": first, "last": last, "years": years} if years else None
 
 
-def earlier_values(volume, disk, index, system_path: str, key) -> list[dict]:
+def earlier_values(volume, disk, index, system_path: str, key, notes: list | None = None) -> list[dict]:
     """The TimeZoneInformation names whose data cells still end in an earlier, longer value, each with the zones of
     this installation that fit it (same length, same ending)."""
     out, zones = [], None
@@ -422,7 +423,7 @@ def earlier_values(volume, disk, index, system_path: str, key) -> list[dict]:
             continue
         fragment, covered = found
         if zones is None:
-            zones = _zone_list(volume, disk, index, system_path) or {}
+            zones = _zone_list(volume, disk, index, system_path, notes) or {}
         length = covered + len(fragment)
         fits = {}
         for alias, (name, standard, daylight) in zones.items():

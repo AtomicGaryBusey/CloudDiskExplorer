@@ -678,6 +678,7 @@ def find_accounts(volume, disk, index) -> list[dict]:
         try:
             hive, replayed, logs = timezone.load_hive(volume, disk, index, row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **accounts(hive))
+            registry.add_lookup_notes(finding["notes"], hive)
         except Exception as exc:   # a crafted hive can fail anywhere in the parser
             finding["error"] = _hive_error(row["path"], exc)
         found.append(finding)
@@ -712,6 +713,7 @@ def find_network(volume, disk, index) -> list[dict]:
                 except Exception as exc:
                     finding["software_error"] = _hive_error(software_row["path"], exc)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **network(system, software))
+            registry.add_lookup_notes(finding["notes"], system, software)
         except Exception as exc:
             finding["error"] = _hive_error(row["path"], exc)
         found.append(finding)
@@ -740,6 +742,7 @@ def find_system(volume, disk, index) -> list[dict]:
                 except Exception as exc:
                     finding["system_error"] = _hive_error(system_row["path"], exc)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **summary(software, system))
+            registry.add_lookup_notes(finding["notes"], software, system)
             if finding.get("last_logon") or finding.get("profiles"):
                 sam_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SAM")
                 if sam_row is not None and sam_row["kind"] == "file":
@@ -751,6 +754,7 @@ def find_system(volume, disk, index) -> list[dict]:
                         named = {u.get("sid"): u.get("name") for u in users if u.get("sid")}
                         for profile in finding["profiles"]:
                             profile["user"] = named.get(profile["sid"].removesuffix(".bak"))
+                        registry.add_lookup_notes(finding["notes"], sam)
                     except Exception as exc:
                         finding["notes"].append(f"SAM hive not read for its last logons: {_hive_error(sam_row['path'], exc)}")
         except Exception as exc:
@@ -803,6 +807,7 @@ def find_usb(volume, disk, index) -> list[dict]:
                     pass
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
                            **usb.summary(system, software, users, text))
+            registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in users))
             if more_users:
                 finding["notes"].append("more NTUSER.DAT files than are read: some users' mount points are missing")
         except Exception as exc:

@@ -264,7 +264,8 @@ def value_json(value) -> dict:
 
 
 MAX_SEGMENTS = 512
-MAX_SIBLINGS = 1_000_000     # subkeys looked through to open one by name
+MAX_SIBLINGS = 100_000       # subkeys of one key indexed to open them by name (each kept while the hive is)
+MAX_LOOKUP_NOTES = 1000      # notes kept on a hive (lookup_notes)
 
 
 def fold(name: str) -> str:
@@ -272,32 +273,83 @@ def fold(name: str) -> str:
     return "".join(u if len(u := c.upper()) == 1 else c for c in name)
 
 
-def _child(key, name: str, shown: str, notes: list):
+def _names(key) -> tuple[dict, dict, bool]:
+    """({name: [subkeys]}, {folded name: [subkeys]}, whether some were left out) of `key`, made once per key object
+    and kept on it: a loop opening many subkeys of one key reads its subkey list once, not once a name (the commit
+    security review of 1f32e0b)."""
+    index = getattr(key, "_cdexp_names", None)
+    if index is None:
+        exact: dict = {}
+        folded: dict = {}
+        capped = False
+        for i, sub in enumerate(key.subkeys()):
+            if i >= MAX_SIBLINGS:
+                capped = True
+                break
+            exact.setdefault(sub.name, []).append(sub)
+            folded.setdefault(fold(sub.name), []).append(sub)
+        index = (exact, folded, capped)
+        try:
+            key._cdexp_names = index
+        except AttributeError:
+            pass
+    return index
+
+
+def _note(key, notes: list | None, text: str) -> None:
+    """A lookup note to `notes`, and to the hive's own list (lookup_notes), so a caller that keeps no list loses none."""
+    if notes is not None:
+        notes.append(text)
+    hive = getattr(key, "hive", None)
+    if hive is None:
+        return
+    kept = getattr(hive, "_cdexp_lookup_notes", None)
+    if kept is None:
+        kept = {}
+        try:
+            hive._cdexp_lookup_notes = kept
+        except AttributeError:
+            return
+    if len(kept) < MAX_LOOKUP_NOTES:
+        kept[text] = None
+
+
+def lookup_notes(*hives) -> list[str]:
+    """Every note opening keys of these hives gave (a name several subkeys have, a key with too many subkeys)."""
+    out: dict = {}
+    for hive in hives:
+        out.update(getattr(hive, "_cdexp_lookup_notes", None) or {})
+    return list(out)
+
+
+def add_lookup_notes(notes: list, *hives) -> list:
+    """`notes` with the hives' lookup notes it lacks added."""
+    notes.extend(n for n in lookup_notes(*hives) if n not in notes)
+    return notes
+
+
+def _child(key, name: str, shown: str, notes: list | None):
     """The subkey `name` of `key`, from the subkeys themselves. dissect.regf's subkey() goes by the list's hash or
     name hint and caches by the lower-cased name, so a crafted hive holding both Run and RUN showed the first one's
     values under both names, and a key whose hint or hash is wrong was listed but could not be opened. Here an
     exact match wins; a name only Windows' case rule matches is taken when it is the only one, and the first of
     several is taken with a note, never silently."""
-    exact, folded, want = [], [], fold(name)
-    for i, sub in enumerate(key.subkeys()):
-        if i >= MAX_SIBLINGS:
-            notes.append(f"{shown}: more than {MAX_SIBLINGS} subkeys, the rest not looked through")
-            break
-        if sub.name == name:
-            exact.append(sub)
-        elif fold(sub.name) == want:
-            folded.append(sub)
+    by_name, by_fold, capped = _names(key)
+    exact = by_name.get(name, [])
+    folded = [k for k in by_fold.get(fold(name), []) if k.name != name]
+    if capped:
+        _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
     if exact:
         if len(exact) > 1 or folded:
-            notes.append(f"{shown}: {len(exact) + len(folded)} subkeys have this name in some case "
-                         f"({', '.join(repr(k.name) for k in (exact + folded)[:8])}); this is the first named "
-                         f"exactly {name!r}")
+            _note(key, notes, f"{shown}: {len(exact) + len(folded)} subkeys have this name in some case "
+                              f"({', '.join(repr(k.name) for k in (exact + folded)[:8])}); this is the first named "
+                              f"exactly {name!r}")
         return exact[0]
     if folded:
         if len(folded) > 1:
-            notes.append(f"{shown}: {len(folded)} subkeys match {name!r} in another case "
-                         f"({', '.join(repr(k.name) for k in folded[:8])}); this is the first, {folded[0].name!r}: "
-                         f"give the name exactly to choose")
+            _note(key, notes, f"{shown}: {len(folded)} subkeys match {name!r} in another case "
+                              f"({', '.join(repr(k.name) for k in folded[:8])}); this is the first, "
+                              f"{folded[0].name!r}: give the name exactly to choose")
         return folded[0]
     raise KeyError(name)
 

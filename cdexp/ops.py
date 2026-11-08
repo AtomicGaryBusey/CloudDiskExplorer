@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import cli, rawread
+from . import cli, rawread, registry
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
@@ -2394,6 +2394,7 @@ def run_tasks(session, opts, log) -> Result:
                 try:
                     hive, _ = timezone.load_hive(session.volume, session.disk, index, hive_row)[:2]
                     tasks, tree = schedtasks.registry_tasks(hive, notes)
+                    registry.add_lookup_notes(notes, hive)
                 except Exception as exc:
                     notes.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
             for r in schedtasks.combine(xml_files, tasks, tree):
@@ -4913,6 +4914,7 @@ def run_execution(session, opts, log) -> Result:
         try:
             hive, _ = execution.load(volume, disk, index, hive_row)
             found, notes = read(hive)
+            notes = registry.add_lookup_notes(list(notes), hive)
         except Exception as exc:     # a crafted hive can fail anywhere in the parser
             problems.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
             return None
@@ -5668,7 +5670,7 @@ def run_shellbags(session, opts, log) -> Result:
                            "item_accessed": _ns_text(bag.accessed),
                            "mft_entry": ref & 0xFFFFFFFFFFFF if ref else None,
                            "mft_sequence": ref >> 48 if ref else None, "device": bag.device, "note": note}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in registry.add_lookup_notes(told, hive))
         result.summary.update(hives=len(found), problems=len(problems))
         result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "
                             f"key holding the value (it dates the change of its MRU position 0: on the row at "
@@ -6205,6 +6207,7 @@ def run_explorer(session, opts, log) -> Result:
                 listed += 1
                 yield {"hive": path, "user": shortcuts.user_of(path), **entry,
                        "key_written": _ns_text(entry["key_written"])}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) dates it: when it was added or "

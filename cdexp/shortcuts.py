@@ -599,6 +599,10 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
             data = bytes(value.value)
         except Exception:
             problems.append(f"{key_path}\\{name}: the value cannot be read")
+            count += 1                      # every value counts toward the limit, read or not
+            if count > limit:
+                problems.append(f"{root_path}: more than {limit} shellbags; the rest were not read")
+                return
             continue
         try:
             sub = registry.child(key, name, problems)
@@ -608,6 +612,10 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
         items = list(shellitems.parse_shell_item_list(data))
         path = prefix
         if not items:
+            count += 1
+            if count > limit:
+                problems.append(f"{root_path}: more than {limit} shellbags; the rest were not read")
+                return
             yield Bag(key_path, name, mru, prefix, "empty", written, sub_written, None, None, None, None,
                       "an empty shell item list")
         for item in items:
