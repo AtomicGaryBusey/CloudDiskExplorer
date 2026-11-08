@@ -67,9 +67,9 @@ def filetime(value: int) -> int | None:
     return (value - FILETIME_EPOCH) * 100
 
 
-def _open(hive, path: str):
+def _open(hive, path: str, notes: list | None = None):
     try:
-        return hive.open(path)
+        return registry.open_path(hive, path, notes)
     except Exception:
         return None
 
@@ -173,12 +173,13 @@ def machine_sid(hive) -> str | None:
 
 def accounts(hive) -> dict:
     """The local accounts and groups in a SAM hive."""
-    users_key = _open(hive, "SAM\\Domains\\Account\\Users")
+    notes: list = []
+    users_key = _open(hive, "SAM\\Domains\\Account\\Users", notes)
     if users_key is None:
         raise WinsysError("no SAM\\Domains\\Account\\Users key: not a SAM hive, or damaged")
     domain = machine_sid(hive)
     names = {}
-    names_key = _open(hive, "SAM\\Domains\\Account\\Users\\Names")
+    names_key = _open(hive, "SAM\\Domains\\Account\\Users\\Names", notes)
     for sub in names_key.subkeys() if names_key is not None else ():
         for value in sub.values():
             if value.name in ("", "(Default)"):        # the default value's TYPE is the account's RID
@@ -186,7 +187,7 @@ def accounts(hive) -> dict:
                 break
     groups = []
     for path in ("SAM\\Domains\\Builtin\\Aliases", "SAM\\Domains\\Account\\Aliases"):
-        key = _open(hive, path)
+        key = _open(hive, path, notes)
         for sub in key.subkeys() if key is not None else ():
             data = _values(sub).get("C")
             if isinstance(data, (bytes, bytearray)):
@@ -194,7 +195,7 @@ def accounts(hive) -> dict:
                     groups.append({**parse_c(bytes(data)), "key": f"{path}\\{sub.name}"})
                 except (WinsysError, struct.error):
                     continue
-    users, notes = [], []
+    users = []
     for i, sub in enumerate(users_key.subkeys()):
         if i >= MAX_ACCOUNTS:
             notes.append(f"more than {MAX_ACCOUNTS} accounts; the rest were not read")
@@ -312,30 +313,30 @@ def _mac(data) -> str | None:
 def network(system, software=None) -> dict:
     """The computer's name, its network adapters and the networks it remembered, from SYSTEM (and SOFTWARE)."""
     try:
-        current = int(_values(system.open("Select"))["Current"])
+        current = int(_values(registry.open_path(system, "Select"))["Current"])
     except Exception:
         raise WinsysError("no Select\\Current value: not a SYSTEM hive, or damaged") from None
     control_set = f"ControlSet{current:03}"
     found = {"control_set": current, "notes": []}
-    key = _open(system, f"{control_set}\\Control\\ComputerName\\ComputerName")
+    key = _open(system, f"{control_set}\\Control\\ComputerName\\ComputerName", found["notes"])
     found["computer_name"] = _values(key).get("ComputerName") if key is not None else None
-    params = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters")
+    params = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters", found["notes"])
     params_values = _values(params) if params is not None else {}
     found["host_name"] = params_values.get("Hostname") or None
     found["domain"] = params_values.get("Domain") or params_values.get("DhcpDomain") or None
     cards = {}
-    cards_key = _open(software, "Microsoft\\Windows NT\\CurrentVersion\\NetworkCards") if software else None
+    cards_key = _open(software, "Microsoft\\Windows NT\\CurrentVersion\\NetworkCards", found["notes"]) if software else None
     for sub in cards_key.subkeys() if cards_key is not None else ():
         values = _values(sub)
         if isinstance(values.get("ServiceName"), str):
             cards[values["ServiceName"].upper()] = values.get("Description")
     adapters = []
-    interfaces = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces")
+    interfaces = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces", found["notes"])
     for sub in interfaces.subkeys() if interfaces is not None else ():
         guid = sub.name
         adapter = {"guid": guid, "key": f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces\\{guid}",
                    "written": registry.filetime_ns(sub.timestamp), **_tcpip(_values(sub))}
-        connection = _open(system, f"{control_set}\\Control\\Network\\{NETWORK_CLASS}\\{guid}\\Connection")
+        connection = _open(system, f"{control_set}\\Control\\Network\\{NETWORK_CLASS}\\{guid}\\Connection", found["notes"])
         adapter["connection_name"] = _values(connection).get("Name") if connection is not None else None
         adapter["description"] = cards.get(guid.upper())
         adapter["has_address"] = any(_usable(a) for a in adapter["addresses"])
@@ -440,7 +441,7 @@ def _text(values: dict, name: str) -> str | None:
 def _shutdown(system) -> dict:
     """The last shutdown time SYSTEM recorded: ShutdownTime, a FILETIME in REG_BINARY, in the current control set."""
     try:
-        current = int(_values(system.open("Select"))["Current"])
+        current = int(_values(registry.open_path(system, "Select"))["Current"])
     except Exception:
         return {"control_set": None, "shutdown_key": None, "shutdown_time": None,
                 "notes": ["the SYSTEM hive has no Select\\Current value: last shutdown not shown"]}
@@ -460,7 +461,7 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
     update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out."""
     programs, notes, unnamed_total = [], [], 0
     for base in UNINSTALL:
-        key = _open(software, base)
+        key = _open(software, base, notes)
         unnamed = 0
         try:
             subkeys = list(key.subkeys()) if key is not None else []
@@ -612,7 +613,8 @@ def profiles(software) -> list[dict]:
 def summary(software, system=None) -> dict:
     """The product, version, owner and install date from SOFTWARE, the last shutdown from SYSTEM, and the installed
     programs."""
-    key = _open(software, CURRENT_VERSION)
+    opened: list = []          # notes on a key name more than one subkey has
+    key = _open(software, CURRENT_VERSION, opened)
     if key is None:
         raise WinsysError(f"no {CURRENT_VERSION} key: not a SOFTWARE hive, or damaged")
     values = _values(key)
@@ -625,7 +627,7 @@ def summary(software, system=None) -> dict:
              "display_version": _text(values, "DisplayVersion") or _text(values, "ReleaseId"),
              "edition": _text(values, "EditionID"), "registered_owner": _text(values, "RegisteredOwner"),
              "registered_organization": _text(values, "RegisteredOrganization"),
-             "system_root": _text(values, "SystemRoot"), "install_date": None, "install_time": None, "notes": []}
+             "system_root": _text(values, "SystemRoot"), "install_date": None, "install_time": None, "notes": opened}
     date = values.get("InstallDate")                     # REG_DWORD, seconds since 1970 (UTC)
     if isinstance(date, int) and date > 0:
         found["install_date"] = date * 1_000_000_000

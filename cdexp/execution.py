@@ -80,13 +80,13 @@ def userassist(hive) -> tuple[list[dict], list[str]]:
     """(entries, notes) of one NTUSER.DAT hive."""
     entries, notes = [], []
     try:
-        root = hive.open(USERASSIST)
+        root = registry.open_path(hive, USERASSIST, notes)
         guids = list(root.subkeys())
     except Exception:
         return entries, [f"no {USERASSIST} key"]
     for guid in guids:
         try:
-            count_key = guid.subkey("Count")
+            count_key = registry.child(guid, "Count", notes)
             values = list(count_key.values())
         except Exception:
             continue
@@ -210,7 +210,7 @@ def shimcache_values(system) -> tuple[list[tuple[str, bytes]], list[str]]:
     for sub in ("AppCompatCache", "AppCompatibility"):
         path = f"ControlSet{current:03}\\Control\\Session Manager\\{sub}"
         try:
-            data = system.open(path).value("AppCompatCache").value
+            data = registry.open_path(system, path).value("AppCompatCache").value
         except Exception:
             continue
         if isinstance(data, (bytes, bytearray)):
@@ -232,7 +232,7 @@ BAM_CONTROL = {"version", "sequencenumber"}
 
 def _current_control_set(system) -> int | None:
     try:
-        return int({v.name.lower(): v.value for v in system.open("Select").values()}["current"])
+        return int({v.name.lower(): v.value for v in registry.open_path(system, "Select").values()}["current"])
     except Exception:
         return None
 
@@ -247,7 +247,7 @@ def bam(system) -> tuple[list[dict], list[str]]:
     for service, sub in BAM_KEYS:
         path = f"ControlSet{current:03}\\Services\\{service}\\{sub}"
         try:
-            users = list(system.open(path).subkeys())
+            users = list(registry.open_path(system, path, notes).subkeys())
         except Exception:
             continue
         found = True
@@ -303,7 +303,7 @@ def amcache(hive) -> tuple[list[dict], list[str]]:
     """(files, notes) of an Amcache.hve: InventoryApplicationFile, then the older Root\\File keys."""
     found, notes = [], []
     try:
-        inventory = list(hive.open("Root\\InventoryApplicationFile").subkeys())
+        inventory = list(registry.open_path(hive, "Root\\InventoryApplicationFile", notes).subkeys())
     except Exception:
         inventory = []
     for key in inventory:
@@ -320,7 +320,7 @@ def amcache(hive) -> tuple[list[dict], list[str]]:
                       "key": f"Root\\InventoryApplicationFile\\{key.name}",
                       "product": values.get("productname") if isinstance(values.get("productname"), str) else None})
     try:
-        volumes = list(hive.open("Root\\File").subkeys())
+        volumes = list(registry.open_path(hive, "Root\\File", notes).subkeys())
     except Exception:
         volumes = []
     for volume in volumes:

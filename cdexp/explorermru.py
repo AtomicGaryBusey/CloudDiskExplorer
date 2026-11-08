@@ -24,16 +24,16 @@ from __future__ import annotations
 
 import struct
 
-from . import shellitems
+from . import registry, shellitems
 
 EXPLORER = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
 MAX_ENTRIES = 10_000
 MAX_KEYS = 512
 
 
-def _key(hive, path):
+def _key(hive, path, notes: list | None = None):
     try:
-        return hive.open(path)
+        return registry.open_path(hive, path, notes)
     except Exception:
         return None
 

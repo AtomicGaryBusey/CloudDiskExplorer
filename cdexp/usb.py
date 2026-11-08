@@ -91,7 +91,7 @@ def _device_times(instance_key) -> dict:
     `00000064\\00000000` with a `Data` value (Windows 7)."""
     found = {name: None for name in DEVICE_TIMES.values()}
     try:
-        props = instance_key.subkey("Properties").subkey(PROPERTIES)
+        props = registry.child(registry.child(instance_key, "Properties"), PROPERTIES)
     except Exception:
         return found
     for sub in props.subkeys():
@@ -117,7 +117,7 @@ def devices(system, control_set: str) -> tuple[list[dict], list[str]]:
     """The USB storage devices in SYSTEM's Enum\\USBSTOR, with their USB IDs from Enum\\USB."""
     notes = []
     ids = {}
-    usb = winsys._open(system, f"{control_set}\\Enum\\USB")
+    usb = winsys._open(system, f"{control_set}\\Enum\\USB", notes)
     for vidpid in usb.subkeys() if usb is not None else ():
         match = re.match(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", vidpid.name)
         if not match:
@@ -126,7 +126,7 @@ def devices(system, control_set: str) -> tuple[list[dict], list[str]]:
             ids.setdefault(instance.name.upper(), (match.group(1).upper(), match.group(2).upper()))
     found = []
     base = f"{control_set}\\Enum\\USBSTOR"
-    stor = winsys._open(system, base)
+    stor = winsys._open(system, base, notes)
     for device_class in stor.subkeys() if stor is not None else ():
         fields = _class_fields(device_class.name)
         for instance in device_class.subkeys():
@@ -384,7 +384,7 @@ def setupapi_first(text: str) -> dict[str, str]:
 def summary(system, software, users, setupapi: str | None) -> dict:
     """Everything above for one installation; `users`: [(user, NTUSER hive)]."""
     try:
-        current = int(winsys._values(system.open("Select"))["Current"])
+        current = int(winsys._values(registry.open_path(system, "Select"))["Current"])
     except Exception:
         raise winsys.WinsysError("no Select\\Current value: not a SYSTEM hive, or damaged") from None
     control_set = f"ControlSet{current:03}"

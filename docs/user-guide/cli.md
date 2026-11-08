@@ -1672,7 +1672,8 @@ A name in KEY is matched as Windows matches it, ignoring case, by looking throug
 list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two
 values, of one key whose names differ only in case; a crafted hive can. Each is then marked `(case duplicate)`
 (`case_duplicate` in `--json`), a name given exactly opens that one, and a name that matches several only in
-another case opens the first, with a note naming them all (`notes` in `--json`).
+another case opens the first, with a note naming them all (`notes` in `--json`). The analyses that read keys (`timezone`,
+`accounts`, `network`, `system`, `usb`, `execution`, `tasks`, `shellbags`) open them the same way.
 
 ### find
 

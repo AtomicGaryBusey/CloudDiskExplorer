@@ -311,6 +311,24 @@ def open_key(hive, parts: list[str]):
     return key, notes
 
 
+def open_path(hive, path: str, notes: list | None = None):
+    """The key at `path` (backslashes) as `reg` opens it, in place of dissect.regf's hive.open(): KeyError when
+    there is none. A note on a name several subkeys have goes to `notes`."""
+    key, found = open_key(hive, [p for p in path.split("\\") if p])
+    if notes is not None:
+        notes.extend(found)
+    return key
+
+
+def child(key, name: str, notes: list | None = None):
+    """The subkey `name` of `key`, in place of dissect.regf's key.subkey() (see _child)."""
+    found: list = []
+    sub = _child(key, name, name, found)
+    if notes is not None:
+        notes.extend(found)
+    return sub
+
+
 def _case_duplicates(items: list[dict]) -> None:
     seen: dict = {}
     for item in items:

@@ -21,6 +21,8 @@ import struct
 
 from defusedxml import ElementTree as ET
 
+from . import registry
+
 TASKS_FOLDER = "/Windows/System32/Tasks"
 TASK_CACHE = "Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache"
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
@@ -81,7 +83,7 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
     """({path (lower case): Tasks key fields}, {path (lower case): Tree entry}) of a SOFTWARE hive."""
     tasks, tree = {}, {}
     try:
-        keys = list(software.open(f"{TASK_CACHE}\\Tasks").subkeys())
+        keys = list(registry.open_path(software, f"{TASK_CACHE}\\Tasks", notes).subkeys())
     except Exception:
         notes.append("no TaskCache\\Tasks key in the SOFTWARE hive")
         keys = []
@@ -111,7 +113,7 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
             walk(sub, here, depth + 1)
 
     try:
-        walk(software.open(f"{TASK_CACHE}\\Tree"), "", 0)
+        walk(registry.open_path(software, f"{TASK_CACHE}\\Tree", notes), "", 0)
     except Exception:
         notes.append("no TaskCache\\Tree key in the SOFTWARE hive")
     return tasks, tree

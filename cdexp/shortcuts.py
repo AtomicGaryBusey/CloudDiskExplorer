@@ -35,7 +35,7 @@ import struct
 import uuid
 from dataclasses import dataclass, field
 
-from . import shellitems
+from . import registry, shellitems
 
 MAX_LNK = 1 << 20            # a shortcut larger than this is not read (real ones are a few KB)
 MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
@@ -573,7 +573,7 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
     """Bags under one BagMRU key of a dissect.regf hive: each folder, then its subfolders, in MRU order (as dissect.
     target walks them, without recursion). Never raises."""
     try:
-        root = hive.open(root_path)
+        root = registry.open_path(hive, root_path, problems)
     except Exception:
         return
     count = 0
@@ -601,7 +601,7 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
             problems.append(f"{key_path}\\{name}: the value cannot be read")
             continue
         try:
-            sub = key.subkey(name)
+            sub = registry.child(key, name, problems)
         except Exception:
             sub = None
         sub_written = _ts(sub) if sub is not None else None

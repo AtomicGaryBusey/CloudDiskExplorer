@@ -11,6 +11,11 @@ measured and validated.
   `lh` list's wrong name hint or hash left a listed key that could not be opened. Keys are now found by looking
   through the subkeys: an exact name first, else Windows' case rule, the first of several with a note. Such
   subkeys and values carry `case_duplicate` (the cdexp MCP server's round 12 adversarial review).
+- **Fixed:** the analyses that read keys by path (`timezone`, `accounts`, `network`, `system`, `usb`,
+  `execution`, `tasks`, `shellbags`, Explorer's MRU lists) open them the same way. A crafted SYSTEM hive whose
+  `TimeZoneInformation` had a wrong `lf` name hint, beside a decoy `TIMEZONEINFORMATION`, gave the decoy's zone;
+  the exact name is now opened, and the decoy named in the finding's notes (and in `accounts`', `network`'s,
+  `system`'s, `usb`'s, `execution`'s and `tasks`' notes where they keep them).
 
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`

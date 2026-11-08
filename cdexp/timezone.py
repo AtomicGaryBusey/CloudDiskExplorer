@@ -169,13 +169,13 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
     finding = {"source": "Windows registry", "artifact": hive_path, "location": location(hive_path), "logs": log_paths,
                "replay": replay_json(replayed), "notes": []}
     try:
-        select = {v.name: v.value for v in hive.open("Select").values()}
+        select = {v.name: v.value for v in registry.open_path(hive, "Select", finding["notes"]).values()}
         current = int(select["Current"])
     except Exception:
         raise TimezoneError(f"{hive_path} has no Select\\Current value: not a SYSTEM hive, or damaged") from None
     key_path = f"ControlSet{current:03}\\Control\\TimeZoneInformation"
     try:
-        key = hive.open(key_path)
+        key = registry.open_path(hive, key_path, finding["notes"])
     except Exception:
         raise TimezoneError(f"{hive_path} has no {key_path} key") from None
     values = {}
@@ -338,7 +338,7 @@ def _zone_list(volume, disk, index, system_path: str) -> dict | None:
         return None
     try:
         hive, _, _ = load_hive(volume, disk, index, row)
-        zones = hive.open(ZONES_KEY)
+        zones = registry.open_path(hive, ZONES_KEY)
     except Exception:
         return None
     found = {}
@@ -387,7 +387,7 @@ def dynamic_rules(volume, disk, index, system_path: str, key_name: str) -> dict 
         return None
     hive, _, _ = load_hive(volume, disk, index, row)
     try:
-        key = hive.open(f"{ZONES_KEY}\\{key_name}\\Dynamic DST")
+        key = registry.open_path(hive, f"{ZONES_KEY}\\{key_name}\\Dynamic DST")
     except Exception:
         return None
     values = {}

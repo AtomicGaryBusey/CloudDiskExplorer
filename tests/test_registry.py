@@ -487,3 +487,22 @@ def test_a_key_listed_under_a_wrong_name_hint_still_opens():
     assert [s["name"] for s in registry.key_json(hive, "Software")["subkeys"]] == ["Hidden", "Other"]
     assert registry.key_json(hive, "Software\\Hidden")["values"][0]["data"] == "evil.exe"
     assert registry.key_json(hive, "Software\\Other")["notes"] == []
+
+
+def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
+    """After a826212 `reg` found keys from the subkeys themselves; the analyses still went through dissect.regf's
+    hive.open(). A crafted SYSTEM hive whose real TimeZoneInformation key has a wrong lf name hint, beside a decoy
+    TIMEZONEINFORMATION, made the time zone come from the decoy. Now the exact name is opened and the decoy named."""
+    root = _system(XP_CENTRAL)
+    control = root.subkeys[1].subkeys[0]                       # ControlSet001\Control
+    control.list_kind = "lf"
+    control.subkeys[0].hint = b"XXXX"                          # TimeZoneInformation, hidden from regf's lookup
+    decoy = control.key("TIMEZONEINFORMATION")
+    for name, (kind, data) in {**XP_CENTRAL, "Bias": (hw.REG_DWORD, -540),
+                               "StandardName": (hw.REG_SZ, "Tokyo Standard Time")}.items():
+        decoy.value(name, kind, data)
+    found, = _windows({"/Windows/System32/config/SYSTEM": hw.hive(root)}, monkeypatch, tmp_path)
+    assert found["name"] == "Central Standard Time" and found["standard_offset"] == -360
+    assert any("TIMEZONEINFORMATION" in n and "the first named exactly" in n for n in found["notes"])
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert hive.open("ControlSet001\\Control\\TimeZoneInformation").name == "TIMEZONEINFORMATION"   # regf's own
