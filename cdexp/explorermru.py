@@ -84,8 +84,12 @@ def _row(list_name, key_path, key, position, value_name, text, target=None, note
 
 
 def _ordered(key, order):
+    try:
+        found = registry.values(key)      # read once, not once a slot (the commit security review of a0143b3)
+    except Exception:
+        return
     for position, name in enumerate(order):
-        raw = _value(key, name)
+        raw = found.get(name)
         if raw is not None:
             yield position, name, raw
 

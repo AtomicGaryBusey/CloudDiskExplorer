@@ -623,3 +623,29 @@ def test_a_task_whose_value_names_are_in_another_case_is_read():
     hive, _ = registry.open_hive(hw.hive(root))
     tasks, tree = schedtasks.registry_tasks(hive, [])
     assert tasks["\\updater"]["guid"] == "{1234}" and tree["\\updater"]["id"] == "{1234}"
+
+
+def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
+    """The commit security review of a0143b3: registry.value() read all of a key's values each call, and Explorer's
+    MRU lists asked one key for each of its slots, so a crafted list cost slots x values."""
+    from dissect.regf import regf
+
+    from cdexp import explorermru
+
+    root = hw.Key("ROOT")
+    run = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RunMRU")
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    for c in letters:
+        run.value(c, hw.REG_SZ, f"cmd {c}\\1")
+    run.value("MRUList", hw.REG_SZ, letters)
+    hive, _ = registry.open_hive(hw.hive(root))
+    calls = []
+    real = regf.KeyNode.values
+    monkeypatch.setattr(regf.KeyNode, "values", lambda self: calls.append(self.name) or real(self))
+    rows = [e for e in explorermru.entries(hive) if e["list"] == "RunMRU"]
+    assert [r["text"] for r in rows[:2]] == ["cmd a", "cmd b"] and len(rows) == 26
+    assert calls.count("RunMRU") <= 2
+    key = registry.open_path(hive, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU")
+    before = calls.count("RunMRU")
+    assert [registry.value(key, c) for c in letters][0] == "cmd a\\1"
+    assert calls.count("RunMRU") - before <= 1

@@ -465,7 +465,16 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
 def value(key, name: str, notes: list | None = None):
     """The data of the value `name` as Windows reads it (values()); KeyError when there is none or it cannot be
     read."""
-    found = values(key, notes)
+    hive = getattr(key, "hive", None)
+    last = getattr(hive, "_cdexp_last_values", None)
+    if notes is None and last is not None and last[0] is key:
+        found = last[1]       # the same key again: a loop asking it for name after name reads it once
+    else:
+        found = values(key, notes)
+        try:
+            hive._cdexp_last_values = (key, found)
+        except AttributeError:
+            pass
     if name not in found:
         raise KeyError(name)
     return found[name]

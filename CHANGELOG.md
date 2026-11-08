@@ -10,7 +10,8 @@ measured and validated.
   only in case by any of the names, listing only it, and reads the first of such values. The analyses now take the
   first as Windows does (they had taken the one named exactly), and every reader of values does too (the time zone
   had taken the last, schedtasks compared names exactly); `reg` still opens the one named exactly, saying what
-  Windows opens. A note names the others.
+  Windows opens. A note names the others. Explorer's MRU lists read each key's values once, not once a slot (the commit
+  security review of a0143b3).
 - **Fixed:** `reg` (and the API's registry key) opened keys through dissect.regf's `subkey()`, which caches by the
   lower-cased name, so a crafted hive with both `Run` and `RUN` showed `Run`'s values under `RUN`; and an `lf` or
   `lh` list's wrong name hint or hash left a listed key that could not be opened. Keys are now found by looking
