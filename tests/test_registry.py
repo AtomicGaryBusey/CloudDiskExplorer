@@ -567,3 +567,20 @@ def test_the_kept_indexes_stay_within_a_budget_for_the_hive(monkeypatch):
     assert hive._cdexp_indexed <= 50 or len(hive._cdexp_index_cache) == 1
     assert any("least recently used" in n for n in registry.lookup_notes(hive))
     assert registry.open_path(hive, "A\\K39").name == "K39" and calls.count("A") == 2   # A's was let go: read again
+
+
+def test_keys_with_no_subkeys_count_against_the_budget(monkeypatch):
+    """The commit security review of 38defcf: a key with no subkeys cost nothing, so looking up many of them grew
+    the cache without bound. Each kept index costs its subkeys and one more."""
+    monkeypatch.setattr(registry, "MAX_INDEXED", 150)                # the root's 100 fit; the empty keys must not
+    root = hw.Key("ROOT")
+    for i in range(100):
+        root.key(f"E{i}")
+    hive, _ = registry.open_hive(hw.hive(root))
+    for i in range(100):
+        key = registry.open_path(hive, f"E{i}")
+        try:
+            registry.child(key, "nothing")
+        except KeyError:
+            pass
+    assert len(hive._cdexp_index_cache) <= 50 and hive._cdexp_indexed <= 150

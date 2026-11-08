@@ -304,7 +304,7 @@ def _names(key) -> tuple[dict, dict, bool]:
         folded.setdefault(fold(sub.name), []).append(sub)
     index = (exact, folded, capped)
     if cache is not None:
-        count = sum(len(v) for v in exact.values())
+        count = 1 + sum(len(v) for v in exact.values())     # the entry itself too: a key with none costs 1
         cache[id(key)] = (key, index, count)          # the key held too, so its id is not reused while cached
         hive._cdexp_indexed += count
         while hive._cdexp_indexed > MAX_INDEXED and len(cache) > 1:
