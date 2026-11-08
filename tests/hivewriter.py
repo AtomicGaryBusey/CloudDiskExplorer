@@ -19,6 +19,8 @@ class Key:
         self.name, self.written = name, written       # written: FILETIME
         self.subkeys: list[Key] = []
         self.values: list[tuple[str, int, bytes]] = []
+        self.list_kind = "li"       # "lf": the subkey list with each name's first four characters as a hint
+        self.hint: bytes | None = None   # this key's hint in its parent's lf list (None: its name's, as Windows)
 
     def key(self, name: str, written: int = 0) -> "Key":
         child = Key(name, written)
@@ -60,8 +62,15 @@ def _write_key(bins: _Bins, key: Key, parent: int, root: bool) -> int:
     nk = bytearray(76 + len(name))
     offset = bins.cell(bytes(nk))   # reserve, then fill in once the children's offsets are known
     sub_offsets = [_write_key(bins, child, offset, False) for child in key.subkeys]
-    subs = bins.cell(b"li" + struct.pack("<H", len(sub_offsets)) + b"".join(struct.pack("<I", o) for o in sub_offsets)) \
-        if sub_offsets else 0xFFFFFFFF
+    if key.list_kind == "lf":
+        entries = b"".join(struct.pack("<I", o) + (child.hint if child.hint is not None
+                                                   else child.name.encode("ascii")[:4]).ljust(4, b"\0")
+                           for o, child in zip(sub_offsets, key.subkeys))
+        subs = bins.cell(b"lf" + struct.pack("<H", len(sub_offsets)) + entries) if sub_offsets else 0xFFFFFFFF
+    else:
+        subs = bins.cell(b"li" + struct.pack("<H", len(sub_offsets)) + b"".join(struct.pack("<I", o)
+                                                                                  for o in sub_offsets)) \
+            if sub_offsets else 0xFFFFFFFF
     value_offsets = []
     for vname, kind, data in key.values:
         raw = vname.encode("ascii")

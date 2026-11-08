@@ -1668,6 +1668,12 @@ with `--segment`, once per key from the root, in place of KEY:
 `cdexp reg DISK /Users/NAME/NTUSER.DAT --segment Software --segment JavaSoft --segment Prefs --segment /I/P/Scan`.
 Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
 
+A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
+list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two
+values, of one key whose names differ only in case; a crafted hive can. Each is then marked `(case duplicate)`
+(`case_duplicate` in `--json`), a name given exactly opens that one, and a name that matches several only in
+another case opens the first, with a note naming them all (`notes` in `--json`).
+
 ### find
 
 Find entries whose **name** (not path) matches a pattern, and NTFS alternate data streams whose

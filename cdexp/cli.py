@@ -3346,12 +3346,14 @@ def cmd_reg(args):
     else:
         print(f"key {_printable(key['path'] or '(root)')}  written {_time(key['written'])}")
         for sub in key["subkeys"]:
-            print(f"  {_time(sub['written'])}  {_printable(sub['name'])}\\")
+            print(f"  {_time(sub['written'])}  {_printable(sub['name'])}\\"
+                  + ("  (case duplicate)" if sub.get("case_duplicate") else ""))
         for value in key["values"]:
             data = value.get("data", value.get("error"))
             shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
-            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}")
-        for note in replayed.notes:
+            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}"
+                  + ("  (case duplicate)" if value.get("case_duplicate") else ""))
+        for note in [*key["notes"], *replayed.notes]:
             log(f"note: {_printable(note)}")
     session.close()
 

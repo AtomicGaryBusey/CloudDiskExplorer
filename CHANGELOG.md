@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### reg: keys whose names differ only in case
+- **Fixed:** `reg` (and the API's registry key) opened keys through dissect.regf's `subkey()`, which caches by the
+  lower-cased name, so a crafted hive with both `Run` and `RUN` showed `Run`'s values under `RUN`; and an `lf` or
+  `lh` list's wrong name hint or hash left a listed key that could not be opened. Keys are now found by looking
+  through the subkeys: an exact name first, else Windows' case rule, the first of several with a note. Such
+  subkeys and values carry `case_duplicate` (the cdexp MCP server's round 12 adversarial review).
+
 ### udf-history: each run's place in the file
 - **Added:** `udf-history`'s `data_map` (`FILEOFF@VOLOFF+LEN`) and `runs_complete`, as `f2fs-deleted` has: `data_runs`
   leave out unrecorded extents, so summing their lengths placed a later byte too early. `doc-meta --recovered`

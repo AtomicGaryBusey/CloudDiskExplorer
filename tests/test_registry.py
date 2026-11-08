@@ -244,11 +244,12 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
         app.registry_key("d", "0", {"hive": ""})
     key = app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": '["Select"]'})
     assert key["segments"] == ["Select"] and {v["name"] for v in key["values"]} >= {"Current"}
+    assert app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": "select"})["notes"] == []
     with pytest.raises(gui_server.ApiError) as bad:
         app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": "Select"})
     assert bad.value.code == "bad_request"
     assert "timezone" in gui_server.FEATURES and "registry" in gui_server.FEATURES and "registry-segments" in \
-        gui_server.FEATURES
+        gui_server.FEATURES and "registry-case-duplicates" in gui_server.FEATURES
 
 
 def test_timezone_text_escapes_what_the_evidence_says():
@@ -443,3 +444,46 @@ def test_the_system_logs_uptime_events_date_the_change(monkeypatch, tmp_path):
         "Pacific Standard Time", "UTC", 11, 12)
     plain, = _windows(hives, monkeypatch, tmp_path)                 # the zone of record does not read the log
     assert "history" not in plain and "changed" not in plain["earlier"][0]
+
+
+def test_keys_whose_names_differ_only_in_case_are_each_read_and_flagged():
+    """The cdexp MCP server's round 12 adversarial review: `reg` opened keys through dissect.regf's subkey(), which
+    caches by the lower-cased name, so a crafted hive with both Run and RUN showed Run's values under RUN too. Each
+    is now opened by its own name, the pair is flagged case_duplicate, and a name only another case matches says
+    which it opened."""
+    root = hw.Key("ROOT")
+    cv = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion")
+    cv.key("Run").value("OneDrive", hw.REG_SZ, "onedrive.exe")
+    cv.key("RUN").value("Updater", hw.REG_SZ, "evil.exe")
+    cv.key("Explorer")
+    hive, _ = registry.open_hive(hw.hive(root))
+    base = "Software\\Microsoft\\Windows\\CurrentVersion\\"
+    run = registry.key_json(hive, base + "Run")
+    upper = registry.key_json(hive, base + "RUN")
+    assert [v["name"] for v in run["values"]] == ["OneDrive"] and [v["name"] for v in upper["values"]] == ["Updater"]
+    assert run["notes"] and "the first named exactly 'Run'" in run["notes"][0]
+    listing = registry.key_json(hive, base)
+    assert {s["name"]: s.get("case_duplicate") for s in listing["subkeys"]} == {"Run": True, "RUN": True,
+                                                                              "Explorer": None}
+    assert any("differ only in case" in n for n in listing["notes"])
+    lower = registry.key_json(hive, base + "run")      # neither exactly: the first, said so
+    assert [v["name"] for v in lower["values"]] == ["OneDrive"] and "give the name exactly" in lower["notes"][0]
+    assert registry.key_json(hive, base + "explorer")["notes"] == []    # one match in another case: as Windows
+    assert registry.key_json(hive, "", segments=["Software", "Microsoft", "Windows", "CurrentVersion", "RUN"]
+                             )["values"][0]["data"] == "evil.exe"
+
+
+def test_a_key_listed_under_a_wrong_name_hint_still_opens():
+    """dissect.regf's lf lookup compares the list's four-character hint first: a key whose hint is wrong (crafted
+    or damaged) was listed under its parent but could not be opened by name."""
+    root = hw.Key("ROOT")
+    software = root.key("Software")
+    software.list_kind = "lf"
+    hidden = software.key("Hidden")
+    hidden.hint = b"XXXX"
+    hidden.value("Payload", hw.REG_SZ, "evil.exe")
+    software.key("Other")
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert [s["name"] for s in registry.key_json(hive, "Software")["subkeys"]] == ["Hidden", "Other"]
+    assert registry.key_json(hive, "Software\\Hidden")["values"][0]["data"] == "evil.exe"
+    assert registry.key_json(hive, "Software\\Other")["notes"] == []

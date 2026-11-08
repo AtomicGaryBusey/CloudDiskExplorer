@@ -264,35 +264,93 @@ def value_json(value) -> dict:
 
 
 MAX_SEGMENTS = 512
+MAX_SIBLINGS = 1_000_000     # subkeys looked through to open one by name
+
+
+def fold(name: str) -> str:
+    """A key or value name as Windows compares them: each character upper-cased on its own (no "ß" to "SS")."""
+    return "".join(u if len(u := c.upper()) == 1 else c for c in name)
+
+
+def _child(key, name: str, shown: str, notes: list):
+    """The subkey `name` of `key`, from the subkeys themselves. dissect.regf's subkey() goes by the list's hash or
+    name hint and caches by the lower-cased name, so a crafted hive holding both Run and RUN showed the first one's
+    values under both names, and a key whose hint or hash is wrong was listed but could not be opened. Here an
+    exact match wins; a name only Windows' case rule matches is taken when it is the only one, and the first of
+    several is taken with a note, never silently."""
+    exact, folded, want = [], [], fold(name)
+    for i, sub in enumerate(key.subkeys()):
+        if i >= MAX_SIBLINGS:
+            notes.append(f"{shown}: more than {MAX_SIBLINGS} subkeys, the rest not looked through")
+            break
+        if sub.name == name:
+            exact.append(sub)
+        elif fold(sub.name) == want:
+            folded.append(sub)
+    if exact:
+        if len(exact) > 1 or folded:
+            notes.append(f"{shown}: {len(exact) + len(folded)} subkeys have this name in some case "
+                         f"({', '.join(repr(k.name) for k in (exact + folded)[:8])}); this is the first named "
+                         f"exactly {name!r}")
+        return exact[0]
+    if folded:
+        if len(folded) > 1:
+            notes.append(f"{shown}: {len(folded)} subkeys match {name!r} in another case "
+                         f"({', '.join(repr(k.name) for k in folded[:8])}); this is the first, {folded[0].name!r}: "
+                         f"give the name exactly to choose")
+        return folded[0]
+    raise KeyError(name)
+
+
+def open_key(hive, parts: list[str]):
+    """(the key at `parts` from the root, notes on any name more than one subkey has)."""
+    key, notes, path = hive.root(), [], []
+    for name in parts:
+        path.append(name)
+        key = _child(key, name, "\\".join(path), notes)
+    return key, notes
+
+
+def _case_duplicates(items: list[dict]) -> None:
+    seen: dict = {}
+    for item in items:
+        seen.setdefault(fold(item["name"] or ""), []).append(item)
+    for group in seen.values():
+        if len(group) > 1:
+            for item in group:
+                item["case_duplicate"] = True
 
 
 def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = None) -> dict:
     """A key's last-write time, values and subkeys. `path` uses backslashes or slashes; "" is the root. `segments`,
     in its place, names each key from the root as it is, so a name holding "/" or "\\" (Java's preferences write an
-    upper-case letter as "/" and the letter: "/I/P/Scan") can be reached."""
+    upper-case letter as "/" and the letter: "/I/P/Scan") can be reached. Subkeys or values whose names are the same
+    in Windows' case rule (one hive cannot hold them; a crafted one can) carry `case_duplicate`, and `notes` says
+    which one a path that more than one matches opened."""
     if segments is not None:
         if len(segments) > MAX_SEGMENTS:
             raise KeyError("/".join(segments[:3]))
         parts = [str(s) for s in segments]
-        try:
-            key = hive.root()
-            for name in parts:
-                key = key.subkey(name)
-        except Exception:
-            raise KeyError(parts) from None
     else:
         parts = [p for p in path.replace("/", "\\").split("\\") if p]
-        try:
-            key = hive.open("\\".join(parts)) if parts else hive.root()
-        except Exception:
-            raise KeyError(path) from None
+    try:
+        key, notes = open_key(hive, parts)
+    except Exception:
+        raise KeyError(parts if segments is not None else path) from None
     subkeys = []
     for i, sub in enumerate(key.subkeys()):
         if i >= limit:
             break
         subkeys.append({"name": sub.name, "written": filetime_ns(sub.timestamp)})
     values = [value_json(v) for i, v in zip(range(limit), key.values())]
-    found = {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values}
+    _case_duplicates(subkeys)
+    _case_duplicates(values)
+    for kind, items in (("subkeys", subkeys), ("values", values)):
+        if any(item.get("case_duplicate") for item in items):
+            notes.append(f"{kind} whose names differ only in case (case_duplicate): Windows would not have written "
+                         f"them; a crafted or damaged hive")
+    found = {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values,
+             "notes": notes}
     if segments is not None:
         found["segments"] = parts
     return found
