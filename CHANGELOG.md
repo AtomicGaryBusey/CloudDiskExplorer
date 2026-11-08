@@ -610,6 +610,12 @@ measured and validated.
   the OSDFCon 2019 webserver, its 64 USER_PROCESS rows: vulnosadmin (1000) 36, root (0) 16, webmin (1001) 4, mail (8)
   4, and 4 `UNKNOWN` with no uid. (The commit that added this said all 60 were vulnosadmin's; they are not.)
 
+### recycle-bin: record files anywhere
+- **Added:** `recycle-bin PATH`: `$I` and `INFO2` files outside a Recycle Bin folder (copied out of one, or carved and
+  saved), or every one under a folder; a file named directly is read by its name, or, renamed, as `$I` and then as
+  `INFO2`. Such a record has no `user`, and its note says it is loose. The cdexp MCP server's round 12 (zip headers
+  and LNK files had their decoders already: `zipscan`, `lnk PATH`). Feature `recycle-bin-paths`.
+
 ### recycle-bin: records only in a shadow copy
 - **Added:** on NTFS, the `$I` and `INFO2` records the volume no longer has but a shadow copy does are listed after
   the volume's, `record_file` as `LABEL@vssN:/path` (a folder's and a file's 8.3 names are not read twice). On the

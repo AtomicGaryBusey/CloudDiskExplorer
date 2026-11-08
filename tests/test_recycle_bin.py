@@ -261,3 +261,47 @@ def test_when_an_item_left_the_bin_comes_from_the_change_journal(tmp_path, monke
     result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
     assert all(r["removed"] is None for r in result.rows) and result.summary["unreadable"] == 0
     assert any(n.startswith("the change journal could not be read") for n in result.notes)
+
+
+def test_loose_records_named_by_path(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 12: $I files outside a Recycle Bin folder (copied out, or carved and saved) were
+    never read. Named, they are: by name, and a renamed one by its content ($I, then INFO2)."""
+    i_file = (BIN / "usb-0716-$I8FAFWF.doc").read_bytes()
+    info2 = (BIN / "hacking-case-INFO2").read_bytes()
+    contents = {"/Users/a/Desktop/saved/$I8FAFWF.doc": i_file, "/Users/a/Desktop/saved/$R8FAFWF.doc": b"x",
+                "/carved/f001.bin": i_file, "/carved/f002.bin": info2, "/carved/f003.bin": b"junk" * 10,
+                "/$Recycle.Bin/S-1/$IABC.txt": i_file}
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for folder in ("/Users", "/Users/a", "/Users/a/Desktop", "/Users/a/Desktop/saved", "/carved", "/$Recycle.Bin",
+                   "/$Recycle.Bin/S-1"):
+        parent, name = folder.rsplit("/", 1)
+        rows.append((folder, parent or "/", name, "dir", 0, 10 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 10 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="fat", label="0"))
+
+    def run(*paths):
+        result = ops.run_recycle_bin(session, types.SimpleNamespace(path=list(paths) or None), lambda m: None)
+        return list(result.rows), result
+
+    # by default only the bin's own records
+    found, _ = run()
+    assert [r["record_file"] for r in found] == ["/$Recycle.Bin/S-1/$IABC.txt"] and found[0]["user"] == "S-1"
+    # a folder: its $I files (by name); the $R beside the loose one is found
+    found, _ = run("/Users/a/Desktop")
+    assert len(found) == 1 and found[0]["original_path"] == r"F:\NGDCblank.doc" and found[0]["user"] is None
+    assert found[0]["contents"] == "/Users/a/Desktop/saved/$R8FAFWF.doc" and found[0]["contents_kind"] == "file"
+    assert "not in a Recycle Bin folder" in found[0]["note"]
+    # files named directly: renamed ones read by their content; one that is neither is said so
+    found, result = run("/carved/f001.bin", "/carved/f002.bin", "/carved/f003.bin", "/nowhere")
+    assert {r["format"] for r in found} == {"$I v1", "INFO2 v5"}
+    assert next(r for r in found if r["format"] == "$I v1")["contents"] is None    # no $R name to look for
+    assert any("f003.bin: neither a $I file" in n for n in result.notes)
+    assert any(n == "not found: /nowhere" for n in result.notes)

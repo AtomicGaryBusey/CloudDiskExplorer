@@ -104,11 +104,33 @@ INFO2_NAME = re.compile(r"(?i)^/(?:.*/)?(?:RECYCLER|RECYCLED)/(?:[^/]+/)?INFO2$"
 I_NAME = re.compile(r"(?i)^/(?:.*/)?\$RECYCLE\.BIN/(?:[^/]+/)?\$I[^/]*$")
 
 
+def record_name(name: str) -> bool:
+    """Whether a file's name is a Recycle Bin record's (INFO2, or $I...): the files taken from a named folder."""
+    return name.upper() == "INFO2" or name.upper().startswith("$I")
+
+
+def parse_record(name: str, data: bytes) -> tuple[list[Item], bool]:
+    """(items, is it INFO2) of a record file: INFO2 by its name, a $I file by its name; any other name (a record
+    renamed when it was copied or carved) as a $I file, then as INFO2. Raises ValueError when it is neither."""
+    if name.upper() == "INFO2":
+        return parse_info2(data[:MAX_INFO2]), True
+    if name.upper().startswith("$I"):
+        return [parse_i(data[:MAX_I_FILE])], False
+    try:
+        return [parse_i(data[:MAX_I_FILE])], False
+    except ValueError as as_i:
+        try:
+            return parse_info2(data[:MAX_INFO2]), True
+        except ValueError as as_info2:
+            raise ValueError(f"neither a $I file ({as_i}) nor INFO2 ({as_info2})") from None
+
+
 def contents_name(item: Item, record_file: str) -> str | None:
     """The path of the deleted item itself: $R... beside a $I file, D<drive><n><ext> beside an INFO2."""
     folder, name = record_file.rsplit("/", 1)
     if item.format.startswith("$I"):
-        return f"{folder}/$R{name[2:]}"
+        # A record renamed when it was copied or carved names no $R file
+        return f"{folder}/$R{name[2:]}" if name.upper().startswith("$I") else None
     if item.record is None or item.drive is None:
         return None
     return f"{folder}/D{item.drive.lower()}{item.record}{ntpath.splitext(item.original_path)[1]}"

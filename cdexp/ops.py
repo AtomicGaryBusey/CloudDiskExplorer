@@ -752,9 +752,16 @@ def run_recycle_bin(session, opts, log) -> Result:
     from . import files, recyclebin
 
     index = session.index
-    candidates = [row for row in index.db.execute(
-        "SELECT * FROM entries WHERE kind = 'file' AND (name = 'INFO2' COLLATE NOCASE OR name LIKE '$I%')")
-        if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"])]
+    missing: list = []
+    if getattr(opts, "path", None):
+        # Named files and folders: records anywhere (the cdexp MCP server's round 12 asked for loose $I files: ones
+        # copied out of the bin, or carved and saved); a file named directly is decoded whatever its name
+        found, missing = _artifact_files(session, opts, None, recyclebin.record_name)
+        candidates = [row for _, row in sorted(found.items())]
+    else:
+        candidates = [row for row in index.db.execute(
+            "SELECT * FROM entries WHERE kind = 'file' AND (name = 'INFO2' COLLATE NOCASE OR name LIKE '$I%')")
+            if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"])]
     log(f"reading {len(candidates)} Recycle Bin record file(s)")
     problems = []
 
@@ -937,6 +944,8 @@ def run_recycle_bin(session, opts, log) -> Result:
 
     def rows():
         yield from live_rows()
+        if missing or getattr(opts, "path", None):
+            return                  # only what was named: the shadow copies' own records are the default's
         budget = MAX_SHADOW_RECORD_BYTES
         for path, labels, mft in shadow_records():
             is_info2 = recyclebin.INFO2_NAME.match(path) is not None
@@ -972,16 +981,19 @@ def run_recycle_bin(session, opts, log) -> Result:
 
     def live_rows():
         for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
-            is_info2 = recyclebin.INFO2_NAME.match(row["path"]) is not None
+            in_bin = bool(recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"]))
             try:
-                data = read(row, recyclebin.MAX_INFO2 if is_info2 else recyclebin.MAX_I_FILE)
-                items = recyclebin.parse_info2(data) if is_info2 else [recyclebin.parse_i(data)]
+                data = read(row, recyclebin.MAX_I_FILE if row["name"].upper().startswith("$I") else recyclebin.MAX_INFO2)
+                items, is_info2 = recyclebin.parse_record(row["name"], data)
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
                 continue
             folder = row["path"].rsplit("/", 1)[0]
-            user = folder.rsplit("/", 1)[1]
-            user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
+            user = folder.rsplit("/", 1)[-1]
+            user = None if not in_bin or user.lower() in ("$recycle.bin", "recycled", "recycler") else user
+            loose = None if in_bin else ("the record file is not in a Recycle Bin folder (copied out of one, or "
+                                         "carved and saved): user is unknown, and contents is where its item would "
+                                         "be beside it")
             for item in items:
                 contents = recyclebin.contents_name(item, row["path"])
                 kind = kind_of(contents)
@@ -996,7 +1008,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
                        "contents_kind": kind, "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
-                       "note": "; ".join(filter(None, [item.note, how])) or None}
+                       "note": "; ".join(filter(None, [loose, item.note, how])) or None}
 
     def all_rows():
         yield from rows()
@@ -1010,6 +1022,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                             f"(NTFS): removed_how says whether it was purged (its contents' FILE_DELETE) or renamed "
                             f"out (restored, or moved), and where to; empty when the journal no longer holds it")
         result.notes.extend(f"not read: {p}" for p in problems)
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(journal_notes)
 
     def as_csv(rows, _summary):

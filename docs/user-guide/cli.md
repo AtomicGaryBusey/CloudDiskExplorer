@@ -1930,7 +1930,7 @@ List what the Recycle Bin's own records say was deleted: the original path, when
 item is still kept beside the record.
 
 ```
-cdexp recycle-bin [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp recycle-bin [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 It reads every record file the index has, live or deleted: Windows XP and earlier's `INFO2` (one per user folder,
@@ -1953,6 +1953,12 @@ copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABE
 path in it; read it with `-v 1@vss1` (the live volume does not have it, so `find` there finds nothing). A `$I` record does not say whether the item was a folder, and a
 folder's `size` is that of everything in it. Records (`$I`, `INFO2`) the volume no longer has but a shadow copy does
 are listed too, after the volume's: `record_file` is `LABEL@vssN:/path`, and a note says so. A record file that cannot be read is named in the notes.
+
+`PATH` reads record files anywhere instead: a `$I` or `INFO2` file copied out of a bin or carved and saved, or a
+folder for every `INFO2` and `$I` file under it. A file named directly is read whatever its name: by its name if it
+is `INFO2` or `$I...`, otherwise as a `$I` file and then as `INFO2` (a note says when it is neither). A record outside
+a Recycle Bin folder has no `user`, and its note says so; `contents` is the `$R` file beside it (none for a renamed
+`$I` file, whose name no longer gives the `$R` one). With `PATH`, the shadow copies' own records are not listed.
 
 Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times

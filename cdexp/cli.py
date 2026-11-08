@@ -5634,6 +5634,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("recycle-bin", cmd_recycle_bin, "the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): "
                                                      "each deleted item's original path, when it was deleted, its "
                                                      "size, and whether the item is still beside it")
+    p.add_argument("path", nargs="*", metavar="PATH",
+                   help="a record file anywhere ($I or INFO2, or one renamed: read as $I, then INFO2), or a folder "
+                        "for every INFO2 and $I file under it (default: every one in the volume's Recycle Bin "
+                        "folders, and those only in its shadow copies)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

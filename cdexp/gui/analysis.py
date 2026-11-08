@@ -54,7 +54,7 @@ KINDS = {
                                "format": "csv", "output": None}),
     "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
-    "recycle-bin": (None, {"format": "csv", "output": None}),
+    "recycle-bin": (None, {"path": None, "format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
@@ -396,7 +396,7 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
                         after=text("after"), before=text("before"))
-        elif kind in ("lnk", "jumplists", "shellbags", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
+        elif kind in ("lnk", "jumplists", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
             if isinstance(path, str):
