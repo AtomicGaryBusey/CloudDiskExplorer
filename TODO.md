@@ -3,6 +3,10 @@
 The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
+Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
+[docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
+and an order.
+
 ## Storage Spaces: what is left (both caches, extent runs and moved columns read 2026-10-30)
 
 Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
