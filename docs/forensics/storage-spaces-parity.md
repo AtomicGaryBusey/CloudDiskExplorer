@@ -261,8 +261,21 @@ the reading. Each of these is said in the space's description.
 - The default 1 GiB cache on an 11 GiB space (6 extent runs; 15 GB unpacked, so not in the suite): 20,500 writes, a
   lap and a quarter. The live part runs from lap 1, sector 105691 to sector 548838: 3,434 data records read, all
   20,000 offsets as Windows read them. Writes past the first extent run had read 8 GiB too low until the run start
-  at +0x48 was read. One record of kind 0x105 (143 sectors, holding other LSNs of the log; perhaps a checkpoint) is
-  counted as not read; nothing read wrong without it.
+  at +0x48 was read. One record of kind 0x105 (143 sectors, holding other LSNs of the log) was counted as not read;
+  nothing read wrong without it. That image was lost; made again the same way (2026-11-09, research log 94), its log
+  went from lap 1, sector 109819 to 548821: 3,402 data records, and all 20,000 offsets read as Windows read them.
+- **Records of descriptor kind 0x105 are the log's index.** Eight in that log, one every 2,033 data records or so
+  (the last is 2,032). Each holds the descriptors of the data records written since the previous index, 40 bytes
+  each: kind 6, data offset, length, column, offset in the extent run, the run's start, the record's LSN, in LSN
+  order. The previous index's LSN is at +0x40 (and again at +0x50, with its data offset and length at +0x58), its
+  own at +0x48, the count at +0x60. The tags replace the last two bytes of its data sectors too, kept in the saved-bytes
+  array, as for a data record. Only the records still in the log are named: where the log's start had passed some
+  of the interval's records, the index leaves out exactly those (the newest one's 214 end at the header's first LSN).
+  The log header names the newest index at 0xe8, the one before at 0xf8, and at 0xc0 the LSN after the newest
+  index. So a replay could start from the newest index and read on from 0xc0; it reads the same records as reading
+  every record from the first LSN, as cdexp does. cdexp checks each entry from the log's start on against the record
+  it read at that LSN and says any that disagree (none here). The image is kept in the `cdexpresearch` storage
+  account (container `spaces-research`, `server2022-logwrap-1g-2026-11-09.zip`, SHA-256 467c0978...fdfb9a).
 - The second log (from 1 GiB) is still not read. Newer Windows uses
 another format, `SPCACHE` (next section).
 

@@ -25,7 +25,7 @@ and both write-back cache formats (`SPACELOG`, `SPCACHE`). What is left:
 | ID | Item | Value | Needs | Checked against | Size | Blocked on |
 |---|---|---|---|---|---|---|
 | SS-1 | **Stale parity, row by row:** the parity journal (`SPVDT`) of newer pools and the second log in a `SPACELOG` cache object (from 1 GiB; presumably the parity log of US9507733B2) | High: a rebuilt space is labelled RECONSTRUCTED, correct only where parity was up to date; this would say which rows are | Server 2022 and 2025 pools whose writes are cut off before destaging (as for the cache work), then imaged | Bytes written before the cut, read back through the rebuild | L | Azure VMs (owner's OK) |
-| SS-2 | **`SPACELOG` record kind 0x105** (143 sectors holding other LSNs in a wrapped 1 GiB log; perhaps a checkpoint) | Medium: it is counted as not read, so the description warns of possible missing data | The wrapped Server 2022 log already on hand; then a second image to test the guess | Whether replaying with it changes any byte against the destaged data | M | Nothing for the analysis; Azure for a second image |
+| SS-2 | ~~`SPACELOG` record kind 0x105~~ **Done 2026-11-09** (research log 94): the log's index of the data records still in it; the 1 GiB image made again on Azure (the first was gone) and archived | | | | | |
 | SS-3 | ~~`SPCACHE` on real images: 4 KiB logical sectors, a cache of several columns, a chunk rewritten after a destage~~ **Done 2026-11-09** (research log 92): `spaces-spcache-4k`; found 4 KiB-sector simple and mirror spaces refused | | | | | |
 | SS-4 | ~~Write-back caches of simple and mirror spaces~~ **Done 2026-11-09** (research log 91): the Parallels VM's build 26300 makes SPCACHE caches for them, now read; a `SPACELOG` one is still not seen | | | | | |
 | SS-5 | **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff) | Medium: a pool imaged mid-repair, or written while a disk was away, may read old bytes from the stale copy | A pool with a member detached, written, then imaged before repair (Parallels for mirrors; Server for parity) | Which copy holds the newer bytes | M | Nothing for mirrors; Azure for parity |
@@ -77,12 +77,11 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
 
 ## Order
 
-1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~, ~~SS-3~~, ~~V-3~~ (done). SS-2's analysis waits: its 1 GiB image is no
-   longer here (the local copy was deleted for room); it may still be in an Azure storage account, which needs the
-   owner's OK to look at. Each is S or M and checked against the system's own reading.
+1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~, ~~SS-3~~, ~~V-3~~, ~~SS-2~~ (done; SS-2's image was made again on Azure,
+   with the owner's OK, as its first was gone). Each was S or M and checked against the system's own reading.
 2. **With one download OK** (the `rar` 7 tool): R-3, then R-2. Then R-4 if old RAR versions can be had.
 3. **With Azure OKs** (Windows Server, paid by the hour, torn down when the images are copied): SS-1 with SS-5's
-   parity half, in one session, and a second wrapped log for SS-2.
+   parity half, in one session.
 4. **ZFS, when the owner un-backlogs it:** Z-0 (an Azure Ubuntu VM, or a Linux VM in Parallels), Z-1, Z-2, then
    Z-4, Z-6, Z-5, and Z-3 and Z-7 last.
 5. **Waiting on samples:** V-1 and V-2 (ESXi), R-5, R-6, V-4.

@@ -17,9 +17,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
   gives them SPCACHE caches (1 GiB for a mirror, 1.5 GiB for a 3-column simple space). Still open: a `SPACELOG`
   cache on one (not seen; said NOT read if met). The caches of fixed simple and mirror spaces were never used in
   the pools made so far (research log 92); why is not known.
-- **SPACELOG record kind 0x105** (one in a wrapped 1 GiB log on Server 2022: 143 sectors holding other LSNs of the
-  log; perhaps a checkpoint): counted as not read, which the description reports as possible missing data. Nothing
-  read wrong without it; what it is would let cdexp stop warning about it.
+- (Done 2026-11-09, research log 94: SPACELOG record kind 0x105 is the log's index of the data records still in it;
+  read and checked against those records, so the description no longer warns of it.)
 - **The second log** in a SPACELOG cache object (from 1 GiB; presumably the parity log of US9507733B2), and the
   parity journal (`SPVDT`) of newer pools: not read. They may say which stripes' parity is out of date, which would
   turn "RECONSTRUCTED, correct only where the parity was up to date" into a per-row answer.

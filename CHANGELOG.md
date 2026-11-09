@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Storage Spaces: the write-back cache log's index
+- **Changed:** Windows Server 2022's SPACELOG log holds index records (descriptor kind 0x105) every 2,033 writes or
+  so. cdexp counted one as a record of a shape not seen and warned that data might be missing. They are now read
+  and checked against the writes they name; a disagreement is said (research log 94, backlog SS-2).
+
 ### qcow2 and qcow: the old AES encryption
 - **Added:** images in qcow's old AES encryption (qcow2 and qcow version 1, `encrypt.format=aes`) are read with their
   password (`cdexp unlock DISK -v image`, or the GUI's Image password), as qemu-img decrypts them (research log 93).

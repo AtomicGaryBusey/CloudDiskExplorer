@@ -1935,7 +1935,30 @@ off a sector boundary, clusters never written) and decrypts each back with qemu-
   cannot be refused. The image's description says so; `unlock` saves the password, and says when no file system is
   found.
 
-## 94. Open questions
+## 94. The SPACELOG index records (2026-11-09)
+
+Research backlog SS-2. A wrapped 1 GiB SPACELOG log on Windows Server 2022 had held one record of descriptor kind
+0x105, counted as not read. That image was gone (its local copy deleted for room, its Azure resource group torn
+down), so it was made again with the owner's OK: `seed-spaces-2025.ps1 -Stage logwrap` on a Server 2022 VM in
+westus2 (a 12 GiB 3-column parity space, 20,500 writes of 64 KiB; the VM ran about 50 minutes, then was deleted).
+
+- **The log:** first LSN lap 1, sector 109819; 3,402 data records read to sector 548821; all 20,000 offsets read as
+  Windows read them back. Scanned whole, it holds 16,256 records (12,002 of lap 0 not yet overwritten), eight of
+  them of kind 0x105.
+- **Kind 0x105 is an index.** Each holds the descriptors of the data records written since the previous index (40
+  bytes each, LSN order), and names that previous index; the tags replace its data sectors' last bytes as in a data
+  record (read without putting them back, about one entry in thirteen looked wrong). Every entry matches the
+  record at its LSN exactly. Full intervals list all 2,033 records; where the log's start had passed some, exactly
+  those are left out: the newest index's 214 unlisted records end at the header's first LSN. The header names the
+  newest index (0xe8), the one before (0xf8) and the LSN after the newest (0xc0).
+- **It adds no data:** the newest index's 1,819 entries and the 1,583 records after it are the 3,402 read. cdexp
+  now reads index records, checks each entry from the log's start on against the record read at that LSN, and says
+  any that disagree; the description no longer warns of a record not read.
+
+The image is archived in the `cdexpresearch` storage account, container `spaces-research`
+(`server2022-logwrap-1g-2026-11-09.zip`, 27.7 MB, 15 GB unpacked).
+
+## 95. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -515,11 +515,20 @@ class WriteCache:
     (LSN copy, then column at +0x3c, offset at +0x40 within the extent run that starts at the space offset at +0x48);
     every sector's last u16 is a tag. An LSN's low 32 bits are its sector in the log and its high bits count the
     log's laps; where the next record would not fit, the writer goes on at sector 8 with the next lap. The log is
-    read from the header's first LSN while records follow on, across one such wrap."""
+    read from the header's first LSN while records follow on, across one such wrap.
+
+    Records of descriptor kind 0x105 are the log's index (research log 94): every 2,033 data records or so, the
+    descriptors of the data records written since the previous index that are still in the log, 40 bytes each (kind 6,
+    data offset, length, column, offset, extent run, LSN), the previous index's LSN at +0x40, the count at +0x60. The
+    log header names the newest index (0xe8) and the one before (0xf8). An index adds no data: each entry it holds from
+    the log's start on is checked against the record read at its LSN, and any that disagrees is said."""
 
     def __init__(self, fh, base: int, size: int, columns: int, column_size: int):
         self.cells = {}         # (column, its extent run's start in the space) -> [(start, end, lsn, _LogRecord)]
         self.records = self.unknown = 0
+        self.indexes = self.index_disagrees = 0
+        self._entries = []      # (LSN, column, offset, length, run) the indexes name
+        self._written = {}      # LSN -> (column, offset, length, run) of each data record read
         self.wrapped = False
         fh.seek(base)
         raw = bytearray(fh.read(8 * SECTOR))
@@ -527,6 +536,7 @@ class WriteCache:
             raise SpacesError("the write-back cache's log header is not readable")
         guid = bytes(raw[0x10:0x20])
         end, lsn = struct.unpack_from("<QQ", raw, 0xB0)
+        first = lsn
         end = min(end, size // SECTOR)
         self.laps = 0           # times the records read went on at the log's start
 
@@ -564,6 +574,10 @@ class WriteCache:
             self._add(raw, lsn, header_sectors, saved, fh, base, columns, column_size)
             lsn += sectors
         self.end = (self.laps, lsn & _POSITION)     # how far the log's valid records run, to compare copies
+        # Entries from the log's start on name records that are still in it: each must be one read, as it says. (An
+        # index written after the last record read is not reached, so nothing it names is past what was read.)
+        self.index_disagrees = sum(1 for entry in self._entries
+                                   if entry[0] >= first and self._written.get(entry[0]) != entry[1:])
 
     def _add(self, raw, lsn, header_sectors, saved, fh, base, columns, column_size):
         desc = struct.unpack_from("<I", raw, 0x40)[0]
@@ -572,13 +586,36 @@ class WriteCache:
             self.unknown += 1
             return
         kind, data_at, length, column, offset, run = struct.unpack_from("<IIIIQQ", raw, desc + 0x30)
+        if kind == 0x105 and self._index(raw, lsn, header_sectors, saved, desc, data_at, length):
+            return
         if (kind != 6 or data_at != header_sectors * SECTOR or data_at + length != sectors * SECTOR
                 or column >= columns or offset % SECTOR or offset + length > column_size or run % SECTOR):
             self.unknown += 1   # a record shape not seen yet: counted, never guessed at
             return
         self.records += 1
+        self._written[lsn] = (column, offset, length, run)
         record = _LogRecord(fh, base + (lsn & _POSITION) * SECTOR + data_at, saved)
         self.cells.setdefault((column, run), []).append((offset, offset + length, lsn, record))
+
+    def _index(self, raw, lsn, header_sectors, saved, desc, data_at, length) -> bool:
+        """Take an index record (descriptor kind 0x105): False if it is not of the shape seen."""
+        sectors = len(raw) // SECTOR
+        own, count = struct.unpack_from("<Q", raw, desc + 0x48)[0], struct.unpack_from("<I", raw, desc + 0x60)[0]
+        if (data_at != header_sectors * SECTOR or data_at + length != sectors * SECTOR or own != lsn
+                or count * 40 > length):
+            return False
+        data = bytearray(raw[data_at:])
+        for k in range(sectors - header_sectors):       # the data sectors' last two bytes, which their tags replaced
+            data[k * SECTOR + _TAIL:(k + 1) * SECTOR] = saved[2 * k:2 * k + 2]
+        entries = []
+        for i in range(count):
+            kind, at, n, column, offset, run, named = struct.unpack_from("<IIIIQQQ", data, 40 * i)
+            if kind != 6 or (entries and named <= entries[-1][0]):
+                return False
+            entries.append((named, column, offset, n, run))
+        self.indexes += 1
+        self._entries += entries
+        return True
 
     def lookup(self, column: int, offset: int, run: int, start: int = 0):
         """(record, offset in its data, run) of the newest record holding `offset` of `column` in the extent run that
@@ -1264,6 +1301,9 @@ class VirtualDisk(io.RawIOBase):
                 text += ("; its write-back cache log reached its end and did not go on at its start as expected: it is "
                          "read only to its end, and data written last "
                          "may read as zeros or older data")
+            if self.cache is not None and self.cache.index_disagrees:
+                text += (f"; its write-back cache log's index names {self.cache.index_disagrees} write(s) that were "
+                         "not read as it says: data written last may read as zeros or older data")
             if self.cache is not None and self.cache.unknown:
                 text += (f"; {self.cache.unknown} write-back cache record(s) of a shape not seen yet were NOT read: "
                          "data written last may read as zeros or older data")

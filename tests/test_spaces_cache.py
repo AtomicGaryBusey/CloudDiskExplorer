@@ -369,3 +369,50 @@ def test_a_cache_object_striped_over_two_columns_maps_like_a_mirror_space():
     member, physical, _ = side.where(2 * spaces.UNIT + (256 << 10))  # row 1, unit 1: column 1
     assert (member.disk_guid, physical) == (b"b", 0)
     assert spaces._SideSpace({(0, 0): [a]}, 2, 256 << 10).size == 0   # a row without all its columns
+
+
+def _index(lsn, prev, entries, kind=6):
+    """An index record (descriptor kind 0x105): the descriptors of data records, 40 bytes each, as (LSN, column,
+    offset, length, run)."""
+    header_sectors = 1
+    body = bytearray(-(-len(entries) * 40 // SECTOR) * SECTOR)
+    for i, (named, column, offset, length, run) in enumerate(entries):
+        struct.pack_into("<IIIIQQQ", body, 40 * i, kind, 3 * SECTOR, length, column, offset, run, named)
+    rec, desc = _header(lsn, header_sectors + len(body) // SECTOR, header_sectors, 3)
+    struct.pack_into("<Q", rec, desc, lsn)
+    struct.pack_into("<IIIIQQQ", rec, desc + 0x30, 0x105, header_sectors * SECTOR, len(body), 0, prev, lsn, prev)
+    struct.pack_into("<I", rec, desc + 0x60, len(entries))
+    rec[header_sectors * SECTOR:] = body
+    return _stamp(rec, header_sectors)
+
+
+def _indexed_log(entries_of=lambda written: written, kind=6):
+    """20 data records of 4 sectors (LSN 8, 15, ...), then an index naming them: 20 entries, so some cross the ends
+    of the index's sectors, whose last two bytes its tags replace."""
+    written = [(8 + 7 * i, i % 3, 4096 * i, 4 * SECTOR, 0) for i in range(20)]
+    log = _log([(column, offset, _data(i + 1)) for i, (_, column, offset, _, _) in enumerate(written)])
+    at = 8 + 7 * 20
+    rec = _index(at, 0, entries_of(written), kind)
+    log[at * SECTOR:at * SECTOR + len(rec)] = rec
+    return log
+
+
+def test_an_index_record_is_checked_against_the_writes_it_names():
+    # Windows Server 2022 (research log 94): descriptor kind 0x105, every 2,033 data records or so
+    cache = WriteCache(io.BytesIO(bytes(_indexed_log())), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert (cache.records, cache.indexes, cache.unknown, cache.index_disagrees) == (20, 1, 0, 0)
+    assert _read(cache, 2, 4096 * 5, SECTOR) == _data(6, 1)
+
+
+def test_an_index_naming_a_write_not_read_as_it_says_is_counted():
+    def moved(written):
+        named, column, offset, length, run = written[7]
+        return written[:7] + [(named, column, offset + SECTOR, length, run)] + written[8:]
+
+    cache = WriteCache(io.BytesIO(bytes(_indexed_log(moved))), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert (cache.indexes, cache.index_disagrees) == (1, 1)
+
+
+def test_an_index_of_another_shape_is_counted_not_read():
+    cache = WriteCache(io.BytesIO(bytes(_indexed_log(kind=7))), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert (cache.records, cache.indexes, cache.unknown) == (20, 0, 1)
