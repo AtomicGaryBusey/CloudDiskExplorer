@@ -34,6 +34,17 @@ def _crc_of(stream, size: int) -> tuple[int, int]:
     return crc, total
 
 
+def _kind_of_mode(mode) -> str:
+    """What a non-regular Unix mode records, in words."""
+    import stat
+
+    for test, name in ((stat.S_ISFIFO, "a FIFO"), (stat.S_ISCHR, "a character device"), (stat.S_ISBLK, "a block device"),
+                       (stat.S_ISSOCK, "a socket")):
+        if mode and test(mode):
+            return name
+    return f"mode {mode:#o}" if mode else "an unknown type"
+
+
 def _without_checks(stream, kind: str) -> int:
     """How many of the streams decompressed so far carry no check of their data: an xz stream made with
     --check=none, a Zstandard frame without its content checksum (the zstd library's default). They decode
@@ -83,7 +94,10 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         except ArchiveError as exc:
             yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": None, "stored_crc": "",
                    "read_crc": "", "detail": str(exc)}
-    files = [m for m in members if m.kind in ("file", "symlink") and m.ref is not None and not m.hardlink]
+    # A member recorded as a FIFO or device that still holds data is checked too: Info-ZIP's `zip out.zip -` stores
+    # what it read from a pipe with the pipe's mode (checked on a 4.4 GB member, 2026-11-09)
+    files = [m for m in members if (m.kind in ("file", "symlink") or (m.kind == "other" and m.size))
+             and m.ref is not None and not m.hardlink]
     for n, member in enumerate(files, 1):
         if n % 200 == 0:
             log(f"  {n}/{len(files)} members")
@@ -110,6 +124,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             continue
         row["read_crc"] = f"{crc:08x}"
         notes = []
+        if member.kind == "other":
+            notes.append(f"recorded as {_kind_of_mode(member.mode)}, not a regular file")
         if total != member.size:
             row["status"] = "bad"
             notes.append(f"{total} of {member.size} bytes")

@@ -244,5 +244,7 @@ disk image in a zip without compression (`zip -0`) keeps it fast to read.
   into the next (Microsoft's compressor does this), and the bit reader must not carry a word read past the end of
   one frame's data into the next. Reading back within a member keeps the last 512 decoded blocks (16 MiB).
   `test_real_lzx_cabinet_over_https` repeats it when `CDEXP_NETWORK_TESTS=1`.
-- Not yet tested on: RAR archives with Windows NTFS streams and ACLs, zip
-  archives over 4 GiB written by real tools, tar files from Solaris or AIX.
+- Zips over 4 GiB from Info-ZIP, `ditto`, 7-Zip, .NET's `ZipFile` and Windows' `tar.exe`, and zips of 70,000
+  entries, read right (research log 90). Windows PowerShell 5.1's `Compress-Archive` cannot make one: it fails on
+  a file over 2 GiB.
+- Not yet tested on: RAR archives with Windows NTFS streams and ACLs, tar files from Solaris or AIX.

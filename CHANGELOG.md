@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-archive: members recorded as FIFOs
+- **Fixed:** a zip member recorded as a FIFO or device that holds data was left out of `check-archive` without a
+  word (`0 checked`). Info-ZIP's `zip out.zip -` writes one: it records the mode of the pipe it read. Such members
+  are now checked, with a note of what they were recorded as. Found checking zips over 4 GiB from Info-ZIP,
+  `ditto`, 7-Zip, .NET and Windows' `tar.exe`, which all read right (research log 90).
+
 ### reg: keys whose names differ only in case
 - **Changed:** checked on Windows 11 (research log 89): Windows opens the first of subkeys whose names differ
   only in case by any of the names, listing only it, and reads the first of such values. The analyses now take the

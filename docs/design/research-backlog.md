@@ -68,7 +68,7 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
 
 | ID | Item | Value | Needs | Checked against | Size | Blocked on |
 |---|---|---|---|---|---|---|
-| R-1 | **Zips over 4 GiB from real tools** (macOS `ditto` and `zip`, 7-Zip, Windows' own) | Medium: large exports and backups | About 5 GiB of disk per sample, deleted after | The tools' own listing and each member's CRC | S | Nothing (disk headroom checked first) |
+| R-1 | ~~Zips over 4 GiB from real tools~~ **Done 2026-11-09** (research log 90): Info-ZIP, `ditto`, 7-Zip, .NET, `tar.exe` read right; a piped member is now checked; `Compress-Archive` cannot make one | | | | | |
 | R-2 | **RAR 7 compression** (algorithm version 1: dictionaries over 4 GiB) | Medium, rising as RAR 7 spreads; today it goes to bsdtar or 7-Zip if present | The `rar` 7 command-line tool, to make samples | `unrar`'s output | M | Owner: downloading `rar` |
 | R-3 | **An encrypted RAR volume set**, to check that path | Medium: encrypted multi-volume sets are common in exfiltration cases | The `rar` tool | `unrar` | S | As R-2 |
 | R-4 | **RAR 1.5 to 2.6 compression** (with 2.x audio and multimedia filters) | Low: archives from old disks; today it goes to bsdtar or 7-Zip | Old RAR versions or sample archives | `unrar` | M | Owner: downloading old RAR versions or samples |
@@ -77,7 +77,7 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
 
 ## Order
 
-1. **Now, needing nothing:** R-1, SS-6, SS-3, SS-2's analysis of the log on hand, then V-3 if qemu-img still writes
+1. **Now, needing nothing:** ~~R-1~~ (done), SS-6, SS-3, SS-2's analysis of the log on hand, then V-3 if qemu-img still writes
    old AES. Each is S or M and checked against the system's own reading.
 2. **With one download OK** (the `rar` 7 tool): R-3, then R-2. Then R-4 if old RAR versions can be had.
 3. **With Azure OKs** (Windows Server, paid by the hour, torn down when the images are copied): SS-1 with SS-5's

@@ -1175,3 +1175,29 @@ def test_gui_check_archive_with_a_path(env, server, tmp_path):  # noqa: F811
     assert done["status"] == "done" and done["message"].startswith("1 row(s)")
     result = server.json("GET", f"/api/jobs/{job['id']}/result?offset=0&limit=5")
     assert result["summary"]["archive"].startswith("/in/inner.zip in volume 0:")
+
+
+def test_check_archive_reads_a_member_recorded_as_a_fifo():
+    """Info-ZIP's `zip out.zip -` stores what it read from a pipe with the pipe's mode: the member holds data and its
+    CRC is recorded, so check-archive checks it, and says what it was recorded as (seen on a 4.4 GB member)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        info = zipfile.ZipInfo("-")
+        info.create_system = 3
+        info.external_attr = 0o010660 << 16          # prw-rw----
+        z.writestr(info, b"piped data " * 100)
+        fifo = zipfile.ZipInfo("empty-fifo")
+        fifo.create_system = 3
+        fifo.external_attr = 0o010644 << 16
+        z.writestr(fifo, b"")
+    buf.seek(0)
+    fs = open_archive(buf)
+    assert {m.path: m.kind for m in fs.entries()} == {"/-": "other", "/empty-fifo": "other"}
+    rows = {r["path"]: r for r in check(fs)}
+    assert set(rows) == {"/-"}                         # the empty FIFO holds nothing to check
+    assert rows["/-"]["status"] == "ok"
+    assert rows["/-"]["detail"] == "recorded as a FIFO, not a regular file"
+
+    buf = io.BytesIO(buf.getvalue().replace(b"piped data", b"piped dat4", 1))   # one stored byte changed
+    rows = {r["path"]: r for r in check(open_archive(buf))}
+    assert rows["/-"]["status"] == "bad"

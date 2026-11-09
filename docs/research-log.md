@@ -1839,7 +1839,32 @@ with a note naming the others; `reg` opens the one named exactly, for the examin
 the first. Not checked: a list where the duplicate sorts first, `lh` lists (Windows 10 and later's other kind),
 and whether Windows' own load check removed the hidden key or only left it out of the listing.
 
-## 90. Open questions
+## 90. Zips over 4 GiB from real tools (2026-11-09)
+
+The Zip64 reader had been checked on zips cdexp's tests write and on Python's `zipfile`; this checks it on what the
+tools people use write. One source folder: a 4,400,000,000-byte random file (over 4 GiB stored), a 5 GiB file of
+zeros (over 4 GiB only before compression), and four small files after them (their local headers past 4 GiB).
+Each zip was listed by 7-Zip 26.05 and read by cdexp: `check-archive --all` (every member's CRC-32 and local header)
+and each member's SHA-256 through `cat` against the source's.
+
+| Tool | Layout | cdexp |
+|---|---|---|
+| Info-ZIP `zip` 3.0 (macOS 27.2) | Zip64 extra fields, sizes in the local headers | 6 of 6 members ok, every hash equal |
+| macOS `ditto -c -k` | data descriptors, Zip64 descriptors; `__MACOSX` AppleDouble members | 13 of 13 ok, every hash equal |
+| 7-Zip 26.05 (`7zz a -tzip`) | Zip64, NTFS times | 6 of 6 ok, every hash equal |
+| .NET `ZipFile.CreateFromDirectory` (Windows 11 build 26300) | data descriptors for the large members; `\` in paths | 6 of 6 ok (paths shown with `/`), every hash equal |
+| Windows' `tar.exe -a -c -f x.zip` (bsdtar, build 26300) | data descriptors, Zip64 | 6 of 6 ok, every hash equal |
+| Info-ZIP `zip out.zip -` (from a pipe) | one 4.4 GB member, data descriptor | hash equal; **check-archive skipped it** (fixed) |
+| Windows PowerShell 5.1 `Compress-Archive` | none: it fails with "Stream was too long" on the 4.4 GB file and leaves no zip | (nothing to read) |
+
+The piped member: Info-ZIP records the mode of what it read, here a FIFO (`prw-rw----`), so cdexp listed it as
+`other` and check-archive checked only files and links, saying `0 checked`. A member of another type that holds
+data is now checked too, with a note of what it was recorded as. The other Zip64 trigger, more than 65,535
+entries, was checked with 70,000 files zipped by Info-ZIP, `ditto` and 7-Zip: all 70,000 checked ok in each, the
+last file's contents read back. Not checked: Explorer's own "Compress to" (not scriptable here),
+and zips over 4 GiB split into parts by these tools.
+
+## 91. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
