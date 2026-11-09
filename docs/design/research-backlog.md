@@ -57,7 +57,7 @@ VMDK (flat, monolithicSparse, streamOptimized, descriptors with separate extents
 |---|---|---|---|---|---|---|
 | V-1 | **ESXi `-delta` snapshots** (vmfsSparse, the `COWD` format) | High for VMware estates: an ESXi VM with a snapshot keeps its newest writes there | Real `-delta` files | qemu-img, if it reads them (unverified), else ESXi itself | M | A sample: ESXi (not on hand; whether ESXi-Arm runs nested on the M3 is unverified) or a download |
 | V-2 | **ESXi `-sesparse` snapshots** (the default on VMFS6 and for disks over 2 TB) | High, as V-1 | Real `-sesparse` files | qemu-img reads SESparse read-only (from memory, to be checked) | M | As V-1 |
-| V-3 | **qcow2's old AES encryption** | Low: qemu deprecated it; old images only | An image qemu-img makes with it, if its build still does (to be checked) | qemu-img's decryption | S | Nothing, if qemu-img still writes it |
+| V-3 | ~~qcow2's old AES encryption~~ **Done 2026-11-09** (research log 93): qemu-img 7.2 still writes it, qcow2 and version 1; read as qemu-img decrypts it | | | | | |
 | V-4 | **Encrypted Parallels disks** | Low: the key derivation is undocumented | Research first | Parallels itself | L | Reverse engineering; no plan yet |
 
 ## Archives
@@ -77,8 +77,9 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
 
 ## Order
 
-1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~, ~~SS-3~~ (done), SS-2's analysis of the log on hand, then V-3 if
-   qemu-img still writes old AES. Each is S or M and checked against the system's own reading.
+1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~, ~~SS-3~~, ~~V-3~~ (done). SS-2's analysis waits: its 1 GiB image is no
+   longer here (the local copy was deleted for room); it may still be in an Azure storage account, which needs the
+   owner's OK to look at. Each is S or M and checked against the system's own reading.
 2. **With one download OK** (the `rar` 7 tool): R-3, then R-2. Then R-4 if old RAR versions can be had.
 3. **With Azure OKs** (Windows Server, paid by the hour, torn down when the images are copied): SS-1 with SS-5's
    parity half, in one session, and a second wrapped log for SS-2.

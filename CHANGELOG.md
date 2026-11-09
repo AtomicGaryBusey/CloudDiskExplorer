@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### qcow2 and qcow: the old AES encryption
+- **Added:** images in qcow's old AES encryption (qcow2 and qcow version 1, `encrypt.format=aes`) are read with their
+  password (`cdexp unlock DISK -v image`, or the GUI's Image password), as qemu-img decrypts them (research log 93).
+  They were refused by name. The format cannot check a password, so a wrong one reads as noise: the description
+  says so, and `unlock` says when it finds no file system.
+
 ### Storage Spaces: pools of 4 KiB-sector disks
 - **Fixed:** a simple or mirror space on a pool of 4 KiB-sector disks was refused ("could not verify the layout"):
   the volume check looked for the GPT header at byte 512 only. It now takes the space's sector size from where the

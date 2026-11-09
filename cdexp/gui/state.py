@@ -1013,8 +1013,8 @@ class Library:
                 raise ApiError(423, f"{name} is an encrypted Apple disk image ({describe_header(exc.header)}): enter its "
                                     f"password to open it", "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
-            except QcowLocked:              # a LUKS-encrypted qcow2: the same image password
-                raise ApiError(423, f"{name} is an encrypted qcow2 image (LUKS): enter its password to open it",
+            except QcowLocked:              # an encrypted qcow2 (LUKS, or qcow's old AES): the same image password
+                raise ApiError(423, f"{name} is an encrypted qcow2 image: enter its password to open it",
                                "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except Aff4Locked:              # an encrypted AFF4 container: the same image password

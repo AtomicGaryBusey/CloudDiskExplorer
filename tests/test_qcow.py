@@ -261,6 +261,54 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
     assert LUKS["password"].encode() not in bodies and b"wrong-guess" not in bodies
 
 
+# tests/fixtures/make-qcow-aes.sh: a qcow2 and a qcow version 1 image in qcow's old AES, as qemu-img 7.2 writes them,
+# with their test password and the SHA-256 of the disk as qemu-img decrypts each
+OLD_AES = json.loads((FIXTURES / "qcow-aes.json").read_text())
+
+
+@pytest.mark.parametrize("name, version", [("aes.qcow2", 3), ("aes-v1.qcow", 1)])
+def test_an_image_in_qcows_old_aes_reads_as_qemu_img_decrypts_it(tmp_path, name, version):
+    with tarfile.open(FIXTURES / "qcow-aes.tar.gz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    path = tmp_path / name
+    with pytest.raises(qcow.QcowLocked, match="old AES"):     # refused by name without its password
+        qcow.QcowDisk(open(path, "rb"), str(path))
+    assert qcow.is_encrypted(open(path, "rb"))
+    password = OLD_AES["password"]
+    assert len(password.encode()) > 16
+    # the key is the password's first 16 bytes: those alone read the same disk
+    for given in (password, password[:16]):
+        disk = qcow.QcowDisk(open(path, "rb"), str(path), password=given)
+        data = disk.read()
+        assert disk.version == version
+        assert (hashlib.sha256(data).hexdigest(), len(data)) == (OLD_AES["sha256"], OLD_AES["size"])
+        assert data.startswith(b"the first sectors of the old AES disk")
+        assert "old AES" in disk.describe() and "cannot check" in disk.describe()
+        disk.close()
+    # nothing in the format checks the password: a wrong one is not refused, it reads as noise (and that is said)
+    disk = qcow.QcowDisk(open(path, "rb"), str(path), password="not it")
+    assert not disk.read(64).startswith(b"the first") and "a wrong one reads as noise" in disk.describe()
+    disk.close()
+
+
+def test_unlock_saves_an_old_aes_password_and_says_when_no_file_system_is_found(env, tmp_path, capsys,  # noqa: F811
+                                                                                 monkeypatch):
+    with tarfile.open(FIXTURES / "qcow-aes.tar.gz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    path = tmp_path / "aes.qcow2"
+    with pytest.raises(SystemExit, match="its password is needed"):
+        cli.open_any(str(path))
+    monkeypatch.setattr("sys.stdin", io.StringIO("not it\n"))
+    cli.main(["unlock", str(path), "-v", "image", "--password-stdin"])
+    # this disk holds no file system with any password, so the note is all there is to tell a wrong one by
+    assert "does not refuse a wrong password" in capsys.readouterr().err
+    monkeypatch.setattr("sys.stdin", io.StringIO(OLD_AES["password"] + "\n"))
+    cli.main(["unlock", str(path), "-v", "image", "--password-stdin"])
+    disk = cli.open_any(str(path), cli.load_keys(str(path)))
+    assert hashlib.sha256(disk.read()).hexdigest() == OLD_AES["sha256"]
+    disk.close()
+
+
 # tests/fixtures/make-qcow1.sh: QEMU's first qcow (version 1), as qemu-img 7.2 writes it, each disk's SHA-256 as
 # qemu-img convert reads it
 V1 = {line.split()[2]: (line.split()[0], int(line.split()[1]))

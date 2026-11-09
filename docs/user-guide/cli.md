@@ -4966,6 +4966,12 @@ seconds), saved with mode 0600, and every command then reads the disk, each data
 Without it, or with a wrong one, the image is refused with the reason, never read as ciphertext. The GUI asks for it on
 the disk's page. Checked against qemu-img's own decryption (`tests/fixtures/make-qcow-luks.sh`).
 
+**A qcow2 or qcow image in qcow's old AES encryption** (`encrypt.format=aes`, which QEMU deprecated) takes its
+password the same way. That format keeps nothing to check a password against: its key is just the password's first
+16 bytes. So a wrong password is not refused; the disk reads as noise. The disk's description says so, and `unlock`
+says when it finds no file system. Without a password the image is refused. Checked against qemu-img's own
+decryption (`tests/fixtures/make-qcow-aes.sh`).
+
 **An encrypted APFS volume** (FileVault: `info` shows `apfs (locked)` and the volume's password hint) opens with its
 password, or its recovery key, read as an archive's is (one per line, tried in order, or at a prompt). It is checked
 against the volume's keybag and saved with mode 0600; every command then reads the volume, decrypting on your machine

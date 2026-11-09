@@ -11,12 +11,12 @@ and an order.
 
 Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
 (Windows 11 24H2 and later, `SpCache`, after woffko's `docs/storage-spaces-format.md`). Not done:
-- **SPCACHE not yet seen on a real image:** a space of 4 KiB logical sectors, a cache spanning more than one column
-  (refused), and a chunk rewritten after it was destaged (the wrapped log of `spaces-2025-wrap` reads right, but
-  wrote each chunk once, so it cannot tell the replay rules apart).
+- (Done 2026-11-09, research log 91 and 92: SPCACHE on a pool of 4 KiB sectors, a cache of several columns, and
+  chunks cached again after a destage, each checked on a real image.)
 - **Write-back caches of simple and mirror spaces**: read since 2026-11-09 (research log 91): Windows 11 build 26300
   gives them SPCACHE caches (1 GiB for a mirror, 1.5 GiB for a 3-column simple space). Still open: a `SPACELOG`
-  cache on one (not seen; said NOT read if met), and a 4 KiB-sector or multi-column mirror cache.
+  cache on one (not seen; said NOT read if met). The caches of fixed simple and mirror spaces were never used in
+  the pools made so far (research log 92); why is not known.
 - **SPACELOG record kind 0x105** (one in a wrapped 1 GiB log on Server 2022: 143 sectors holding other LSNs of the
   log; perhaps a checkpoint): counted as not read, which the description reports as possible missing data. Nothing
   read wrong without it; what it is would let cdexp stop warning about it.
@@ -422,7 +422,7 @@ case), and the messages and docs on private files say what each platform does (p
   (done 2026-10-23: descriptor files with separate extents, and snapshot chains checked by CID; checked against
   qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
   allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd clusters done 2026-10-24, qemu-img's image identical; LUKS encryption done 2026-10-24, qemu-img's decryption
-identical; the old AES encryption not); VDI read since 2026-10-23
+identical; the old AES encryption done 2026-11-09, qemu-img's decryption identical, research log 93); VDI read since 2026-10-23
   (dynamic, fixed; (done 2026-10-24: differencing images read through their parents, found by UUID and checked;
   VirtualBox 7.2.22's flattening of a base, child and grandchild identical)); (done 2026-10-24: qcow version 1, qemu-img's four images identical) qcow version 1 is refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical

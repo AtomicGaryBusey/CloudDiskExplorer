@@ -14,7 +14,13 @@ a raw one by its file name only, never a path the image names, and must be there
 clusters are read as one frame each (zstdframe.py). LUKS-encrypted images
 (qemu's encrypt.format=luks: the header in the image, named by the full disk encryption header extension) are read
 with their password, each data cluster decrypted with AES-XTS by 512-byte sector numbered from its place in the file.
-Not read: the old AES encryption, external data files and extended L2 entries (subclusters); each is refused by name.
+Images in qcow's old AES encryption (crypt_method 1, qcow2 and qcow version 1; deprecated by QEMU, still written by
+qemu-img 7.2) are read with their password too: AES-128-CBC by 512-byte sector, the IV the sector's number on the
+virtual disk (plain64), the key the password's first 16 bytes, zero-padded (as QEMU's crypto/block-qcow.c sets
+them; checked against qemu-img's own decryption, tests/fixtures/make-qcow-aes.sh). That format
+has no check of the password: a wrong one reads as noise, and that is said. Compressed clusters are not encrypted
+in it, as QEMU reads them. Not read: external data files and extended L2 entries (subclusters); each is refused by
+name.
 """
 
 from __future__ import annotations
@@ -68,13 +74,16 @@ def is_qcow(fh) -> bool:
         return False
 
 
-def is_luks(fh) -> bool:
-    """A qcow2 header that says its data is LUKS-encrypted (crypt_method 2)."""
+def is_encrypted(fh) -> bool:
+    """A qcow header that says its data is encrypted: LUKS (crypt_method 2, qcow2) or qcow's old AES (1, qcow2 and
+    version 1). Its password is needed to read it."""
     try:
-        fh.seek(32)
+        fh.seek(4)
+        version = struct.unpack(">I", fh.read(4))[0]
+        fh.seek(36 if version == 1 else 32)
         raw = fh.read(4)
-        return len(raw) == 4 and struct.unpack(">I", raw)[0] == 2
-    except OSError:
+        return len(raw) == 4 and struct.unpack(">I", raw)[0] in ((1,) if version == 1 else (1, 2))
+    except (OSError, struct.error):
         return False
 
 
@@ -86,6 +95,7 @@ class QcowDisk(io.RawIOBase):
         self.fh, self.source = fh, source
         self.password = password
         self.crypto = None              # the LUKS volume key once unlocked (see _unlock)
+        self.aes_key = None             # qcow's old AES: the key from the password
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
         self.file_size = fh.tell()
@@ -100,8 +110,8 @@ class QcowDisk(io.RawIOBase):
             # no snapshots, no header extensions; its own encryption only (old AES)
             backing_at, backing_size, _mtime, size, cluster_bits, l2_bits, _pad, crypt, l1_at = struct.unpack_from(
                 ">QIIQBBHIQ", head, 8)
-            if crypt:
-                raise QcowError("an encrypted qcow version 1 image (its old AES): not read")
+            if crypt not in (0, 1):
+                raise QcowError(f"encryption method {crypt}: not one qcow version 1 defines")
             if not 9 <= cluster_bits <= 16 or not 6 <= l2_bits <= 16:
                 raise QcowError(f"a qcow version 1 image of 2 ** {cluster_bits}-byte clusters and 2 ** {l2_bits}-entry "
                                 f"L2 tables: not one QEMU writes")
@@ -112,11 +122,11 @@ class QcowDisk(io.RawIOBase):
             raise QcowError(f"qcow version {version}: 1, 2 and 3 are read")
         if version > 1 and not 9 <= cluster_bits <= 21:
             raise QcowError(f"clusters of 2 ** {cluster_bits} bytes: qcow2's are 512 bytes to 2 MiB")
-        if crypt == 1:
-            raise QcowError("an encrypted qcow2 image (qcow's old AES): not read")
-        if crypt not in (0, 2):
+        if version > 1 and crypt not in (0, 1, 2):
             raise QcowError(f"encryption method {crypt}: not one qcow2 defines")
         self.encrypted = crypt == 2
+        if crypt == 1:
+            self._old_aes(version)
         if size > MAX_SIZE:
             raise QcowError(f"a virtual size of {size} bytes is past what this reads")
         self.version, self.cluster_bits, self.cluster = version, cluster_bits, 1 << cluster_bits
@@ -226,6 +236,31 @@ class QcowDisk(io.RawIOBase):
         if len(key) not in (32, 64):
             raise QcowError(f"a {len(key) * 8}-bit XTS key: not read")
         self.crypto = key
+
+    def _old_aes(self, version: int) -> None:
+        """Take the key of qcow's old AES from the password: its first 16 bytes (UTF-8), zero-padded, as QEMU does.
+        There is nothing in the image to check it against."""
+        what = "qcow2" if version > 1 else "qcow version 1"
+        if not self.password:
+            raise QcowLocked(f"an encrypted {what} image (qcow's old AES): its password is needed (`cdexp unlock DISK "
+                             "-v image` asks for it, or the GUI's Image password)")
+        password = self.password.encode("utf-8") if isinstance(self.password, str) else bytes(self.password)
+        self.aes_key = password[:16].ljust(16, b"\0")
+
+    def _aes_decrypted(self, at: int, n: int, guest: int) -> bytes:
+        """`n` bytes of the image file from `at`, which hold the disk's bytes from `guest`, decrypted with the old
+        AES: whole 512-byte sectors, each AES-128-CBC with its sector number on the disk as the IV."""
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        first, end = at // 512 * 512, -(-(at + n) // 512) * 512
+        sector = (guest - (at - first)) // 512
+        raw = self._read(first, end - first).ljust(end - first, b"\0")
+        out = bytearray()
+        for i in range(0, len(raw), 512):
+            decryptor = Cipher(algorithms.AES(self.aes_key),
+                               modes.CBC((sector + i // 512).to_bytes(16, "little"))).decryptor()
+            out += decryptor.update(raw[i:i + 512]) + decryptor.finalize()
+        return bytes(out[at - first:at - first + n])
 
     def _decrypted(self, at: int, n: int) -> bytes:
         """`n` bytes of the image file from `at`, decrypted: whole 512-byte sectors, each its own XTS tweak."""
@@ -407,6 +442,8 @@ class QcowDisk(io.RawIOBase):
                 buffer[at:at + n] = self._compressed(number, entry)[inside:inside + n]
             elif self.crypto is not None:
                 buffer[at:at + n] = self._decrypted(what, n)
+            elif self.aes_key is not None:
+                buffer[at:at + n] = self._aes_decrypted(what, n, voff)
             else:
                 buffer[at:at + n] = self._read(what, n)
             done = at + n
@@ -456,6 +493,9 @@ class QcowDisk(io.RawIOBase):
         notes = [f"{self.cluster >> 10} KiB clusters" if self.cluster >= 1024 else f"{self.cluster}-byte clusters"]
         if self.crypto is not None:
             notes.append("LUKS-encrypted (aes-xts-plain64), unlocked with its password")
+        if self.aes_key is not None:
+            notes.append("encrypted with qcow's old AES (aes-128-cbc-plain64), read with the password given: the "
+                         "format cannot check it, so a wrong one reads as noise")
         if self.snapshots:
             shown = ", ".join(repr(n[:60]) for n in self.snapshots[:8])
             notes.append(f"{len(self.snapshots)} internal snapshot(s) ({shown}{', ...' if len(self.snapshots) > 8 else ''}"

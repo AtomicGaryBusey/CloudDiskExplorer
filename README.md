@@ -317,7 +317,8 @@ qcow2 or raw backing file, found as a differencing VHD's parent is; a missing on
 internal snapshots are listed and the current state read. Checked against qemu-img on images it and qemu-io made.
 LUKS-encrypted images (qemu's `encrypt.format=luks`, aes-xts-plain64) are read with their password (`cdexp unlock
 DISK -v image`, or the GUI's Image password, as for encrypted Apple images), checked against qemu-img's own
-decryption; the old AES encryption, external data files and subclusters are refused by name. QEMU's first qcow format (version
+decryption; so are images in qcow's old AES encryption (qcow2 and version 1), which has no check of the password,
+so a wrong one reads as noise and that is said. External data files and subclusters are refused by name. QEMU's first qcow format (version
 1) is read too, compressed clusters and backing files included, checked against qemu-img. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img, and VDI snapshots
 (differencing images) through their parents, found by UUID beside them or above their Snapshots folder and checked,
 identical to VirtualBox 7.2's own flattening of a two-level chain.
@@ -634,7 +635,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - VirtualBox VDI images (`cdexp/vdi.py`): the VDI header layout as VirtualBox's open-source tree defines it, used
   as a description only; its fixtures are made by `qemu-img`.
 - QEMU images (`cdexp/qcow.py`, written from it): QEMU's description of the qcow2 format (`docs/interop/qcow2.txt`
-  in QEMU's source). Its fixtures (`tests/fixtures/make-qcow.sh`) are made and read back by QEMU's `qemu-img` and
+  in QEMU's source); the old AES encryption's key and IV as QEMU's `crypto/block-qcow.c` sets them. Its fixtures
+  (`tests/fixtures/make-qcow.sh`, `make-qcow-aes.sh` and the others) are made and read back by QEMU's `qemu-img` and
   `qemu-io` (GPL-2.0), run only to make them.
 - Microsoft's [MS-VHDX] Virtual Hard Disk v2 (VHDX) File Format, revision 8.0 (`cdexp/vhdx.py`, written
   from it) and the Virtual Hard Disk Image Format Specification 1.0 (dynamic and differencing VHDs,

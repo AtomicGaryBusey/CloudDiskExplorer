@@ -1920,7 +1920,22 @@ every file afterwards.
 
 A cache that spans several columns, the third shape the backlog named, was seen already in 91 (SThin: 3 columns).
 
-## 93. Open questions
+## 93. qcow's old AES encryption (2026-11-09)
+
+Research backlog V-3. qemu-img 7.2.22 (Debian bookworm) still writes qcow's old AES, deprecated by QEMU: `qemu-img
+convert -O qcow2 -o encrypt.format=aes,encrypt.key-secret=...`, and `-O qcow` for version 1.
+`tests/fixtures/make-qcow-aes.sh` makes one image of each from the same 4 MiB disk (text, a pattern, random bytes
+off a sector boundary, clusters never written) and decrypts each back with qemu-img; both equal the plain disk.
+
+- **The cipher** (as QEMU's `crypto/block-qcow.c` sets it): AES-128-CBC by 512-byte sector, the IV the sector's
+  number on the virtual disk (plain64; LUKS images number sectors by their place in the file), the key the
+  password's first 16 bytes, zero-padded. cdexp reads both images as qemu-img decrypts them, also with only the
+  password's first 16 characters.
+- **No check of the password:** nothing in the image is derived from the key, so a wrong password reads as noise and
+  cannot be refused. The image's description says so; `unlock` saves the password, and says when no file system is
+  found.
+
+## 94. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -3773,7 +3773,7 @@ def _unlock_image(args, source: str) -> None:
             raw = None                  # whatever it is, the Apple image path below says
         if raw is not None:
             try:
-                locked_qcow = qcow.is_qcow(raw) and qcow.is_luks(raw)
+                locked_qcow = qcow.is_qcow(raw) and qcow.is_encrypted(raw)
                 locked_aff4 = not locked_qcow and aff4.is_encrypted(raw)
                 locked_ad1 = ad1.kind_of(raw) == "adcrypt"
             finally:
@@ -3782,7 +3782,7 @@ def _unlock_image(args, source: str) -> None:
     if keyfile is not None and locked_qcow:
         raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate (an encrypted AFF4 "
                          "container, an AD1 encrypted to a certificate, or an Apple disk image made with hdiutil -certificate): a "
-                         "LUKS qcow2 takes its password")
+                         "encrypted qcow2 takes its password")
     if locked_qcow or locked_aff4 or locked_ad1:
         what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container" if locked_aff4 else \
             "AD-encrypted image (FTK Imager)"
@@ -3800,6 +3800,9 @@ def _unlock_image(args, source: str) -> None:
             try:
                 labels = [v.label for v in volumes(disk, detect=False)]
                 log(f"unlocked: {disk.describe()}; volumes {', '.join(map(_printable, labels)) or 'none found'}")
+                if getattr(disk, "aes_key", None) is not None and not any(v.fs_type for v in volumes(disk)):
+                    log("no file system found: qcow's old AES does not refuse a wrong password, it reads as noise; "
+                        "check the password (it is saved all the same)")
             finally:
                 disk.close()
             saved = "private key" if "keyfile" in key else "password"
