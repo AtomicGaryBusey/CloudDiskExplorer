@@ -1891,7 +1891,36 @@ With these, all four spaces' files match, the mirrors' with each member missing 
 run made a 768 MiB simple space 3 GiB, so SFrag fit in the hole whole; the script now leaves a 3 GiB hole. Not seen:
 a `SPACELOG` cache on a simple or mirror space (it is said NOT read if met).
 
-## 92. Open questions
+## 92. Write-back caches on 4 KiB-sector pools, and chunks cached again after a destage (2026-11-09)
+
+Research backlog SS-3: the SPCACHE reader had been checked on pools of 512-byte sectors only, and on caches whose
+chunks were each written once. `tests/fixtures/make-spcache-4k-windows.ps1` made one pool of three VHDX members of
+4 KiB logical and physical sectors on the owner's Parallels VM (Windows 11 build 26300, pool version 29) with P4K
+(3-column single parity) and M4K (one-column two-way mirror), fixed, 4 GiB, each with Windows' default 1 GiB cache
+and NTFS. In each: small files and an 8 MiB `target.bin`, then 1.25 GiB of filler (more than the cache) to push
+them out, then `target.bin` overwritten in place (4 KiB at two places, 300,000 bytes at a third). Windows hashed
+every file afterwards.
+
+- **The cache's own layout is the same on 4 KiB sectors:** 4 KiB slots, 1,024 of them, the same header; the chunk
+  is one data stripe (512 KiB for P4K, 256 KiB for M4K). Entries of state 2 count their runs in 4 KiB sectors (128
+  of them to a 512 KiB chunk; 1,024 on 512-byte pools), which `SpCache` already took from the run total.
+- **P4K:** 1,866 entries, 647 of them destaging; 12 chunks were destaged and then taken into the cache again, in
+  part (state 2), some several times; 524 chunks are in the cache at the end. Every file matches Windows' hashes,
+  with all members and with each one missing, so the partly valid chunks read part from the cache and part from the
+  members, as the replay rules say.
+- **M4K was refused** ("could not verify the layout"): the volume check of simple and mirror spaces looked for the
+  GPT header at byte 512 and read its LBAs as 512-byte sectors; on this pool they are 4096. It now finds the
+  header in sector 1 of either size and uses that size (parity spaces skip the check, so P4K was read already).
+  With that, every M4K file matches, with each member missing too.
+- **M4K's cache was never used:** both copies of its slot log hold the setup slot only, no checkpoints; every write
+  went to the members. The fixed spaces of `spaces-runs-mirror` (MFrag, SFrag) show the same, where its thin ones
+  and every parity space used theirs. *Unverified why:* perhaps Windows routes writes through the cache of a simple
+  or mirror space only where its rows are not yet allocated; two fixed mirrors and one fixed simple space are all
+  the evidence.
+
+A cache that spans several columns, the third shape the backlog named, was seen already in 91 (SThin: 3 columns).
+
+## 93. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

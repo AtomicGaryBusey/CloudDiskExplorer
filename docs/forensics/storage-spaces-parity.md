@@ -336,7 +336,13 @@ space (itself simple: 3 columns, one copy, so a missing member loses it, as it l
 stripe there too (256 KiB and 768 KiB), and cdexp reads it the same way. A thin space's writes into rows it has not
 allocated stay in the cache: after a fill, a trim and a refill, NTFS's own boot sector and metadata were there only.
 
-Not seen on a real image yet: a space of 4 KiB logical sectors. **Windows Server 2025 refuses caches on simple and
+**Pools of 4 KiB-sector disks** (`spaces-spcache-4k`, research log 92, build 26300): the cache is laid out the same
+(4 KiB slots, 1,024 of them; a chunk of one data stripe), and state-2 runs count 4 KiB sectors (128 to a 512 KiB
+chunk). On a parity space, 12 chunks were destaged and then cached again in part; every file reads as Windows wrote
+it, part from the cache and part from the members. The fixed mirror space's cache, and those of the fixed spaces of
+`spaces-runs-mirror`, were never used: their logs hold only the setup slot (why is not known).
+
+**Windows Server 2025 refuses caches on simple and
 mirror spaces** (`New-VirtualDisk -WriteCacheSize` on a simple or mirror space: "Not Supported", on a
 pool of three file-backed disks), and makes them with no cache by default; woffko saw an Insider build of Windows 11
 give simple spaces one. Server 2025 makes **pool version 29**, as that Windows 11 build does.

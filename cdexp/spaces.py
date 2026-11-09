@@ -1588,15 +1588,20 @@ def _looks_valid(vdisk: VirtualDisk) -> bool:
     The GPT header, then for every partition: a BitLocker volume's three metadata blocks (offsets in
     its header, each must start with "-FVE-FS-"), or an NTFS volume's $MFT ("FILE") and backup boot
     sector. Partitions without such structures don't count.
+    The GPT's LBAs are logical sectors of the space: 512 bytes, or 4096 on a pool of 4 KiB-sector disks (its header
+    is in sector 1 either way).
     """
-    vdisk.seek(512)
-    header = vdisk.read(92)
-    if header[:8] != b"EFI PART":
+    for lba in (512, 4096):
+        vdisk.seek(lba)
+        header = vdisk.read(92)
+        if header[:8] == b"EFI PART":
+            break
+    else:
         return False
     entries_lba, count, entry_size = struct.unpack_from("<QII", header, 72)
     if entry_size not in (128, 256, 512):   # the entry size is evidence: anything else would read that much
         return False
-    vdisk.seek(entries_lba * 512)
+    vdisk.seek(entries_lba * lba)
     table = vdisk.read(min(count, 128) * entry_size)
     checked = 0
     for i in range(min(count, 128)):
@@ -1604,7 +1609,7 @@ def _looks_valid(vdisk: VirtualDisk) -> bool:
         if entry[:16] == bytes(16):
             continue
         first_lba = struct.unpack_from("<Q", entry, 32)[0]
-        start = first_lba * 512
+        start = first_lba * lba
         vdisk.seek(start)
         boot = vdisk.read(512)
         if boot[3:11] == b"-FVE-FS-":

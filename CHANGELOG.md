@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Storage Spaces: pools of 4 KiB-sector disks
+- **Fixed:** a simple or mirror space on a pool of 4 KiB-sector disks was refused ("could not verify the layout"):
+  the volume check looked for the GPT header at byte 512 only. It now takes the space's sector size from where the
+  header is (research log 92).
+- The write-back cache checked on such a pool: entries counted in 4 KiB sectors, and chunks destaged and then cached
+  again in part, read part from the cache and part from the members, as Windows wrote them (`spaces-spcache-4k`,
+  research backlog SS-3).
+
 ### Storage Spaces: write-back caches of simple and mirror spaces
 - **Fixed:** Windows 11 build 26300 gives simple and mirror spaces an SPCACHE write-back cache, and cdexp read one
   for parity spaces only. A thin mirror or simple space whose newest writes were still in it was refused, or read

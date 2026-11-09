@@ -28,6 +28,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
   specially. A pool caught mid-repair, or written while a disk was away and then imaged, would show them.
 - (Done 2026-11-09, research log 91: extent runs of fixed and thin mirror and simple spaces, checked on
   `spaces-runs-mirror`.)
+- (Done 2026-11-09, research log 92: write-back caches on a pool of 4 KiB sectors, and chunks cached again after a
+  destage, checked on `spaces-spcache-4k`; simple and mirror spaces of 4 KiB sectors are no longer refused.)
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 

@@ -446,6 +446,68 @@ def test_without_its_spcache_a_thin_mirror_or_simple_space_holds_no_volume(mirro
     assert not [v for v in volumes(disk) if v.fs_type == "ntfs"]
 
 
+# tests/fixtures/spaces-spcache-4k.tar.xz, from tests/fixtures/make-spcache-4k-windows.ps1 on Windows 11 build 26300
+# (research log 92): one pool of three dynamic VHDX members of 4 KiB logical sectors with P4K (3-column single parity)
+# and M4K (one-column two-way mirror), fixed, each with the default 1 GiB SPCACHE cache and NTFS. In each, target.bin
+# was written, then 1.25 GiB of filler to push it out of the cache, then target.bin overwritten in place in part.
+
+
+@pytest.fixture(scope="module")
+def spcache_4k_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-spcache-4k")
+
+
+@pytest.mark.parametrize("name, says", [
+    ("P4K", "single-parity space 'P4K', 3 columns (2 data + 1 parity), 256 KiB interleave; 2 extent runs; "
+            "524 chunk(s) of 512 KiB read from its write-back cache (SPCACHE)"),
+    ("M4K", "two-way mirror space 'M4K', 1 column, 256 KiB interleave"),
+])
+def test_spaces_of_4k_sectors_read_as_windows_wrote_them(spcache_4k_pool, name, says):
+    # M4K was refused before the volume check looked for the GPT header in sector 1 of 4096 bytes too (parity spaces
+    # skip that check, so P4K was read already)
+    from cdexp import cli
+
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(spcache_4k_pool / f"manifest-{name}.csv")}
+    disk = cli.open_any(_spcache_spec(spcache_4k_pool, name=name))
+    text = disk.describe()
+    assert says in text and "NOT read" not in text
+    assert _files(disk) == want
+    for skip in (1, 2, 3):
+        assert _files(cli.open_any(_spcache_spec(spcache_4k_pool, skip, name))) == want, f"m{skip} missing"
+
+
+def test_a_4k_parity_cache_holds_chunks_written_again_after_they_were_destaged(spcache_4k_pool, monkeypatch):
+    # what makes P4K worth having: chunks the cache destaged (block 0xffffffff) and then took again, in part, with
+    # their runs of valid sectors counted in 4 KiB sectors; their files match above, read part from the cache and
+    # part from the members
+    from cdexp import cli
+
+    seen = []
+    replay = spaces.SpCache._replay
+    monkeypatch.setattr(spaces.SpCache, "_replay", lambda self, events, size: seen.extend(events) or replay(
+        self, events, size))
+    cache = cli.open_any(_spcache_spec(spcache_4k_pool, name="P4K")).spcache
+    history = {}
+    for offset, block, state, words in seen:
+        history.setdefault(offset, []).append((block == spaces._NO_BLOCK, state, words))
+    again = [offset for offset, h in history.items()
+             if any(destaged for destaged, _, _ in h[:-1]) and not h[-1][0] and offset // cache.chunk in cache.map]
+    assert len(again) >= 10
+    partial = [words for offset in again for destaged, state, words in history[offset] if state == 2]
+    assert partial and all(sum(w & 0x7FFF for (w,) in struct.iter_unpack("<H", words[:len(words) & ~1])) == 128
+                           for words in partial)       # 128 sectors of 4 KiB: one chunk of 512 KiB
+
+
+def test_the_caches_of_fixed_mirror_spaces_here_were_never_used(spcache_4k_pool, mirror_runs_pool):
+    # Windows made the caches (1 GiB each) but wrote these spaces' data straight to the members: the slot log holds
+    # its setup slot only, so nothing is read from the cache
+    from cdexp import cli
+
+    for pool, name in ((spcache_4k_pool, "M4K"), (mirror_runs_pool, "MFrag")):
+        cache = cli.open_any(_spcache_spec(pool, name=name)).spcache
+        assert cache is not None and cache.map == {} and cache.checkpoint is None
+
+
 # tests/fixtures/spaces-moved.tar.xz, from tests/fixtures/make-spaces-moved-windows.ps1 on Windows 11 build 26300: a
 # pool of a fixed parity space "Par" and a thin one "ParThin", both NTFS, whose member m1 was pulled while they were
 # online; more files were written degraded, m4 was added, m1 retired and both spaces repaired onto m4. Two runs of the

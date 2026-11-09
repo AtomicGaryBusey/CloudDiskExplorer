@@ -26,7 +26,7 @@ and both write-back cache formats (`SPACELOG`, `SPCACHE`). What is left:
 |---|---|---|---|---|---|---|
 | SS-1 | **Stale parity, row by row:** the parity journal (`SPVDT`) of newer pools and the second log in a `SPACELOG` cache object (from 1 GiB; presumably the parity log of US9507733B2) | High: a rebuilt space is labelled RECONSTRUCTED, correct only where parity was up to date; this would say which rows are | Server 2022 and 2025 pools whose writes are cut off before destaging (as for the cache work), then imaged | Bytes written before the cut, read back through the rebuild | L | Azure VMs (owner's OK) |
 | SS-2 | **`SPACELOG` record kind 0x105** (143 sectors holding other LSNs in a wrapped 1 GiB log; perhaps a checkpoint) | Medium: it is counted as not read, so the description warns of possible missing data | The wrapped Server 2022 log already on hand; then a second image to test the guess | Whether replaying with it changes any byte against the destaged data | M | Nothing for the analysis; Azure for a second image |
-| SS-3 | **`SPCACHE` on real images:** 4 KiB logical sectors, a cache spanning more than one column (refused now), a chunk rewritten after it was destaged | Medium: today's reads are right, these shapes are refused or unproven | Windows 11 pools made in the Parallels VM (build 26200 has `SpCache`) | Files written in the guest, by hash | M | Nothing |
+| SS-3 | ~~`SPCACHE` on real images: 4 KiB logical sectors, a cache of several columns, a chunk rewritten after a destage~~ **Done 2026-11-09** (research log 92): `spaces-spcache-4k`; found 4 KiB-sector simple and mirror spaces refused | | | | | |
 | SS-4 | ~~Write-back caches of simple and mirror spaces~~ **Done 2026-11-09** (research log 91): the Parallels VM's build 26300 makes SPCACHE caches for them, now read; a `SPACELOG` one is still not seen | | | | | |
 | SS-5 | **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff) | Medium: a pool imaged mid-repair, or written while a disk was away, may read old bytes from the stale copy | A pool with a member detached, written, then imaged before repair (Parallels for mirrors; Server for parity) | Which copy holds the newer bytes | M | Nothing for mirrors; Azure for parity |
 | SS-6 | ~~Extent runs of thin and fragmented mirror and simple spaces~~ **Done 2026-11-09** (research log 91): `spaces-runs-mirror`; found the caches of SS-4 and a provisioning misread | | | | | |
@@ -77,8 +77,8 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
 
 ## Order
 
-1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~ (done), SS-3, SS-2's analysis of the log on hand, then V-3 if qemu-img still writes
-   old AES. Each is S or M and checked against the system's own reading.
+1. **Now, needing nothing:** ~~R-1~~, ~~SS-6~~, ~~SS-3~~ (done), SS-2's analysis of the log on hand, then V-3 if
+   qemu-img still writes old AES. Each is S or M and checked against the system's own reading.
 2. **With one download OK** (the `rar` 7 tool): R-3, then R-2. Then R-4 if old RAR versions can be had.
 3. **With Azure OKs** (Windows Server, paid by the hour, torn down when the images are copied): SS-1 with SS-5's
    parity half, in one session, and a second wrapped log for SS-2.
