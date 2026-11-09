@@ -416,3 +416,19 @@ def test_an_index_naming_a_write_not_read_as_it_says_is_counted():
 def test_an_index_of_another_shape_is_counted_not_read():
     cache = WriteCache(io.BytesIO(bytes(_indexed_log(kind=7))), 0, 4 << 20, 3, COLUMN_SIZE)
     assert (cache.records, cache.indexes, cache.unknown) == (20, 0, 1)
+
+
+@pytest.mark.parametrize("kind", [6, 0x105])
+def test_a_descriptor_at_the_end_of_its_header_is_counted_not_a_crash(kind):
+    # crafted (the commit security review of 453169c): the descriptor's fields past the header sector must not be
+    # read; struct.error would have stopped the whole image
+    rec, _ = _header(8, 1, 1, 3)
+    desc = SECTOR - 0x4C                                          # +0x48 still fits, +0x50 and +0x64 do not
+    struct.pack_into("<I", rec, 0x40, desc)
+    struct.pack_into("<Q", rec, desc, 8)
+    struct.pack_into("<I", rec, desc + 0x30, kind)
+    log = bytearray(4 << 20)
+    log[:8 * SECTOR] = _superblock(4096)
+    log[8 * SECTOR:9 * SECTOR] = _stamp(rec, 1)
+    cache = WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
+    assert (cache.records, cache.indexes, cache.unknown) == (0, 0, 1)

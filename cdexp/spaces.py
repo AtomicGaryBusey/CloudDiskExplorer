@@ -582,7 +582,7 @@ class WriteCache:
     def _add(self, raw, lsn, header_sectors, saved, fh, base, columns, column_size):
         desc = struct.unpack_from("<I", raw, 0x40)[0]
         sectors = len(raw) // SECTOR
-        if desc + 0x48 > header_sectors * SECTOR or struct.unpack_from("<Q", raw, desc)[0] != lsn:
+        if desc + 0x50 > header_sectors * SECTOR or struct.unpack_from("<Q", raw, desc)[0] != lsn:
             self.unknown += 1
             return
         kind, data_at, length, column, offset, run = struct.unpack_from("<IIIIQQ", raw, desc + 0x30)
@@ -600,6 +600,8 @@ class WriteCache:
     def _index(self, raw, lsn, header_sectors, saved, desc, data_at, length) -> bool:
         """Take an index record (descriptor kind 0x105): False if it is not of the shape seen."""
         sectors = len(raw) // SECTOR
+        if desc + 0x64 > header_sectors * SECTOR:     # the count at +0x60 must be in the header (crafted: past it)
+            return False
         own, count = struct.unpack_from("<Q", raw, desc + 0x48)[0], struct.unpack_from("<I", raw, desc + 0x60)[0]
         if (data_at != header_sectors * SECTOR or data_at + length != sectors * SECTOR or own != lsn
                 or count * 40 > length):
