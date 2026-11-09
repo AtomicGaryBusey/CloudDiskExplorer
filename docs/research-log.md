@@ -1864,7 +1864,34 @@ entries, was checked with 70,000 files zipped by Info-ZIP, `ditto` and 7-Zip: al
 last file's contents read back. Not checked: Explorer's own "Compress to" (not scriptable here),
 and zips over 4 GiB split into parts by these tools.
 
-## 91. Open questions
+## 91. Mirror and simple spaces in several runs, and their write-back caches (2026-11-09)
+
+Research backlog SS-6: extent runs of mirror and simple spaces had been mapped by row but never checked on a real
+image. `tests/fixtures/make-spaces-runs-mirror-windows.ps1` made one pool of three VHDX members on the owner's
+Parallels VM (Windows 11 build 26300): MFrag (two-way mirror, fixed, 2 GiB) and SFrag (3-column simple, fixed,
+6 GiB), each made after a space at the pool's start was deleted, so each column lies in two runs; MThin (two-way
+mirror) and SThin (3-column simple), thin, 8 GiB, filled with 24 files of 32 MiB written in turn, emptied, trimmed
+(`Optimize-Volume -ReTrim`) and refilled. Windows hashed every file after the refill.
+
+- **Fixed spaces:** every file read as Windows wrote it, the mirror with each member missing too.
+- **Thin spaces: refused** ("could not verify the layout"). Windows had given every one of these spaces a write-back
+  cache, SPCACHE, which cdexp looked for on parity spaces only (`WriteCacheSize` 1 GiB for the mirrors, 1.5 GiB for
+  the simple spaces; Server 2025 refuses them, and the backlog had expected only an Insider build to make one). The
+  thin spaces' newest writes, NTFS's boot sector among them, were in the cache: MThin's own object holds rows 0, 5
+  and 12 only (768 MiB, Windows' `AllocatedSize`), and 59 chunks are in the cache. The cache is now read for simple
+  and mirror spaces as for parity; a simple space's cache is itself simple (3 columns, one copy).
+- **SFrag was described as thin.** The provisioning byte was taken as the byte before the second size-like
+  integer in the record; for this fixed simple space that was 1. The record walked field by field (`_object`) gives
+  2, and gives the right value for every space of this pool and of `spaces-runs`; it is now used, the old guess
+  only where the record does not parse.
+- Get-PhysicalExtent lists a space's cache and dirty-region-table extents with the data's, all at virtual offset 0;
+  only the extents owned by the space's own object are its data.
+
+With these, all four spaces' files match, the mirrors' with each member missing (`tests/test_spaces.py`). A first
+run made a 768 MiB simple space 3 GiB, so SFrag fit in the hole whole; the script now leaves a 3 GiB hole. Not seen:
+a `SPACELOG` cache on a simple or mirror space (it is said NOT read if met).
+
+## 92. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

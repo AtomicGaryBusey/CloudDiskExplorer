@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Storage Spaces: write-back caches of simple and mirror spaces
+- **Fixed:** Windows 11 build 26300 gives simple and mirror spaces an SPCACHE write-back cache, and cdexp read one
+  for parity spaces only. A thin mirror or simple space whose newest writes were still in it was refused, or read
+  older data or zeros. The cache is now read for every kind of space (research log 91).
+- **Fixed:** a fixed simple space could be described as thin: the provisioning byte is now read field by field.
+- Mirror and simple spaces in several extent runs, fixed and thin, checked against Windows' hashes
+  (`spaces-runs-mirror`, research backlog SS-6).
+
 ### check-archive: members recorded as FIFOs
 - **Fixed:** a zip member recorded as a FIFO or device that holds data was left out of `check-archive` without a
   word (`0 checked`). Info-ZIP's `zip out.zip -` writes one: it records the mode of the pipe it read. Such members

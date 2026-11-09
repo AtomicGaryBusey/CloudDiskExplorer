@@ -143,8 +143,8 @@ def _parent(data: bytes):
 
 
 def _object(data: bytes):
-    """(object id, parent object id, columns, log2(interleave)) of a space (type 3) or child space (type 6) record, read field by field as woffko
-    lays it out: id, sequence, GUID, name, description, three bytes (0, internal, role), on type 3 size and number,
+    """(object id, parent object id, columns, log2(interleave), provisioning) of a space (type 3) or child space
+    (type 6) record, read field by field as woffko lays it out: id, sequence, GUID, name, description, three bytes (0, internal, role), on type 3 size and number,
     provisioning, allocation unit, a byte, the version's prefix, resiliency, redundancy, copies, groups, columns,
     log2(interleave); then on type 3 the cache size, three integers, a security descriptor (length byte), an integer
     and the parent, on type 6 an integer and the parent. None where the record does not parse so."""
@@ -162,7 +162,8 @@ def _object(data: bytes):
         v, i = _varint_run(data, i, 2)
         if len(v) < 2:
             return None
-    i += 1                                                    # provisioning
+    provisioning = data[i] if i < len(data) else None         # 1 thin, 2 fixed
+    i += 1
     v, i = _varint_run(data, i, 1)
     i += 1
     prefix = next((p for p in _PREFIXES if data[i:i + len(p)] == p), None)
@@ -181,7 +182,7 @@ def _object(data: bytes):
         v, i = _varint_run(data, i, 2)
     else:
         v, i = _varint_run(data, i, 2)
-    return (head[0], v[1], columns, interleave_log2) if len(v) == 2 else None
+    return (head[0], v[1], columns, interleave_log2, provisioning) if len(v) == 2 else None
 
 
 def parse_member(fh) -> Member:
@@ -211,7 +212,7 @@ def parse_member(fh) -> Member:
         if kind in (3, 6):
             found = _object(data)
             if found is not None:
-                objects[found[0]] = found[2:]
+                objects[found[0]] = found[2:4]
                 if found[1]:
                     parents[found[0]] = found[1]
         if kind == 2 and len(data) >= 28:
@@ -233,8 +234,11 @@ def parse_member(fh) -> Member:
             space.name = name
             space.object_id = object_id
             space.guid = bytes(data[at:at + 16])
+            walked = found[4] if kind == 3 and found is not None and found[0] == object_id else None
             # After the name: the space size and the slab size, each a length-prefixed integer that
             # is a whole number of 256 MiB units (other fields in between vary by version).
+            if walked in (1, 2):
+                space.provisioning = walked
             sizes = []
             i = at + 18 + 2 * length
             while i < len(data) - 1 and len(sizes) < 2:
@@ -242,8 +246,10 @@ def parse_member(fh) -> Member:
                 if 4 <= n <= 8 and i + 1 + n <= len(data):
                     value = int.from_bytes(data[i + 1 : i + 1 + n], "big")
                     if value >= UNIT and value % UNIT == 0:
-                        if sizes and data[i - 1] in (1, 2):
-                            space.provisioning = data[i - 1]    # the byte before the allocation unit
+                        if sizes and data[i - 1] in (1, 2) and walked not in (1, 2):
+                            # the byte before the allocation unit, where the record did not parse field by field
+                            # (that guess read a fixed 3 GiB simple space as thin: research log 91)
+                            space.provisioning = data[i - 1]
                         sizes.append(value)
                         i += 1 + n
                         continue
@@ -988,6 +994,11 @@ class VirtualDisk(io.RawIOBase):
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
             raise SpacesError(f"member disk(s) {names} of the pool are missing, and no other copy holds "
                               f"{len(lost)} slab(s) of the space")
+        # Windows 11 build 26300 gives simple and mirror spaces a write-back cache too (SPCACHE, 1 GiB for a mirror,
+        # 1.5 GiB for a 3-column simple space), and a thin space's writes into rows it has not allocated yet stay
+        # there: NTFS's own, so without it such a space holds no volume (research backlog SS-4 and SS-6)
+        self.data_columns = self.columns
+        self._open_cache(reference, slabs)
         self._pos = 0
 
     def _init_parity(self, reference, slabs):
@@ -1126,6 +1137,10 @@ class VirtualDisk(io.RawIOBase):
                 magic = member.fh.read(8)
                 if magic != LOG_MAGIC:
                     break       # another kind of object (a mirror's dirty region table, SPACEDRT)
+                if not self.parity:     # SPACELOG addresses parity cells; not seen on a simple or mirror space
+                    self.cache_note = ("its write-back cache is a SPACELOG log, not seen yet on a simple or mirror "
+                                       "space: NOT read; data written last may read as zeros or older data")
+                    break
                 try:
                     logs.append((sl.copy, WriteCache(member.fh, base, (sl.length or 1) * UNIT, self.columns,
                                                      self.slab_size)))
@@ -1252,21 +1267,7 @@ class VirtualDisk(io.RawIOBase):
             if self.cache is not None and self.cache.unknown:
                 text += (f"; {self.cache.unknown} write-back cache record(s) of a shape not seen yet were NOT read: "
                          "data written last may read as zeros or older data")
-            sp = self.spcache
-            if sp is not None and sp.chunks:
-                text += f"; {sp.chunks} chunk(s) of {sp.chunk >> 10} KiB read from its write-back cache (SPCACHE)"
-            if sp is not None and sp.unknown:
-                text += (f"; {sp.unknown} write-back cache entries of a shape not seen yet were NOT read: data "
-                         "written last may read as zeros or older data")
-            if sp is not None and sp.unreadable:
-                text += (f"; {sp.unreadable} chunk(s) of its write-back cache are on member disks not given: they "
-                         "read from the members, which may hold older data")
-            if sp is not None and sp.provisional:
-                text += (f"; {sp.provisional} write-back cache entries logged before their data and never "
-                         "committed were ignored, as Windows does")
-            if sp is not None and sp.differs:
-                text += (f"; its write-back cache copies differ in {sp.differs} log slot(s) (an unclean stop?): the "
-                         "newest slot at each position was read, and Windows may have kept the older one")
+            text += self._describe_spcache()
             if self.cache_copies:
                 text += "; " + self.cache_copies
             if self.cache_note:
@@ -1275,10 +1276,38 @@ class VirtualDisk(io.RawIOBase):
         kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
         text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
                 f"{'s' if self.columns > 1 else ''}, {self.interleave >> 10} KiB interleave")
+        if self.space.provisioning == 1:
+            rows = -(-self.size // self.row_size)
+            held = len({row for row, _ in self.map})
+            text += (f"; thin, {min(held, rows)} of {rows} rows of {self.row_size >> 20} MiB allocated (the rest "
+                     "reads as zeros, or from its write-back cache)")
         if self.prefer_copy is not None:
             text += f"; copy {self.prefer_copy} only"
         if self.missing:
             text += f"; {len(self.missing)} member disk(s) missing, read from the other copies"
+        text += self._describe_spcache()
+        if self.cache_note:
+            text += "; " + self.cache_note
+        return text
+
+    def _describe_spcache(self) -> str:
+        """What the SPCACHE write-back cache gave, and what of it was not read (any kind of space)."""
+        text = ""
+        sp = getattr(self, "spcache", None)
+        if sp is not None and sp.chunks:
+            text += f"; {sp.chunks} chunk(s) of {sp.chunk >> 10} KiB read from its write-back cache (SPCACHE)"
+        if sp is not None and sp.unknown:
+            text += (f"; {sp.unknown} write-back cache entries of a shape not seen yet were NOT read: data "
+                     "written last may read as zeros or older data")
+        if sp is not None and sp.unreadable:
+            text += (f"; {sp.unreadable} chunk(s) of its write-back cache are on member disks not given: they "
+                     "read from the members, which may hold older data")
+        if sp is not None and sp.provisional:
+            text += (f"; {sp.provisional} write-back cache entries logged before their data and never "
+                     "committed were ignored, as Windows does")
+        if sp is not None and sp.differs:
+            text += (f"; its write-back cache copies differ in {sp.differs} log slot(s) (an unclean stop?): the "
+                     "newest slot at each position was read, and Windows may have kept the older one")
         return text
 
     def compare_parity(self, chunk: int = 1 << 20, progress=None) -> ParityCheck | None:
@@ -1502,8 +1531,12 @@ class VirtualDisk(io.RawIOBase):
         unit, unit_offset = divmod(within, self.interleave)
         column = unit % self.columns
         column_offset = (unit // self.columns) * self.interleave + unit_offset
-        copies = self.map.get((row, column))
         run = self.interleave - unit_offset
+        if self.spcache is not None:        # chunks of the space that its write-back cache holds
+            member, physical, run = self.spcache.lookup(offset, run)
+            if member is not None:
+                return member, physical, run
+        copies = self.map.get((row, column))
         if not copies:
             return None, 0, run  # unallocated: reads as zeros
         chosen = next((c for c in copies if c[0] == self.prefer_copy), copies[0])

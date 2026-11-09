@@ -330,8 +330,14 @@ and a block, so the 1,024-slot log went round twice: two checkpoints (sequences 
 Windows read them. Each chunk was written once, so this image cannot tell the replay rules apart (ignoring the
 checkpoints or the destaging entries reads the same bytes); the crafted logs of `tests/test_spaces_cache.py` do.
 
-Not seen on a real image yet: a space of 4 KiB logical sectors, and caches of simple and mirror spaces. **Windows
-Server 2025 refuses those** (`New-VirtualDisk -WriteCacheSize` on a simple or mirror space: "Not Supported", on a
+**Simple and mirror spaces have one too on Windows 11 build 26300** (`spaces-runs-mirror`, research log 91): an
+SPCACHE cache of 1 GiB for a one-column two-way mirror (itself a two-way mirror) and 1.5 GiB for a 3-column simple
+space (itself simple: 3 columns, one copy, so a missing member loses it, as it loses the space). A chunk is one data
+stripe there too (256 KiB and 768 KiB), and cdexp reads it the same way. A thin space's writes into rows it has not
+allocated stay in the cache: after a fill, a trim and a refill, NTFS's own boot sector and metadata were there only.
+
+Not seen on a real image yet: a space of 4 KiB logical sectors. **Windows Server 2025 refuses caches on simple and
+mirror spaces** (`New-VirtualDisk -WriteCacheSize` on a simple or mirror space: "Not Supported", on a
 pool of three file-backed disks), and makes them with no cache by default; woffko saw an Insider build of Windows 11
 give simple spaces one. Server 2025 makes **pool version 29**, as that Windows 11 build does.
 

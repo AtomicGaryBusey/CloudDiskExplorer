@@ -14,9 +14,9 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - **SPCACHE not yet seen on a real image:** a space of 4 KiB logical sectors, a cache spanning more than one column
   (refused), and a chunk rewritten after it was destaged (the wrapped log of `spaces-2025-wrap` reads right, but
   wrote each chunk once, so it cannot tell the replay rules apart).
-- **Write-back caches of simple and mirror spaces**: only parity spaces look for one. Windows Server 2025 refuses
-  `-WriteCacheSize` on them ("Not Supported") and gives them none by default; woffko saw Insider build 26340 give
-  simple spaces 1 GiB. Only a Windows 11 Insider pool (the Parallels VM) could show one.
+- **Write-back caches of simple and mirror spaces**: read since 2026-11-09 (research log 91): Windows 11 build 26300
+  gives them SPCACHE caches (1 GiB for a mirror, 1.5 GiB for a 3-column simple space). Still open: a `SPACELOG`
+  cache on one (not seen; said NOT read if met), and a 4 KiB-sector or multi-column mirror cache.
 - **SPACELOG record kind 0x105** (one in a wrapped 1 GiB log on Server 2022: 143 sectors holding other LSNs of the
   log; perhaps a checkpoint): counted as not read, which the description reports as possible missing data. Nothing
   read wrong without it; what it is would let cdexp stop warning about it.
@@ -26,8 +26,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff, while a
   disk is away and the space is written): after a completed repair neither is left, and cdexp reads neither
   specially. A pool caught mid-repair, or written while a disk was away and then imaged, would show them.
-- **Extent runs of mirror and simple spaces**: they are mapped by row already, but a thin mirror and a fragmented one
-  have not been checked against a real image.
+- (Done 2026-11-09, research log 91: extent runs of fixed and thin mirror and simple spaces, checked on
+  `spaces-runs-mirror`.)
 
 ## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 

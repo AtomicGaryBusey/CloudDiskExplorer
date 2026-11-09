@@ -383,6 +383,69 @@ def test_a_thin_row_allocated_later_belongs_to_its_space(runs_pool):
     assert b"RSTR" in disk.read(4 << 20)
 
 
+# tests/fixtures/spaces-runs-mirror.tar.xz, from tests/fixtures/make-spaces-runs-mirror-windows.ps1 on Windows 11
+# build 26300 (research log 91): one pool of three dynamic VHDX members with mirror and simple spaces, each with NTFS
+# and files Windows hashed. MFrag (two-way mirror) and SFrag (3-column simple), fixed, each in two runs around another
+# space; MThin and SThin, thin, filled, emptied, trimmed and refilled. Windows gave every one an SPCACHE write-back
+# cache, and the thin spaces' newest writes, NTFS's own among them, are still there.
+
+
+@pytest.fixture(scope="module")
+def mirror_runs_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-runs-mirror")
+
+
+@pytest.mark.parametrize("name, says", [
+    ("MFrag", "two-way mirror space 'MFrag', 1 column"),
+    ("SFrag", "simple space 'SFrag', 3 columns"),
+    ("MThin", "thin, 3 of 32 rows of 256 MiB allocated (the rest reads as zeros, or from its write-back cache); "
+              "59 chunk(s) of 256 KiB read from its write-back cache (SPCACHE)"),
+    ("SThin", "thin, 2 of 11 rows of 768 MiB allocated (the rest reads as zeros, or from its write-back cache); "
+              "22 chunk(s) of 768 KiB read from its write-back cache (SPCACHE)"),
+])
+def test_mirror_and_simple_spaces_of_several_runs_read_as_windows_wrote_them(mirror_runs_pool, name, says):
+    from cdexp import cli
+
+    want = {"/" + row["path"]: row["sha256"] for row in _csv(mirror_runs_pool / f"manifest-{name}.csv")}
+    disk = cli.open_any(_spcache_spec(mirror_runs_pool, name=name))
+    text = disk.describe()
+    assert says in text and "NOT read" not in text
+    assert name.endswith("Thin") == ("thin," in text)     # SFrag's provisioning was once read as thin
+    assert _files(disk) == want
+    if name.startswith("M"):
+        for skip in (1, 2, 3):
+            assert _files(cli.open_any(_spcache_spec(mirror_runs_pool, skip, name))) == want, f"m{skip} missing"
+
+
+@pytest.mark.parametrize("name", ["MFrag", "SFrag"])
+def test_fixed_mirror_and_simple_spaces_here_are_in_two_runs(mirror_runs_pool, name):
+    # what makes the fixture worth having: each column (and copy) is held by two extents, and they lie apart
+    from cdexp import cli
+
+    disk = cli.open_any(_spcache_spec(mirror_runs_pool, name=name))
+    slabs = disk.space.data_slabs()
+    runs = {}
+    for sl in slabs:
+        runs.setdefault((sl.column, sl.copy), []).append(sl)
+    assert runs and all(len(held) == 2 for held in runs.values())
+    assert all(a.physical + a.length != b.physical or a.disk != b.disk
+               for a, b in (sorted(held, key=lambda s: s.virtual) for held in runs.values()))
+
+
+@pytest.mark.parametrize("name", ["MThin", "SThin"])
+def test_without_its_spcache_a_thin_mirror_or_simple_space_holds_no_volume(mirror_runs_pool, monkeypatch, name):
+    # what the cache changes: NTFS's boot sector and metadata are still in the cache only
+    from cdexp import cli
+    from cdexp.disk import volumes
+
+    monkeypatch.setattr(spaces.VirtualDisk, "_open_spcache", lambda self, *a: None)
+    try:
+        disk = cli.open_any(_spcache_spec(mirror_runs_pool, name=name))
+    except SystemExit:
+        return                  # refused outright: no volume to verify the layout with
+    assert not [v for v in volumes(disk) if v.fs_type == "ntfs"]
+
+
 # tests/fixtures/spaces-moved.tar.xz, from tests/fixtures/make-spaces-moved-windows.ps1 on Windows 11 build 26300: a
 # pool of a fixed parity space "Par" and a thin one "ParThin", both NTFS, whose member m1 was pulled while they were
 # online; more files were written degraded, m4 was added, m1 retired and both spaces repaired onto m4. Two runs of the
