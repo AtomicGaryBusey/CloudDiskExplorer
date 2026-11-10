@@ -714,7 +714,10 @@ Give the first one; the others are found beside it (in the same folder, or at th
 query), up to the first name that is missing. Each must carry the next segment number and, when the writer
 records one, the set's GUID, and the last must end the set: a missing, extra or foreign segment stops the
 command with the reason (`E01: the last segment given (case.E01) is not the end of the set: segment 2 is
-missing`).
+missing`). At a URL, a segment is missing only when the server answers that it is not there (a 4xx); a probe that
+gets no answer, or a server error after every retry, stops with `whether case.E02 exists could not be checked ...
+try again`, as the set's end is then not known. A split raw image's next part (`.002`, ...) is probed the same way;
+so is an AFF4 set's next volume.
 
 ```sh
 cdexp info case.E01                     # case details, stored hashes; .E02 ... found beside it
@@ -1283,7 +1286,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
-| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read, the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -2779,6 +2782,9 @@ from what:
   part.
 - `the file's last-write time`: with no boot to go by, the last line is in the year the file was last written, and the
   years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so.
+- `the file's last-write time in UTC (the volume's zone is not known)`: with no zone found, boots cannot be matched to
+  local times, so the year rests on the last-write time in UTC. `time_local` is given and `time` is empty (no zone to
+  convert with); a note says the year can be a year off for lines within a day of the new year.
 
 An Apache access line has its own offset (`[05/Oct/2019:13:17:48 +0200]`), and Apache 2.4's error log its year but no
 zone (converted with the volume's). A local time the clock passes twice, in the hour summer time ends, is read as
