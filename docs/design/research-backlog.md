@@ -28,7 +28,7 @@ and both write-back cache formats (`SPACELOG`, `SPCACHE`). What is left:
 | SS-2 | ~~`SPACELOG` record kind 0x105~~ **Done 2026-11-09** (research log 94): the log's index of the data records still in it; the 1 GiB image made again on Azure (the first was gone) and archived | | | | | |
 | SS-3 | ~~`SPCACHE` on real images: 4 KiB logical sectors, a cache of several columns, a chunk rewritten after a destage~~ **Done 2026-11-09** (research log 92): `spaces-spcache-4k`; found 4 KiB-sector simple and mirror spaces refused | | | | | |
 | SS-4 | ~~Write-back caches of simple and mirror spaces~~ **Done 2026-11-09** (research log 91): the Parallels VM's build 26300 makes SPCACHE caches for them, now read; a `SPACELOG` one is still not seen | | | | | |
-| SS-5 | **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff). Parity half **done 2026-11-09** (research log 95): seen during a repair onto a new disk, and read as Windows reads it; a member brought back marks nothing (warned of from the journal). Still open: the mirror half | Medium: a mirror imaged mid-repair may read old bytes from the stale copy | A mirror pool with a member detached, written, then imaged mid-repair (Parallels) | Which copy holds the newer bytes | S | Nothing |
+| SS-5 | ~~**A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff)~~ **Done 2026-11-09.** Parity (research log 95): seen during a repair onto a new disk, and read as Windows reads it; a member brought back marks nothing (warned of from the journal). Mirror (research log 96): a member brought back gets a stale copy and a new one being regenerated; the stale one was read, and the unmarked one is now | | | | | |
 | SS-6 | ~~Extent runs of thin and fragmented mirror and simple spaces~~ **Done 2026-11-09** (research log 91): `spaces-runs-mirror`; found the caches of SS-4 and a provisioning misread | | | | | |
 
 ## ZFS
@@ -81,7 +81,7 @@ does not decode goes to bsdtar or 7-Zip when one is installed. What is left:
    with the owner's OK, as its first was gone). Each was S or M and checked against the system's own reading.
 2. **With one download OK** (the `rar` 7 tool): R-3, then R-2. Then R-4 if old RAR versions can be had.
 3. ~~**With Azure OKs:** SS-1 with SS-5's parity half~~ (done 2026-11-09, four VMs for about an hour). SS-5's mirror
-   half needs only the Parallels VM.
+   half done the same day in the Parallels VM (research log 96).
 4. **ZFS, when the owner un-backlogs it:** Z-0 (an Azure Ubuntu VM, or a Linux VM in Parallels), Z-1, Z-2, then
    Z-4, Z-6, Z-5, and Z-3 and Z-7 last.
 5. **Waiting on samples:** V-1 and V-2 (ESXi), R-5, R-6, V-4.

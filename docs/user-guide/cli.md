@@ -389,6 +389,12 @@ cdexp check-disk pool                                          # "mirror copies:
 cdexp add pool-c1 'spaces:data1+data2+data3+data4#SqlData,copy=1'
 ```
 
+A mirror imaged while Windows repairs it (a member brought back, or the space moved onto a new disk) holds marked
+copies: the returning or lost disk's, marked stale, and a new one on another disk, marked as being regenerated.
+Cloud Disk Explorer reads the copy that is not marked (the stale one missed the writes made while its disk was
+away), or with only marked copies given, the one being regenerated; `info` names the marked copies, and
+`#NAME,copy=N` reads copy N where a slab has one.
+
 Parity spaces (single parity, dual parity and dual parity with local reconstruction codes) are read too, with their
 write-back caches, and with one member missing (two for dual parity) the missing column is rebuilt from parity:
 `info` says RECONSTRUCTED, and how many rows the space's parity journal marks as written since it was last cleared,

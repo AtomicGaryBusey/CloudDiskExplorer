@@ -820,6 +820,9 @@ def _cache_entries(buf, at: int, count: int):
     return out
 
 
+_READ_RANK = {None: 0, "being regenerated": 1}     # a mirror's copies, read in this order; stale ones last
+
+
 class _SideSpace:
     """A hidden object of a space, such as its write-back cache: a mirror of `columns` columns striped in `interleave`
     units like a mirror space's data (one column: no striping). Its 256 MiB slabs by (row, column), each with the
@@ -1131,7 +1134,8 @@ class ParityCheck:
 
 class VirtualDisk(io.RawIOBase):
     """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
-    disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
+    disk; reads use the lowest-numbered copy whose member disk was given and that is not marked stale or being
+    regenerated (`prefer_copy` picks one)."""
 
     def __init__(self, members: list[Member], space_id: int, interleave: int, parity_copy: int | None = None):
         self.members = {m.disk_guid: m for m in members}
@@ -1167,19 +1171,36 @@ class VirtualDisk(io.RawIOBase):
         if len(lengths) > 1:
             raise SpacesError(f"slabs of different sizes ({sorted(lengths)} x 256 MiB) in one space: not supported")
         self.row_size = self.columns * self.slab_size
-        self.map = {}       # (row, column) -> [(copy, member, physical byte offset of the slab)], by copy
+        self.map = {}       # (row, column) -> [(copy, member, physical byte offset of the slab)], read order
+        held = {}           # (row, column) -> [(copy, disk GUID or id, why marked or None)], given or not
         needed = set()
         for sl in slabs:
             row = sl.virtual * UNIT // self.row_size
             needed.add((row, sl.column))
             guid = reference.disks.get(sl.disk)
+            held.setdefault((row, sl.column), []).append((sl.copy, guid or sl.disk, sl.marked))
             member = self.members.get(guid)
             if member is None:
                 self.missing[sl.disk] = guid
                 continue
             self.map.setdefault((row, sl.column), []).append((sl.copy, member, (sl.physical + DATA_START_UNITS) * UNIT))
-        for copies in self.map.values():
-            copies.sort(key=lambda c: c[0])
+        # A repair cut off (research log 96, a Windows 11 mirror imaged while Windows brought a returning member up
+        # to date): the returning disk's copy carries a stale marker, and Windows builds a new copy on another disk
+        # (a copy number of its own, flag 0x01) rather than writing the old one again. Neither is read while an
+        # unmarked copy is given: the stale one missed the writes made while its disk was away, the new one holds
+        # only what the repair reached. With no unmarked copy given, the one being regenerated is read before a
+        # stale one: the stale copy missed every write made while its disk was away, the new one only what the
+        # repair has not reached (on that image the new copy was complete). The copy being regenerated is not one
+        # of the space's copies yet.
+        self.copies = max((sum(1 for _c, _g, why in cell if why != "being regenerated") for cell in held.values()),
+                          default=1) or 1
+        self.marked = []    # (row, 1, column, [(copy, disk GUID or id, why)], copy read), as for parity
+        for key, copies in self.map.items():
+            why = {c: w for c, _g, w in held[key]}
+            copies.sort(key=lambda c: (_READ_RANK.get(why.get(c[0]), 2), c[0]))
+            if any(w for _c, _g, w in held[key]):
+                self.marked.append((key[0], 1, key[1], sorted(held[key], key=lambda c: c[0]), copies[0][0]))
+        self.marked.sort(key=lambda m: (m[0], m[2]))
         lost = sorted(needed - set(self.map))
         if lost:
             names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
@@ -1364,11 +1385,24 @@ class VirtualDisk(io.RawIOBase):
         for row, rows, column, copies, read in merged:
             held = ", ".join(f"copy {c} on disk {g.hex() if isinstance(g, bytes) else g}"
                              + (f" ({why})" if why else "") for c, g, why in copies)
-            what = (f"copy {read} read" + (" as asked (copy=)" if read == getattr(self, "parity_copy", None) else "")
-                    if read is not None else "neither read: RECONSTRUCTED from parity, as Windows reads it")
-            start, end = row * self.row_bytes, (row + rows) * self.row_bytes
+            asked = self.parity_copy if self.parity else self.prefer_copy
+            marked = {c: why for c, _g, why in copies}
+            if not self.parity and asked in marked:
+                read = asked            # a mirror's copy=N reads copy N wherever the slab has it
+            if read is None:
+                what = "neither read: RECONSTRUCTED from parity, as Windows reads it"
+            elif read == asked:
+                what = f"copy {read} read as asked (copy=)"
+            elif marked.get(read):
+                what = (f"copy {read} read, though {marked[read]}: no unmarked copy was given, so these bytes may "
+                        "be older than the space's, or hold only what the repair reached")
+            else:
+                what = f"copy {read} read, the one not marked"
+            size = self.row_bytes if self.parity else self.row_size
+            start, end = row * size, (row + rows) * size
             parts.append(f"column {column} of bytes {start:#x}-{end:#x} of the space: {held}; {what}")
-        return ("; a repair was under way when the pool stopped (extents marked as Windows marks them during one): "
+        return ("; a repair was under way when the pool stopped or its members were imaged (extents marked as "
+                "Windows marks them during one): "
                 + "; ".join(parts) + " (copy=N in the source reads copy N instead)")
 
     def _open_cache(self, reference, data_slabs):
@@ -1454,10 +1488,17 @@ class VirtualDisk(io.RawIOBase):
                                "crafted metadata): not read; data written last may read as zeros or older data")
             return
         by_row = {}
-        for sl, member in present:
+        # the copies in the order they are read: a repair's marked copies last, as for the space's data (research
+        # log 96: a Windows 11 mirror's cache imaged mid-repair, its lost disk's copy stale, the new one flagged 5)
+        for sl, member in sorted(present, key=lambda p: (_READ_RANK.get(p[0].marked, 2), p[0].copy)):
             base = (sl.physical + DATA_START_UNITS) * UNIT
             for j in range(sl.length or 1):             # an extent's length counts rows of its column
                 by_row.setdefault((sl.virtual // columns + j, sl.column), []).append((member, base + j * UNIT))
+        marked = sorted({(sl.copy, sl.marked) for sl, _m in present if sl.marked})
+        if marked:
+            self.spcache_repair = ("a repair of its write-back cache was under way ("
+                                   + ", ".join(f"copy {c} {why}" for c, why in marked)
+                                   + "): where a copy is not marked, it is read")
         side = _SideSpace(by_row, columns, 1 << interleave_log2) if columns > 1 else _SideSpace(by_row)
         try:
             self.spcache = SpCache(side, self.data_columns * self.interleave,
@@ -1576,9 +1617,12 @@ class VirtualDisk(io.RawIOBase):
             text += (f"; thin, {min(held, rows)} of {rows} rows of {self.row_size >> 20} MiB allocated (the rest "
                      "reads as zeros, or from its write-back cache)")
         if self.prefer_copy is not None:
-            text += f"; copy {self.prefer_copy} only"
+            everywhere = all(any(c[0] == self.prefer_copy for c in copies) for copies in self.map.values())
+            text += (f"; copy {self.prefer_copy} only" if everywhere else
+                     f"; copy {self.prefer_copy} where a slab has one (the others as by default)")
         if self.missing:
             text += f"; {len(self.missing)} member disk(s) missing, read from the other copies"
+        text += self._describe_marked()
         text += self._describe_spcache()
         if self.cache_note:
             text += "; " + self.cache_note
@@ -1587,6 +1631,8 @@ class VirtualDisk(io.RawIOBase):
     def _describe_spcache(self) -> str:
         """What the SPCACHE write-back cache gave, and what of it was not read (any kind of space)."""
         text = ""
+        if getattr(self, "spcache_repair", None):
+            text += "; " + self.spcache_repair
         sp = getattr(self, "spcache", None)
         if sp is not None and sp.chunks:
             text += f"; {sp.chunks} chunk(s) of {sp.chunk >> 10} KiB read from its write-back cache (SPCACHE)"
@@ -2032,7 +2078,8 @@ def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
         vdisk.prefer_copy = int(copy)
     elif copy:
         wanted = int(copy)
-        if any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
+        repairing = any(c == wanted and why for *_, copies, _read in vdisk.marked for c, _g, why in copies)
+        if not repairing and any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
             raise SpacesError(f"copy {wanted} is not present for every slab (copies: {vdisk.copies}; a member "
                               "holding it may be missing)")
         vdisk.prefer_copy = wanted

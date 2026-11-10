@@ -914,6 +914,97 @@ def test_a_regeneration_cut_off_is_warned_of(tmp_path_factory):
     assert _blocks_unlike_windows(cli.open_any(_members_of(d, (2, 3), "Regen")), heads) == 0
 
 
+def _logged(d):
+    """Each block's newest logged write ((stamp, write number)) from writes-Regen.csv and writes-during.csv (the
+    writer's log as the image's shadow copy held it), and the last write number the writer logged."""
+    newest, last = {}, -1
+    for name in ("writes-Regen.csv", "writes-during.csv"):
+        for line in (d / name).read_text().splitlines():
+            k, at, length, stamp = map(int, line.split(","))
+            for block in range(at // 4096, (at + length) // 4096):
+                newest[block] = (stamp, k)
+            if stamp == 9:
+                last = max(last, k)
+    return newest, last
+
+
+def _blocks_unlike_the_log(disk, logged, step=16):
+    """How many blocks, one in every `step`, read otherwise than the log says the image holds. A block holding a
+    writer's write newer than its log (completed, not logged yet when the image was taken) is not counted."""
+    import struct
+
+    newest, last = logged
+    bad = 0
+    for i, block in enumerate(range(0, disk.size // 4096, step)):
+        block += (i * 7) % step
+        disk.seek(block * 4096)
+        head = disk.read(24)
+        want = newest.get(block)
+        if want is None:
+            bad += head != bytes(24)
+            continue
+        magic, stamp, number, k = struct.unpack("<4sIQQ", head)
+        if magic == b"SPCT" and number == block and stamp == 9 and k > last:
+            continue
+        bad += (magic, number, (stamp, k)) != (b"SPCT", block, want)
+    return bad
+
+
+@pytest.fixture(scope="module")
+def mirror_regen_pool(tmp_path_factory):
+    d = _unpack(tmp_path_factory, "spaces-mirror-regen")
+    return d, _logged(d)
+
+
+def test_a_mirror_imaged_while_a_member_is_brought_back_reads_the_copy_not_marked(mirror_regen_pool, monkeypatch):
+    # Windows 11: m1 came back after missing writes; Windows marked its copy of the first 1 GiB stale (marker 2) and
+    # was building a new copy on another disk (copy 2, flag 0x01) when a shadow copy of the members was taken. The
+    # stale copy 0 used to be read first: 262,144 blocks of older data, said nowhere. A raw space: no volume to check.
+    from cdexp import cli, spaces
+
+    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
+    d, logged = mirror_regen_pool
+    for members in ((1, 2, 3), (2, 3), (1, 3), (1, 2)):
+        disk = cli.open_any(_members_of(d, members, "Regen"))
+        assert _blocks_unlike_the_log(disk, logged) == 0, members
+    text = cli.open_any(_members_of(d, (1, 2, 3), "Regen")).describe()
+    assert text.startswith("Storage Spaces two-way mirror space 'Regen'")      # the copy being built is not counted
+    assert "column 0 of bytes 0x0-0x40000000 of the space: copy 0 on disk" in text
+    assert "(stale), copy 1 on disk" in text and "(being regenerated); copy 1 read, the one not marked" in text
+    # without the unmarked copy's disk (m3): the copy being regenerated, not the stale one
+    assert "copy 2 read, though being regenerated" in cli.open_any(_members_of(d, (1, 2), "Regen")).describe()
+
+
+@pytest.mark.parametrize("copy, wrong", [(0, True), (1, False), (2, False)])
+def test_a_mirror_repair_s_copies_read_as_asked(mirror_regen_pool, monkeypatch, copy, wrong):
+    from cdexp import cli, spaces
+
+    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
+    d, logged = mirror_regen_pool
+    disk = cli.open_any(_members_of(d, (1, 2, 3), "Regen", f",copy={copy}"))
+    assert f"copy {copy} read as asked (copy=)" in disk.describe()
+    assert (_blocks_unlike_the_log(disk, logged) > 0) is wrong
+
+
+def test_a_mirror_imaged_while_repaired_onto_a_new_disk(tmp_path_factory, monkeypatch):
+    # m1 retired, the space repaired onto m4 (24% when imaged): the data's copies had moved already, its write-back
+    # cache's had not. The lost disk's cache copy (stale) is read last, and the description says so.
+    from cdexp import cli, spaces
+
+    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
+    d = _unpack(tmp_path_factory, "spaces-mirror-rebuild")
+    logged = _logged(d)
+    for members in ((1, 2, 3, 4), (2, 3, 4)):
+        disk = cli.open_any(_members_of(d, members, "Regen"))
+        assert _blocks_unlike_the_log(disk, logged) == 0, members
+    disk = cli.open_any(_members_of(d, (1, 2, 3, 4), "Regen"))
+    assert "a repair of its write-back cache was under way (copy 0 stale, copy 2 being regenerated)" in disk.describe()
+    lost = {m.disk_guid for m in disk.members.values() if m.sequence < max(x.sequence for x in disk.members.values())}
+    assert len(lost) == 1
+    side = disk.spcache.side
+    assert side.slabs and all(copies[0][0].disk_guid not in lost for copies in side.slabs.values())
+
+
 @pytest.fixture(scope="module")
 def cut_pool(tmp_path_factory):
     return _unpack(tmp_path_factory, "spaces-2022-cut")

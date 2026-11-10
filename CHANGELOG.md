@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Storage Spaces: a mirror imaged during a repair
+- **Fixed:** a mirror space imaged while Windows brought a returning member up to date read that member's stale
+  copy, without a word (262,144 blocks of older data or zeros on the Windows 11 fixture), and was called a three-way
+  mirror. Windows marks the old copy stale and builds a new one (being regenerated); cdexp now reads the copy not
+  marked, and the one being regenerated before a stale one when nothing else is given. It says which slabs have
+  marked copies, and counts the copy being built as none of the space's. `copy=N` reads a repair's copy N where a
+  slab has one (research log 96, backlog SS-5).
+- **Changed:** the write-back cache's copies are read in the same order, and the description says when a repair of
+  the cache was under way.
+
 ### Storage Spaces: a pool stopped during a repair, and the parity journal
 - **Fixed:** a parity space imaged while Windows was repairing it onto a new disk was refused ("two extents for
   column 1"). Windows marks the lost disk's copy stale and the new copy as being regenerated, and reads neither: it

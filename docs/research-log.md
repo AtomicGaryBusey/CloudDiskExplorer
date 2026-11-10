@@ -2009,7 +2009,45 @@ Fixtures: `spaces-2022-cut` (Server 2022's crash image of `cut`, both spaces), `
 `cdexpresearch` storage account, container `spaces-research`: `server2022-cut-2026-11-09.zip`,
 `server2025-cut-2026-11-09.zip`, `server2025-regen-2026-11-09.zip`, `server2025-rebuild-2026-11-09.zip`.
 
-## 96. Open questions
+## 96. A mirror imaged during a repair (2026-11-09)
+
+Research backlog SS-5's mirror half, in the Parallels Windows 11 VM (build 26300, pool version 29).
+`make-spaces-mirror-repair-windows.ps1` builds a pool of three dynamic VHDX members with a fixed two-way mirror
+space of 2 GiB (one column, no file system; Windows gave it a 1 GiB write-back cache), writes stamped blocks to it,
+detaches m1 while the space is online, and writes all of it again degraded. A 1 GiB space was brought up to date in
+under 3 seconds, too quickly to image, so a writer process keeps writing to the space while it is repaired. As soon
+as the job is seen running, a VSS shadow copy of C: is taken and the members (with the writer's log as the shadow
+held it) are copied from it: an image taken during the repair. No crash this time: a VHDX's log makes its file
+crash-consistent, and cdexp replays that log.
+
+- **A member brought back (`regen`, the shadow at 2%):** Windows does not write the returning disk's copy again.
+  It marks m1's copy of the first 1 GiB of the space **stale (marker 2)** and builds a new copy on another
+  member under a copy number of its own (**copy 2, flag 0x01**, being regenerated). The other 1 GiB had no copy on
+  m1. cdexp read copy 0, the stale one, first: **262,144 blocks (all of that 1 GiB) read older data or zeros,
+  without a word**, and it called the space a three-way mirror. Without m1, or with `copy=1`, every block matched
+  the write log as the shadow held it. Copy 2 was already complete (`copy=2` matched too).
+- **Repaired onto a new disk (`rebuild`, m1 retired and m4 added, the shadow at 24%):** the data's copies had
+  moved already (the lost disk held none of them). The write-back cache's slabs had not: the lost disk's copy was
+  stale (marker 2), and the copy on m4 had flags 5 (0x04, the flag of every cache extent, and 0x01). Every block
+  read right with every member given, and with m1 left out; the stale cache copy came first in the read order,
+  though.
+- **What cdexp does now:** a mirror's copies are read in the order unmarked, being regenerated, stale. The
+  description says which slabs have marked copies and which copy was read. A copy being regenerated is not
+  counted as one of the space's copies. `copy=N` reads a repair's copy N where a slab has one. The write-back
+  cache's copies are ordered the same way, and the description says when its repair was under way. With all
+  copies marked, the copy being regenerated is read before the stale one: the stale copy missed every write made
+  while its disk was away. On `regen`, without m3 (the unmarked copy) that read is right, and the stale copy is
+  not. *Unverified:* which copy Windows itself reads mid-repair (its read after the repair matched, and so did
+  both copies cdexp now reads); and why the marker is 2 here and 1 on Server 2025's parity repair. With one
+  sample each, it may count something.
+- Found on the way: a **one-column space holding no NTFS or BitLocker volume on GPT is refused** ("could not
+  verify the layout"), although one column maps alike for every interleave. The tests patch the check out. Open
+  in TODO.md.
+
+Fixtures: `spaces-mirror-regen` and `spaces-mirror-rebuild` (the members as the shadow copy held them, the write
+log, and the writer's log from the same shadow copy).
+
+## 97. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
