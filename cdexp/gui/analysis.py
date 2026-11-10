@@ -843,9 +843,20 @@ class Analyses:
                 job.check_cancelled()
 
             stored = None
-            failures = {"count": 0, "requests": []}
+            failures = {"count": 0, "requests": [], "recovered": 0}
+
+            def waiting(text):
+                # While a read waits out an outage the job says so (its status's source_waiting), beside its progress
+                if text is None:
+                    job.meta.pop("source_waiting", None)
+                else:
+                    job.meta["source_waiting"] = scrub(text)
+
             try:
-                with blob.FAILED_REQUESTS.counted() as failures:   # fill() too: rows are read as they are stored
+                # patient: a read that fails retryably waits out blob.PATIENT_WAITS before it is given up (the cdexp
+                # MCP server's round r1110: long jobs lost files to a passing outage); a cancel ends the wait
+                with blob.FAILED_REQUESTS.counted(patient=True, stop=job.cancel_requested,
+                                                  waiting=waiting) as failures:   # fill() too: rows are read as stored
                     result = build(job, log)
                     stored = StoredResult(job, result)
                     with self.lock:
@@ -867,6 +878,7 @@ class Analyses:
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
                 raise ApiError(400, str(exc.code), "analysis_failed") from None
             finally:
+                job.meta.pop("source_waiting", None)
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
@@ -874,11 +886,18 @@ class Analyses:
             # requests only (the cdexp MCP server's round r1109: the count was the process's, so another job's
             # failures showed here).
             failed = failures["count"]
+            if failures.get("recovered"):
+                result.summary["reads_recovered"] = failures["recovered"]
+                job.meta["reads_recovered"] = failures["recovered"]
+                result.notes.insert(0, f"{failures['recovered']} read(s) from the disk's source failed and succeeded "
+                                       f"only after waiting out an outage (up to {sum(blob.PATIENT_WAITS)} s): what "
+                                       f"they held is in these results")
             if failed:
                 result.summary["read_failures"] = failed
                 result.summary["failed_reads"] = failures["requests"]
                 result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
-                                       "job ran (a server error, or the connection lost): what they held is missing "
+                                       "job ran (a server error, or the connection lost), each after waiting out an "
+                                       f"outage of up to {sum(blob.PATIENT_WAITS)} s: what they held is missing "
                                        "from these results. failed_reads gives each one's byte range in the source's files"
                                        + (f" (the first {len(failures['requests'])})"
                                           if len(failures["requests"]) < failed else "")

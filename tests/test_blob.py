@@ -545,5 +545,78 @@ def test_each_job_counts_only_its_own_failed_reads(tmp_path, range_server):
     # result data never names the host, the file or the credential (the commit security review of 7e675fa)
     assert failed["source"] == "the disk's source" and len(failed["file"]) == 12
     assert not any(word in json.dumps(failed) for word in ("127.0.0.1", "TOKEN", "SECRET"))
-    assert seen["other"] == {"count": 0, "requests": []}
+    assert seen["other"]["count"] == 0 and seen["other"]["requests"] == []
     assert blob.FAILED_REQUESTS.count == before + 1
+
+
+def test_a_patient_job_waits_out_an_outage(tmp_path, monkeypatch):
+    """The cdexp MCP server's round r1110: long jobs lost files to an outage longer than the retries' 40 s. In a
+    patient job a read that still fails waits PATIENT_WAITS and tries again; one that then succeeds is counted as
+    recovered, not failed, and the job is told of the wait and of its end."""
+    from cdexp import blob
+
+    waits, said = [], []
+    monkeypatch.setattr(blob.time, "sleep", waits.append)
+    data = os.urandom(256 * 1024)
+    image = tmp_path / "img"
+    image.write_bytes(data)
+    server, url, gets = _faulty_server(image, lambda n, r: 503 if n <= 2 * blob.RETRIES else None)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=64 * 1024)
+        with blob.FAILED_REQUESTS.counted(patient=True, waiting=said.append) as mine:
+            assert disk.read(4096) == data[:4096]
+    finally:
+        server.shutdown()
+    assert len(gets) == 2 * blob.RETRIES + 1
+    assert mine["count"] == 0 and mine["requests"] == [] and mine["recovered"] == 1
+    assert blob.PATIENT_WAITS[0] in waits and blob.PATIENT_WAITS[1] in waits
+    assert said[0].startswith("the disk's source did not answer") and "(1 of 4)" in said[0] and said[-1] is None
+    assert not any("127.0.0.1" in text for text in said[:-1])
+
+
+def test_a_patient_job_gives_up_after_the_waits_and_a_cancel_ends_them(tmp_path, monkeypatch):
+    import threading
+
+    import pytest
+
+    from cdexp import blob
+
+    waits = []
+    monkeypatch.setattr(blob.time, "sleep", waits.append)
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(256 * 1024))
+    server, url, gets = _faulty_server(image, lambda n, r: 502)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=64 * 1024)
+        with blob.FAILED_REQUESTS.counted(patient=True) as mine:
+            with pytest.raises(blob.RemoteError, match="HTTP 502"):
+                disk.read(4096)
+        # every round tried, then counted once: one read given up, not five
+        assert len(gets) == blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
+        assert mine["count"] == 1 and mine["recovered"] == 0
+        assert [w for w in waits if w] == list(blob.PATIENT_WAITS)
+        # a cancel during the outage: the wait ends at once, and the read is given up and counted
+        gets.clear()
+        stop = threading.Event()
+        stop.set()
+        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop) as mine:
+            disk.seek(128 * 1024)
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert len(gets) == blob.RETRIES and mine["count"] == 1
+        # outside a patient job (a listing, a file opened by hand), and for a probe, no wait: as before
+        gets.clear()
+        with blob.FAILED_REQUESTS.counted() as mine:
+            disk.seek(192 * 1024)
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert len(gets) == blob.RETRIES and mine["count"] == 1
+        gets.clear()
+        with blob.FAILED_REQUESTS.counted(patient=True) as mine, blob.probing():
+            disk.seek(64 * 1024)
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert len(gets) == blob.RETRIES and mine["count"] == 1
+    finally:
+        server.shutdown()

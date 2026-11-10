@@ -59,6 +59,12 @@ USER_AGENT_ENV = "CDEXP_USER_AGENT"
 
 _JOB_FAILURES: contextvars.ContextVar = contextvars.ContextVar("cdexp_job_failures", default=None)
 MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job (the count goes on)
+# A long job's read that still fails, retryably, after RETRIES attempts waits these many seconds and tries RETRIES
+# times again, before it is given up (about 4 minutes in all): a passing outage of the network or the server no longer
+# costs a job that has run for an hour the files it was reading then (the cdexp MCP server's round r1110: fat-orphans
+# and udf-history lost after 13 minutes, evtx 4 logs, prefetch 5 files). Requests outside a patient job (a listing, a
+# file opened by hand) fail as before, at once.
+PATIENT_WAITS = (15, 30, 60, 120)
 
 
 class _Failures:
@@ -87,10 +93,13 @@ class _Failures:
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
 
     @contextlib.contextmanager
-    def counted(self):
+    def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None):
         """The failures of the requests made in this block, from this thread or the threads it hands reads to:
-        {"count": N, "requests": [{"source", "offset", "length"}, ...]}."""
-        mine = {"count": 0, "requests": []}
+        {"count": N, "requests": [{"source", "offset", "length"}, ...], "recovered": N}. With `patient`, a request
+        that fails retryably waits out PATIENT_WAITS before it is given up; `recovered` counts the ones that then
+        succeeded. A set `stop` (the job's cancel) ends a wait at once; `waiting(text or None)` is told of each wait
+        and of its end."""
+        mine = {"count": 0, "requests": [], "recovered": 0, "patient": patient, "stop": stop, "waiting": waiting}
         token = _JOB_FAILURES.set(mine)
         try:
             yield mine
@@ -475,6 +484,42 @@ class RemoteDisk(io.RawIOBase):
 
     def _request(self, method: str, byte_range: tuple[int, int] | None, url: str | None = None,
                  headers: dict | None = None) -> requests.Response:
+        """One request, retried RETRIES times; in a patient job (FAILED_REQUESTS.counted(patient=True)) a retryable
+        failure is then waited out, PATIENT_WAITS, before it is counted and raised. A probe never waits: its answer
+        decides where a set ends, and a server that does not answer it is said to be unreachable."""
+        mine = _JOB_FAILURES.get()
+        waits = (PATIENT_WAITS if mine is not None and mine.get("patient") and not getattr(_probing, "on", False)
+                 else ())
+        for round_ in range(len(waits) + 1):
+            final = round_ == len(waits)
+            try:
+                response = self._attempts(method, byte_range, url, headers, final)
+            except RemoteError as exc:
+                stop = mine.get("stop") if mine is not None else None
+                if final or not exc.retry or (stop is not None and stop.is_set()):
+                    if not final and exc.retry:        # cancelled during an outage: counted as given up
+                        FAILED_REQUESTS.add(where(url or self.url), byte_range)
+                    raise
+                wait = waits[round_]
+                if mine.get("waiting"):
+                    mine["waiting"](f"the disk's source did not answer ({exc}); waiting {wait} s before trying "
+                                    f"again ({round_ + 1} of {len(waits)})")
+                if stop is not None:
+                    stop.wait(wait)
+                else:
+                    time.sleep(wait)
+                continue
+            if round_:
+                with FAILED_REQUESTS.lock:
+                    mine["recovered"] += 1
+                if mine.get("waiting"):
+                    mine["waiting"](None)
+            return response
+        raise AssertionError("unreachable")
+
+    def _attempts(self, method: str, byte_range: tuple[int, int] | None, url: str | None, headers: dict | None,
+                  final: bool) -> requests.Response:
+        """RETRIES attempts at one request. A retryable failure is counted in FAILED_REQUESTS only when `final`."""
         headers = dict(headers or {})
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
@@ -502,7 +547,8 @@ class RemoteDisk(io.RawIOBase):
                     hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
                             }.get(status, "")
-                    if not (status in ABSENT and getattr(_probing, "on", False)):
+                    if not (status in ABSENT and getattr(_probing, "on", False)) and (
+                            final or status not in RETRY_STATUS):
                         FAILED_REQUESTS.add(target, byte_range)
                     error = _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
                     error.retry = status in RETRY_STATUS        # a 5xx, 408 or 429 on the last attempt
@@ -536,14 +582,16 @@ class RemoteDisk(io.RawIOBase):
                         for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
                             last_error = last_error.replace(form, "<redacted>")
                 if attempt == RETRIES - 1:
-                    FAILED_REQUESTS.add(target, byte_range)
+                    if final:
+                        FAILED_REQUESTS.add(target, byte_range)
                     error = _remote_error(f"request to {SOURCE} failed: {last_error}", target)
                     error.retry = True      # no answer (a timeout, the connection lost): trying again can clear it
                     raise error from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             time.sleep(wait)
-        FAILED_REQUESTS.add(target, byte_range)
+        if final:
+            FAILED_REQUESTS.add(target, byte_range)
         error = _remote_error(f"giving up on {SOURCE} after {RETRIES} attempts: {last_error}", target)
         error.retry = True          # the server's 5xx or throttling every time
         raise error

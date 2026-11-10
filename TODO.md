@@ -135,7 +135,8 @@ case), and the messages and docs on private files say what each platform does (p
 - **The MCP server's eval round r1110 (2026-11-10, 18 runs, cdexp 6c9aca6; transcripts in the server's private eval
   data, read in place).** Open, most useful first: 1. (done 2026-11-10, `lnk-coverage`: `--all`, and the default's
   `covered`, `elsewhere` and a note naming the folders left out; 153 on the Hacking Case) `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
-  Menu and NetHood shortcuts left out, and nothing says which folders were covered). 2. long jobs lost to a passing
+  Menu and NetHood shortcuts left out, and nothing says which folders were covered). 2. (done 2026-11-10, `job-outage-wait`: an
+  analysis's read waits out about 4 minutes of outage before it fails; not checked against a real outage) long jobs lost to a passing
   network error (fat-orphans and udf-history after 13 min, udf-history at 55%, evtx losing 4 logs and saying done,
   prefetch's 5 read failures): retry each failed item, or rerun only those. 3. search_bytes over a whole disk cut off
   ("ReadError", read_failed) with no resume point. 4. volume_info's `last_mounted_on` read to the field's end, not its

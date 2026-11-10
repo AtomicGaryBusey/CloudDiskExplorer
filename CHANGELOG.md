@@ -6,6 +6,12 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** a long GUI or API analysis lost what it was reading when the disk's source was out for more than the
+  request's own retries (about 8 s for a lost connection, 40 s for a server's errors): fat-orphans and udf-history
+  after 13 minutes, evtx 4 logs, prefetch 5 files. A read in an analysis job now waits out an outage, 15, 30, 60
+  and 120 s with the retries again after each, before it is given up. While it waits, the job's `source_waiting`
+  says so; a cancel ends the wait at once; a read that then succeeds is counted in `reads_recovered`, with a note
+  (feature `job-outage-wait`). Probes, and reads outside a job (a listing, the CLI), fail as soon as before.
 - **Added:** `lnk --all` (`all: true`) reads every `.lnk` on the volume, live and deleted. With the default, which reads
   only the users' Recent folders, the summary's `covered` says so and `elsewhere` counts the other `.lnk` files, and a
   note names their folders with the most first (feature `lnk-coverage`). On the CFReDS Hacking Case the default read
