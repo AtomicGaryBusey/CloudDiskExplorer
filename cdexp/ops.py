@@ -5577,13 +5577,29 @@ def run_mail_diff(a, b, opts, log) -> Result:
     return _simple_result("mail-diff", MAIL_DIFF_COLUMNS, rows)
 
 
+LNK_ANYWHERE = re.compile(r"(?i).*\.lnk$", re.S)
+LNK_FOLDERS_SHOWN = 20         # folders named in the note on the shortcuts the default leaves out
+
+
 def run_lnk(session, opts, log) -> Result:
-    """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with none every .lnk in the
-    users' Recent folders (Windows' and Office's; XP's too), live and deleted: the target, its times and size, the
-    volume or share, and the machine it was on; with the .lnk file's own times from the index."""
+    """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with --all every .lnk on the
+    volume, or with neither every .lnk in the users' Recent folders (Windows' and Office's; XP's too), live and
+    deleted: the target, its times and size, the volume or share, and the machine it was on; with the .lnk file's own
+    times from the index. The default's summary says how many other .lnk files the volume holds, and where."""
     from . import shortcuts
 
-    found, missing = _artifact_files(session, opts, shortcuts.RECENT, lambda name: name.lower().endswith(".lnk"))
+    is_lnk = lambda name: name.lower().endswith(".lnk")
+    every = bool(getattr(opts, "all", False))
+    if every and opts.path:
+        raise SystemExit("lnk: give PATHs or --all, not both")
+    found, missing = _artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.RECENT, is_lnk)
+    # What was covered, and with the default how many shortcuts lie elsewhere (Desktop, Start Menu, NetHood, ...),
+    # by folder, so a reader knows what was left out (the MCP server's round r1110: the Hacking Case's 13 elsewhere)
+    elsewhere: Counter = Counter()
+    if not opts.path and not every:
+        for row in session.index.db.execute("SELECT path FROM entries WHERE kind = 'file'"):
+            if is_lnk(row["path"].rsplit("/", 1)[-1]) and not shortcuts.RECENT.match(row["path"]):
+                elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
     log(f"reading {len(found)} shortcut file(s)")
     problems = []
 
@@ -5598,7 +5614,19 @@ def run_lnk(session, opts, log) -> Result:
             yield {"lnk": path, "user": shortcuts.user_of(path), "deleted": bool(row["deleted"]),
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
                    "lnk_accessed": _ns_text(row["atime"]), **_link_row(link), "note": note}
-        result.summary.update(files=len(found), unreadable=len(problems))
+        covered = ("the PATHs given" if opts.path else "every .lnk on the volume" if every
+                   else "the users' Recent folders (Windows' and Office's, XP's too)")
+        result.summary.update(files=len(found), unreadable=len(problems), covered=covered,
+                              elsewhere=None if opts.path or every else sum(elsewhere.values()))
+        result.notes.append(f"read: {covered}")
+        if elsewhere:
+            shown = "; ".join(f"{cli._printable(folder)} ({n})" for folder, n in
+                              sorted(elsewhere.items(), key=lambda item: (-item[1], item[0]))[:LNK_FOLDERS_SHOWN])
+            more = len(elsewhere) - LNK_FOLDERS_SHOWN
+            result.notes.append(f"not read: {sum(elsewhere.values())} other .lnk file(s) on the volume, live and deleted, "
+                                f"outside Recent (Desktop, Start Menu, NetHood and the like): {shown}"
+                                + (f"; and {more} more folder(s)" if more > 0 else "")
+                                + "; give a folder as PATH, or --all, to read them")
         result.notes.append(f"{len(found)} shortcut file(s); times are UTC: target_* from the shortcut's header (the "
                             f"target's times when the shortcut was last written), lnk_* the .lnk file's own (from "
                             f"the index); ANSI strings read as Windows-1252; drive_type, volume_serial and "

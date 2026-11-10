@@ -6131,6 +6131,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                      "was on (NetBIOS name, MAC from its tracking ID), with the .lnk file's own times")
     p.add_argument("path", nargs="*", metavar="PATH", help="a .lnk file, or a folder for every .lnk under it (default "
                                                            "every user's Recent and Office\\Recent, XP's too)")
+    p.add_argument("--all", action="store_true", help="every .lnk on the volume, live and deleted (Desktop, Start "
+                                                      "Menu, NetHood, ...), instead of the Recent folders")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

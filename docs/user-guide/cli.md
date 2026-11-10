@@ -3199,13 +3199,16 @@ side could not read is said first: its messages are missing from the comparison.
 List what shortcut (`.lnk`) files say about their targets.
 
 ```
-cdexp lnk [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp lnk [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is a `.lnk` file, or a folder for every `.lnk` under it. With no PATH it reads every `.lnk` in the users'
 Recent folders, live and deleted: `Users\*\AppData\Roaming\Microsoft\Windows\Recent` and `...\Microsoft\Office\Recent`,
 and Windows XP's `Documents and Settings\*\Recent` and `...\Application Data\Microsoft\Office\Recent`. Windows writes a
-shortcut there each time a user opens a file.
+shortcut there each time a user opens a file. `--all` reads every `.lnk` on the volume instead (the Desktop, the
+Start Menu, NetHood and the rest). The summary's `covered` says which was read; with the default, `elsewhere` counts
+the other `.lnk` files on the volume, and a note names their folders (the 20 with the most), so what was left out is
+known. The GUI and API take `all: true`.
 
 One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
 (the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and

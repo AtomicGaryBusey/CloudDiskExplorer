@@ -133,7 +133,8 @@ case), and the messages and docs on private files say what each platform does (p
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
 - **The MCP server's eval round r1110 (2026-11-10, 18 runs, cdexp 6c9aca6; transcripts in the server's private eval
-  data, read in place).** Open, most useful first: 1. `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
+  data, read in place).** Open, most useful first: 1. (done 2026-11-10, `lnk-coverage`: `--all`, and the default's
+  `covered`, `elsewhere` and a note naming the folders left out; 153 on the Hacking Case) `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
   Menu and NetHood shortcuts left out, and nothing says which folders were covered). 2. long jobs lost to a passing
   network error (fat-orphans and udf-history after 13 min, udf-history at 55%, evtx losing 4 logs and saying done,
   prefetch's 5 read failures): retry each failed item, or rerun only those. 3. search_bytes over a whole disk cut off

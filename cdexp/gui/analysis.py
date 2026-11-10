@@ -64,7 +64,7 @@ KINDS = {
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
-    "lnk": (None, {"path": None, "format": "csv", "output": None}),
+    "lnk": (None, {"path": None, "all": False, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
@@ -403,6 +403,12 @@ class Analyses:
                 path = [path] if path else None
             body = dict(body, path=path)
             opts["path"] = strings("path")
+            if kind == "lnk":
+                if body.get("all") not in (None, True, False):
+                    raise ApiError(400, "all must be true or false", "bad_request")
+                opts["all"] = body.get("all") is True
+                if opts["all"] and opts["path"]:
+                    raise ApiError(400, "give path or all, not both", "bad_request")
             if kind == "mail":
                 if not isinstance(body.get("bodies", False), bool):
                     raise ApiError(400, "bodies must be true or false", "bad_request")

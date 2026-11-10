@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The MCP server's round r1110
+- **Added:** `lnk --all` (`all: true`) reads every `.lnk` on the volume, live and deleted. With the default, which reads
+  only the users' Recent folders, the summary's `covered` says so and `elsewhere` counts the other `.lnk` files, and a
+  note names their folders with the most first (feature `lnk-coverage`). On the CFReDS Hacking Case the default read
+  8 and now says 153 others were left out (12 in Mr. Evil's Desktop\\Tools, the rest mostly in the Start Menus); `--all` reads
+  all 161.
+
 ### The MCP server's round r1109: remote reads, failures and years
 - **Added:** `doc-meta`'s `text_preview` for Word 97-2003 `.doc` files, read through the piece table as [MS-DOC]
   gives it (one-byte and UTF-16 pieces in character order, a fast save's included; fields as their results; table
