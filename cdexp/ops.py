@@ -2333,7 +2333,15 @@ def run_search_index(session, opts, log) -> Result:
                     for ready in placed.feed(found_row):
                         yield ready
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                # a database Windows took out of the shadow copy as it made it is not a damaged or newer index (the
+                # cdexp MCP server's round r1109: "no SystemIndex_0A table" on the Data Leakage PC's 1@vss1)
+                from .vssexclude import removed_from_snapshot
+
+                why = removed_from_snapshot(session, row)
+                if why:
+                    told[:] = [t for t in told if "not shut down cleanly" not in t]
+                told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
+                            f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         yield from placed.finish()
         result.summary.update(databases=len(found), items=items, shown=shown)
@@ -4387,7 +4395,15 @@ def run_srum(session, opts, log) -> Result:
                     yield {**{c: item.get(c) for c in SRUM_COLUMNS}, "database": path, "time": _ns_text(item["time"]),
                            "connected_since": _ns_text(item["connected_since"])}
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                # a database Windows took out of the shadow copy as it made it is not a damaged or newer index (the
+                # cdexp MCP server's round r1109: "no SystemIndex_0A table" on the Data Leakage PC's 1@vss1)
+                from .vssexclude import removed_from_snapshot
+
+                why = removed_from_snapshot(session, row)
+                if why:
+                    told[:] = [t for t in told if "not shut down cleanly" not in t]
+                told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
+                            f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(databases=len(found), **counts)
         result.notes.append("times are UTC, each a row's hour as SRUM wrote it; an app is a program's path (its volume "
@@ -5350,7 +5366,14 @@ def run_mail(session, opts, log) -> Result:
                                      f"(unused space): their property blocks, which no folder points to")
                         items = items + carved
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
+                # a store Windows took out of the shadow copy as it made it (FilesNotToSnapshot's OutlookOST) is not a
+                # damaged file (the cdexp MCP server's round r1109: libpff's "unsupported index node type: 0x00")
+                from .vssexclude import removed_from_snapshot
+
+                why = removed_from_snapshot(session, row)
+                problems.append(f"{cli._printable(path)}: not read: " + (
+                    f"{why} (the reader said: {cli._printable(str(exc))[:300]})" if why else
+                    cli._printable(str(exc))[:300]))
                 not_read.append(path)
                 if isinstance(exc, mailstore.ReaderMissing):
                     no_reader.append(path)

@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1109: remote reads, failures and years
+- **Fixed:** on a shadow copy, a mail store or Windows Search database that Windows removed from the copy as it made
+  it (FilesNotToSnapshot's `OutlookOST`; Windows Search's own files) was reported as a file the reader could not open
+  ("not a PST/OST/PAB file libpff can open", "no SystemIndex_0A table: not a Windows Search index"). `mail` and
+  `search-index` now say Windows removed it, with the two MFT records' sequence numbers that show it, and to read it
+  on the volume (research log 97; the CFReDS Data Leakage PC's 1@vss1).
 - **Fixed:** an entry whose inode a remote read missed (a timeout) became kind `other`, was never walked, and left no
   gap in the index (`/etc` on the Linux web server read remotely, listing nothing). Its inode is read again as a
   directory listing is, and one still unread is recorded among the unreadable directories, so `ls` and the build say

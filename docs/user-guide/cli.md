@@ -3160,6 +3160,12 @@ store,user,deleted,folder,orphan,subject,sender,from,...
 in `newsgroups`), else `mail`: Outlook Express keeps newsgroups and mail in the same kind of folder file.
 
 
+On a shadow copy (`-v 1@vss1`), a store Windows removed from the copy as it made it (FilesNotToSnapshot names
+Outlook's `.ost` files by default) is a deleted entry whose contents are not there. `mail` and `search-index`
+say so: its MFT record is free in the copy with a sequence number one higher than the same record, in use, on
+the volume today, which only a removal in the copy itself gives. Read it on the volume instead (research log
+97).
+
 ### mail-diff
 
 Compare two volumes' mail, message by message: the same machine on two dates, a shadow copy against the live

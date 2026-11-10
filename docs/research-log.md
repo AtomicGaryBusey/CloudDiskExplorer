@@ -2047,7 +2047,33 @@ crash-consistent, and cdexp replays that log.
 Fixtures: `spaces-mirror-regen` and `spaces-mirror-rebuild` (the members as the shadow copy held them, the write
 log, and the writer's log from the same shadow copy).
 
-## 97. Open questions
+## 97. Files Windows removed from a shadow copy (2026-11-10)
+
+The cdexp MCP server's round r1109: on the CFReDS 2015 Data Leakage PC (read from NIST's server), `mail` on
+`1@vss1` failed on the Outlook .ost (libpff: "unsupported index node type: 0x00") and `search-index` on Windows.edb
+("no SystemIndex_0A table"). The first guess, a database caught mid-write, was wrong, and so was the second worry, a
+fault in cdexp's VSS reader.
+
+- **What the records show:** on the shadow copy (made 2015-03-25 14:57:27 UTC) the .ost's MFT record 46112 is
+  free, sequence 19, its LSN 375,244,519; on volume 1 today the same record is in use, sequence 18, LSN 375,462,415.
+  The shadow copy's record is the older one (the lower LSN), yet freed with a higher sequence number. NTFS raises a
+  record's sequence number when it frees it and never lowers it, so the freeing happened in the shadow copy only.
+  Windows.edb (record 490) is the same: free with sequence 3 in the copy, in use with 2 today.
+- **Why:** Windows deletes from a shadow copy, while making it, the files its writers exclude. The image's own
+  SYSTEM hive names them in `ControlSet001\Control\BackupRestore\FilesNotToSnapshot` (the same in ControlSet002
+  and in the shadow copy's hive): `OutlookOST` (`$UserProfile$\AppData\Local\Microsoft\Outlook\*.ost`),
+  `OutlookOAB`, `OfficeODC`, `RAC`, `WUA` and `FVE`.
+- **All of them:** 12 files in use on volume 1 have records free only in the shadow copy, with a sequence number one
+  higher and an older LSN: the .ost, five RAC data files, and Windows Search's MSS.log, INDEX.000 to INDEX.002,
+  CiST0000.000 and SystemIndex.4.gthr. Windows.edb is not among the 12 only because of the LSN condition; its record
+  shows the same sequence pattern. *Unverified:* what removed Windows Search's files, which FilesNotToSnapshot does
+  not name (its VSS writer's own exclusions, probably).
+- **What cdexp does now:** `mail` and `search-index` say why such a file on a shadow copy cannot be read (Windows
+  removed it as it made the copy; the two records' sequence numbers) and to read it on the volume itself, with the
+  reader's own error after it (cdexp/vssexclude.py). A file deleted before the snapshot and its record used again
+  since has a sequence number at least as high today, so it is not taken for one.
+
+## 98. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

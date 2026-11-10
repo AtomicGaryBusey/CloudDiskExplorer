@@ -139,8 +139,8 @@ case), and the messages and docs on private files say what each platform does (p
   and range; the udf-history note's promise dropped), 5 (`source-unreachable`; a probe with no answer no longer ends a
   set). Not checked against a real remote E01 at the MCP server's scale; their next round is the test. 6 (done 2026-11-10,
   `find-unread-note`: /usr/php was recorded, and ls's X-Cdexp-Note said so, but find under it had no note; /etc was a
-  failed inode read the walk took for kind "other", now retried and recorded). Open: 7. a shadow copy's open database (search-index's "no
-  SystemIndex_0A table", mail in libpff on 1@vss1): say the copy's file is unreadable, caught mid-write. 8. diff: an
+  failed inode read the walk took for kind "other", now retried and recorded). 7 (done 2026-11-10: not caught mid-write: Windows removed the .ost and its Search files from the copy as it made it;
+  mail and search-index say so, research log 97). Open: 8. diff: an
   older-to-newer order (or A as the earlier acquisition); a "moved" row pairing an MFT record an unrelated folder
   reused. 9. carried over: evtx rows in time order; duplicate CustomDestinations rows in jumplists; Office File MRU in
   explorer; doc-meta previews for OLE documents; a map of a volume's non-zero ranges; exFAT on a Mac: find's atime
