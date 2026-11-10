@@ -15,8 +15,8 @@ text between start and separator is the field's code (HYPERLINK "...", PAGE), no
 separator and end is its result, shown. 0x1E is a non-breaking hyphen, 0x1F an optional one (not shown); 0x01 and
 0x08 stand for embedded and drawn objects.
 
-Every size and offset comes from the evidence: each is checked against the streams, and the text is cut at
-MAX_CHARS. Word 6 and 95 (nFib below 101) keep their text another way and are not read here; an encrypted document
+Every size and offset comes from the evidence: each is checked against the streams, the pieces must run from CP 0
+in increasing order, the text is cut at MAX_CHARS in all, and fields nest at most MAX_FIELD_DEPTH deep. Word 6 and 95 (nFib below 101) keep their text another way and are not read here; an encrypted document
 says so.
 """
 
@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import struct
 
-MAX_CHARS = 1 << 20          # characters of the main document read at most
+MAX_CHARS = 64 * 1024        # characters of the main document read at most, in all: far more than a preview needs
+MAX_FIELD_DEPTH = 64         # fields inside fields; deeper is taken for damage
 MAX_PIECES = 1 << 16
 FIB_IDENT = 0xA5EC
 
@@ -72,6 +73,10 @@ def pieces(word: bytes, tables: dict[str, bytes]) -> tuple[list[tuple[int, int, 
     if not 0 < n <= MAX_PIECES:
         raise WordTextError(f"{n} pieces")
     cps = struct.unpack_from(f"<{n + 1}I", plc, 0)
+    # Pieces follow one another from CP 0: repeated or overlapping ranges would read the same text again and again
+    # (the commit security review of 5a112bb: 65,536 pieces each claiming the first characters)
+    if cps[0] != 0 or any(b <= a for a, b in zip(cps, cps[1:])):
+        raise WordTextError("the piece table's character positions do not run from 0 in increasing order: damaged")
     found = []
     for i in range(n):
         place = _u32(plc, 4 * (n + 1) + 8 * i + 2)
@@ -84,13 +89,14 @@ def raw_text(word: bytes, tables: dict[str, bytes]) -> str:
     """The main document's characters, control characters and all, at most MAX_CHARS."""
     found, ccp_text = pieces(word, tables)
     end = min(ccp_text, MAX_CHARS)
-    out = []
+    out, total = [], 0
     for first, last, place, compressed in found:
-        if first >= end:
+        if first >= end or total >= end:
             break
-        if last <= first:
+        count = min(last, end, first + end - total) - first     # the cap holds in all, whatever the pieces claim
+        if count <= 0:
             continue
-        count = min(last, end) - first
+        total += count
         width = 1 if compressed else 2
         data = word[place:place + count * width]
         if len(data) < count * width:
@@ -101,21 +107,27 @@ def raw_text(word: bytes, tables: dict[str, bytes]) -> str:
 
 def clean(text: str) -> str:
     """Text as Word shows it: paragraphs and breaks as line breaks, fields as their results, objects left out."""
-    out, fields = [], []        # fields: for each open field, whether its code (before its separator) is being read
+    # fields: for each open field, whether its code (before its separator) is being read; in_code counts those, so
+    # no character scans the stack (the commit security review of 5a112bb: nested field starts made it quadratic)
+    out, fields, in_code = [], [], 0
     for c in text:
         o = ord(c)
         if o == 0x13:
+            if len(fields) >= MAX_FIELD_DEPTH:
+                raise WordTextError(f"fields nested more than {MAX_FIELD_DEPTH} deep: damaged")
             fields.append(True)
+            in_code += 1
             continue
         if o == 0x14:
-            if fields:
+            if fields and fields[-1]:
                 fields[-1] = False
+                in_code -= 1
             continue
         if o == 0x15:
-            if fields:
-                fields.pop()
+            if fields and fields.pop():
+                in_code -= 1
             continue
-        if any(fields):
+        if in_code:
             continue            # a field's code: not shown
         if o in (0x0D, 0x0B, 0x0C, 0x07):
             out.append("\n")
