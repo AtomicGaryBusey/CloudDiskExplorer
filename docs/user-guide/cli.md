@@ -1302,7 +1302,7 @@ You only need `index` to force a rebuild. Other commands build the index on dema
 List a directory, or show one entry if `PATH` is a file.
 
 ```
-cdexp ls [-v LABEL] [-l] [--no-deleted] DISK [PATH]
+cdexp ls [-v LABEL] [-l] [--times utc|local|both] [--no-deleted] DISK [PATH]
 ```
 
 | Option | Meaning |
@@ -1310,6 +1310,7 @@ cdexp ls [-v LABEL] [-l] [--no-deleted] DISK [PATH]
 | `PATH` | Directory or file (default `/`) |
 | `-v`, `--volume LABEL` | Volume (default `auto`) |
 | `-l`, `--long` | Long format |
+| `--times utc\|local\|both` | With `-l`: UTC (the default), the local time of the volume's zone of record (see [`zone`](#zone)), or both; a FAT time with no zone of record is shown as its wall clock, without a `Z` |
 | `--no-deleted` | Hide deleted entries |
 
 Directories come first, then other entries, sorted by name without regard to case. The short format
@@ -1680,8 +1681,11 @@ A key of a registry hive file on the volume: its last-write time, subkeys and va
 logs replayed as above.
 
 ```
-cdexp reg [-v LABEL] [--json] [--segment NAME ...] DISK HIVE [KEY]
+cdexp reg [-v LABEL] [--json] [--segment NAME ...] [--apply-unordered-logs] DISK HIVE [KEY]
 ```
+
+`--apply-unordered-logs` also applies transaction log entries that do not follow the hive's sequence number, shown
+flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is written to the evidence.
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
 backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
@@ -4383,8 +4387,11 @@ transaction, item and inode core, and the records before the tail; and on a busy
 ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
 
 ```
-cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK
+cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
+
+`--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
+checked by its UUID, as for [`ext-journal`](#ext-journal).
 
 `ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
 tail of each table where the volume records it) and lists each inode with a mode and either a deletion time

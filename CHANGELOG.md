@@ -139,12 +139,463 @@ measured and validated.
   reads by `data_map`, stopping at a hole instead of joining the next run on (the cdexp MCP server's round 12
   adversarial review).
 
+### FAT: any directory entry by its offset
+- **Added:** on FAT, `@N` for an offset the index has no entry at is the 8.3 directory entry at byte N, decoded where
+  it is (long name from the slots before it, contents as a deleted entry's): fat-orphans' files by `entry_offset`, or
+  carved entries, in `cat`, `stat` and the API's `entry`, `ls` and `download`. Its path is `/(directory entry at N)/NAME`
+  and it carries a note (`carved`). The cdexp MCP server's eval round 7. Feature `fat-carved-ref`.
+
+### Reads of deleted FAT and exFAT files whose clusters are in use again
+- **Changed:** `cat` and the download route (which the MCP server's `hash_files` and `read_file` use) fail as before
+  for such a file, and their error now names the live files that hold the clusters now (`its clusters are held now
+  by /extended.bin`), as `stat` and `doc-meta` already did. The cdexp MCP server's round 12.
+
+### recycle-bin: record files anywhere
+- **Added:** `recycle-bin PATH`: `$I` and `INFO2` files outside a Recycle Bin folder (copied out of one, or carved and
+  saved), or every one under a folder; a file named directly is read by its name, or, renamed, as `$I` and then as
+  `INFO2`. Such a record has no `user`, and its note says it is loose. The cdexp MCP server's round 12 (zip headers
+  and LNK files had their decoders already: `zipscan`, `lnk PATH`). Feature `recycle-bin-paths`.
+
+### read --fat-entries: FAT directory entries from raw bytes
+- **Added:** `read --fat-entries` decodes every 32-byte slot of a range as a FAT directory entry, with no file system
+  needed (carving): live, deleted and unused entries, long names tied by their checksum (a deleted entry's first
+  character recovered from it), orphan long-name runs, clusters, sizes and wall-clock times. A slot that breaks FAT's
+  rules is still shown, marked implausible with the reasons. At most 2 MiB at a time. Also `GET /bytes?decode=fat`
+  (feature `fat-entries`). On the Windows-written FAT fixtures every directory decodes to the names the index lists.
+- **Fixed:** with `--json`, a carved long name holding a C1 control (U+009B) was printed raw; non-ASCII is escaped.
+
+### check-disk: Storage Spaces ranges name their files
+- **Added:** a space's mirror copies that differ and stripes that do not match their parity now get `files`, the
+  files in those ranges, in the CLI and the GUI (the MCP server's eval round 7). On the stale parity pool the 17
+  stripes name exactly the three files that read wrong with the stale member given.
+
+### ls on exFAT: what an empty directory was read from
+- **Added:** the index keeps each live exFAT directory's first cluster, cluster count, volume offset and how many of
+  its clusters the bitmap marks free (`exfat_dir`; exFAT indexes are rebuilt once). `ls` and the API's
+  `X-Cdexp-Note` say what was read when a directory lists nothing, and flag a live directory with free clusters (the
+  MCP server's eval round 7). A directory over the 256 MiB limit is recorded as refused, its clusters not followed.
+
+### HTTP sources: a User-Agent of cdexp's own
+- **Changed:** HTTP sources and `preserve` send `cdexp/VERSION` as their User-Agent, or `CDEXP_USER_AGENT`, where
+  they sent python-requests' (a server answered 406). A value with a control character is refused before any request.
+
+### system: each profile's last logon and logoff
+- **Added:** `system`'s `profiles`: each ProfileList profile's LocalProfileLoadTime (a logon) and
+  LocalProfileUnloadTime (a logoff), from Windows 7 on, with its SID, folder, key time and the SAM account of that
+  SID; service profiles are in the JSON only, a `.bak` copy is marked (feature `system-profiles`).
+
+### accounts: Linux accounts against passwd-, shadow- and group-
+- **Added:** each Linux account gets `since_backup` (added, or the fields changed; a password only as "password",
+  never output) from the backups `useradd`, `passwd`, `vipw` and the like write before a change; the finding gets
+  `backup`: when both were written, accounts removed, group memberships joined and left, groups added and removed.
+  On the OSDFCon webserver: the system account mail given a password and /bin/bash and put in sudo between 11:06 and
+  11:14 UTC on 2019-10-05 (feature `accounts-backup`).
+- **Fixed** before release (commit reviews): group members are compared by set, and group and group- are read up to
+  4 MiB each with no cap on the groups compared, so a padded group file cannot hide a later sudo change.
+
+### timeline --clock-corrected: times written on a fast clock
+- **Added:** `clock-changes` gains `wrong_since` (for a clock set back, the last boot or large change logged before
+  it, an inference) and `logged_again` (records the same log wrote after the change with times in that stretch). A
+  clock set forward gets neither. `timeline --clock-corrected` (NTFS; API `clock_corrected`, a GUI checkbox)
+  subtracts the error from times in such a stretch, saying so in the entry's name; where the log shows the clock ran
+  the stretch again, the time is left as written. Checked on a Windows 11 VM's own System and Security logs: 898
+  large changes, 882 forward, 16 set back, none run again.
+- **Fixed** before release: `logged_again` is counted over every record, and only a count of 0 lets a stretch be
+  corrected.
+
+### check-times on FAT and exFAT: accessed before created
+- **Added:** `check-times` on FAT and exFAT lists every entry, deleted ones too, whose access time is earlier than
+  its creation, from the index alone (checks `fat-order` and `exfat-order`), compared at the access time's
+  resolution and on one clock only. API and GUI too (feature `check-times-fat`). On Windows' exFAT fixture: 50
+  checked, 0 found.
+
+### mail-diff: two volumes' mail compared by Message-ID
+- **Added:** `mail-diff` (API kind `mail-diff` with `other_disk` and `other_volume`, GUI Compare mail with…) runs
+  `mail` on each side and matches messages by Message-ID (Outlook's PR_INTERNET_MESSAGE_ID is now read), else by
+  subject, sender and time, said in `matched_by`. Each changed message is a row: added, removed, moved or deleted,
+  with `in_a` and `in_b`. Mail rows gain `message_id` (feature `mail-diff`).
+
+### diff --into-images: inside a disk image that changed
+- **Added:** `diff --into-images` (API `into_images`, a GUI checkbox) opens a changed VHD, VMDK, E01 or other image
+  file on each side, indexes its largest file system and compares the two, one level deep, up to 8 images: rows
+  `IMAGE#PATH`, and a note and `summary.inside_images` per image. Tested on two zips holding an ext4 image (feature
+  `diff-into-images`). An image path that would parse to another source is refused, and errors are scrubbed of SAS
+  tokens.
+
+### Hash sets: PostgreSQL, and NIST's RDS v3 through its index
+- **Added:** `hashsets import NAME SOURCE postgresql://USER@HOST:PORT/DATABASE#TABLE` copies an RDS v3 SQLite, a CSV
+  or a list into a PostgreSQL table and registers it, so several machines share one set; `hashsets add` takes such
+  a URL too. A URL holding a password is refused (use `~/.pgpass` or `PGPASSWORD`). Hashes are stored as bytes, an
+  RDS set's rows once per SHA-256. psycopg is the `[postgres]` extra. Checked against a local PostgreSQL 17: a
+  million NIST RDS 2026.03.1 rows import in 3.5 s, a lookup takes 6 ms.
+- **Fixed:** a lookup in NIST's RDS v3 scanned the whole FILE table, 91 s on the 35.5 GiB 2026.03.1 iOS minimal set;
+  it now goes through the index NIST made, 1 ms. Where every row has a SHA-256, MD5 and SHA-1 are not looked up
+  when SHA-256 is, and a note says so.
+
+### ext-deleted and ext-journal: meta_bg and external journals
+- **Fixed:** on an ext volume with meta_bg (made by resize2fs past its reserved descriptor blocks), every group past
+  the first metadata group took another group's descriptor, and its files read as zeros or other files' blocks.
+  Each metadata group's own descriptors are now read (fixture `make-ext4-metabg.sh`: 700 files, all right).
+  Descriptor sizes ext4 does not allow are refused with a note.
+- **Added:** `--journal-volume LABEL` (API `journal_volume`, a GUI field) reads a journal kept on another device
+  (`mke2fs -O journal_dev`), checked by its UUID; without it, a note gives the UUID (feature
+  `ext-external-journal`).
+
+### ext-deleted: earlier files of an inode, names in live directories
+- **Added:** the journal's copies of earlier files that held a deleted inode's number are rows of their own
+  (`earlier_file`, 16 at most, the rest counted); `names_now` lists deleted names left in the slack of the live
+  directories' blocks (features `ext-earlier-files`, `ext-names-now`). On the OSDFCon webserver: 284 earlier files,
+  104 named.
+- **Changed:** `names` always holds `likely_name`; with none, `likely_from` starts `none:` with the reasons;
+  `likely_basis` gives the rule, `likely_seen` the name's first and last commits; a name live only before the
+  inode's file was made is no longer its likely name (58 inodes on the OSDFCon webserver changed).
+
+### doc-meta: an OOXML document's text
+- **Added:** `text_preview`: a Word document's paragraphs, a workbook's shared strings or a presentation's slides,
+  the first 300 characters, cut at a word, read in one pass within 8 MiB for all parts (feature `doc-meta-text`).
+
+### diff: changes by folder, moves on FAT, Office's caches
+- **Added:** `summary.by_folder` and a note count the changes by folder, cut at `--folder-depth` (default 3; API
+  `folder_depth`) (feature `diff-by-folder`).
+- **Changed:** a move on FAT or exFAT says when it moved is not recorded. As noise, INetCache now means Internet
+  Explorer's own cache only: Content.Outlook, Content.Word and Content.MSO hold evidence and are no longer left out.
+
+### stat and the API: @SEGMENT-SEQUENCE on NTFS
+- **Added:** `@N-S` names the file of MFT segment N with sequence S while its record holds it (in use with S, or
+  free with S or S+1, said as deleted); otherwise it is refused, saying what the record holds and pointing at
+  `journal --ref N-S`. The API's `ls` and `entry` take it (feature `ref-sequence`).
+
+### pcap: which end is the capturing machine
+- **Added:** `local_side` and `local_from`, only from records: a pcapng interface block's own addresses, the
+  addresses this volume's Windows recorded for its adapters, and the address W32Time 35 in the System log records
+  as the machine's own. Never guessed from the busiest address; a capture with none recorded gets a note (feature
+  `pcap-local`). On the Hacking Case laptop the System log's address is in no conversation, and the note says so.
+
+### check-archive --path: an archive in a volume, or a folder of them
+- **Added:** `check-archive --path` (API `path`) checks an archive file inside a volume where it lies. A folder may
+  be named: every file under it is tried by its first bytes, up to 10,000 files and 200 archives, and rows gain an
+  `archive` column (features `check-archive-path`, `check-archive-folder`).
+
+### browser-history: host, search_from, one visit's copies
+- **Added:** `host`, and `search_from` naming where `search_terms` came from. On XP, a later copy of a visit in the
+  daily and weekly MSHist files (same user, kind and URL, within a second) names the first in `same_as` and is not
+  dropped (feature `browser-host-same-as`); 70 marked on the Hacking Case.
+
+### journal: deleted_as and name_times
+- **Added:** a deleted file's lifecycle says `deleted_as`: "download placeholder" (a browser's partial-download
+  name), "replaced" (another file took its name within 60 s, in either order of their records) or "deleted"; the
+  note says the journal records no actor (feature `journal-deleted-as`). `name_times` gives when each name was first
+  seen (feature `journal-name-times`). The either-order match is checked on synthetic records only.
+
+### evtx: logons, XP's events, drivers' empty packets
+- **Added:** `decoded` for Security 4624, 4625, 4634, 4647 and 4648 (from Microsoft's documented fields; the tests
+  use no real Security.evtx, and the MCP server checked them on the Data Leakage PC), XP's W32Time 35, Workstation
+  3260 and EventLog 6011, and Tcpip 4201 (features `evtx-decoded-logons`, `evtx-driver-packets`).
+- **Fixed:** a driver's event packet holding nothing past its code was decoded as an I/O error (IRP_MJ_CREATE, status
+  0): it is left undecoded. A binary dump is shown as hex unless it is plain ASCII.
+
+### mail: stores not read, the owner's messages, previews
+- **Added:** `stores_not_read` and `missing_readers` (an .ost with no libpff installed had ended done with 0 rows);
+  the first note says how to install it. `GET /api/info` lists the optional readers. `from_owner` marks messages sent
+  by the store's own account (inferred); `empty_stores`; and other programs' mail on the volume (.eml, .emlx, Outlook
+  for Mac, Lotus Notes, Eudora, Forté Agent) is counted as not read (feature `mail-owner`).
+- **Changed:** `body_preview` is up to 300 characters, cut at a word, ending with … where the text goes on.
+
+### exif: phone videos
+- **Added:** MP4 and QuickTime videos' metadata boxes: times, duration, size, and the camera's entries in each
+  layout phones write; rows gain `media` and `duration`. AVI, Matroska, WMV, MPEG and the like are named and counted
+  (`summary.videos_not_read`). Checked against ffprobe on FFmpeg's samples (feature `exif-video`).
+
+### free-search: progress, and a cancel keeps the rows
+- **Added:** each 64 MiB step logs the speed and the time left. A cancelled GUI analysis keeps the rows stored
+  before the cancel (`partial_rows`, `cancelled: true`, a first note saying so) (feature `analysis-partial`).
+
+### recycle-bin: when an item left the bin
+- **Added:** on NTFS, `removed` and `removed_how` from the change journal: the contents' delete (purged) or their
+  rename out of the bin (restored or moved, and where to). A $I item found restored has `purged` false (feature
+  `recycle-bin-removed`).
+
+### Remote reads: longer back-off, failures counted
+- **Changed:** after a 408, 429 or 5xx, retries wait 0.5, 2, 8 and 30 s. Requests that fail after every retry are
+  counted: a GUI analysis that read past one leads its notes with it and has `read_failures` (feature
+  `read-failures`); the CLI ends with a warning.
+- **Fixed:** the 404 or 410 for the part after a split set's or E01's last was counted as a failed read.
+- **Changed:** remote read errors say "the disk's source", not its host and file name, as row data goes into
+  reports; the CLI's own error line still names it.
+
+### GUI API: two small fixes for the MCP session
+- **Fixed:** a kind on the wrong file system (xfs-log, ext-deleted, check-volume on exFAT and others) answered 500,
+  not 400 "works on ... volumes only".
+- **Added:** feature `diff-roots`, so a client can tell a server that honours `diff`'s `root_a` and `root_b`.
+
+### xfs-log: the XFS log
+- **Added:** `cdexp xfs-log` (GUI Analyze > Linux > XFS log, feature `xfs-log`) reads every record of the log's ring
+  and lists inode copies, directory entries and extent free intents, oldest first. A file no longer on the volume
+  gets whether its blocks are free and its data's SHA-256; names are tied to the generation of the file they named.
+  Checked against `xfs_logprint` on logs Linux wrote and on a RHEL 9 VM's six XFS volumes (956 records, 72,170
+  items, 442 files only in the logs).
+- **Fixed:** a folder's path, and a freed entry's name, could go to another generation of the same inode number. A
+  freed entry whose file type differs from the inode copy's is listed, flagged, not dropped.
+
+### JFFS2 and CramFS
+- **Added:** JFFS2 and CramFS volumes are read, in either byte order: files, folders, links, modes, owners and
+  contents. Own readers (dissect.jffs and dissect.cramfs fell short on test images): JFFS2's newest node of each name
+  and range, CRCs checked, deleted names listed as deleted; CramFS's CRC and whole-block zlib. UBI and UBIFS are
+  named, not read. Checked on images mkfs.jffs2 and mkfs.cramfs made, and on a JFFS2 the Linux 6.6 kernel wrote and
+  garbage-collected: all 16 entries as the kernel lists them.
+
+### yara: YARA rules over a volume's files
+- **Added:** `cdexp yara` scans the files the index selects with YARA rules (YARA-X 1.21.0, the optional `[yara]`
+  extra): one row per rule matched, with tags, metadata, the first matches and the SHA-256 of the bytes scanned.
+  Rule files at the command line; rule text in the GUI and over REST, where `include` is refused. Checked against
+  YARA 4.2.3 on an ext4 image of 941 files: the same 1,356 matches. `--max-size` holds while a file is read.
+
+### L01: EnCase logical evidence files
+- **Added:** an L01 opens as a volume of its files, from its ltree section; `check-archive` compares the recorded
+  hashes. Checked on Digital Corpora's two NGDC iPhone L01s (EnCase 7.2.4.2): 9,219 and 13,867 files identical to
+  libewf's ewfexport, every MD5 matching. Lx01 stays refused by name.
+
+### REST parity with the CLI
+- **Added:** `find`'s `exclude` repeatable (feature `find-excludes`); `unlock`'s `passwords`, a list (feature
+  `unlock-passwords`); `azure preserve`'s `subscription` and `custody_dir` (`preserve-custody-dir`);
+  `download-ticket`'s variant `ea`, one extended attribute's whole value (`download-ea`). A password list held in
+  memory only is redacted from responses whole.
+
+### xfs-deleted: deleted XFS files
+- **Added:** `cdexp xfs-deleted` (GUI Linux > XFS deleted files) lists free inodes whose data fork still holds its
+  last extents, with their times, whether the blocks are still free, and for free ones the data's type and SHA-256;
+  names from freed directory entries. A file made and deleted within one mount leaves none. On the fixture every
+  deleted file is found with the extents `xfs_bmap` gave before deletion. No file is extracted.
+
+### grep: content search
+- **Added:** `cdexp grep` (GUI Any volume > Search file contents) searches the files the index selects for text
+  (UTF-8 and UTF-16LE), hex bytes or regular expressions: one row per match, matches across 4 MiB pieces found once.
+  Checked on a macOS VM: the same 749 matches as counting the copied files' bytes. A cloud disk is read over the
+  network.
+
+### macOS: Spotlight and .DS_Store
+- **Added:** `cdexp spotlight` reads every Spotlight store.db (and .store.db): one row per item with its path, whether
+  its inode is still there, dates, use count and where it came from; `--deleted-only`, `--attributes`. Written from
+  Yogesh Khatri's spotlight_parser (no code copied). On a macOS 27.0.1 VM's Data volume: 3,709 items, 78 deleted
+  files with their paths. LZFSE-compressed blocks are noted, not read.
+- **Added:** `cdexp ds-store`: each item the Finder recorded, whether it is still in the folder, and earlier records
+  left in unused space. Checked on 225 files of a macOS 27 Mac by record counts only; no independent reader was run.
+
+### macOS: recent items, install history, persistence
+- **Added:** `cdexp recent`: shared file lists (.sfl2/3/4), the Finder's recent folders and Go to Folder history,
+  with what each bookmark stored, read without resolving (all 34 of a VM's bookmarks as Foundation reads them).
+- **Added:** `cdexp installs`: InstallHistory.plist and package receipts by time (checked against `pkgutil` for 182
+  packages); `--files PACKAGE` lists what a package installed from its .bom, compared with the volume, `--check`
+  with checksums (feature `installs-files`; checked against `lsbom` on 192 BOMs).
+- **Added:** `cdexp persistence`: launchd jobs joined to their overrides and Background Task Management's records,
+  BTM records with no plist, and login and logout hooks (checked against `sfltool dumpbtm` on a VM). Cron is not read.
+
+### macOS: FSEvents
+- **Added:** `cdexp fsevents` reads every record of `/.fseventsd` in event ID order: path, flags named, kind, inode,
+  and the page files' write times that bound when the changes happened. The on-disk flag bits were worked out
+  against FSEventStreamCreate on a macOS 27.0.1 VM: 63,674 events agree but one. The times are approximate.
+
+### macOS: unified logs
+- **Added:** `cdexp unified-log` (GUI macOS > Unified logs) reads every event of `/private/var/db/diagnostics`, or a
+  .logarchive, with an own tracev3 reader: time, kind, level, process, subsystem, category, message and the rest,
+  filtered as it reads. macOS 27's LZBITMAP version 12 chunksets are decoded. Checked against `log show` on minutes
+  of a macOS 27.0.1 VM's archive: every compared field of every event the same.
+- **Changed** before release: by default every event is read and filtered by its own time; `--fast` skips the
+  chunksets a catalog dates outside the window, and counts them, as an edited catalog could hide events.
+
+### macOS: privacy grants, Biome, quarantine
+- **Added:** `cdexp tcc`: every TCC.db grant (macOS 27's tccd containers included) with the code requirement as
+  `csreq -t` prints it; all 66 grants of a VM's three databases as sqlite3 lists them.
+- **Added:** `cdexp biome`: Biome streams' SEGB records, app focus, web usage and Safari visits named, cleared records
+  reported; the WebUsage states are inferred, and SEGB version 1 has no real sample.
+- **Added:** `cdexp quarantine`: each download's quarantine attribute, where-froms and QuarantineEventsV2 event
+  joined by UUID; events no file carries get rows of their own.
+
+### FAT32: a deleted file's first cluster inferred
+- **Added:** Windows clears the high 16 bits of a deleted FAT32 file's first cluster. When exactly one candidate has
+  its whole run free and a first cluster that is not blank, the file is read from there; `stat` and the GUI say it
+  was inferred, of how many, and list the others (at most 64 narrowed). FAT indexes are rebuilt once.
+
+### SRUM
+- **Added:** `cdexp srum` (GUI Windows artifacts > SRUM) reads SRUDB.dat: per program and user, bytes sent and
+  received, CPU and disk use, and network connectivity, times in UTC. Checked on a Windows 11 VM against `powercfg
+  /srumutil`: 7,208 of 7,358 rows the same.
+- **Fixed:** times printed float residue (`.000000512Z`); they are rounded to the microsecond (found on Windows).
+
+### Storage Spaces: write-back caches
+- **Added:** a parity space's write-back cache is read, where recent writes stay and the members' parity is not
+  updated: Server 2022's SPACELOG and the SPCACHE of Windows 11 24H2, Server 2025 and later. Without it that data
+  read as zeros or older data, silently. Checked against what Windows wrote on Server 2022, Windows 11 build 26300
+  and Server 2025 pools. A crafted cache's reads are capped.
+- **Fixed:** a SPACELOG log that wrapped was not read, and writes past a space's first extent run read 8 GiB too
+  low. A cache striped over two columns was refused, and one whose header was not on the first slab found went
+  unread.
+
+### Storage Spaces: a member that missed writes
+- **Added:** `check-disk` checks every stripe against its parity and lists those that do not match; on dual parity
+  and LRC it names the member out of date and gives the source to read the space without it. Checked on Server 2025
+  spaces with a member detached during writes. The plain dual-parity weights for 6 to 8 data units are checked on
+  Server 2025 spaces of 8 to 10 columns.
+
+### Storage Spaces: several extent runs, repaired pools
+- **Fixed:** a thin parity space, or one split around another space, was refused or read zeros. A pool repaired onto
+  a new disk read by an old database copy, and lost its cache; the newest copy is used, and a member with an older
+  one is named. Checked on Windows 11 build 26300 pools against Windows' hashes.
+
+### Storage Spaces: missing members rebuilt from parity
+- **Added:** one missing member of a single-parity, dual-parity or LRC space, and two of a dual-parity or LRC space,
+  are rebuilt from parity. The description marks the column reconstructed: correct only where the parity was up to
+  date. Checked on Server 2022 spaces with each member missing, and on Server 2025 spaces with every pair missing.
+
+### Storage Spaces: parity spaces
+- **Added:** single-parity, dual-parity and LRC (11 or more columns) spaces are read, the layout worked out from real
+  images (`docs/forensics/storage-spaces-parity.md`) and cross-checked with woffko's description (no code used).
+  Crafted metadata (columns, sizes, group counts) is refused.
+
+### Scheduled tasks
+- **Added:** `cdexp tasks` (GUI Windows artifacts > Scheduled tasks) compares each task's XML file with the
+  TaskCache: hidden tasks (a deleted SD value), removed ones, files changed after registration. Checked on a Windows
+  11 VM against Get-ScheduledTask: all 276 tasks.
+
+### execution: BAM and DAM
+- **Added:** `execution --source bam`: each program's last run per user from the BAM and DAM keys. Checked on a
+  Windows 11 VM: the same 61 entries as Windows' registry API. DAM was not seen.
+- **Fixed:** over REST, a lone `passphrase` on an APFS volume is taken as its password (it answered 409).
+
+### Windows: output, private files, paths
+- **Fixed:** found by the Windows session on Windows 11: redirected or piped output was written in the ANSI code page
+  and stopped at the first character it lacked (it is UTF-8 now); named zones failed with no system tz database
+  (cdexp depends on `tzdata`); a stale `owner` table was deleted while open; a liveness probe sent Ctrl+C to the
+  console; the GUI read raw images with `os.pread`, which Windows lacks; a snapshot's parent beside a Windows-path
+  child was looked for in the current folder; GUI result pages after the first failed; early error replies could be
+  lost.
+- **Fixed:** private files (keys, saved sources, custody records, exports) are created with an access list for this
+  user, SYSTEM and Administrators only, where the POSIX mode meant nothing. Every Windows call declares its argument
+  types: 9c3c2f0 had stopped every command there.
+- **Fixed:** the remote page cache and exports are sparse files on NTFS (a 1 TiB cloud disk's `info` allocated
+  1 TiB). Windows' own bsdtar (`System32\tar.exe`) is used, by its full path.
+- **Fixed:** export manifests wrote a FAT time as UTC with a Z; they take times from the zone of record as `ls -l`
+  does, NTFS's fractions kept.
+- **Added:** an export's manifest says why a file was renamed, and a stream goes beside its renamed file.
+
+### macOS: holes left in exports and the page cache
+- **Fixed:** APFS fills a gap behind a write; exports and the page cache now punch it out (`F_PUNCHHOLE`), and pages
+  of zeros are no longer written to the page cache on any platform.
+
+### LVM: every volume shown, thin pools, volume groups across disks
+- **Fixed:** a thin pool's error dropped every LV on its PV. Every LV is now listed with a note of what it is (pool
+  backing, verified against the pool's own name, or hidden); none is hidden on the editable VISIBLE flag.
+- **Added:** `vg:DISK1+DISK2[#vg/lv]` assembles a volume group spanning several PVs. Checked on dissect.volume's
+  test images.
+
+### MD RAID
+- **Added:** `md:DISK1+DISK2+...` assembles mdadm linear, RAID 0, 1, 4, 5, 6 and 10 arrays; a RAID 1 mirror opens
+  from one member, and a member disk is described. Checked on dissect.volume's test images, which hold a raw
+  pattern, not a file system.
+
+### SquashFS, Btrfs, VMFS and UFS
+- **Added:** SquashFS (gzip and XZ), Btrfs (the default subvolume), VMFS 5 and 6 (single-device datastores) and UFS1
+  and UFS2 are read, through dissect, with cycle and depth guards and capped link targets. Btrfs's compressed
+  extents are untested here; LZO, LZ4 and Zstandard SquashFS are named, not read.
+
+### Fixes from reviewing upstream fixes
+- **Fixed:** APFS LZBITMAP-compressed files (decmpfs types 13 and 14) read wrong in 53 of 300 test streams; a damaged
+  chunk is an error. An APFS keybag at or before block 0 is refused. A cut-off non-resident NTFS attribute header is
+  not read as zeros (index schema 20). FAT's 8.3 case bits lower only A-Z, as Windows does (index schema 19).
+
+### Damaged compressed streams refused
+- **Fixed:** a zlib, bzip2 or LZMA stream cut short decompressed to what it had with no error. In DMG chunks, VMDK
+  grains, AD1 chunks, AFF pages, AFF4 chunks and EWF header sections it is now refused; a cut PST block is not
+  recovered; a cut PDF object stream drops its last object; a pcap HTTP body says how far it was `decoded`.
+
+### AD1, SMART and FTK Imager's times
+- **Added:** FTK Imager's AD1 logical images (versions 3 and 4, split, encrypted by password or certificate) open as
+  a volume of their files; `check-archive` checks their recorded MD5 and SHA-1. SMART images and AD-encrypted E01
+  and SMART images are read. Checked on images FTK Imager 3.1.1, 4.2.2.0 and 8.3.0.27 made.
+- **Changed:** E01 header times from FTK Imager are shown as UTC, its AFF times as local, as measured on those three
+  versions; other versions say they are not checked.
+
+### VDI snapshots
+- **Added:** differencing VDIs read through their parents, found by UUID (`chain:` or beside the child); checked
+  against VirtualBox 7.2.22's `clonemedium`.
+
+### hashset: known-good and known-bad hash sets
+- **Added:** `cdexp hashset` looks a volume's files up in registered hash sets (NSRL RDS v3 and 2.x, hashdeep CSVs,
+  md5sum lists): known-good set aside, known-bad flagged. Over REST, sets by name only; `GET /api/hashsets`; a GUI
+  dialog.
+
+### Images: AFF4, EWF2, encrypted Apple images
+- **Added:** AFF4 written before the standard (Evimetry 2.x) is read, identical to pyaff4 on the reference set's
+  pre-standard images. AFF4 logical images (AFF4-L) open as a volume of their files, identical to pyaff4's reading of
+  the fixtures; an Evimetry AFF4-L was not tried. Encrypted AFF4 opens with its password or a certificate's private
+  key (`unlock -v image`, `--keyfile`). `check-image` checks AFF4's block hashes, map hashes and block-map hash: all
+  match on the seven reference images.
+- **Added:** EnCase 7's EWF2 (Ex01) images are read, from Joachim Metz's documentation, every chunk kind; checked on
+  sets libewf wrote. No EnCase-written Ex01 has been tried. Encrypted Ex01, BZip2 and Lx01 are refused by name.
+- **Added:** encrypted Apple disk images made with `hdiutil create -certificate` open with the certificate's private
+  key (`--keyfile`, or the GUI's `keyfile_base64`).
+- **Fixed:** `cdexp info` on a locked image exited 0 and said nothing; it now fails with its message.
+
+### check-volume on exFAT
+- **Added:** `check-volume` on exFAT (feature `check-volume-exfat`), written from Microsoft's specification and
+  reading the bytes itself: boot checksums, entry set checksums and name hashes, FAT chains and contiguous runs
+  against the bitmap, cross-links, lost clusters, TexFAT's second FAT. It reports, never repairs. Clean on volumes
+  Linux, macOS and Windows 11 made; damage planted in a copy is found.
+
+### ReFS: names only in the metadata log
+- **Added:** the names a ReFS volume's metadata log alone holds (a volume taken in use) are listed under `/$LogOnly`
+  at the paths the log gives, with its times; opening one says the log holds no data (index schema 18). A volume's
+  own `/$LogOnly` folder keeps its name.
+
+### Small additions of 2026-10-24
+- **Added:** `unlock -v at:OFFSET[:SIZE]` (and the API's volume unlock) unlocks a BitLocker or LUKS volume no
+  partition table names.
+- **Added:** `timezone` reads Android 12 and later's settings_global.xml, written as Android Binary XML; tested then
+  on files written to AOSP's definition only. Invalid UTF-8 is replaced, not raised.
+- **Added:** `reg --apply-unordered-logs` (API `out_of_sequence`) applies transaction log entries that do not follow
+  the hive's sequence, in memory only, with `out_of_sequence: true` and a note that the keys are unverified.
+- **Added:** `burns` (GUI Disc burns, feature `burns`): disc burns that left IMAPI's staging files in the change
+  journal, with the cdrom driver's events. The burn type is not inferred. On the Data Leakage PC: the four burns NIST
+  gives.
+- **Added:** `owner` names a range the acquisition could not read, and on UDF a descriptor by its tag, earlier
+  sessions' VATs included. Volume metadata gives ext's free blocks, reserved blocks and free inodes, and each UDF and
+  ISO 9660 time in the writer's own clock (`KEY_local`).
+- **Tested:** `volinfo`'s serials on a VHD Windows 11 formatted NTFS, FAT32 and exFAT match `vol` and `fsutil`.
+- **Fixed:** the GUI's context menu keeps the keyboard's focus while it is open (Escape had left the menu open).
+- **Fixed:** `stat` failed on an extended attribute with no SHA-256. Optical images: Rock Ridge directories moved
+  past eight levels are followed to their real place, as xorriso reads them, only where the relocation holds.
+
+### The MCP server's rounds 29 to 37
+- **Added:** `evtx`: `summary.events` gives the commonest (provider, event ID) pairs, and log clearings (104 or 1102
+  from Eventlog) are counted apart, over every record whatever the filters; the same IDs from other providers are
+  named as not clearings. Dhcp 1007 is decoded: the card's MAC and the APIPA address it gave itself.
+- **Added:** `system` names the last user to log on (LogonUI, or XP's Winlogon with its SID from ProfileList), set
+  against the SAM's last logon.
+- **Added:** `usb`: an unpaired volume says why, and `label_shared_with` names other serials with its label.
+- **Added:** `journal`: `took_name_of` and `name_taken_by` on the records too; a name filter keeps every record of a
+  matched file's lifecycle; lifecycles gain `file_now` and `hard_links`.
+- **Added:** `pcap`: `request` and `status` columns, a request listed once on its exchange row, and a note naming
+  the requests that carry a body. Crafted numbers in HTTP headers no longer end the run.
+- **Added:** `text-logs`: a line with no time takes the previous line's, said in `time_from` and a note.
+- **Added:** `browser-history` says the UTC offset applied to weekly MSHist times, and reads Google Instant's search
+  from the URL's fragment first. `diff` names one time offset most matching files share (`time_offset_minutes`).
+- **Added:** `exif`'s `latitude_dms` and `longitude_dms`; `ext-deleted`'s `link_target`; `search-index`'s
+  `on_volume`; zip members say where their times come from (Info-ZIP's Unix field now read); `recycle-bin`'s
+  `purged` for $I records, inferred; `logins` counts btmp's failed logins per user and host; `doc-meta` flags a
+  document created after its last save; `mail` counts the index's Outlook items of other kinds; `shellbags` says
+  what `folder_written` dates.
+- **Added:** `f2fs-deleted` names a deleted encrypted file as Linux did; `reiserfs-deleted` reads stale leaves in free
+  space beside the journal's copies (all 1,200 objects back on the test volume).
+- **Fixed:** an EROFS packed inode with a fragment of its own read itself without end; F2FS keeps one decompressed
+  cluster at a time.
+
 ### AFF4 images
 - **Added:** AFF4 containers (Standard v1.0, as Evimetry and pyaff4 write them) are read as the disk inside: maps,
   image streams (snappy, LZ4, zlib, DEFLATE, stored), symbolic streams, gaps, and striped sets from any of their files.
   `info` and the GUI show the device, the acquisition and the streams' stored hashes; `check-image` verifies them and
   names the ranges the acquisition could not read. Identical to pyaff4 on the AFF4 Canonical Reference Images, every
-  stored hash matching; the tests use containers pyaff4 wrote.
+  stored hash matching; the tests use containers pyaff4 wrote. LZ4 is unchecked on a real container: pyaff4
+  writes LZ4 chunks with a size prefix it cannot read back itself.
 
 ### qcow version 1
 - **Added:** QEMU's first qcow format (version 1) is read, compressed clusters and backing files included, where it was
@@ -743,23 +1194,6 @@ measured and validated.
   user name (the cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows). The summary counts them. On
   the OSDFCon 2019 webserver, its 64 USER_PROCESS rows: vulnosadmin (1000) 36, root (0) 16, webmin (1001) 4, mail (8)
   4, and 4 `UNKNOWN` with no uid. (The commit that added this said all 60 were vulnosadmin's; they are not.)
-
-### FAT: any directory entry by its offset
-- **Added:** on FAT, `@N` for an offset the index has no entry at is the 8.3 directory entry at byte N, decoded where
-  it is (long name from the slots before it, contents as a deleted entry's): fat-orphans' files by `entry_offset`, or
-  carved entries, in `cat`, `stat` and the API's `entry`, `ls` and `download`. Its path is `/(directory entry at N)/NAME`
-  and it carries a note (`carved`). The cdexp MCP server's eval round 7. Feature `fat-carved-ref`.
-
-### Reads of deleted FAT and exFAT files whose clusters are in use again
-- **Changed:** `cat` and the download route (which the MCP server's `hash_files` and `read_file` use) fail as before
-  for such a file, and their error now names the live files that hold the clusters now (`its clusters are held now
-  by /extended.bin`), as `stat` and `doc-meta` already did. The cdexp MCP server's round 12.
-
-### recycle-bin: record files anywhere
-- **Added:** `recycle-bin PATH`: `$I` and `INFO2` files outside a Recycle Bin folder (copied out of one, or carved and
-  saved), or every one under a folder; a file named directly is read by its name, or, renamed, as `$I` and then as
-  `INFO2`. Such a record has no `user`, and its note says it is loose. The cdexp MCP server's round 12 (zip headers
-  and LNK files had their decoders already: `zipscan`, `lnk PATH`). Feature `recycle-bin-paths`.
 
 ### recycle-bin: records only in a shadow copy
 - **Added:** on NTFS, the `$I` and `INFO2` records the volume no longer has but a shadow copy does are listed after
