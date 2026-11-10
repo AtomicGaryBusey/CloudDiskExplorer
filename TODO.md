@@ -147,6 +147,14 @@ case), and the messages and docs on private files say what each platform does (p
   Carried over: recycle-bin rows found only in a shadow copy neither typed nor hashed; mail attachments unhashed, and
   attachment_count 0 where the body says files are attached; on ext, `ls /tmp` shows no deleted entries ext-deleted
   lists, and find's owner is null; `@INODE` of a deleted inode a bare not_found.
+  r1110b (2026-11-10, 18 runs, cdexp 68df846; r1110's fixes held, and its open asks came up again unchanged), new:
+  1. diff with hash and into_images (two 8 GB VMDKs in remote E01s) gives no progress for 23 minutes, and its cancel
+  does not stop it: bytes or files hashed of a total, and a size before hashing starts. 2. inner disks' sides_order
+  "not known" though the outer E01s give acquisition dates: inherit them, labelled the parent's. 3. sqlite's "tables
+  none found" with no reason: page count, a valid header, a schema found. 4. text-logs: syslog's "message repeated N
+  times" not counted (auth.log's 450 Failed password lines against btmp's 1,298): a `repeated` column. 5. journal
+  lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. fat-orphans and
+  udf-history: progress stuck at "1 file entries" for minutes: a figure that moves (clusters or bytes of the total).
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that
