@@ -389,7 +389,10 @@ def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
     try:
         before = blob.FAILED_REQUESTS.count
         assert parts._exists(base + "/x.002") is False and blob.FAILED_REQUESTS.count == before
-        assert parts._exists(base + "/x.003") is False and blob.FAILED_REQUESTS.count == before + 1
+        # a server error is counted, and no longer ends the set as if the part were not there (round r1109)
+        with pytest.raises(parts.ProbeFailed, match="whether x.003 exists could not be checked"):
+            parts._exists(base + "/x.003")
+        assert blob.FAILED_REQUESTS.count == before + 1
         # a refusal is not "not there" (the commit security review): it could hide a part, so it is counted
         assert parts._exists(base + "/x.004") is False and blob.FAILED_REQUESTS.count > before + 1   # HEAD, then GET
         refused = blob.FAILED_REQUESTS.count
@@ -431,3 +434,112 @@ def _seeing(agents):
         if getattr(self, "headers", None) is not None and self.headers.get("User-Agent"):
             agents.append(self.headers["User-Agent"])
     return handle_one_request
+
+
+def test_a_prefetch_releases_each_run_as_it_comes_in(tmp_path, range_server):
+    """The cdexp MCP server's round r1109: reads sent beside a running job (an index build, check-image) waited on any
+    page of the job's prefetch until the whole batch was in. A run's pages are now free as soon as that run is."""
+    import threading
+
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(1024 * 1024))
+    disk = RemoteDisk(range_server(image), page=64 * 1024)
+    real, go, late = disk._fetch_run, threading.Event(), threading.Event()
+
+    def fetch(first, count):
+        if first == 10:                       # the batch's last run, held back
+            late.set()
+            assert go.wait(10)
+        real(first, count)
+    disk._fetch_run = fetch
+    job = threading.Thread(target=disk._ensure, args=([0, 10],), kwargs={"parallel": True})
+    job.start()
+    try:
+        assert late.wait(10)
+        for _ in range(200):                  # page 0's run done while page 10's still waits
+            if disk.has_page(0):
+                break
+            threading.Event().wait(0.01)
+        with disk._inflight_lock:
+            assert 0 not in disk._inflight and 10 in disk._inflight
+    finally:
+        go.set()
+        job.join(10)
+    assert not disk._inflight
+    disk.seek(0)
+    assert disk.read(16) == image.read_bytes()[:16]
+
+
+def test_a_cancel_stops_the_runs_of_a_prefetch_not_yet_started(tmp_path, range_server):
+    """A GUI job's cancel raised from the progress callback drops the runs not yet started (Executor.map's iterator
+    cancels them when it is left): check-image's batches now give that callback, so this is what makes its cancel
+    quick. It held before r1109 too."""
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(4 * 1024 * 1024))
+    disk = RemoteDisk(range_server(image), page=64 * 1024)
+    disk.workers = 2
+    fetched = []
+    real = disk._fetch_run
+    disk._fetch_run = lambda first, count: fetched.append(first) or real(first, count)
+
+    class Cancelled(BaseException):
+        pass
+
+    def progress(done, total):
+        raise Cancelled()
+    with pytest.raises(Cancelled):
+        disk._ensure(range(0, 64, 2), parallel=True, progress=progress)     # 32 runs of one page
+    assert len(fetched) < 32
+    assert not disk._inflight
+
+
+def test_pread_reads_at_an_offset_without_the_position(tmp_path, range_server):
+    image = tmp_path / "img"
+    data = os.urandom(300_000)
+    image.write_bytes(data)
+    disk = RemoteDisk(range_server(image), page=64 * 1024)
+    disk.seek(5)
+    assert disk.pread(100_000, 70_000) == data[70_000:170_000]
+    assert disk.pread(10, len(data) - 4) == data[-4:]
+    assert disk.tell() == 5
+
+
+def test_each_job_counts_only_its_own_failed_reads(tmp_path, range_server):
+    """The cdexp MCP server's round r1109: read_failures was the process's count, so a job showed another's failures.
+    Each job now counts the requests made for it, a prefetch thread's too, and names each one's source and range."""
+    import threading
+
+    from cdexp import blob
+
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(1024 * 1024))
+    disk = RemoteDisk(range_server(image), page=64 * 1024)
+    real = disk._fetch_run
+
+    def fetch(first, count):
+        if first == 4:                         # one run of the prefetch fails, in a pool thread
+            blob.FAILED_REQUESTS.add("http://127.0.0.1/disk.vhd", (first * disk.page, (first + count) * disk.page - 1))
+            raise OSError("gave up")
+        real(first, count)
+    disk._fetch_run = fetch
+    seen, other_ready, done = {}, threading.Event(), threading.Event()
+
+    def other():
+        with blob.FAILED_REQUESTS.counted() as mine:
+            other_ready.set()
+            assert done.wait(10)
+        seen["other"] = mine
+
+    t = threading.Thread(target=other)
+    t.start()
+    assert other_ready.wait(10)
+    before = blob.FAILED_REQUESTS.count
+    with blob.FAILED_REQUESTS.counted() as mine:
+        with pytest.raises(OSError):
+            disk._ensure([0, 4, 8], parallel=True)
+    done.set()
+    t.join(10)
+    assert mine == {"count": 1, "requests": [{"source": "http://127.0.0.1/disk.vhd", "offset": 4 * 65536,
+                                              "length": 65536}]}
+    assert seen["other"] == {"count": 0, "requests": []}
+    assert blob.FAILED_REQUESTS.count == before + 1

@@ -20,6 +20,7 @@ refuses HEAD (403); when HEAD is refused the size comes from a one-byte ranged G
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import io
 import re
@@ -56,17 +57,40 @@ STATUS_WAITS = (0.5, 2, 8, 30)
 USER_AGENT_ENV = "CDEXP_USER_AGENT"
 
 
+_JOB_FAILURES: contextvars.ContextVar = contextvars.ContextVar("cdexp_job_failures", default=None)
+MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job (the count goes on)
+
+
 class _Failures:
-    """Requests that failed after every retry, in this process: a job compares the count before and after it runs,
-    so one that read past a failure (a file left out, noted only among many notes) says so."""
+    """Requests that failed after every retry. `count` is this process's; a job that runs in `counted()` also gets
+    its own list (the requests made by its thread and the prefetch threads it started), each with the source file and
+    byte range asked for (the cdexp MCP server's round r1109: the process's count put one job's failures in another's
+    result)."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.count = 0
 
-    def add(self) -> None:
+    def add(self, source: str | None = None, byte_range: tuple[int, int] | None = None) -> None:
+        mine = _JOB_FAILURES.get()
         with self.lock:
             self.count += 1
+            if mine is not None:
+                mine["count"] += 1
+                if len(mine["requests"]) < MAX_FAILURES_KEPT:
+                    mine["requests"].append({"source": source, "offset": byte_range[0] if byte_range else None,
+                                             "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
+
+    @contextlib.contextmanager
+    def counted(self):
+        """The failures of the requests made in this block, from this thread or the threads it hands reads to:
+        {"count": N, "requests": [{"source", "offset", "length"}, ...]}."""
+        mine = {"count": 0, "requests": []}
+        token = _JOB_FAILURES.set(mine)
+        try:
+            yield mine
+        finally:
+            _JOB_FAILURES.reset(token)
 
 
 FAILED_REQUESTS = _Failures()
@@ -114,6 +138,7 @@ class RemoteError(OSError):
 
     status: int | None = None   # the HTTP status, when the server answered
     source: str | None = None   # where(): scheme, host and file name, for a message to the person running cdexp
+    retry: bool = False         # the source did not answer, or answered a server error each time: try again
 
 
 SOURCE = "the disk's source"
@@ -473,17 +498,19 @@ class RemoteDisk(io.RawIOBase):
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
                             }.get(status, "")
                     if not (status in ABSENT and getattr(_probing, "on", False)):
-                        FAILED_REQUESTS.add()
-                    raise _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
+                        FAILED_REQUESTS.add(target, byte_range)
+                    error = _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
+                    error.retry = status in RETRY_STATUS        # a 5xx, 408 or 429 on the last attempt
+                    raise error
                 else:
                     if self.auth is not None:
                         self.auth.check(proof, response)
                     if method == "GET" and byte_range is not None and status != 206:
-                        FAILED_REQUESTS.add()
+                        FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} ignored the Range header (HTTP {status})", target, status)
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
-                        FAILED_REQUESTS.add()
+                        FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened (ETag {answered}, not "
                                             f"{self.etag_header}); open it again to read the new version", target)
                     with self.stats.lock:
@@ -504,13 +531,17 @@ class RemoteDisk(io.RawIOBase):
                         for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
                             last_error = last_error.replace(form, "<redacted>")
                 if attempt == RETRIES - 1:
-                    FAILED_REQUESTS.add()
-                    raise _remote_error(f"request to {SOURCE} failed: {last_error}", target) from None
+                    FAILED_REQUESTS.add(target, byte_range)
+                    error = _remote_error(f"request to {SOURCE} failed: {last_error}", target)
+                    error.retry = True      # no answer (a timeout, the connection lost): trying again can clear it
+                    raise error from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             time.sleep(wait)
-        FAILED_REQUESTS.add()
-        raise _remote_error(f"giving up on {SOURCE} after {RETRIES} attempts: {last_error}", target)
+        FAILED_REQUESTS.add(target, byte_range)
+        error = _remote_error(f"giving up on {SOURCE} after {RETRIES} attempts: {last_error}", target)
+        error.retry = True          # the server's 5xx or throttling every time
+        raise error
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}
@@ -617,9 +648,20 @@ class RemoteDisk(io.RawIOBase):
         for i in range(count):
             self._remember(first + i, data[i * self.page : (i + 1) * self.page])
 
+    def _release(self, pages, mine: dict) -> None:
+        """Wake the readers waiting on pages this call claimed (fetched, or given up on: they then try again). Only
+        this call's own events: a page released early can be claimed again by another reader."""
+        with self._inflight_lock:
+            for page in pages:
+                event = mine.pop(page, None)
+                if event is not None:
+                    if self._inflight.get(page) is event:
+                        del self._inflight[page]
+                    event.set()
+
     def _ensure(self, pages, parallel: bool = False, progress=None) -> int:
         """Make sure every page in `pages` is cached. Returns the number of pages downloaded."""
-        claimed, waiting = [], []
+        claimed, waiting, mine = [], [], {}
         with self._inflight_lock:
             for page in sorted(set(pages)):
                 if self.has_page(page):
@@ -628,24 +670,35 @@ class RemoteDisk(io.RawIOBase):
                 if event is not None:
                     waiting.append(event)
                 else:
-                    self._inflight[page] = threading.Event()
+                    self._inflight[page] = mine[page] = threading.Event()
                     claimed.append(page)
         runs = self._runs(claimed)
+
+        def fetch(first: int, count: int) -> None:
+            # Each run's pages are released as soon as that run is in, not when the whole batch is: a read waiting on
+            # one page of a large prefetch (an index build's, check-image's) waited for all of it (the cdexp MCP
+            # server's round r1109: hive reads sent beside a running job all hit its 600 s limit)
+            try:
+                self._fetch_run(first, count)
+            finally:
+                self._release(range(first, first + count), mine)
+
         try:
             if parallel and len(runs) > 1:
                 done = 0
                 with ThreadPoolExecutor(self.workers) as pool:
-                    for _ in pool.map(lambda run: self._fetch_run(*run), runs):
+                    # a cancel raised from progress leaves map's iterator, which cancels the runs not yet started
+                    # each run in a copy of this thread's context, so a failure counts in the job that asked
+                    contexts = [contextvars.copy_context() for _ in runs]
+                    for _ in pool.map(lambda c, run: c.run(fetch, *run), contexts, runs):
                         done += 1
                         if progress:
-                            progress(done, len(runs))
+                            progress(done, len(runs))     # where a GUI job's cancel can take effect
             else:
                 for run in runs:
-                    self._fetch_run(*run)
+                    fetch(*run)
         finally:
-            with self._inflight_lock:
-                for page in claimed:
-                    self._inflight.pop(page).set()
+            self._release(claimed, mine)
         for event in waiting:
             event.wait()
         return len(claimed)
@@ -706,7 +759,8 @@ class RemoteDisk(io.RawIOBase):
         for first, stop in spans:
             for low in range(first, stop, PREFETCH_BATCH):
                 batch = range(low, min(low + PREFETCH_BATCH, stop))
-                fetched += self._ensure(batch, parallel=True)
+                fetched += self._ensure(batch, parallel=True,
+                                        progress=progress and (lambda _d, _t, at=done: progress(at, total)))
                 done += len(batch)
                 if progress:
                     progress(done, total)
@@ -727,20 +781,27 @@ class RemoteDisk(io.RawIOBase):
         self._pos = seeking.position(self._pos, self.size, offset, whence)   # page -1 would be asked for otherwise
         return self._pos
 
-    def read(self, n=-1):
-        if n is None or n < 0:
-            n = self.size - self._pos
-        n = max(0, min(n, self.size - self._pos))
+    def pread(self, n: int, offset: int) -> bytes:
+        """`n` bytes at `offset`, without the file's position, from any thread (as os.pread): get_page is
+        thread-safe, so readers of different ranges never wait on each other's requests."""
+        n = max(0, min(n, self.size - offset))
         out = bytearray()
         while n:
-            page, offset = divmod(self._pos, self.page)
-            piece = self.get_page(page)[offset : offset + n]
+            page, inside = divmod(offset, self.page)
+            piece = self.get_page(page)[inside : inside + n]
             if not piece:
                 break
             out += piece
-            self._pos += len(piece)
+            offset += len(piece)
             n -= len(piece)
         return bytes(out)
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self._pos
+        data = self.pread(n, self._pos)
+        self._pos += len(data)
+        return data
 
     def readinto(self, buffer):
         data = self.read(len(buffer))

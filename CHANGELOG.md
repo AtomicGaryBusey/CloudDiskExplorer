@@ -5,6 +5,29 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The MCP server's round r1109: remote reads, failures and years
+- **Fixed:** reads of a remote E01 or Ex01 sent together took turns: one lock was held across every segment file's
+  read, and the GUI's view of the image held another. One slow request held up every other read (the cdexp MCP
+  server's round r1109: five to seven hive reads sent together all hit its 600 s limit, and took seconds one at a
+  time). A remote segment is now read at an offset with no lock, a local one under its own segment's lock, and the
+  GUI reads the image by offset.
+- **Fixed:** a read that needed one page of a running job's prefetch (an index build's, check-image's) waited until
+  the job's whole batch was in. Each run's pages are now free as soon as that run is.
+- **Fixed:** check-image's cancel took no effect while a batch of 1,024 chunks was fetched from a remote image (a
+  cancel at 1% on the MCP server's round r1109). The batch's progress now gives the job a place to stop, at least
+  every 5 s, after the requests already sent.
+- **Fixed:** a remote set whose next segment or part got no answer (a timeout, a server error each time) was cut
+  short there and called broken ("segment 2 is missing"). That probe now fails with "whether X.E02 exists could not be
+  checked … try again"; a 4xx answer is still a file that is not there. The GUI API answers a disk open that failed
+  this way, or any open whose source did not answer, `503 source_unreachable` with `retry: true`, where it had been
+  `no_disk` or `open_failed` by the path taken (feature `source-unreachable`).
+- **Changed:** an analysis's `read_failures` counts that job's own failed requests (its thread's and its prefetch
+  threads'), where it was the server process's; `failed_reads` names each one's source file and byte range, and the
+  note no longer promises notes naming what was left out (feature `read-failures-per-job`).
+- **Fixed:** `text-logs` with no time zone known gave syslog lines (auth.log, syslog) a null `time_local`: their year
+  came only from boots or the last-write time in local time. The year now rests on the last-write time in UTC,
+  `year_from` and a note saying so; `time` stays null without a zone (feature `text-logs-utc-year`).
+
 ### Storage Spaces: a mirror imaged during a repair
 - **Fixed:** a mirror space imaged while Windows brought a returning member up to date read that member's stale
   copy, without a word (262,144 blocks of older data or zeros on the Windows 11 fixture), and was called a three-way

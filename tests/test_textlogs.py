@@ -187,3 +187,27 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     # and in words in the row's note (round 37)
     assert found[3]["note"] == "time of the previous line (line 2): this line has none of its own"
     assert found[1]["note"] is None and found[2]["note"] is None
+
+
+def test_with_no_zone_the_year_rests_on_the_last_write_time_in_utc(tmp_path, monkeypatch):
+    """The cdexp MCP server's round r1109: with no zone known (no /etc/timezone or localtime), auth.log's lines had a
+    null time and time_local, though they carry "Oct  5 13:06:38". The year now comes from the file's last write in
+    UTC, said in year_from and a note; with no zone there is still no UTC time."""
+    text = b"Oct  5 13:06:38 web sshd[1521]: Accepted password for alice from 192.0.2.5 port 22 ssh2\n"
+    mtime = int(datetime.datetime(2019, 10, 6, 1, 0, tzinfo=datetime.timezone.utc).timestamp()) * 10**9
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for folder in ("/var", "/var/log"):
+        rows.append((folder, folder.rsplit("/", 1)[0] or "/", folder.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    rows.append(("/var/log/auth.log", "/var/log", "auth.log", "file", len(text), 30, 0, None, mtime))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([text]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    (row,) = result.rows
+    assert row["time_local"] == "2019-10-05T13:06:38" and row["time"] is None
+    assert row["year_from"] == "the file's last-write time in UTC (the volume's zone is not known)"
+    assert any("can be a year off" in n for n in result.notes)

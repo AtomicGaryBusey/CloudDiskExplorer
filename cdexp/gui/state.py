@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from .. import cli, files
 from ..blob import RemoteDisk
+from ..ewf import EwfDisk
 from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volume_at, volumes
 from ..index import SCHEMA, Index
 from .. import seeking
@@ -39,6 +40,27 @@ class ApiError(Exception):
     def __init__(self, status: int, message: str, code: str = "error", **extra):
         super().__init__(message)
         self.status, self.message, self.code, self.extra = status, message, code, extra
+
+
+def unreachable(exc: BaseException) -> bool:
+    """Whether a failure, or one it came from, is the disk's source not answering (a timeout, the connection lost, a
+    server error or throttling): trying again can clear it, and the image is not shown to be broken. The cdexp MCP
+    server's round r1109: one timeout came back as no_disk, open_failed, or "segment 2 is missing"."""
+    from ..blob import RemoteError
+    from ..parts import ProbeFailed
+
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (ProbeFailed, RemoteError)) and getattr(exc, "retry", False):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def source_unreachable(name: str, exc: BaseException, secret: str | None = None) -> ApiError:
+    return ApiError(503, f"the source of disk {name!r} did not answer: {scrub(exc, secret)}. The network or the server "
+                         f"failed, not the image: try again", "source_unreachable", retry=True)
 
 
 _URL_QUERY = re.compile(r"""(https?://[^\s?#'"<>]+)\?[^\s'"<>)]*""")
@@ -248,6 +270,10 @@ class DiskView(io.RawIOBase):
                 piece = disk.get_page(page)[offset: offset + n]
             elif isinstance(disk, io.FileIO) and hasattr(os, "pread"):     # Windows has none: locked below
                 piece = os.pread(disk.fileno(), n, self._pos)
+            elif isinstance(disk, EwfDisk):      # and Ex01, its subclass
+                # thread-safe by chunk (each segment's own lock, none for a remote one): one slow remote read no
+                # longer holds up the others (the cdexp MCP server's round r1109)
+                piece = disk.pread(n, self._pos)
             else:
                 # Composite disks (Storage Spaces) keep one position; serialize their reads.
                 lock = disk.__dict__.setdefault("_cdexp_read_lock", threading.Lock())
@@ -1025,10 +1051,12 @@ class Library:
                 raise ApiError(423, f"{name} is an image FTK Imager encrypted (AD encryption): enter its password, or give its "
                                     f"certificate's private key, to open it", "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
-            except SystemExit as exc:
-                raise ApiError(404, scrub(exc), "no_disk") from None
-            except Exception as exc:
+            except (SystemExit, Exception) as exc:
                 secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None
+                if unreachable(exc):
+                    raise source_unreachable(name, exc, secret) from None
+                if isinstance(exc, SystemExit):
+                    raise ApiError(404, scrub(exc), "no_disk") from None
                 raise ApiError(502, f"cannot open disk {name!r}: {scrub(exc, secret)}", "open_failed") from None
             state = DiskState(name, source, disk, self)
             with self.lock:
@@ -1101,10 +1129,12 @@ class Library:
                 saved = self.store_key(name, IMAGE_LABEL, key, save)
                 self.forget(name)
                 return {"unlocked": True, "encryption": "image", "saved": saved}
-            except SystemExit as exc:
+            except (SystemExit, Exception) as exc:
                 secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None
-                raise ApiError(404, scrub(exc, secret), "no_disk") from None
-            except Exception:
+                if unreachable(exc):
+                    raise source_unreachable(name, exc, secret) from None
+                if isinstance(exc, SystemExit):
+                    raise ApiError(404, scrub(exc, secret), "no_disk") from None
                 raise ApiError(502, f"cannot open disk {name!r}", "open_failed") from None
             else:
                 disk.close()

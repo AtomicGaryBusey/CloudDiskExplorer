@@ -340,7 +340,7 @@ class Ewf2Disk(EwfDisk):
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._cached = 0
         self._lock = threading.Lock()
-        self._io_lock = threading.Lock()
+        self._io_locks = [threading.Lock() for _ in segments]     # see EwfDisk.__init__
         self.pos = 0
         self.cache_path = getattr(segments[0], "cache_path", None)
         self.allocated = None
@@ -363,8 +363,7 @@ class Ewf2Disk(EwfDisk):
         where = f"chunk {i} (segment {c.segment + 1}, offset {c.offset})"
         if c.end - c.offset < want:
             raise EwfReadError(f"{where}: {c.end - c.offset} bytes stored for {want}")
-        with self._io_lock:
-            data = _read(self.segments[c.segment], c.offset, want, where)
+        data = self._segment_read(c.segment, c.offset, want, where)
         with self._lock:
             if i not in self._cache:
                 self._cache[i] = data

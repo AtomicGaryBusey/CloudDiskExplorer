@@ -4482,11 +4482,21 @@ def run_text_logs(session, opts, log) -> Result:
                 continue
             lines = textlogs.parse(data.decode("utf-8", "replace"))
             mtime = row["mtime"]
-            mtime_local = None
-            if mtime is not None and zone is not None:
-                mtime_local = datetime.datetime.fromtimestamp(int(mtime) / 1e9, datetime.timezone.utc).astimezone(
-                    zone).replace(tzinfo=None)
-            textlogs.assign_years(lines, boots, mtime_local, notes_set)
+            mtime_local, basis = None, "the file's last-write time"
+            if mtime is not None:
+                mtime_local = datetime.datetime.fromtimestamp(int(mtime) / 1e9, datetime.timezone.utc)
+                if zone is not None:
+                    mtime_local = mtime_local.astimezone(zone)
+                else:
+                    # the year still rests on the file's last write, in UTC (the cdexp MCP server's round r1109: no
+                    # zone gave every syslog line a null time, "Oct 5 13:06:38" and all)
+                    basis = "the file's last-write time in UTC (the volume's zone is not known)"
+                    if any(ln.kind == "syslog" for ln in lines):
+                        notes_set.add("the volume's time zone is not known: syslog lines' years rest on the file's "
+                                      "last-write time in UTC, which can be a year off for lines within a day of the "
+                                      "new year")
+                mtime_local = mtime_local.replace(tzinfo=None)
+            textlogs.assign_years(lines, boots, mtime_local, notes_set, basis)
             textlogs.resolve(lines, zone, notes_set)
             last = None                 # the last line with a time of its own, in this file
             for ln in lines:
@@ -9500,6 +9510,16 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     sector = evidence.media.bytes_per_sector
     began = last_said = time.monotonic()
     prefetch = getattr(image, "prefetch_ranges", None)
+
+    def fetching(_done, _of):
+        # called as each run of a batch comes in: the progress line, and so a GUI job's cancel, every 5 s while a
+        # batch is fetched too (the cdexp MCP server's round r1109: a cancel at 1% had no effect, and the job held
+        # the disk until every later call timed out)
+        nonlocal last_said
+        if time.monotonic() - last_said >= PROGRESS_SECONDS:
+            log(f"checking chunk {i} of {total} ({100 * i // total}%), fetching the next {CHECK_BATCH} chunks")
+            last_said = time.monotonic()
+
     for i in range(total):
         # Progress every 5% and at least every 5 s, which is also where a GUI job's cancel takes effect: on a remote
         # image 5% can take many minutes (the cdexp MCP server's round 30: "chunk 0 of 1,638,400" for 9.6 min, and a
@@ -9511,7 +9531,7 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
             log(f"checking chunk {i} of {total} ({100 * i // total}%{left})")
             last_said = now
         if prefetch is not None and i % CHECK_BATCH == 0:     # the next chunks in one batch per segment (remote)
-            prefetch([(i * image.chunk_size, CHECK_BATCH * image.chunk_size)])
+            prefetch([(i * image.chunk_size, CHECK_BATCH * image.chunk_size)], fetching)
         try:
             data = image.chunk_data(i)
         except EwfReadError as exc:

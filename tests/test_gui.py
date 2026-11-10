@@ -206,8 +206,9 @@ def test_add_disk_validation(server, env):
 def test_unreachable_disk_error_is_redacted(server):
     server.json("POST", "/api/disks", {"name": "gone", "url": "http://127.0.0.1:9/d.vhd?sv=1&sig=SECRET"}, expect=201)
     response, raw = server.request("GET", "/api/disks/gone")
-    assert response.status == 502
-    assert b"SECRET" not in raw
+    # no answer from the source: not a broken image, so a client may try again (the cdexp MCP server's round r1109)
+    assert response.status == 503 and json.loads(raw)["code"] == "source_unreachable" and json.loads(raw)["retry"]
+    assert b"SECRET" not in raw and b"127.0.0.1" not in raw
     server.json("GET", "/api/disks/nope", expect=404)
 
 
@@ -764,7 +765,8 @@ def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, r
     # An open that fails says nothing of the URL, its path or its query, and leaves no disk behind.
     bad = url.replace(url.split("/")[2], "127.0.0.1:9")
     response, raw = server.request("POST", "/api/disks", {"name": "gone", "url": bad, "transient": True})
-    assert response.status >= 400 and json.loads(raw)["code"] in ("open_failed", "read_failed"), raw
+    assert response.status >= 400 and json.loads(raw)["code"] in ("open_failed", "read_failed",
+                                                                         "source_unreachable"), raw
     assert "gone" not in {d["name"] for d in server.json("GET", "/api/disks")}
 
     assert not _files_holding(env / "config", "SECRET", "folder77", LUKS_PASSPHRASE)   # not even the path

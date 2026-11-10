@@ -212,9 +212,10 @@ def message_fields(program: str, message: str) -> dict:
     return out
 
 
-def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, str]], mtime_local, notes: set):
+def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, str]], mtime_local, notes: set,
+                 mtime_basis: str = "the file's last-write time"):
     """Give the syslog lines their years, from rsyslog starts matched to wtmp boots (local times), else from the
-    file's last-write time (local)."""
+    file's last-write time (local; or UTC where the zone is not known, which `mtime_basis` then says)."""
     syslog = [ln for ln in lines if ln.kind == "syslog"]
     if not syslog:
         return
@@ -262,7 +263,7 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
             year, why = anchors[first]
             nxt = key[first]
         elif mtime_local is not None:
-            year, why = mtime_local.year, "the file's last-write time"
+            year, why = mtime_local.year, mtime_basis
             last = key[-1]
             if (last[0], last[1]) > (mtime_local.month, mtime_local.day):
                 year -= 1

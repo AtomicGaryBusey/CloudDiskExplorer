@@ -437,3 +437,136 @@ def test_a_header_section_cut_short_is_refused():
     for cut in (4, len(zlib.compress(text)) // 2):
         with pytest.raises(ewf.EwfError, match="header section is cut short"):
             ewf._inflate(zlib.compress(text)[:-cut], 1 << 20, "header section")
+
+
+def test_check_image_s_cancel_takes_effect_while_a_batch_is_fetched(monkeypatch):
+    """The cdexp MCP server's round r1109: a cancel at 1% had no effect, as check-image only spoke between chunks and a
+    remote batch of 1,024 chunks can take minutes. The batch's progress now gives it a place to stop."""
+    import time as _time
+
+    from cdexp import ops
+
+    image = cli.open_any(str(EWF / "encase6-best.E01"))
+    try:
+        clock = [0.0]
+
+        def monotonic():
+            clock[0] += 6.0
+            return clock[0]
+        monkeypatch.setattr(_time, "monotonic", monotonic)
+        monkeypatch.setattr(image, "prefetch_ranges", lambda ranges, progress=None: progress(1, 8) or 0,
+                            raising=False)
+
+        class Cancelled(BaseException):
+            pass
+
+        said = []
+
+        def log(message):
+            said.append(message)
+            if "fetching" in message:
+                raise Cancelled()
+        with pytest.raises(Cancelled):
+            ops.run_check_image(image, types.SimpleNamespace(), log)
+        assert said[-1].startswith("checking chunk 0 of") and said[-1].endswith("fetching the next 1024 chunks")
+    finally:
+        image.close()
+
+
+def test_reads_of_a_remote_e01_do_not_wait_on_each_other():
+    """The cdexp MCP server's round r1109: hive reads sent together on a remote E01 all hit 600 s behind one slow
+    request, as one lock was held across every segment file's read. A segment that reads at an offset (a remote
+    one) is now read without it, and the GUI's view reads the image by offset."""
+    import threading
+
+    paths = [str(EWF / n) for n in ALL["ftk-split"]]
+    go, held = threading.Event(), threading.Event()
+
+    class Slow(LocalDisk):
+        def pread(self, n, offset):
+            if self.hold and offset == self.hold:
+                held.set()
+                assert go.wait(10)
+            with open(self.name, "rb") as f:          # by offset, with no shared position (Windows has no pread)
+                f.seek(offset)
+                return f.read(n)
+
+    segments = [Slow(p) for p in paths]
+    image = ewf.EwfDisk(segments, paths)
+    for s in segments:
+        s.hold = None
+    first, last = image.chunks[0], image.chunks[-1]
+    assert first.segment != last.segment or len(image.chunks) > 1
+    segments[first.segment].hold = first.offset
+    slow = threading.Thread(target=image.chunk_data, args=(0,))
+    slow.start()
+    try:
+        assert held.wait(10)
+        done = []
+        other = threading.Thread(target=lambda: done.append(image.pread(512, (len(image.chunks) - 1)
+                                                                        * image.chunk_size)))
+        other.start()
+        other.join(5)
+        assert done and len(done[0]) == 512 and not go.is_set()     # read while chunk 0's is still held
+    finally:
+        go.set()
+        slow.join(10)
+    assert image.pread(len(FLOPPY), 0) == FLOPPY
+
+
+@pytest.mark.parametrize("answer", [503, 404])
+def test_a_remote_segment_s_probe_that_gets_no_answer_is_not_a_missing_segment(answer, monkeypatch):
+    """The cdexp MCP server's round r1109: a timeout on segment 2 read "segment 2 is missing", which says the image is
+    broken. A probe the server answers with an error each time (or no answer) now says it could not be checked, and the
+    GUI's code for it is source_unreachable, with retry; a 404 is still a segment that is not there."""
+    import http.server
+    import threading
+
+    from cdexp import blob
+    from cdexp.gui.state import unreachable
+
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(blob.time, "sleep", lambda s: None)
+    first = EWF / "ftk-split.E01"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _refused(self):
+            if self.path.split("?")[0].endswith(".E01"):
+                return False
+            self.send_response(answer)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+
+        def do_HEAD(self):
+            if not self._refused():
+                self.send_response(200)
+                self.send_header("Content-Length", str(first.stat().st_size))
+                self.end_headers()
+
+        def do_GET(self):
+            if self._refused():
+                return
+            start, end = map(int, self.headers["Range"].split("=")[1].split("-"))
+            data = first.read_bytes()[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(SystemExit) as caught:
+            cli.open_any(f"http://127.0.0.1:{server.server_port}/ftk-split.E01?sig=SECRET")
+        message = str(caught.value)
+        if answer == 404:
+            assert "segment 2 is missing" in message and not unreachable(caught.value)
+        else:
+            assert "whether ftk-split.E02 exists could not be checked" in message and "try again" in message
+            assert "SECRET" not in message and unreachable(caught.value)
+    finally:
+        server.shutdown()

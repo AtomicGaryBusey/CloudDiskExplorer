@@ -81,9 +81,28 @@ def _exists(source: str, cache_dir: Path | None = None) -> bool:
             with probing():
                 RemoteDisk(source, cache_dir=cache_dir).close()
             return True
-        except (RemoteError, OSError):
+        except (RemoteError, OSError) as exc:
+            if getattr(exc, "retry", False):
+                # no answer (a timeout, the connection lost) or a server error says nothing of whether the file is
+                # there: ending the set here called it broken ("segment 2 is missing", the cdexp MCP server's round
+                # r1109). Any answer of 4xx is still "not there": a presigned URL's sibling is refused (403).
+                raise ProbeFailed(f"whether {_short_name(source)} exists could not be checked, as {exc} (the "
+                                  "network or the server failed, not the image): try again") from None
             return False
     return os.path.isfile(source)
+
+
+class ProbeFailed(OSError):
+    """A remote probe for the next file of a set got no answer: the set's end is not known. `retry` says it is the
+    kind of failure that trying again can clear."""
+
+    retry = True
+
+
+def _short_name(source: str) -> str:
+    from .blob import where
+
+    return where(source).rsplit("/", 1)[-1]
 
 
 def _head(source: str, n: int, cache_dir: Path | None = None) -> bytes:

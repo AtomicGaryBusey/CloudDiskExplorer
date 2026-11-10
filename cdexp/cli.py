@@ -584,7 +584,11 @@ def _open_ewf(source: str, first, nested: bool = False, key: bytes | None = None
     if reason:
         first.close()
         raise SystemExit(f"E01: {reason}")
-    names = [source] + (_inner_segments(source) if nested else ewf.discover(source, cache_dir=CACHE))
+    try:
+        names = [source] + (_inner_segments(source) if nested else ewf.discover(source, cache_dir=CACHE))
+    except OSError as exc:      # a probe for the next segment got no answer (parts.ProbeFailed): the set's end unknown
+        first.close()
+        raise SystemExit(f"E01: {exc}")
     segments = [first]
     try:
         for index, name in enumerate(names[1:], 1):
@@ -708,8 +712,10 @@ def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = No
                             break
                     # opened outside the probe: a failure reading a file that is there is counted
                     opened.append((open_source(path, cache_dir=CACHE), redact(path) if remote else path))
-                except (OSError, RemoteError):
-                    if remote:
+                except (OSError, RemoteError) as exc:
+                    from .parts import ProbeFailed
+
+                    if remote and not isinstance(exc, ProbeFailed):
                         break                       # past the last file of the set
                     raise
             if not opened:

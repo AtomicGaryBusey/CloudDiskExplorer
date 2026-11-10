@@ -470,7 +470,10 @@ class EwfDisk(io.RawIOBase):
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._cached = 0
         self._lock = threading.Lock()
-        self._io_lock = threading.Lock()    # each segment file has one position; the GUI reads from several threads
+        # each segment file has one position, and the GUI reads from several threads: a lock per segment, taken only
+        # for a file that cannot read at an offset by itself (a remote one can, so one slow request holds up no other
+        # read: the cdexp MCP server's round r1109, where hive reads sent together all waited 600 s behind one)
+        self._io_locks = [threading.Lock() for _ in segments]
         self.pos = 0
         self.cache_path = getattr(segments[0], "cache_path", None)
         self.allocated = None
@@ -497,6 +500,28 @@ class EwfDisk(io.RawIOBase):
 
     # -- reading ------------------------------------------------------------------------------------
 
+    def _segment_read(self, segment: int, offset: int, length: int, what: str) -> bytes:
+        fh = self.segments[segment]
+        if hasattr(fh, "pread"):
+            data = fh.pread(length, offset)
+            if len(data) < length:
+                raise EwfReadError(f"short read of the {what} at {offset}")
+            return data
+        with self._io_locks[segment]:
+            return _read(fh, offset, length, what)
+
+    def pread(self, n: int, offset: int) -> bytes:
+        """`n` bytes of the media at `offset`, without the image's position, from any thread."""
+        n = max(0, min(n, self.size - offset))
+        out = bytearray()
+        while len(out) < n:
+            i, inside = divmod(offset + len(out), self.chunk_size)
+            data = self.chunk_data(i)[inside:inside + n - len(out)]
+            if not data:
+                break
+            out += data
+        return bytes(out)
+
     def chunk_data(self, i: int) -> bytes:
         """Chunk `i` as stored, its checksum checked; the last chunk cut to the media's size."""
         with self._lock:
@@ -506,14 +531,12 @@ class EwfDisk(io.RawIOBase):
                 return data
         c = self.chunks[i]
         want = min(self.chunk_size, self.size - i * self.chunk_size)
-        fh = self.segments[c.segment]
         stored = c.end - c.offset
         where = f"chunk {i} (segment {c.segment + 1}, offset {c.offset})"
         if c.compressed:
             if stored > self.chunk_size + (1 << 16) + 64:   # deflate's worst case for a chunk, plus zlib's framing
                 raise EwfReadError(f"{where}: {stored} compressed bytes for a {self.chunk_size}-byte chunk")
-            with self._io_lock:
-                raw = _read(fh, c.offset, stored, where)
+            raw = self._segment_read(c.segment, c.offset, stored, where)
             engine = zlib.decompressobj()
             try:
                 data = engine.decompress(raw, self.chunk_size)
@@ -524,8 +547,7 @@ class EwfDisk(io.RawIOBase):
         else:
             if stored < want + 4:
                 raise EwfReadError(f"{where}: {stored} bytes stored for {want} bytes and a checksum")
-            with self._io_lock:
-                raw = _read(fh, c.offset, want + 4, where)
+            raw = self._segment_read(c.segment, c.offset, want + 4, where)
             data = raw[:want]
             if _adler(data) != struct.unpack_from("<I", raw, want)[0]:
                 raise EwfReadError(f"{where} fails its Adler-32 checksum: damaged")

@@ -834,14 +834,15 @@ class Analyses:
                 job.update(message.strip(), int(found[1]) / max(1, int(found[2])) if found else None)
                 job.check_cancelled()
 
-            failed_before = blob.FAILED_REQUESTS.count
             stored = None
+            failures = {"count": 0, "requests": []}
             try:
-                result = build(job, log)
-                stored = StoredResult(job, result)
-                with self.lock:
-                    self.results[job.id] = stored
-                stored.fill(job)
+                with blob.FAILED_REQUESTS.counted() as failures:   # fill() too: rows are read as they are stored
+                    result = build(job, log)
+                    stored = StoredResult(job, result)
+                    with self.lock:
+                        self.results[job.id] = stored
+                    stored.fill(job)
             except Cancelled:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)
@@ -861,16 +862,22 @@ class Analyses:
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
-            # rows are read as they are stored, so this counts after fill(); a file the analysis could not read is
-            # one note among many, so this is said first. (Counted in this process: another job's failure at the same
-            # time counts here too.)
-            failed = blob.FAILED_REQUESTS.count - failed_before
+            # a file the analysis could not read is one note among many, so this is said first. This job's own
+            # requests only (the cdexp MCP server's round r1109: the count was the process's, so another job's
+            # failures showed here).
+            failed = failures["count"]
             if failed:
                 result.summary["read_failures"] = failed
+                result.summary["failed_reads"] = failures["requests"]
                 result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
                                        "job ran (a server error, or the connection lost): what they held is missing "
-                                       "from these results, and the notes below name what was left out. Run it again")
+                                       "from these results. failed_reads gives each one's source file and byte range"
+                                       + (f" (the first {len(failures['requests'])})"
+                                          if len(failures["requests"]) < failed else "")
+                                       + "; a note below names a file left out only where the analysis saw one. "
+                                         "Run it again")
                 job.meta["read_failures"] = failed
+                job.meta["failed_reads"] = failures["requests"]
             if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
