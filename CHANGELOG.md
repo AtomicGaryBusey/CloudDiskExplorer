@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1109: remote reads, failures and years
+- **Added:** `explorer` lists Office's File MRU and Place MRU per application and version (per signed-in account from
+  Office 2013 on), `Item 1` the most recent, with a new `opened` column: when each was last opened, from the value's
+  `[T...]` FILETIME, which had been left for the reader to decode (feature `explorer-office-mru`).
+- **Fixed:** `read --fat-entries` showed a FAT volume label as an 8.3 name, a dot inside it (`IAMAN $_.@`, where
+  `volume_info` and Windows show `IAMAN $_@`). A label is 11 characters with no extension.
 - **Fixed:** `diff` called two entries of one record number a move, though another file or folder had taken up the
   freed record (on the Data Leakage PC, live against its shadow copy, a Recycle Bin folder and Eraser's Logs folder,
   made after the copy). A move by record now needs the same created time too, which a move keeps; the rest are

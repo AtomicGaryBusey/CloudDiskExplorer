@@ -101,3 +101,35 @@ def test_the_api_and_cli_take_it():
     assert analysis.Analyses._options("explorer", {"path": "/Users/x/NTUSER.DAT"}).path == ["/Users/x/NTUSER.DAT"]
     assert "explorer" in server.FEATURES
     assert cli.build_parser().parse_args(["explorer", "d"]).func is cli.cmd_explorer
+
+
+
+def test_office_file_and_place_mru_with_their_opened_times():
+    """The cdexp MCP server's round r1109 (DL PC r1): Office's File MRU was not listed, and its [T...] times were left
+    for the agent to decode. Item 1 is the most recent; [T...] is a FILETIME in hex; Office 2013 on keep the lists per
+    account under User MRU; Office 2007 kept the path alone."""
+    root = hw.Key("NTUSER")
+    office = root.key("Software").key("Microsoft").key("Office")
+    word = office.key("15.0").key("Word")
+    account = word.key("User MRU").key("LiveId_0123")
+    account.key("File MRU").value("Item 2", hw.REG_SZ, "[F00000000][T01D06717F2C7B8C0][O00000000]*C:\\old.docx") \
+        .value("Item 1", hw.REG_SZ, "[F00000001][T01D0672C2D6A3B00][O00000000]*E:\\secret\\plan.docx") \
+        .value("Max Display", hw.REG_DWORD, 25)
+    account.key("Place MRU").value("Item 1", hw.REG_SZ, "[F00000000][T01D0672C2D6A3B00][O00000000]*E:\\secret\\")
+    office.key("12.0").key("Excel").key("File MRU").value("Item 1", hw.REG_SZ, "C:\\2007.xls")
+    office.key("Common").key("File MRU").value("Item 1", hw.REG_SZ, "[T01D0672C2D6A3B00]*not a version")
+    hive, _ = registry.open_hive(hw.hive(root))
+    by = {}
+    for r in explorermru.entries(hive):
+        by.setdefault(r["list"], []).append(r)
+    files_ = by["Office File MRU (Word 15.0, LiveId_0123)"]
+    assert [(r["position"], r["value"], r["text"]) for r in files_] == [
+        (0, "Item 1", "E:\\secret\\plan.docx"), (1, "Item 2", "C:\\old.docx")]
+    from cdexp import cli
+    assert cli._time_full(files_[0]["opened"]).startswith("2015-03-25T")      # 0x01D0672C2D6A3B00
+    assert files_[0]["note"] == "recorded as [F00000001][T01D0672C2D6A3B00][O00000000]"
+    assert by["Office Place MRU (Word 15.0, LiveId_0123)"][0]["text"] == "E:\\secret\\"
+    (old,) = by["Office File MRU (Excel 12.0)"]
+    assert (old["text"], old["opened"], old["note"]) == ("C:\\2007.xls", None, None)
+    assert not any("Common" in name for name in by)                      # not a version's key
+    assert explorermru.office_item("[T7FFFFFFFFFFFFFFF]*x") == ("x", None, "[T7FFFFFFFFFFFFFFF]")   # past 9999

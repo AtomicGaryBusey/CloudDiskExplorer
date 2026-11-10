@@ -175,7 +175,10 @@ def _entry(slot: bytes, state: str, at: int) -> dict:
     why = _implausible(slot, state)
     kind = "volume label" if attributes & ATTR_VOLUME_ID and not attributes & ATTR_DIRECTORY else \
         "directory" if attributes & ATTR_DIRECTORY else "file"
-    row = {"offset": at, "state": state, "kind": kind, "short_name": _short_name(name11, slot[12]),
+    # A volume label is 11 characters with no name and extension in it: shown whole, as volume_info and Windows show
+    # it ("IAMAN $_@", not "IAMAN $_.@"; the cdexp MCP server's round r1109), and no case bits apply
+    short = name11.decode("cp437").rstrip(" ") if kind == "volume label" else _short_name(name11, slot[12])
+    row = {"offset": at, "state": state, "kind": kind, "short_name": short,
            "attributes": _attributes(attributes), "first_cluster": (hi << 16) | lo, "size": size,
            "created": _stamp(created_date, created_time, tenths, why, "created"),
            "modified": _stamp(written_date, written_time, 0, why, "modified"),

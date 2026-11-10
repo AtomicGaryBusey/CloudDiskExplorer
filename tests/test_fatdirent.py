@@ -129,3 +129,15 @@ def test_a_name_with_terminal_controls_is_escaped_in_both_outputs(env, tmp_path,
         assert "\x9b" not in out and "\x1b" not in out
     cli.main(["read", str(image), "0", "512", "--fat-entries", "--json"])
     assert json.loads(capsys.readouterr().out.splitlines()[0])["long_name"] == "a\u009b2Jb"
+
+
+def test_a_volume_label_is_shown_whole_with_no_dot():
+    """The cdexp MCP server's round r1109: the Data Leakage removable disk's label read "IAMAN $_@" in volume_info and
+    "IAMAN $_.@" here, a dot put between its 8th and 9th characters as in a file's 8.3 name. A label has no extension;
+    the case bits of a file's name do not apply to it either."""
+    rows = fatdirent.decode(_slot(b"IAMAN $_@  ", attributes=0x08, cluster=0, size=0)
+                            + _slot(b"SHORT   TXT", attributes=0x08, cluster=0, size=0), 0)
+    labels = [r["short_name"] for r in rows if r.get("kind") == "volume label"]
+    assert labels == ["IAMAN $_@", "SHORT   TXT"]
+    files = fatdirent.decode(_slot(b"README  TXT"), 0)
+    assert files[0]["short_name"] == "README.TXT"

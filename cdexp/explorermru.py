@@ -18,10 +18,17 @@ CurrentVersion\\Explorer:
   last-written time is when one of its values was last written: the setting, the writer, or another.
 
 Software\\Microsoft\\Internet Explorer\\TypedURLs (url1 the most recent) is listed too.
+
+Microsoft Office's own lists, under Software\\Microsoft\\Office\\VERSION\\APP: File MRU (the documents opened) and
+Place MRU (their folders), and from Office 2013 on the same per signed-in account under User MRU\\ACCOUNT. Each value
+"Item N" (Item 1 the most recent) is the path after a "*", with fields before it in brackets: [T...] the time it was
+last opened, a FILETIME in hex (UTC), given as `opened`; [F...] and [O...] flags, kept in the note as recorded. Office
+2007 kept the path alone.
 """
 
 from __future__ import annotations
 
+import re
 import struct
 
 from . import registry, shellitems
@@ -78,9 +85,9 @@ def _items_path(raw) -> str | None:
         return None
 
 
-def _row(list_name, key_path, key, position, value_name, text, target=None, note=None):
+def _row(list_name, key_path, key, position, value_name, text, target=None, note=None, opened=None):
     return {"list": list_name, "key": key_path, "position": position, "value": value_name, "text": text,
-            "target": target, "key_written": _written(key), "note": note}
+            "target": target, "key_written": _written(key), "opened": opened, "note": note}
 
 
 def _ordered(key, order):
@@ -128,6 +135,7 @@ def entries(hive):
                            for p, n, raw in _ordered(key, order))
     yield from bounded(_recent_docs(hive))
     yield from bounded(_dialogs(hive))
+    yield from bounded(_office(hive))
     path = f"{EXPLORER}\\CD Burning"
     key = _key(hive, path)
     if key is not None:
@@ -191,3 +199,76 @@ def _dialogs(hive):
                 yield _row(list_name, path, key, position, name, program, _items_path(rest) if rest else None)
             else:
                 yield _row(list_name, path, key, position, name, str(raw))
+
+
+OFFICE = "Software\\Microsoft\\Office"
+OFFICE_ITEM = re.compile(r"^((?:\[[A-Za-z][0-9A-Fa-f]{1,16}\])*)\*(.*)$", re.S)
+MAX_OFFICE_ITEMS = 1000      # values "Item N" read from one list
+
+
+def office_item(raw: str) -> tuple[str, int | None, str | None]:
+    """(path, last opened as UTC ns or None, the bracketed fields as recorded or None) of an Office MRU value: Office
+    2010 on write "[F00000000][T01D06717F2C7B8C0][O00000000]*C:\\path", Office 2007 the path alone."""
+    found = OFFICE_ITEM.match(raw)
+    if not found:
+        return raw, None, None
+    fields, path = found.group(1), found.group(2)
+    opened = None
+    stamp = re.search(r"\[T([0-9A-Fa-f]{16})\]", fields)
+    if stamp:
+        filetime = int(stamp.group(1), 16)
+        if 116_444_736_000_000_000 <= filetime < 2_650_467_744_000_000_000:     # 1970 to 9999: a clock can show it
+            opened = (filetime - 116_444_736_000_000_000) * 100
+    return path, opened, fields or None
+
+
+def _office_lists(hive):
+    """(list name, key path, key) of each Office File MRU and Place MRU the hive holds."""
+    root = _key(hive, OFFICE)
+    if root is None:
+        return
+    try:
+        versions = list(root.subkeys())[:MAX_KEYS]
+    except Exception:
+        return
+    for version in versions:
+        if not re.fullmatch(r"\d+\.\d+", version.name):
+            continue
+        try:
+            apps = list(version.subkeys())[:MAX_KEYS]
+        except Exception:
+            continue
+        for app in apps:
+            base = f"{OFFICE}\\{version.name}\\{app.name}"
+            places = [(base, app)]
+            users = _key(hive, f"{base}\\User MRU")
+            if users is not None:
+                try:
+                    places += [(f"{base}\\User MRU\\{u.name}", u) for u in list(users.subkeys())[:MAX_KEYS]]
+                except Exception:
+                    pass
+            for where, _ in places:
+                for kind in ("File MRU", "Place MRU"):
+                    key = _key(hive, f"{where}\\{kind}")
+                    if key is not None:
+                        account = where.rsplit("\\", 1)[1] if "\\User MRU\\" in where else None
+                        name = f"Office {kind} ({app.name} {version.name}" + (f", {account})" if account else ")")
+                        yield name, f"{where}\\{kind}", key
+
+
+def _office(hive):
+    """Office's File MRU and Place MRU entries, Item 1 (the most recent) at position 0."""
+    for list_name, path, key in _office_lists(hive):
+        try:
+            found = registry.values(key)
+        except Exception:
+            continue
+        items = sorted((int(m.group(1)), name) for name in found
+                       if (m := re.fullmatch(r"Item (\d{1,6})", name, re.I)))[:MAX_OFFICE_ITEMS]
+        for number, name in items:
+            raw = found.get(name)
+            if not isinstance(raw, str):
+                continue
+            text, opened, fields = office_item(raw)
+            yield _row(list_name, path, key, number - 1, name, text, None,
+                       f"recorded as {fields}" if fields else None, opened)

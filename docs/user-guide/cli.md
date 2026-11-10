@@ -2666,7 +2666,7 @@ cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
-recent), `value`, `text`, `target`, `key_written`, `note`. The lists, under
+recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, under
 `Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
 
 - `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
@@ -2679,6 +2679,11 @@ recent), `value`, `text`, `target`, `key_written`, `note`. The lists, under
   paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`.
 - `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
   System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
+- `Office File MRU (APP VERSION)` and `Office Place MRU (APP VERSION)` (`Software\Microsoft\Office\VERSION\APP`, and
+  from Office 2013 on per signed-in account under `User MRU\ACCOUNT`, named in the list): the documents Office opened
+  and their folders, `Item 1` the most recent. `opened` is when each was last opened (UTC), from the value's `[T...]`
+  field (a FILETIME in hex); its other bracketed fields (`[F...]`, `[O...]`) are kept in `note` as recorded. Office
+  2007 kept the path alone, with no time. `opened` is empty for the other lists.
 
 Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
 a list, when its position 0 entry was added or moved to the front; the other positions are not dated. On the Data

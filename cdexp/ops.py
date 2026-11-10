@@ -6216,7 +6216,8 @@ def run_sticky_notes(session, opts, log) -> Result:
     return _simple_result("sticky-notes", STICKY_COLUMNS, rows)
 
 
-EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "note"]
+EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "opened",
+                    "note"]
 
 
 def run_explorer(session, opts, log) -> Result:
@@ -6240,12 +6241,13 @@ def run_explorer(session, opts, log) -> Result:
             for entry in explorermru.entries(hive):
                 listed += 1
                 yield {"hive": path, "user": shortcuts.user_of(path), **entry,
-                       "key_written": _ns_text(entry["key_written"])}
+                       "key_written": _ns_text(entry["key_written"]), "opened": _ns_text(entry["opened"])}
             problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) dates it: when it was added or "
-                            f"moved to the front; target is the shell items' path where a value holds them")
+                            f"moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
+                            f"last opened the item, as its File MRU or Place MRU value records it")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
