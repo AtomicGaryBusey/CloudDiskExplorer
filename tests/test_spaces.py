@@ -839,3 +839,109 @@ def test_check_disk_names_the_files_in_the_stripes_that_do_not_match(stale_pool,
     rows = [r for r in json.loads(capsys.readouterr().out)["regions"] if r["what"].startswith("stripe does not match")]
     named = {name for r in rows for name in re.findall(r"/away/\S+?\.bin", r["files"])}
     assert len(rows) == 17 and named == {"/away/f054_1048576.bin", "/away/f055_3000000.bin", "/away/f056_6291456.bin"}
+
+
+# tests/fixtures/spaces-2022-cut.tar.xz, spaces-2025-regen.tar.xz and spaces-2025-repair.tar.xz, from the cut, regen
+# and rebuild stages of tests/azure/seed-spaces-2025.ps1 (Azure VMs, 2026-11-09; research log 95): raw 4 GiB 3-column
+# parity spaces, every write stamped and logged once Windows completed it (writes-<space>.csv), then the system
+# crashed (a bug check). The members are as the crash left them; heads-<space>.bin holds each 4 KiB block's first
+# 24 bytes as Windows read it after it recovered (and finished the repair), 32 bytes a block.
+#   cut    - Server 2022: Cached and Bare (asked for no cache, given one), 1,024 writes, two minutes idle, then a
+#            writer each until the crash.
+#   regen  - Server 2025: m1 away while 6,144 writes were made, back, and the crash at 17% of its regeneration.
+#   repair - Server 2025: the same, but m1 retired and the space repaired onto m4; the crash at 11% of the repair.
+
+
+def _blocks_unlike_windows(disk, heads, step=128):
+    """How many blocks, one in every `step` (128: one per 512 KiB row, at a different place in each), read otherwise
+    than Windows read them after recovering. The whole of each space was compared once, outside the suite."""
+    bad = 0
+    for i, block in enumerate(range(0, len(heads) // 32, step)):
+        block += (i * 37) % step
+        disk.seek(block * 4096)
+        bad += disk.read(24) != heads[block * 32:block * 32 + 24]
+    return bad
+
+
+def _members_of(d, numbers, name, suffix=""):
+    return "spaces:" + "+".join(str(d / f"m{i}.vhdx") for i in numbers) + f"#{name}{suffix}"
+
+
+@pytest.fixture(scope="module")
+def repair_pool(tmp_path_factory):
+    d = _unpack(tmp_path_factory, "spaces-2025-repair")
+    return d, (d / "heads-Regen.bin").read_bytes()
+
+
+def test_a_space_cut_off_during_a_repair_reads_as_windows_finished_it(repair_pool):
+    # column 1: m1's copy stale (marker 1), m4's being regenerated (flag 0x01, 11% done). Windows read neither;
+    # this used to be refused ("two extents for column 1"). Read from the others' parity, every block matches.
+    from cdexp import cli
+
+    d, heads = repair_pool
+    for members in ((1, 2, 3, 4), (2, 3, 4)):
+        disk = cli.open_any(_members_of(d, members, "Regen"))
+        assert disk.rebuilt == [1] and _blocks_unlike_windows(disk, heads) == 0
+    text = disk.describe()
+    assert "columns marked during a repair: column 1 is RECONSTRUCTED from parity" in text
+    assert "(stale), copy 1 on disk" in text and "(being regenerated); neither read" in text
+    assert "kind 3 for the 2 GiB from 0x0" in text          # its journal's newest slot, written as the repair began
+
+
+@pytest.mark.parametrize("copy", [0, 1])
+def test_the_copies_a_repair_left_read_otherwise(repair_pool, copy):
+    # copy 0 missed the writes made while m1 was away, copy 1 holds only what the repair reached
+    from cdexp import cli
+
+    d, heads = repair_pool
+    disk = cli.open_any(_members_of(d, (1, 2, 3, 4), "Regen", f",copy={copy}"))
+    assert disk.rebuilt == [] and f"copy {copy} read as asked" in disk.describe()
+    assert _blocks_unlike_windows(disk, heads) > 0
+    with pytest.raises(SystemExit, match="no column of this parity space has a copy 2"):
+        cli.open_any(_members_of(d, (1, 2, 3, 4), "Regen", ",copy=2"))
+
+
+def test_a_regeneration_cut_off_is_warned_of(tmp_path_factory):
+    # m1 came back and the crash came at 17%: nothing in its extents says so, and read with every member its
+    # column returns what m1 held (zeros where it missed writes). The journal's kind-3 slot is the sign.
+    from cdexp import cli
+
+    d = _unpack(tmp_path_factory, "spaces-2025-regen")
+    heads = (d / "heads-Regen.bin").read_bytes()
+    disk = cli.open_any(_members_of(d, (1, 2, 3), "Regen"))
+    assert "a member may hold data older than the others" in disk.describe()
+    assert _blocks_unlike_windows(disk, heads) > 0
+    assert _blocks_unlike_windows(cli.open_any(_members_of(d, (2, 3), "Regen")), heads) == 0
+
+
+@pytest.fixture(scope="module")
+def cut_pool(tmp_path_factory):
+    return _unpack(tmp_path_factory, "spaces-2022-cut")
+
+
+@pytest.mark.parametrize("name", ["Cached", "Bare"])
+def test_the_parity_journal_marks_every_row_written_to_the_members(cut_pool, name):
+    # Server 2022 keeps it as the second log of the SPACELOG cache object. A written row is marked, or still in the
+    # write-back cache; the one marked row never logged is the write the crash cut off (row 7515, the writer's next).
+    from cdexp import cli
+
+    disk = cli.open_any(_members_of(cut_pool, (1, 2, 3), name))
+    row = disk.interleave * disk.data_columns
+    journal = disk.journal
+    assert journal.source == "the write-back cache's second log" and journal.unit == row and not journal.unknown
+    marked = {(start + k) // row for start, length in journal.marked for k in range(0, length, row)}
+    written = set()
+    for line in (cut_pool / f"writes-{name}.csv").read_text().splitlines():
+        _k, at, length, _stamp = map(int, line.split(","))
+        written.update(range(at // row, (at + length - 1) // row + 1))
+    cached = set()
+    for column, offset, length, run in disk.cache._written.values():
+        base = run // row
+        cached.update(base + r for r in range(offset // disk.interleave, (offset + length - 1) // disk.interleave + 1))
+    assert len(written & marked) == 892 and written - marked <= cached and marked - written == {7515}
+    heads = (cut_pool / f"heads-{name}.bin").read_bytes()
+    for leave_out in (1, 2, 3):
+        rebuilt = cli.open_any(_members_of(cut_pool, [i for i in (1, 2, 3) if i != leave_out], name))
+        assert _blocks_unlike_windows(rebuilt, heads) == 0
+    assert "its parity journal (the write-back cache's second log" in rebuilt.describe()
+    assert "marks 893 row(s) of 512 KiB" in rebuilt.describe()

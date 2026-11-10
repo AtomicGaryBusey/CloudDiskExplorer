@@ -19,12 +19,16 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
   the pools made so far (research log 92); why is not known.
 - (Done 2026-11-09, research log 94: SPACELOG record kind 0x105 is the log's index of the data records still in it;
   read and checked against those records, so the description no longer warns of it.)
-- **The second log** in a SPACELOG cache object (from 1 GiB; presumably the parity log of US9507733B2), and the
-  parity journal (`SPVDT`) of newer pools: not read. They may say which stripes' parity is out of date, which would
-  turn "RECONSTRUCTED, correct only where the parity was up to date" into a per-row answer.
-- **A copy being regenerated** (extent flag 0x01) and **stale extent copies** (marker other than 0xffffffff, while a
-  disk is away and the space is written): after a completed repair neither is left, and cdexp reads neither
-  specially. A pool caught mid-repair, or written while a disk was away and then imaged, would show them.
+- (Done 2026-11-09, research log 95: the parity journal, `SPVDT` on newer pools and the second log of Server 2022's
+  SPACELOG cache object, is read; Windows marks a row there before writing it, so a rebuilt column's description
+  says how many rows can be wrong. Not seen: when Windows clears the marks, and what the journal's kind 3 means.)
+- (Done 2026-11-09, research log 95, for parity: a repair cut off marks the lost disk's copy stale (marker 1) and
+  the new copy as being regenerated (flag 0x01); cdexp reads the column from parity, as Windows does, and `copy=N`
+  reads either copy. A returning member being brought up to date marks nothing, and its column reads older data
+  with every member given: warned of from the journal.)
+- **Mirror copies being regenerated or stale** (research backlog SS-5's mirror half): not seen on a mirror. cdexp
+  reads the lowest-numbered copy given, so a mirror imaged mid-repair could read the stale one. A Parallels pool
+  with a member detached, written and imaged mid-repair would show it.
 - (Done 2026-11-09, research log 91: extent runs of fixed and thin mirror and simple spaces, checked on
   `spaces-runs-mirror`.)
 - (Done 2026-11-09, research log 92: write-back caches on a pool of 4 KiB sectors, and chunks cached again after a
@@ -570,7 +574,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     RECONSTRUCTED, because stale parity (writes left in the write-back cache) would give wrong bytes there. Since
     done (2026-10-30): one missing member of dual parity / LRC, the 17-column (3-group) space on a real image, both
     write-back cache formats, and two missing members of dual parity / LRC (Reed-Solomon over GF(16), every pair of
-    real 7- and 11-column Server 2025 spaces). Still open: telling stale-parity rows apart (the parity journal).
+    real 7- and 11-column Server 2025 spaces). Telling stale-parity rows apart: done 2026-11-09 (the parity
+    journal, research log 95).
   - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future

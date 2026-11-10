@@ -65,16 +65,20 @@ def _varints(data: bytes, start: int, limit: int = 32) -> list[int]:
 def _extent(data: bytes):
     """(sequence, Slab) of an extent record (type 4): four integers, a flags byte (0x04 on the extents of a cache or
     journal object, 0x01 on a copy being regenerated), then slab count, owner object, virtual slab, column, copy,
-    stale marker, disk and physical slab. None for a record cut short."""
+    stale marker (0xffffffff; 1 seen on a lost disk's copy during a repair), disk and physical slab. None for a record
+    cut short."""
     head, i = _varint_run(data, 1, 4)
     if len(head) < 4 or i >= len(data):
         return None
     v, _ = _varint_run(data, i + 1, 8)
     if len(v) < 8:
         return None
-    count, owner, virtual, column, copy, _stale, disk, physical = v
+    count, owner, virtual, column, copy, stale, disk, physical = v
     return head[2], Slab(virtual=virtual, column=column, disk=disk, physical=physical, copy=copy, length=count,
-                         owner=owner)
+                         owner=owner, flags=data[i], stale=stale)
+
+
+NOT_STALE = 0xFFFFFFFF     # an extent's stale marker on every copy Windows reads
 
 
 @dataclass
@@ -86,6 +90,17 @@ class Slab:
     copy: int = 0
     length: int = 0     # 256 MiB units (0: unknown, use the space's slab size)
     owner: int = 0      # the object (type 3 record) the slab belongs to
+    flags: int = 0      # 0x01: a copy being regenerated (seen on a repair's new copy); 0x04: a cache or journal object
+    stale: int = NOT_STALE  # anything else: a copy Windows no longer trusts (seen as 1 on a lost disk's copy)
+
+    @property
+    def marked(self) -> str | None:
+        """Why Windows would not read this copy, or None: 'being regenerated' or 'stale'."""
+        if self.flags & 0x01:
+            return "being regenerated"
+        if self.stale != NOT_STALE:
+            return "stale"
+        return None
 
 
 @dataclass
@@ -500,6 +515,131 @@ def _unstamp(raw: bytearray, header_sectors: int) -> bytes | None:
     for s in range(header_sectors):
         raw[s * SECTOR + _TAIL:s * SECTOR + SECTOR] = raw[saved_at + 2 * s:saved_at + 2 * s + 2]
     return bytes(raw[saved_at + 2 * header_sectors:saved_at + 2 * sectors])
+
+
+JOURNAL_MAGIC = b"SPVDT\0\0\0"
+JOURNAL_SLOT = b"SPSLOT\0\0"
+PARITY_LOG_AT = 1 << 30         # a SPACELOG cache object's second log starts 1 GiB into it
+JOURNAL_MAX_SLOTS = 4096        # SPVDT: 1,024 slots seen (header +0x3c); bounded for crafted values
+
+
+@dataclass
+class Journal:
+    """A parity space's record of the rows written to its members (research log 95). Windows marks a row before
+    writing to it on the members, and was not seen to clear one in the minutes before a crash; a write still in the
+    write-back cache marks nothing. So where a rebuilt column can be wrong because the pool stopped during a write,
+    the row is marked. Newer pools keep it in an object of its own (SPVDT: 4 KiB slots, the newest of each 2 GiB
+    region counts), Server 2022 as the second log of the write-back cache object (SPACELOG: the newest record's
+    parts, one per region)."""
+    source: str                     # "SPVDT" or "the write-back cache's second log"
+    sequence: int                   # of the slot or record read
+    unit: int                       # bytes of the space per bit
+    marked: list                    # (start, length) in the space, bytes
+    unknown: list                   # (region start, kind) of parts of a kind not read
+
+
+def _journal_bits(kind: int, body: bytes) -> list | None:
+    """The bits set in a journal bitmap: kind 1 a plain bitmap (least significant bit first), kind 2 runs (u16: a
+    count, the high bit set for marked units). None for another kind."""
+    if kind == 1:
+        return [i for i in range(len(body) * 8) if body[i >> 3] >> (i & 7) & 1]
+    if kind == 2:
+        out, at = [], 0
+        for (run,) in struct.iter_unpack("<H", body[:len(body) & ~1]):
+            if run & 0x8000:
+                out.extend(range(at, at + (run & 0x7FFF)))
+            at += run & 0x7FFF
+        return out
+    return None
+
+
+def _journal_ranges(bits, start: int, unit: int) -> list:
+    out = []
+    for b in bits:
+        at = start + b * unit
+        if out and out[-1][0] + out[-1][1] == at:
+            out[-1][1] += unit
+        else:
+            out.append([at, unit])
+    return [tuple(r) for r in out]
+
+
+def read_journal(fh, base: int) -> Journal | None:
+    """The SPVDT object at `base`: the header gives the region size (+0x50), the unit (+0x58) and the slots' size
+    (+0x38) and count (+0x3c); each slot (SPSLOT) its sequence (+0x28), its region's start (+0x38), then a bitmap
+    (u16 kind, u16 length). None where it does not read so."""
+    fh.seek(base)
+    head = fh.read(0x60)
+    if len(head) < 0x60 or head[:8] != JOURNAL_MAGIC:
+        return None
+    slot_size, slots = struct.unpack_from("<II", head, 0x38)
+    region, unit = struct.unpack_from("<QI", head, 0x50)
+    if slot_size != 0x1000 or not 0 < slots <= JOURNAL_MAX_SLOTS or not unit or region % unit:
+        return None
+    fh.seek(base + 0x2000)
+    data = fh.read(slots * slot_size)
+    newest = {}
+    for at in range(0, len(data) - slot_size + 1, slot_size):
+        if data[at:at + 8] != JOURNAL_SLOT:
+            continue
+        sequence, = struct.unpack_from("<I", data, at + 0x28)
+        start, = struct.unpack_from("<Q", data, at + 0x38)
+        if start % region == 0 and (start not in newest or sequence > newest[start][0]):
+            newest[start] = (sequence, at)
+    if not newest:
+        return None
+    marked, unknown = [], []
+    for start, (sequence, at) in sorted(newest.items()):
+        kind, length = struct.unpack_from("<HH", data, at + 0x40)
+        bits = _journal_bits(kind, data[at + 0x44:at + 0x44 + min(length, slot_size - 0x44)])
+        if bits is None:
+            unknown.append((start, kind))
+            continue
+        marked += _journal_ranges([b for b in bits if b * unit < region], start, unit)
+    return Journal("SPVDT", max(s for s, _ in newest.values()), unit, marked, unknown)
+
+
+def read_parity_log(fh, base: int, size: int, unit: int) -> Journal | None:
+    """The second log of a SPACELOG write-back cache object, at `base`: SPACELOG records whose data are one part per
+    region (u64 region start, u32 kind, u32 length, the bitmap, 8-aligned). A bit is one row of the space (`unit`
+    bytes: seen with 128 and 512 KiB rows; the record names no unit). The record with the highest LSN counts. None
+    where it does not read so."""
+    fh.seek(base)
+    data = fh.read(min(size, 64 << 20))
+    best = None
+    for sector in range(8, len(data) // SECTOR):
+        at = sector * SECTOR
+        if data[at:at + 8] != LOG_MAGIC:
+            continue
+        lsn, = struct.unpack_from("<Q", data, at + 0x28)
+        sectors, header, kind = struct.unpack_from("<III", data, at + 0x30)
+        if kind != 3 or lsn & 0xFFFFFFFF != sector or not 0 < header < sectors <= 64:
+            continue
+        if at + sectors * SECTOR > len(data):
+            continue
+        if best is None or lsn > best[0]:
+            best = (lsn, at, sectors, header)
+    if best is None:
+        return None
+    lsn, at, sectors, header = best
+    raw = bytearray(data[at:at + sectors * SECTOR])
+    saved = _unstamp(raw, header)
+    if saved is None:
+        return None
+    for i in range(sectors - header):       # the data sectors' last two bytes, kept in the header
+        raw[(header + i) * SECTOR + _TAIL:(header + i + 1) * SECTOR] = saved[2 * i:2 * i + 2]
+    marked, unknown, at = [], [], header * SECTOR
+    while at + 16 <= len(raw):
+        start, kind, length = struct.unpack_from("<QII", raw, at)
+        if kind not in (1, 2, 3) or at + 16 + length > len(raw):
+            break
+        bits = _journal_bits(kind, bytes(raw[at + 16:at + 16 + length]))
+        if bits is None:
+            unknown.append((start, kind))
+        else:
+            marked += _journal_ranges(bits, start, unit)
+        at = (at + 16 + length + 7) & ~7
+    return Journal("the write-back cache's second log", lsn, unit, marked, unknown)
 
 
 class WriteCache:
@@ -982,8 +1122,9 @@ class VirtualDisk(io.RawIOBase):
     """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
     disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
 
-    def __init__(self, members: list[Member], space_id: int, interleave: int):
+    def __init__(self, members: list[Member], space_id: int, interleave: int, parity_copy: int | None = None):
         self.members = {m.disk_guid: m for m in members}
+        self.parity_copy = parity_copy
         reference = members[0]
         self.pool_notes = []
         listed = set(reference.disks.values())
@@ -1081,14 +1222,12 @@ class VirtualDisk(io.RawIOBase):
             if sl.virtual % self.data_columns:
                 raise SpacesError(f"parity space {space.name!r}: an extent starts inside a row (virtual slab "
                                   f"{sl.virtual}, {self.data_columns} data columns): corrupt or crafted metadata")
-            cells = found.setdefault((sl.virtual // self.data_columns, length), {})
-            if sl.column in cells:
-                raise SpacesError(f"parity space {space.name!r}: two extents for column {sl.column} of the same "
-                                  "rows (a moved column?): not read")
-            cells[sl.column] = sl
+            found.setdefault((sl.virtual // self.data_columns, length), {}).setdefault(sl.column, []).append(sl)
         self.runs, self.rebuilt, end = [], [], 0
         self.two_missing = False
-        for (row, rows), cells in sorted(found.items()):
+        self.marked = []        # (first row, rows, column, [(copy, disk GUID or id, why)], read: copy or None)
+        for (row, rows), options in sorted(found.items()):
+            cells, unread = self._choose_copies(space, row, rows, options, reference)
             # crafted metadata must not map a virtual offset to the wrong physical place: each run holds exactly
             # the columns 0..columns-1, and runs do not overlap (columns whose runs differ are not read)
             if set(cells) != set(range(self.columns)):
@@ -1099,8 +1238,10 @@ class VirtualDisk(io.RawIOBase):
                 raise SpacesError(f"parity space {space.name!r}: extent runs overlap at row {row} (corrupt or "
                                   "crafted metadata)")
             end = row + rows
-            columns, missing_columns = {}, []
+            columns, missing_columns = {}, list(unread)
             for column, sl in cells.items():
+                if column in unread:
+                    continue
                 guid = reference.disks.get(sl.disk)
                 member = self.members.get(guid)
                 if member is None:
@@ -1144,10 +1285,86 @@ class VirtualDisk(io.RawIOBase):
         if self.two_missing:
             self._code_sector()         # settled before any read needs it
 
+    def _choose_copies(self, space, row, rows, options, reference):
+        """Which extent of each column of a run to read: ({column: Slab}, columns to rebuild from parity).
+
+        A parity column has one copy, except during a repair (Windows Server 2025, research log 95): the copy being
+        rebuilt on the new disk carries flag 0x01, the lost disk's copy a stale marker (1 for 0xffffffff), and
+        Windows reads neither, but rebuilds the column from parity (the new copy holds only what the repair reached;
+        the old one missed the writes made while its disk was away). cdexp does the same, and says so: the marks are
+        on-disk metadata, so `parity_copy` (`copy=N` in the source) reads copy N wherever a column has it, marked or
+        not. Two copies of a column that are not marked are not a layout Windows was seen to make: not read."""
+        wanted = getattr(self, "parity_copy", None)
+        cells, unread = {}, []
+        for column, slabs in sorted(options.items()):
+            slabs = sorted(slabs, key=lambda sl: sl.copy)
+            if len({sl.copy for sl in slabs}) < len(slabs):
+                raise SpacesError(f"parity space {space.name!r}: two extents for copy {slabs[0].copy} of column "
+                                  f"{column} of the same rows (corrupt or crafted metadata): not read")
+            clean = [sl for sl in slabs if sl.marked is None]
+            pick = next((sl for sl in slabs if sl.copy == wanted), None) if wanted is not None else None
+            if pick is None and len(clean) > 1:
+                raise SpacesError(f"parity space {space.name!r}: two extents for column {column} of the same rows, "
+                                  "neither marked stale or being regenerated: not read")
+            chosen = pick or (clean[0] if clean else None)
+            if chosen is None:
+                chosen = slabs[0]           # a placeholder for the layout checks; the column is rebuilt
+                unread.append(column)
+            cells[column] = chosen
+            if len(slabs) > 1 or chosen.marked is not None:
+                self.marked.append((row, rows, column,
+                                    [(sl.copy, reference.disks.get(sl.disk) or sl.disk, sl.marked) for sl in slabs],
+                                    None if column in unread else chosen.copy))
+        return cells, unread
+
+    def _describe_journal(self) -> str:
+        """For a rebuilt column: which rows the parity journal marks, where that rebuild can be wrong."""
+        journal = getattr(self, "journal", None)
+        if journal is None:
+            return ("; no parity journal was read, so which rows' parity may be out of date is not known")
+        size = sum(length for _, length in journal.marked)
+        rows = size // journal.unit
+        read = " in the parts it could read" if journal.unknown else ""
+        text = (f"; its parity journal ({journal.source}, record {journal.sequence}) marks {rows} row(s) of "
+                f"{journal.unit >> 10} KiB ({size >> 20} MiB){read} as written to the members since it was last "
+                "cleared: "
+                "the rebuilt data can be wrong only in those (where the pool stopped during a write, or a member "
+                "missed writes); Windows marks a row before writing it, so the parity of the rest matched its data")
+        if journal.marked:
+            first = ", ".join(f"{a:#x}+{n >> 10}K" for a, n in journal.marked[:8])
+            text += f" (marked: {first}{', ...' if len(journal.marked) > 8 else ''})"
+        if journal.unknown:
+            text += ("; but part of it is of a kind not read ("
+                     + ", ".join(f"kind {k} for the 2 GiB from {start:#x}" for start, k in journal.unknown)
+                     + "; kind 3 was seen as a repair began): which rows it marks there is NOT known")
+        return text
+
+    def _describe_marked(self) -> str:
+        """The columns whose extents were marked stale or being regenerated, and what was read for them."""
+        if not self.marked:
+            return ""
+        merged = []         # runs one after another with the same copies and the same choice: one entry
+        for row, rows, column, copies, read in self.marked:
+            if merged and merged[-1][2:] == [column, copies, read] and merged[-1][0] + merged[-1][1] == row:
+                merged[-1][1] += rows
+            else:
+                merged.append([row, rows, column, copies, read])
+        parts = []
+        for row, rows, column, copies, read in merged:
+            held = ", ".join(f"copy {c} on disk {g.hex() if isinstance(g, bytes) else g}"
+                             + (f" ({why})" if why else "") for c, g, why in copies)
+            what = (f"copy {read} read" + (" as asked (copy=)" if read == getattr(self, "parity_copy", None) else "")
+                    if read is not None else "neither read: RECONSTRUCTED from parity, as Windows reads it")
+            start, end = row * self.row_bytes, (row + rows) * self.row_bytes
+            parts.append(f"column {column} of bytes {start:#x}-{end:#x} of the space: {held}; {what}")
+        return ("; a repair was under way when the pool stopped (extents marked as Windows marks them during one): "
+                + "; ".join(parts) + " (copy=N in the source reads copy N instead)")
+
     def _open_cache(self, reference, data_slabs):
         """Find the space's write-back cache among its other objects and read its log (WriteCache). Anything that
         keeps it from being read is said in describe(): its data would read as zeros or as older data."""
         self.cache, self.spcache, self.cache_note, self.cache_copies = None, None, None, None
+        self.journal = None
         side = {}
         for sl in self.space.slabs:
             if sl not in data_slabs:
@@ -1164,8 +1381,16 @@ class VirtualDisk(io.RawIOBase):
                 continue
             first, member = next(p for p in present if p[0].virtual == 0 and p[0].column == 0)
             member.fh.seek((first.physical + DATA_START_UNITS) * UNIT)
-            if member.fh.read(8) == SPCACHE_MAGIC:
+            magic = member.fh.read(8)
+            if magic == SPCACHE_MAGIC:
                 self._open_spcache(owner, slabs, present, reference.objects.get(owner))
+                continue
+            if magic == JOURNAL_MAGIC:
+                for sl, member in present:      # its copies: the one written last
+                    if sl.virtual == 0 and sl.column == 0:
+                        found = read_journal(member.fh, (sl.physical + DATA_START_UNITS) * UNIT)
+                        if found and (self.journal is None or found.sequence > self.journal.sequence):
+                            self.journal = found
                 continue
             logs, errors = [], []
             for sl, member in present:
@@ -1185,6 +1410,11 @@ class VirtualDisk(io.RawIOBase):
                                                      self.slab_size)))
                 except SpacesError as exc:
                     errors.append(f"copy {sl.copy}: {exc}")
+                if (sl.length or 1) > PARITY_LOG_AT // UNIT:    # the second log, from 1 GiB of the object
+                    found = read_parity_log(member.fh, base + PARITY_LOG_AT, ((sl.length or 1) * UNIT) - PARITY_LOG_AT,
+                                            self.interleave * self.data_columns)
+                    if found and (self.journal is None or found.sequence > self.journal.sequence):
+                        self.journal = found
             if logs:
                 # The copies of the log can differ (one lagged by 3 records in a Server 2022 image, with the pool
                 # cleanly detached): the log that runs furthest is read, as replay would.
@@ -1295,8 +1525,19 @@ class VirtualDisk(io.RawIOBase):
                     sector = self._code_sector()
                     how = ("its group's XOR, and where two cells of a stripe are missing the Reed-Solomon global "
                            f"parity, its code taken over {sector}-byte sectors ({self._sector_basis})")
-                text += (f"; member disk(s) missing: {held} RECONSTRUCTED from parity ({how}), correct only where "
+                why = "member disk(s) missing" if self.missing else "columns marked during a repair"
+                text += (f"; {why}: {held} RECONSTRUCTED from parity ({how}), correct only where "
                          "the parity was up to date when the pool stopped")
+                text += self._describe_journal()
+            elif getattr(self, "journal", None) is not None and self.journal.unknown:
+                # Seen as a repair began: m1 back after missing writes, the regeneration cut off at 17%. Its
+                # extents were not marked, and with every member given its column read stale (research log 95).
+                text += ("; its parity journal holds a part of a kind not read ("
+                         + ", ".join(f"kind {k} for the 2 GiB from {a:#x}" for a, k in self.journal.unknown)
+                         + "), as Windows writes when a repair begins: a member may hold data older than the "
+                         "others, and a read with every member given returns it; check-disk compares the stripes "
+                         "with their parity and says which source to read")
+            text += self._describe_marked()
             if self.cache is not None and self.cache.records:
                 text += f"; {self.cache.records} write(s) read from its write-back cache"
             if self.cache is not None and self.cache.wrapped:
@@ -1700,7 +1941,7 @@ def _looks_valid(vdisk: VirtualDisk) -> bool:
     return checked > 0
 
 
-def assemble(members: list[Member], space_name: str | None = None) -> VirtualDisk:
+def assemble(members: list[Member], space_name: str | None = None, parity_copy: int | None = None) -> VirtualDisk:
     """Reassemble a storage space, choosing the interleave that the stored structures confirm."""
     configured = [m for m in members if m.spaces]
     if not configured:
@@ -1721,7 +1962,7 @@ def assemble(members: list[Member], space_name: str | None = None) -> VirtualDis
     space = next(iter(candidates.values()))
     if space.resiliency == 3:   # parity: the interleave is recorded in the metadata, so no search is needed
         interleave = 1 << (space.interleave_log2 or 18)
-        vdisk = VirtualDisk(members, space.id, interleave)
+        vdisk = VirtualDisk(members, space.id, interleave, parity_copy)
         vdisk.interleave_verified = True
         return vdisk
     if space.columns == 1:   # one column: every interleave maps alike; take the recorded one, verify the volume
@@ -1772,10 +2013,13 @@ def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
             raise SpacesError(f"{name} has no Storage Spaces pool partition")
     if not members:
         raise SpacesError("no member disks given")
-    vdisk = assemble(members, space_name or None)
+    vdisk = assemble(members, space_name or None, int(copy) if copy else None)
     if copy and getattr(vdisk, "parity", False):
-        raise SpacesError("copy= selects a mirror copy; a parity space has no copies")
-    if copy:
+        if not any(c == int(copy) for *_, copies, _read in vdisk.marked for c, _g, _w in copies):
+            raise SpacesError(f"copy={copy}: no column of this parity space has a copy {copy} (a parity column has "
+                              "one copy, and two only while a repair moves it)")
+        vdisk.prefer_copy = int(copy)
+    elif copy:
         wanted = int(copy)
         if any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
             raise SpacesError(f"copy {wanted} is not present for every slab (copies: {vdisk.copies}; a member "

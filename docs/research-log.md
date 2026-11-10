@@ -1958,7 +1958,58 @@ westus2 (a 12 GiB 3-column parity space, 20,500 writes of 64 KiB; the VM ran abo
 The image is archived in the `cdexpresearch` storage account, container `spaces-research`
 (`server2022-logwrap-1g-2026-11-09.zip`, 27.7 MB, 15 GB unpacked).
 
-## 95. Open questions
+## 95. The parity journal, and a pool stopped during a repair (2026-11-09)
+
+Research backlog SS-1 and SS-5, with the owner's OK for Azure: four VMs in westus2 (Server 2022 and three Server
+2025), about an hour each, then deleted. `seed-spaces-2025.ps1` stages `cut`, `regen` and `rebuild` write stamped
+blocks to raw 4 GiB 3-column parity spaces, log each write once Windows completed it, and then crash the system (a
+SYSTEM process marks itself critical and exits: a bug check, no dump). A startup task copies the members as the
+crash left them, attaches them, lets Windows recover, and reads every block back. Two things went wrong on the way
+and are fixed in the script: the startup task, registered seconds before the crash, was lost with the registry
+(now armed when the stage starts), and after the crash `Mount-DiskImage` refused the members ("Access is denied";
+diskpart attaches them).
+
+- **Every write Windows completed was there after the crash**, on all four. cdexp read the crash images of `cut`
+  (Server 2022 and 2025, two spaces each) as Windows read them after recovering, every block, with all members
+  and with each one missing. No stripe failed its parity: the cut caught one write in flight per space, and it did
+  not tear one.
+- **The parity journal is a map of rows written to the members.** Newer pools keep it as an object of its own
+  (`SPVDT`): a header (+0x38 slot size 4 KiB, +0x3c 1,024 slots, +0x50 a region of 2 GiB, +0x58 the unit, one row
+  of the space, +0x5c the regions) and a ring of `SPSLOT` slots (+0x28 sequence, +0x38 the region's start, +0x40 a
+  u16 kind and u16 length, then the bits: kind 1 a plain bitmap, least significant bit first, kind 2 runs of u16
+  counts with the high bit for marked rows). The newest slot of each region counts. Server 2022 keeps the same bits
+  as the second log of its write-back cache object (from 1 GiB): SPACELOG records whose data hold one part per
+  region (u64 region start, u32 kind, u32 length, the bits; 8-aligned); the sector tags replace the data sectors'
+  last bytes, kept in the header as for a cached write. The newest record counts. Its bit is one row (128 KiB on
+  Parity3's 64 KiB cells, 512 KiB here); the record names no unit.
+- **What it marks:** Windows writes a slot for each row it marks, before writing that row on the members (the
+  slot count rose by one per row). In the four minutes before the crashes it cleared none. Every written row was
+  marked or still in the write-back cache (Server 2025: 377 and 378 rows not marked, all in the cache; Server
+  2022: 438 of 438), and the only marked row never logged was the write the crash cut off. On the earlier stale
+  image (`spaces-2025-stale`) the 17 stripes that fail their parity are among the marked rows. So a column rebuilt
+  from parity can be wrong only in marked rows; cdexp now says how many rows the journal marks when it rebuilds a
+  column. *Unverified:* when Windows clears the marks (none were cleared here), and the journal of a cut that does
+  tear a stripe (none did).
+- **A repair, stopped at 11% (`rebuild`):** m1 away while 6,144 writes were made, m4 added, m1 retired, the space
+  repaired. The pool database marks column 1's two copies: m1's (lost) with **stale marker 1** (0xffffffff on
+  every other extent seen) and m4's with **flag 0x01** (being regenerated); after the repair the flag is 0 and the
+  stale record gone. Windows read neither copy: rebuilt from columns 0 and 2, every block matches its read after
+  the repair. cdexp refused this image ("two extents for column 1"); it now reads it so, and says which copies it
+  left out. `copy=N` in the source reads copy N instead: copy 0 differs in 141,458 blocks (the writes it missed),
+  copy 1 in 46,530 (what the repair had not reached).
+- **A member brought back, stopped at 17% (`regen`):** no extent is marked and the database copies agree. Read with
+  all three members, 69,223 blocks of m1's column read as zeros where Windows reads data, without a word; without
+  m1 every block matches, and `check-disk` flags 1,868 stripes. The only sign on the disks: the journal's newest
+  slot is of a **kind 3** (no bits, a u32 0x9000), written as the regeneration began, after a slot marking nearly
+  every row the degraded writes touched. The same kind ended the `rebuild` journal. cdexp now warns when the journal
+  holds a part of a kind it does not read. *Unverified:* what kind 3 and 0x9000 mean, one sample each.
+
+Fixtures: `spaces-2022-cut` (Server 2022's crash image of `cut`, both spaces), `spaces-2025-regen` and
+`spaces-2025-repair`. The four stage archives (members as the crash left them, then recovered) are in the
+`cdexpresearch` storage account, container `spaces-research`: `server2022-cut-2026-11-09.zip`,
+`server2025-cut-2026-11-09.zip`, `server2025-regen-2026-11-09.zip`, `server2025-rebuild-2026-11-09.zip`.
+
+## 96. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

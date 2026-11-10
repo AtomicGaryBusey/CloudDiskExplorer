@@ -223,7 +223,7 @@ repaired or LRC, has a stripe that does not match.
 Every parity space Windows Server 2022 makes has a write-back cache: a hidden object of the space (owner id other
 than the space's own; 7 × 256 MiB, in as many copies as the space tolerates failures, on different members). Its
 first GiB is a log that starts with `SPACELOG`. The second part (from 1 GiB) is another log with the next GUID and
-small records; it is presumably the **parity log** of Microsoft's patent (below), and cdexp does not read it. A
+small records: the space's **parity journal** (below, [The parity journal](#the-parity-journal)), which cdexp reads. A
 mirror's side object is a different thing (`SPACEDRT`, a dirty-region table). Nothing about this format was public;
 the layout below was worked out from three Server 2022 images. **Observed fields (little-endian):**
 
@@ -276,8 +276,8 @@ the reading. Each of these is said in the space's description.
   every record from the first LSN, as cdexp does. cdexp checks each entry from the log's start on against the record
   it read at that LSN and says any that disagree (none here). The image is kept in the `cdexpresearch` storage
   account (container `spaces-research`, `server2022-logwrap-1g-2026-11-09.zip`, SHA-256 467c0978...fdfb9a).
-- The second log (from 1 GiB) is still not read. Newer Windows uses
-another format, `SPCACHE` (next section).
+- The second log (from 1 GiB) is the parity journal: see [The parity journal](#the-parity-journal). Newer Windows
+uses another format for the cache, `SPCACHE` (next section).
 
 **The cache's copies can differ.** Parity3's two copies hold 295 and 292 records with the pool cleanly detached.
 cdexp reads every copy given and uses the one whose log runs furthest, as a replay would. It says so when they
@@ -359,6 +359,46 @@ it, part from the cache and part from the members. The fixed mirror space's cach
 mirror spaces** (`New-VirtualDisk -WriteCacheSize` on a simple or mirror space: "Not Supported", on a
 pool of three file-backed disks), and makes them with no cache by default; woffko saw an Insider build of Windows 11
 give simple spaces one. Server 2025 makes **pool version 29**, as that Windows 11 build does.
+
+## The parity journal
+
+Before Windows writes a row of a parity space to its members, it marks the row in the space's parity journal; a
+write that only reaches the write-back cache marks nothing. So after a crash, only marked rows can hold data and
+parity that do not agree, and a column rebuilt from parity can be wrong only there (research log 95: four crashed
+Azure VMs; every written row marked or still in the cache, the one marked row never completed being the write in
+flight, and the 17 stale stripes of `spaces-2025-stale` among the marked rows). No mark was seen cleared in the
+minutes before a crash; when Windows clears them is not known.
+
+- **Server 2025 and Windows 11 (pool version 29): an object of its own** (`SPVDT`, a two-way mirror of 256 MiB). Its
+  header gives at +0x38 the slot size (4 KiB) and at +0x3c the slot count (1,024), at +0x50 a region's size
+  (2 GiB), at +0x58 the unit (one row: 512 KiB with 256 KiB cells over 2 data columns) and at +0x5c the regions.
+  From 0x2000 a ring of slots (`SPSLOT`): +0x28 a sequence, +0x38 the region's start in the space, +0x40 a u16 kind
+  and a u16 length, then the bits. Kind 1 is a plain bitmap (least significant bit first), kind 2 runs (u16 counts,
+  the high bit set for marked rows), kind 3 has no bits (one u32, 0x9000) and was seen as a repair began. Windows
+  writes one slot per row it marks; the newest slot of each region counts.
+- **Server 2022: the second log of the write-back cache object** (from 1 GiB): SPACELOG records whose data hold one
+  part per region, each a u64 region start, u32 kind, u32 length and the bits (kinds as above), 8-aligned. The
+  sector tags replace the data sectors' last two bytes, kept in the header's saved-bytes array, as in a cached
+  write. The newest record counts. A bit is one row (seen with 128 and 512 KiB rows); the record names no unit.
+
+cdexp reads the journal, and where it rebuilds a column it says how many rows the journal marks.
+
+## A pool stopped during a repair
+
+**A repair onto a new disk** (Server 2025, `tests/fixtures/spaces-2025-repair.tar.xz`, crashed at 11%): the pool
+database holds two extents for the column being moved. The lost disk's copy has its **stale marker** set to 1 (it
+is 0xffffffff on every other extent seen), the new disk's copy its **flag 0x01** (being regenerated). Windows reads
+neither: the column comes from parity. The stale copy missed the writes made while its disk was away, and the new
+copy holds only what the repair reached (read instead, they differ from Windows' read in 141,458 and 46,530 of
+1,048,576 blocks). When the repair is done, the flag is cleared and the stale record dropped. cdexp reads the column
+from parity, as Windows does, and names both copies; `#NAME,copy=N` reads copy N instead. An extent marked with no
+other copy of its column is read from parity too, and said.
+
+**A member brought back** (`tests/fixtures/spaces-2025-regen.tar.xz`, crashed at 17% of its regeneration): nothing
+marks its extents, and every member's database copy is the same. Read with every member, its column returns what
+it held (69,223 blocks wrong, as zeros, in 1,193 rows), as for a member that missed writes (above); without it every
+block reads right, and `check-disk` flags the stripes. The journal's newest slot is of kind 3, as when the repair
+onto a new disk began: cdexp warns of a journal part it cannot read.
 
 ## Reading a missing member
 

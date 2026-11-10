@@ -172,8 +172,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
    tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR; see [Archives](#archives)). URLs can point at any of these too.
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
-   saved name (or a VHD or VHDX). Simple and mirror spaces are supported; `#NAME,copy=N` reads one copy of a
-   mirror. See [Storage Spaces](#storage-spaces).
+   saved name (or a VHD or VHDX). Simple, mirror and parity spaces are supported; `#NAME,copy=N` reads one copy
+   of a mirror, or of a parity column a repair left in two copies. See [Storage Spaces](#storage-spaces).
 6. `chain:CHILD+PARENT[+GRANDPARENT...]`: a differencing VHD or VHDX and its parents, child first, each a
    `DISK` argument. Needed only when the parents are not beside the child. See [VHD and VHDX](#vhd-and-vhdx).
    `parents:DIR[+DIR...]#CHILD` instead names folders (paths or URLs) to look for the parents in, by the file
@@ -311,8 +311,7 @@ as deleted), its CRCs checked (indexing reports how many nodes there are, how ma
 keeps none; group IDs only to 8 bits). UBI and UBIFS are named but not read. Reiser4, SquashFS and Btrfs are
 named,
 "recognised by its superblock", but not read. A volume that is
-recognized but cannot be read says why in `info`, for example
-`(not readable yet: a parity space: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
+recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
@@ -390,8 +389,21 @@ cdexp check-disk pool                                          # "mirror copies:
 cdexp add pool-c1 'spaces:data1+data2+data3+data4#SqlData,copy=1'
 ```
 
-Parity spaces are recognized and refused (`a parity space: not supported yet`). Members can be VHD or VHDX
-files as well as disks.
+Parity spaces (single parity, dual parity and dual parity with local reconstruction codes) are read too, with their
+write-back caches, and with one member missing (two for dual parity) the missing column is rebuilt from parity:
+`info` says RECONSTRUCTED, and how many rows the space's parity journal marks as written since it was last cleared,
+the only rows where the rebuilt data can be wrong. `check-disk` compares every stripe with its parity: a member that
+missed writes shows there (see [docs/forensics/storage-spaces-parity.md](../forensics/storage-spaces-parity.md)).
+
+A pool imaged while Windows was repairing a parity space holds two copies of the column being moved: the lost
+disk's, marked stale, and the new disk's, marked as being regenerated. Windows reads neither, but rebuilds the column
+from parity, and so does Cloud Disk Explorer; `info` names both copies, and `#NAME,copy=N` reads copy N instead (the
+stale one holds the data from before its disk was lost, the other only what the repair reached). A pool stopped
+while Windows brought a returning member up to date marks nothing on its extents: read with every member, that
+member's column returns older data. `info` warns where the parity journal shows a repair had begun; run
+`check-disk`, which says which source to read.
+
+Members can be VHD or VHDX files as well as disks.
 
 ### Optical disc and Apple disk images
 
@@ -5815,7 +5827,9 @@ the same way, in each part's own log (or `unopened-requests.jsonl` when the part
 
 These are current behaviors to be aware of:
 
-- **Storage Spaces:** simple and mirror spaces. Parity spaces are reported, not read.
+- **Storage Spaces:** simple, mirror and parity spaces. A mirror imaged during a repair is read from the
+  lowest-numbered copy given, which may be the stale one (not seen on a real image yet; `check-disk` compares the
+  copies).
 - **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
 - **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
   made to test against. Changes that are only in the metadata log are not replayed; `mlog` lists them

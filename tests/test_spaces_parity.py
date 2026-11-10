@@ -271,11 +271,91 @@ def test_rows_no_extent_holds_read_as_zeros_and_are_counted():
     ([(0, c, 2, c, 0) for c in range(3)] + [(2, c, 1, c, 2) for c in range(3)], "overlap"),
     ([(0, c, 1, c, 0) for c in range(3)] + [(1, c, 1, c, 1) for c in range(3)], "starts inside a row"),
     ([(0, 0, 2, 0, 0), (0, 1, 1, 1, 0), (0, 2, 1, 2, 0), (2, 1, 1, 1, 1), (2, 2, 1, 2, 1)], "not the expected"),
-    ([(0, c, 1, c, 0) for c in range(3)] + [(0, 0, 1, 0, 5)], "two extents for column 0"),
+    ([(0, c, 1, c, 0) for c in range(3)] + [(0, 0, 1, 0, 5)], "two extents for copy 0 of column 0"),
 ])
 def test_extent_runs_that_do_not_fit_together_are_refused(slabs, match):
     with pytest.raises(SpacesError, match=match):
         VirtualDisk(_runs(slabs), 1, 1 << 18)
+
+
+def _repairing(marks, parity_copy=None):
+    """A crafted 3-column single-parity space whose column 1 has two copies, as during a repair: copy 0 on disk 1
+    and copy 1 on disk 3, each (flags, stale marker) as in `marks`, and each holding bytes of its own (not the
+    column's), so only a rebuild from parity reads the space right. (VirtualDisk, the space's bytes, copy 0's and
+    copy 1's bytes of column 1.)"""
+    import random
+
+    rng = random.Random(5)
+    il, rows = 4096, 6
+    cells = {c: bytearray(rows * il) for c in range(3)}
+    virtual = bytearray()
+    for st in range(rows):
+        first = (st * 2) % 3
+        data = [rng.randbytes(il) for _ in range(2)]
+        virtual += b"".join(data)
+        for k, cell in enumerate(data):
+            cells[(first + k) % 3][st * il:(st + 1) * il] = cell
+        cells[(first + 2) % 3][st * il:(st + 1) * il] = bytes(a ^ b for a, b in zip(*data))
+    old, new = rng.randbytes(rows * il), rng.randbytes(rows * il)
+    held = {0: bytes(cells[0]), 1: old, 2: bytes(cells[2]), 3: new}
+    guids = {d: bytes([d + 1]) * 16 for d in range(4)}
+    sp = Space(id=1, name="x", size=rows * 2 * il, slab_size=UNIT, interleave_log2=12, object_id=10, resiliency=3,
+               redundancy=1)
+    (f0, s0), (f1, s1) = marks
+    sp.slabs = [Slab(virtual=0, column=0, disk=0, physical=0, owner=10),
+                Slab(virtual=0, column=1, disk=1, physical=0, owner=10, copy=0, flags=f0, stale=s0),
+                Slab(virtual=0, column=1, disk=3, physical=0, owner=10, copy=1, flags=f1, stale=s1),
+                Slab(virtual=0, column=2, disk=2, physical=0, owner=10)]
+    members = [Member(_At(2 * UNIT, held[d]), guids[d], dict(guids), {1: sp}) for d in range(4)]
+    return VirtualDisk(members, 1, il, parity_copy), bytes(virtual), old, new
+
+
+REGENERATING, STALE, CLEAN = (1, spaces.NOT_STALE), (0, 1), (0, spaces.NOT_STALE)
+
+
+def test_a_column_whose_copies_a_repair_marked_is_rebuilt_from_parity():
+    # as on the Server 2025 image cut off during a repair (tests/fixtures/spaces-2025-repair.tar.xz): the lost disk's
+    # copy is stale, the new disk's being regenerated, and Windows reads neither
+    vd, virtual, _old, _new = _repairing([STALE, REGENERATING])
+    assert vd.rebuilt == [1]
+    vd.seek(0)
+    assert vd.read(len(virtual)) == virtual
+    text = vd.describe()
+    assert "columns marked during a repair: column 1 is RECONSTRUCTED" in text
+    assert "(stale), copy 1 on disk" in text and "(being regenerated); neither read" in text
+
+
+def _expected(virtual, column1):
+    """The space's bytes with column 1's data cells taken from `column1` (that copy's cell of each stripe)."""
+    out = bytearray(virtual)
+    for st in range(6):
+        first = (st * 2) % 3
+        for k in range(2):
+            if (first + k) % 3 == 1:
+                out[st * 8192 + k * 4096:st * 8192 + (k + 1) * 4096] = column1[st * 4096:(st + 1) * 4096]
+    return bytes(out)
+
+
+@pytest.mark.parametrize("copy", [0, 1])
+def test_copy_reads_a_marked_copy_of_a_parity_column_on_purpose(copy):
+    # the marks are on-disk metadata: an examiner can read either copy instead (copy=N in the source)
+    vd, virtual, old, new = _repairing([STALE, REGENERATING], parity_copy=copy)
+    assert vd.rebuilt == [] and f"copy {copy} read as asked (copy=)" in vd.describe()
+    vd.seek(0)
+    got = vd.read(len(virtual))
+    assert got == _expected(virtual, (old, new)[copy]) and got != virtual
+
+
+def test_a_parity_column_reads_its_one_unmarked_copy():
+    vd, virtual, old, _new = _repairing([CLEAN, STALE])
+    assert vd.rebuilt == [] and "; copy 0 read" in vd.describe() and "(stale)" in vd.describe()
+    vd.seek(0)
+    assert vd.read(len(virtual)) == _expected(virtual, old)
+
+
+def test_two_unmarked_copies_of_a_parity_column_are_refused():
+    with pytest.raises(SpacesError, match="neither marked stale or being regenerated"):
+        _repairing([CLEAN, CLEAN])
 
 
 def test_the_parity_check_reads_a_wide_cell_in_slices_and_still_finds_a_mismatch():

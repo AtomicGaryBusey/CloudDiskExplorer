@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Storage Spaces: a pool stopped during a repair, and the parity journal
+- **Fixed:** a parity space imaged while Windows was repairing it onto a new disk was refused ("two extents for
+  column 1"). Windows marks the lost disk's copy stale and the new copy as being regenerated, and reads neither: it
+  rebuilds the column from parity. cdexp now does the same, and names the copies it left out; `copy=N` in the
+  source reads copy N instead (research log 95, backlog SS-5).
+- **Added:** the parity journal is read (an `SPVDT` object on newer pools, the write-back cache's second log on
+  Server 2022): Windows marks a row there before writing it on the members. Where a column is rebuilt from parity,
+  the description says how many rows the journal marks, the only ones where the rebuild can be wrong (backlog SS-1).
+- **Added:** a pool stopped while Windows brought a returning member up to date carries no mark on its extents, and
+  read with every member, that member's column returns older data. The journal's newest slot is then of a kind not
+  read (kind 3); cdexp warns of it and points to `check-disk`.
+
 ### Storage Spaces: the write-back cache log's index
 - **Changed:** Windows Server 2022's SPACELOG log holds index records (descriptor kind 0x105) every 2,033 writes or
   so. cdexp counted one as a record of a shape not seen and warned that data might be missing. They are now read

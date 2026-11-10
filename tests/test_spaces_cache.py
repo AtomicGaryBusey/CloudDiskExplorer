@@ -432,3 +432,97 @@ def test_a_descriptor_at_the_end_of_its_header_is_counted_not_a_crash(kind):
     log[8 * SECTOR:9 * SECTOR] = _stamp(rec, 1)
     cache = WriteCache(io.BytesIO(bytes(log)), 0, 4 << 20, 3, COLUMN_SIZE)
     assert (cache.records, cache.indexes, cache.unknown) == (0, 0, 1)
+
+
+# The parity journal (research log 95): Windows marks a row before writing it on the members. Newer pools keep it in
+# an object of its own (SPVDT), Server 2022 as the second log of its SPACELOG cache object. Real images:
+# spaces-2022-cut, spaces-2025-regen and spaces-2025-repair (test_spaces.py).
+
+ROW = 512 << 10
+
+
+def _parity_log_record(lsn, parts):
+    """A second-log record (header sector, then data): per part u64 region start, u32 kind, u32 length, the bits."""
+    body = bytearray()
+    for start, kind, bits in parts:
+        body += struct.pack("<QII", start, kind, len(bits)) + bits
+        body += bytes(-len(body) % 8)
+    sectors = 1 + -(-len(body) // SECTOR)
+    rec, _desc = _header(lsn, sectors, 1, 3)
+    rec[SECTOR:SECTOR + len(body)] = body
+    return _stamp(rec, 1)
+
+
+def _runs(*runs):
+    """Kind-2 bits: u16 counts, the high bit for marked rows."""
+    return b"".join(struct.pack("<H", n | (0x8000 if marked else 0)) for n, marked in runs)
+
+
+def test_the_second_log_marks_rows_of_each_region_from_its_newest_record():
+    log = bytearray(1 << 20)
+    older = _parity_log_record(8, [(0, 2, _runs((4096, True)))])
+    # a plain bitmap of 512 bytes: its last two bytes (rows 4080-4095) fall on the data sector's tag and are put back
+    bitmap = bytearray(512)
+    bitmap[0] = 0b101                      # rows 0 and 2
+    bitmap[495] = 0x02                     # row 3961, in the bytes the tag replaced (as on the Server 2022 image)
+    newer = _parity_log_record(16, [(0, 1, bytes(bitmap)), (1 << 31, 2, _runs((5, False), (2, True), (4089, False)))])
+    log[8 * SECTOR:8 * SECTOR + len(older)] = older
+    log[16 * SECTOR:16 * SECTOR + len(newer)] = newer
+    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW)
+    assert journal.sequence == 16 and not journal.unknown
+    assert journal.marked == [(0, ROW), (2 * ROW, ROW), (3961 * ROW, ROW), ((1 << 31) + 5 * ROW, 2 * ROW)]
+
+
+def test_a_second_log_part_of_another_kind_is_said_not_read():
+    log = bytearray(1 << 20)
+    rec = _parity_log_record(8, [(0, 3, b""), (1 << 31, 2, _runs((1, True), (4095, False)))])
+    log[8 * SECTOR:8 * SECTOR + len(rec)] = rec
+    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW)
+    assert journal.unknown == [(0, 3)] and journal.marked == [(1 << 31, ROW)]
+
+
+def _spvdt(slots, count=1024, region=1 << 31, unit=ROW):
+    """An SPVDT object: its header, then 4 KiB slots (sequence, region start, kind, bits) from 0x2000."""
+    obj = bytearray(0x2000 + count * 0x1000)
+    obj[:8] = b"SPVDT\0\0\0"
+    struct.pack_into("<II", obj, 0x38, 0x1000, count)
+    struct.pack_into("<QII", obj, 0x50, region, unit, 2)
+    for i, (sequence, start, kind, bits) in enumerate(slots):
+        at = 0x2000 + i * 0x1000
+        obj[at:at + 8] = b"SPSLOT\0\0"
+        struct.pack_into("<I", obj, at + 0x28, sequence)
+        struct.pack_into("<QHH", obj, at + 0x38, start, kind, len(bits))
+        obj[at + 0x44:at + 0x44 + len(bits)] = bits
+    return bytes(obj)
+
+
+def test_spvdt_counts_the_newest_slot_of_each_region():
+    # each slot sets one more row (Windows writes one per row it marks); the slots of the two regions interleave
+    first = bytearray(512)
+    first[0] = 1
+    newest = bytearray(512)
+    newest[0] = 0b11
+    obj = _spvdt([(1, 0, 1, bytes(first)), (2, 1 << 31, 2, _runs((7, False), (1, True), (4088, False))),
+                  (3, 0, 1, bytes(newest))])
+    journal = spaces.read_journal(io.BytesIO(obj), 0)
+    assert journal.sequence == 3 and journal.unit == ROW
+    assert journal.marked == [(0, 2 * ROW), ((1 << 31) + 7 * ROW, ROW)]
+
+
+@pytest.mark.parametrize("field, value", [(0x3C, 1 << 20), (0x3C, 0), (0x38, 0x800), (0x58, 0), (0x58, 3000)])
+def test_spvdt_of_crafted_sizes_is_not_read(field, value):
+    # a slot count past what was seen would read gigabytes; another slot size, a unit of 0 or one not dividing the
+    # region is not a layout seen
+    obj = bytearray(_spvdt([(1, 0, 1, b"\x01")], count=4))
+    assert spaces.read_journal(io.BytesIO(bytes(obj)), 0).marked == [(0, ROW)]
+    struct.pack_into("<I", obj, field, value)
+    assert spaces.read_journal(io.BytesIO(bytes(obj)), 0) is None
+
+
+def test_spvdt_bits_past_its_slot_or_its_region_are_not_read():
+    # a length larger than the slot is cut to the slot; bits past the region's rows are dropped
+    obj = bytearray(_spvdt([(1, 0, 1, b"")], region=4 * ROW))
+    struct.pack_into("<H", obj, 0x2000 + 0x42, 0xFFFF)
+    obj[0x2044] = 0xFF                    # rows 0-7, of which the region holds 4
+    journal = spaces.read_journal(io.BytesIO(bytes(obj)), 0)
+    assert journal.marked == [(0, 4 * ROW)]
