@@ -57,6 +57,17 @@ def _text(raw: bytes, encoding: str = "latin-1") -> str:
     return raw.decode(encoding, "replace").rstrip("\x00 ")
 
 
+def _c_text(fields: dict, key: str, raw: bytes, encoding: str = "utf-8") -> None:
+    """A C string field (ext's label and last mount point, XFS's label): its text up to the first NUL, and what follows
+    that NUL, when anything does, as fields[key + "_residue"]. Writing a shorter value leaves the old one's tail behind
+    it ("/\\0arget" from "/target", then "/"): that tail is the earlier value's, evidence kept, not part of this one."""
+    head, nul, tail = raw.partition(b"\0")
+    fields[key] = _text(head, encoding)
+    rest = tail.rstrip(b"\0")
+    if nul and rest:
+        fields[key + "_residue"] = rest.decode(encoding, "replace")
+
+
 def _iso(when: datetime | None) -> str | None:
     if when is None:
         return None
@@ -327,9 +338,9 @@ def _ext(volume, fields: dict, notes: list) -> None:
     blocks = blocks_lo | (struct.unpack_from("<I", sb, 0x150)[0] << 32 if incompat & 0x80 else 0)
     uuid = sb[104:120].hex()
     fields["kind"] = "ext4" if incompat & 0x2C0 or ro_compat & 0x458 else "ext3" if compat & 0x4 else "ext2"
-    fields["label"] = _text(sb[120:136], "utf-8")
+    _c_text(fields, "label", sb[120:136])
     fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
-    fields["last_mounted_on"] = _text(sb[136:200], "utf-8")
+    _c_text(fields, "last_mounted_on", sb[136:200])
     fields.update(created=_unix(mkfs | hi[2] << 32), last_mount=_unix(mtime | hi[1] << 32),
                   last_write=_unix(wtime | hi[0] << 32), last_check=_unix(lastcheck | hi[3] << 32),
                   mount_count=mounts, max_mount_count=max_mounts,
@@ -376,7 +387,7 @@ def _xfs(volume, fields: dict, notes: list) -> None:
     block, blocks = struct.unpack_from(">IQ", sb, 4)
     uuid = sb[32:48].hex()
     version, = struct.unpack_from(">H", sb, 100)
-    fields["label"] = _text(sb[108:120], "utf-8")
+    _c_text(fields, "label", sb[108:120])
     fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
     fields.update(version=version & 0xF, block_size=block, blocks=blocks)
 

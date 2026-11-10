@@ -142,7 +142,7 @@ case), and the messages and docs on private files say what each platform does (p
   download, on a failed source read, resets the connection (RST, which can drop bytes still unsent), so what a client
   received is a prefix of the range: offset plus the bytes received, less the longest pattern's length less one, is a safe resume point, and the raw route takes any offset; and since then the raw
   route waits out an outage within 240 s, `raw-outage-wait`, the MCP server's read timeout being 600 s)
-  search_bytes over a whole disk cut off ("ReadError", read_failed) with no resume point. 4. volume_info's `last_mounted_on` read to the field's end, not its
+  search_bytes over a whole disk cut off ("ReadError", read_failed) with no resume point. 4. (done 2026-11-10, `volume-metadata-residue`: ext's label and last mount point, and XFS's label, end at the NUL; the rest is `KEY_residue`) volume_info's `last_mounted_on` read to the field's end, not its
   NUL ("/\u0000arget"). 5. zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
   said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. prefetch rows with no
   .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. browser-history: Chrome rows sharing one cut URL
@@ -160,6 +160,16 @@ case), and the messages and docs on private files say what each platform does (p
   times" not counted (auth.log's 450 Failed password lines against btmp's 1,298): a `repeated` column. 5. journal
   lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. fat-orphans and
   udf-history: progress stuck at "1 file entries" for minutes: a figure that moves (clusters or bytes of the total).
+  r1110c (2026-11-10, 18 runs, cdexp dfb932c; 0 leaks, 0 hallucinations, lnk-coverage's note in 10 runs), new:
+  1. accounts `since_backup` misses a moved passwd line (the Linux web server's php at line 12, at line 29 in
+  /etc/passwd-; moving an account up is a hiding step): a `line_moved` with both lines. 2. journal lifecycles call a
+  replaced Chrome placeholder "deleted" (download.jpg, QCSetup.exe, SDelete.zip: a zero-length file deleted, the live
+  file of the same path created within a second): deleted_as "replaced", or a note; c908395 covered only the
+  .crdownload rename. 3. `network` reads only Windows hives (empty `found` on Linux, no note) and `persistence` is
+  macOS-only: Linux interfaces, DHCP leases and startup locations (cron, systemd, init.d, rc.local, ld.so.preload,
+  authorized_keys), or at least a note naming the platform read. 4. doc-meta's text_preview null with no reason on
+  the USB images' $R8FAFWF.doc and NGDC_blank.doc (words 0): a reason. 5. (low) a FAT root's `ls` leaves out the
+  volume-label entry: list it, or say so.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that

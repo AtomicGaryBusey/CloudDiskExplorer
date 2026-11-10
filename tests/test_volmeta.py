@@ -188,6 +188,19 @@ def test_ext_free_space_from_the_superblock():
     assert any("not unmounted cleanly, so they can be behind" in n for n in notes)
 
 
+def test_ext_c_strings_end_at_their_nul_and_keep_what_follows(images, tmp_path):
+    """s_last_mounted and s_volume_name are C strings: "/" written over "/target" leaves "/\\0arget". The value ends at
+    the NUL; the earlier value's tail is kept as residue, not run into it (the MCP server's round r1110, item 4)."""
+    def shorter(data):
+        data[1024 + 136:1024 + 200] = b"/\0arget".ljust(64, b"\0")
+        data[1024 + 120:1024 + 136] = b"ab\0cdef".ljust(16, b"\0")
+    fields = _meta(_edit(images, tmp_path, "ext4.img", shorter))["fields"]
+    assert fields["last_mounted_on"] == "/" and fields["last_mounted_on_residue"] == "arget"
+    assert fields["label"] == "ab" and fields["label_residue"] == "cdef"
+    clean = _meta(images / "ext4.img")["fields"]
+    assert "last_mounted_on_residue" not in clean and "label_residue" not in clean
+
+
 def test_ext_and_udf_notes(images, tmp_path):
     def recover(data):
         data[1024 + 96] |= 0x4              # needs_recovery

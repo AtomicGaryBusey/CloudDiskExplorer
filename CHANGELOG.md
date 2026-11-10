@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `volinfo` (`GET .../metadata`, the MCP server's volume_info) read ext's `last_mounted_on` and `label`,
+  and XFS's `label`, to the field's end, past the NUL that ends them: a mount point of `/` written over `/target`
+  read `/\u0000arget`. They now end at the NUL, and what follows it, the earlier value's tail, is kept as
+  `last_mounted_on_residue` or `label_residue` (feature `volume-metadata-residue`).
 - **Fixed:** a long GUI or API analysis lost what it was reading when the disk's source was out for more than the
   request's own retries (about 8 s for a lost connection, 40 s for a server's errors): fat-orphans and udf-history
   after 13 minutes, evtx 4 logs, prefetch 5 files. A read in an analysis job now waits out an outage, 15, 30, 60
