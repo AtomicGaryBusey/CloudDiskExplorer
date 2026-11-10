@@ -683,8 +683,9 @@ class Analyses:
                 fs_type = state.open_volume().fs_type
         if allowed and fs_type not in allowed and not (kind == "check-archive" and isinstance(body, dict)
                                                        and body.get("path")):   # an archive file in any volume
-            raise ApiError(400, f"{kind} works on {' and '.join(FS_NAMES.get(f, f) for f in allowed)} volumes only",
-                           "bad_request")
+            names = [FS_NAMES.get(f, f) for f in allowed]
+            listed = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
+            raise ApiError(400, f"{kind} works on {listed} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)

@@ -294,7 +294,7 @@ def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
         assert job["status"] == "done", job["message"]
         assert _saved(gui, job, "csv") == _cli(["journal", "-v", "1", str(path)])
         response, raw = gui.request("POST", "/api/disks/r/volumes/1/analysis/check-times", {})
-        assert response.status == 400 and b"check-times works on NTFS and APFS volumes only" in raw
+        assert response.status == 400 and b"check-times works on NTFS, APFS, FAT and exFAT volumes only" in raw
         # a kind whose file system the refusal once had no name for (a KeyError: 500)
         response, raw = gui.request("POST", "/api/disks/r/volumes/1/analysis/xfs-log", {})
         assert response.status == 400 and b"xfs-log works on XFS volumes only" in raw
