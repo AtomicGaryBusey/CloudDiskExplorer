@@ -120,20 +120,20 @@ def property_set(stream: bytes, names: dict) -> dict:
     return out
 
 
-def _dissect_streams(data: bytes, wanted: tuple) -> dict:
+def _dissect_streams(data: bytes, wanted: tuple, limit: int = MAX_STREAM) -> dict:
     from dissect.ole import OLE
 
     ole = OLE(io.BytesIO(data))
     out = {}
     for name in wanted:
         try:
-            out[name] = ole.get(name).open().read(MAX_STREAM)
+            out[name] = ole.get(name).open().read(limit)
         except Exception:
             continue
     return out
 
 
-def cfb_streams(data: bytes, wanted: tuple) -> dict:
+def cfb_streams(data: bytes, wanted: tuple, limit: int = MAX_STREAM) -> dict:
     """The named streams of a compound file's root storage, read by cfb.Compound from [MS-CFB] (the header's FAT
     sectors and DIFAT, the directory's red-black tree from the root entry, the mini stream for streams under the
     cutoff).
@@ -145,7 +145,7 @@ def cfb_streams(data: bytes, wanted: tuple) -> dict:
     from .cfb import Compound
 
     compound = Compound(data)
-    return {item.name: compound.read(item, MAX_STREAM) for item in compound.children(compound.root)
+    return {item.name: compound.read(item, limit) for item in compound.children(compound.root)
             if item.kind == 2 and item.name in wanted}
 
 
@@ -163,7 +163,38 @@ def from_ole(data: bytes) -> dict:
     for stream_name, names in zip(wanted, (SUMMARY_NAMES, DOC_SUMMARY_NAMES)):
         if stream_name in streams:
             found.update({k: v for k, v in property_set(streams[stream_name], names).items() if v not in (None, "")})
+    _word_preview(data, found)
     return found
+
+
+MAX_WORD_STREAM = 32 << 20      # bytes of a .doc's WordDocument and table streams read for its text
+
+
+def _word_preview(data: bytes, found: dict) -> None:
+    """A Word 97-2003 document's text preview (wordtext.py), as text_preview; why there is none, as text_note, where
+    the file is one (it has a WordDocument stream). Any other compound file is left as it is (the cdexp MCP server's
+    round r1109: the Data Leakage removable media's .doc files had no preview, OOXML's had)."""
+    from . import wordtext
+
+    wanted = ("WordDocument", "0Table", "1Table")
+    try:
+        streams = _dissect_streams(data, wanted, MAX_WORD_STREAM)
+    except Exception:
+        try:
+            streams = cfb_streams(data, wanted, MAX_WORD_STREAM)
+        except ValueError:
+            return
+    if "WordDocument" not in streams:
+        return
+    try:
+        text = wordtext.text(streams["WordDocument"], streams)
+    except (wordtext.WordTextError, struct.error) as exc:
+        found["text_note"] = f"no text preview: {exc}"
+        return
+    if text:
+        from .mailstore import PREVIEW, preview
+
+        found["text_preview"] = preview(text, PREVIEW)
 
 
 def _xml_values(raw: bytes, names: dict, prefixed: bool) -> dict:

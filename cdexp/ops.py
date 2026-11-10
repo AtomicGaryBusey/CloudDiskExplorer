@@ -2047,10 +2047,11 @@ def run_doc_meta(session, opts, log) -> Result:
             note = "; ".join(filter(None, [note, f"created {(made - saved) // 1_000_000_000} s after its last save: "
                                                  f"the document's own times disagree (a clock changed, the "
                                                  f"properties edited, or a tool that set one and not the other)"]))
+        note = "; ".join(filter(None, [note, meta.get("text_note")]))  # a .doc's text that could not be read
         return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
-                "note": note}
+                "note": note or None}
 
     owners: dict = {}
 

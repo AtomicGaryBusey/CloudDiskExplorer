@@ -1,0 +1,91 @@
+"""Word 97-2003 documents' text (cdexp/wordtext.py; doc-meta's text_preview on a .doc). The cdexp MCP server's round
+r1109: the Data Leakage removable media's .doc files had no preview, though OOXML documents did.
+
+tests/fixtures/doc-textutil-table.doc was written by macOS's textutil (`textutil -convert doc`, from HTML with two
+paragraphs, a 2x2 table and non-ASCII text): one UTF-16 piece, table cell and row marks. The rest is built here:
+one-byte (Windows-1252) pieces stored out of order as a fast save leaves them, a Prc before the piece table, fields,
+and documents whose text is not read."""
+
+import struct
+from pathlib import Path
+
+import pytest
+
+from cdexp import docmeta, wordtext
+
+FIXTURE = Path(__file__).parent / "fixtures" / "doc-textutil-table.doc"
+
+
+def test_a_real_doc_gives_its_text_table_and_all():
+    meta = docmeta.read(FIXTURE.read_bytes())
+    assert meta["text_preview"] == ("Quarterly figures, confidential. See the plan today. Cell A1 Cell A2 Cell B1 "
+                                    "Cell B2 Résumé: 価格.")
+
+
+def _doc(pieces, ccp_text, flags=0x0200, n_fib=193, prc=b""):
+    """(WordDocument, {table stream}) for pieces of (text, one byte a character), in WordDocument's order given, each
+    placed at the CP order the list's second element gives: [(text, compressed, first CP)]."""
+    word = bytearray(0x400)
+    struct.pack_into("<HH", word, 0, wordtext.FIB_IDENT, n_fib)
+    struct.pack_into("<H", word, 0x0A, flags)
+    struct.pack_into("<I", word, 0x4C, ccp_text)
+    placed = []
+    for text, compressed, cp in pieces:
+        at = len(word)
+        word += text.encode("cp1252" if compressed else "utf-16-le")
+        placed.append((cp, cp + len(text), at * 2 | 0x40000000 if compressed else at))
+    placed.sort()
+    cps = [first for first, _, _ in placed] + [placed[-1][1]]
+    plc = struct.pack(f"<{len(cps)}I", *cps) + b"".join(struct.pack("<HIH", 0, place, 0) for _, _, place in placed)
+    clx = prc + b"\x02" + struct.pack("<I", len(plc)) + plc
+    table = bytes(16) + clx
+    struct.pack_into("<II", word, 0x01A2, 16, len(clx))
+    return bytes(word), {"1Table" if flags & 0x0200 else "0Table": table}
+
+
+def test_pieces_are_read_in_character_order_whatever_their_place():
+    # A fast save appends edits: the second piece of the text is stored first.
+    word, tables = _doc([("world.\r", True, 6), ("Hello ", True, 0)], 13,
+                        prc=b"\x01" + struct.pack("<H", 3) + b"abc")
+    assert wordtext.text(word, tables) == "Hello world."
+    # one byte a character is Windows-1252, two UTF-16; and the main document ends at ccpText
+    word, tables = _doc([("caf\xe9 ", True, 0), ("価格\rfootnote", False, 5)], 7, flags=0)
+    assert wordtext.text(word, tables) == "café 価格"
+
+
+def test_fields_show_their_result_not_their_code():
+    text = "See \x13 HYPERLINK \"http://example.org/\" \x14the plan\x15 and page \x13PAGE\x143\x15.\rNext\x1epart\x1f.\x01"
+    word, tables = _doc([(text, True, 0)], len(text))
+    assert wordtext.text(word, tables) == "See the plan and page 3.\nNext-part."
+
+
+@pytest.mark.parametrize("change, message", [
+    (dict(flags=0x0300), "encrypted"),
+    (dict(n_fib=104 - 4), "Word 6 or 95"),
+])
+def test_text_it_does_not_read_is_said_to_be_such(change, message):
+    word, tables = _doc([("x", True, 0)], 1, **change)
+    with pytest.raises(wordtext.WordTextError, match=message):
+        wordtext.text(word, tables)
+
+
+def test_damaged_or_crafted_tables_are_refused_not_read_past():
+    word, tables = _doc([("Hello", True, 0)], 5)
+    with pytest.raises(wordtext.WordTextError, match="no 1Table stream"):
+        wordtext.text(word, {})
+    short = bytearray(word)
+    struct.pack_into("<I", short, 0x01A6, 1 << 30)                 # lcbClx past the table stream
+    with pytest.raises(wordtext.WordTextError, match="outside the table stream"):
+        wordtext.text(bytes(short), tables)
+    with pytest.raises(wordtext.WordTextError, match="runs past the end of WordDocument"):
+        wordtext.text(word[:-3], tables)                            # the piece's bytes cut off
+    with pytest.raises(wordtext.WordTextError, match="not a Word 97-2003 document"):
+        wordtext.text(b"\0" * 0x400, tables)
+
+
+def test_doc_meta_says_why_a_doc_has_no_preview(monkeypatch):
+    def refuse(word, tables):
+        raise wordtext.WordTextError("the document is encrypted (fEncrypted): its text is not read")
+    monkeypatch.setattr(wordtext, "text", refuse)
+    meta = docmeta.read(FIXTURE.read_bytes())
+    assert "text_preview" not in meta and meta["text_note"].startswith("no text preview: the document is encrypted")

@@ -197,7 +197,9 @@ def test_a_compound_file_with_no_mini_fat():
         OLE(io.BytesIO(data))
     found = docmeta.read(data)
     assert found == {"format": "OLE", "title": "[secret]", "author": "company",
-                     "last_saved": (FT - docmeta.FILETIME_EPOCH) * 100}
+                     "last_saved": (FT - docmeta.FILETIME_EPOCH) * 100,
+                     # its WordDocument stream is a placeholder, with no FIB: said, not read (wordtext.py)
+                     "text_note": "no text preview: not a Word 97-2003 document (no FIB at the start of WordDocument)"}
 
 
 @pytest.mark.parametrize("difat", [False, True])

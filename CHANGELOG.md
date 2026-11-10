@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1109: remote reads, failures and years
+- **Added:** `doc-meta`'s `text_preview` for Word 97-2003 `.doc` files, read through the piece table as [MS-DOC]
+  gives it (one-byte and UTF-16 pieces in character order, a fast save's included; fields as their results; table
+  cells as lines). An encrypted `.doc`, or one of Word 6 or 95, has none, and the row's note says why (feature
+  `doc-meta-doc-text`). Checked on a `.doc` macOS's textutil wrote; the Data Leakage removable media's are next.
 - **Added:** `explorer` lists Office's File MRU and Place MRU per application and version (per signed-in account from
   Office 2013 on), `Item 1` the most recent, with a new `opened` column: when each was last opened, from the value's
   `[T...]` FILETIME, which had been left for the reader to decode (feature `explorer-office-mru`).
