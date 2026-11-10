@@ -132,6 +132,21 @@ case), and the messages and docs on private files say what each platform does (p
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
+- **The MCP server's eval round r1110 (2026-11-10, 18 runs, cdexp 6c9aca6; transcripts in the server's private eval
+  data, read in place).** Open, most useful first: 1. `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
+  Menu and NetHood shortcuts left out, and nothing says which folders were covered). 2. long jobs lost to a passing
+  network error (fat-orphans and udf-history after 13 min, udf-history at 55%, evtx losing 4 logs and saying done,
+  prefetch's 5 read failures): retry each failed item, or rerun only those. 3. search_bytes over a whole disk cut off
+  ("ReadError", read_failed) with no resume point. 4. volume_info's `last_mounted_on` read to the field's end, not its
+  NUL ("/\u0000arget"). 5. zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
+  said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. prefetch rows with no
+  .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. browser-history: Chrome rows sharing one cut URL
+  with different search_terms; omnibox and results-page near-duplicate pairs. 8. jumplists name IE 11 "Internet
+  Explorer 8 / 9" by its AppID. 9. journal: a rename into $Recycle.Bin has no deleted_as "recycled". 10.
+  clock-changes: a forward jump after records already stamped past it, unexplained (a note on a jump made at boot).
+  Carried over: recycle-bin rows found only in a shadow copy neither typed nor hashed; mail attachments unhashed, and
+  attachment_count 0 where the body says files are attached; on ext, `ls /tmp` shows no deleted entries ext-deleted
+  lists, and find's owner is null; `@INODE` of a deleted inode a bare not_found.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that
