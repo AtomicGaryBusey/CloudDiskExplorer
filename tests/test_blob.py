@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import types
 
 import pytest
@@ -619,4 +620,81 @@ def test_a_patient_job_gives_up_after_the_waits_and_a_cancel_ends_them(tmp_path,
                 disk.read(4096)
         assert len(gets) == blob.RETRIES and mine["count"] == 1
     finally:
+        server.shutdown()
+
+
+def test_a_patience_budget_begins_no_wait_that_would_end_past_it(tmp_path, monkeypatch):
+    """A raw download is patient within blob.RAW_PATIENCE (under the cdexp MCP server's 600 s read timeout): a wait
+    that would end past the budget is not begun, and the read is given up and counted once."""
+    import pytest
+
+    from cdexp import blob
+
+    waits, now = [], [0.0]
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(blob.time, "monotonic", lambda: now[0])
+
+    def sleep(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+    monkeypatch.setattr(blob.time, "sleep", sleep)
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(256 * 1024))
+    server, url, gets = _faulty_server(image, lambda n, r: 502)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=64 * 1024)
+        real = disk._attempts
+
+        def attempts(*args):          # each round of attempts takes 50 s
+            try:
+                return real(*args)
+            finally:
+                now[0] += 50
+        disk._attempts = attempts
+        with blob.FAILED_REQUESTS.counted(patient=True, budget=100) as mine:
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+    finally:
+        server.shutdown()
+    # 50 s after the start, a 15 s wait ends at 65 (begun); 115 s in, a 30 s wait would end at 145: given up
+    assert [w for w in waits if w] == [15] and len(gets) == 2 * blob.RETRIES and mine["count"] == 1
+
+
+def test_a_raw_download_waits_out_an_outage(tmp_path, monkeypatch):
+    """The cdexp MCP server's round r1110: search_bytes over a whole remote disk was cut off by a passing outage. The
+    GUI's raw download now waits it out, as an analysis job does, within RAW_PATIENCE."""
+    import urllib.request
+
+    from cdexp import blob
+    from cdexp.gui.server import make_server
+
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    data = os.urandom(512 * 1024)
+    image = tmp_path / "img"
+    image.write_bytes(data)
+    failing = {"on": False, "left": 0}
+
+    def fault(n, r):
+        if failing["on"] and failing["left"] > 0:
+            failing["left"] -= 1
+            return 503
+        return None
+    server, url, gets = _faulty_server(image, fault)
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        from tests.test_gui import Client
+    except ImportError:
+        from test_gui import Client
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "r", "url": url}, expect=201)
+        failing.update(on=True, left=2 * blob.RETRIES)        # two rounds of attempts fail, then the source is back
+        response, raw = gui.request("GET", "/api/disks/r/raw?offset=0&length=524288")
+        assert response.status == 200 and raw == data and failing["left"] == 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()
+        app.library.close()
         server.shutdown()

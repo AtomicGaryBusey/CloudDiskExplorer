@@ -12,6 +12,9 @@ measured and validated.
   and 120 s with the retries again after each, before it is given up. While it waits, the job's `source_waiting`
   says so; a cancel ends the wait at once; a read that then succeeds is counted in `reads_recovered`, with a note
   (feature `job-outage-wait`). Probes, and reads outside a job (a listing, the CLI), fail as soon as before.
+- **Fixed:** the GUI's raw download (`GET .../raw`, the MCP server's search_bytes) was cut off by a passing outage of
+  a remote source. It now waits the outage out too, within 240 s of the read's first attempt, under a client's 600 s
+  read timeout (feature `raw-outage-wait`).
 - **Added:** `lnk --all` (`all: true`) reads every `.lnk` on the volume, live and deleted. With the default, which reads
   only the users' Recent folders, the summary's `covered` says so and `elsewhere` counts the other `.lnk` files, and a
   note names their folders with the most first (feature `lnk-coverage`). On the CFReDS Hacking Case the default read

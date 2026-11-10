@@ -65,6 +65,10 @@ MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job
 # and udf-history lost after 13 minutes, evtx 4 logs, prefetch 5 files). Requests outside a patient job (a listing, a
 # file opened by hand) fail as before, at once.
 PATIENT_WAITS = (15, 30, 60, 120)
+# A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
+# a client waits for each read of the body, and the cdexp MCP server's waits 600 s. A wait that would end past it
+# is not begun, so a read is given up within the budget and one round of attempts (up to RETRIES request timeouts).
+RAW_PATIENCE = 240
 
 
 class _Failures:
@@ -93,13 +97,16 @@ class _Failures:
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
 
     @contextlib.contextmanager
-    def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None):
+    def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None,
+                budget: float | None = None):
         """The failures of the requests made in this block, from this thread or the threads it hands reads to:
         {"count": N, "requests": [{"source", "offset", "length"}, ...], "recovered": N}. With `patient`, a request
         that fails retryably waits out PATIENT_WAITS before it is given up; `recovered` counts the ones that then
         succeeded. A set `stop` (the job's cancel) ends a wait at once; `waiting(text or None)` is told of each wait
-        and of its end."""
-        mine = {"count": 0, "requests": [], "recovered": 0, "patient": patient, "stop": stop, "waiting": waiting}
+        and of its end; with `budget`, no wait is begun that would end more than that many seconds after the read's
+        first attempt."""
+        mine = {"count": 0, "requests": [], "recovered": 0, "patient": patient, "stop": stop, "waiting": waiting,
+                "budget": budget}
         token = _JOB_FAILURES.set(mine)
         try:
             yield mine
@@ -490,17 +497,20 @@ class RemoteDisk(io.RawIOBase):
         mine = _JOB_FAILURES.get()
         waits = (PATIENT_WAITS if mine is not None and mine.get("patient") and not getattr(_probing, "on", False)
                  else ())
+        began = time.monotonic()
         for round_ in range(len(waits) + 1):
             final = round_ == len(waits)
             try:
                 response = self._attempts(method, byte_range, url, headers, final)
             except RemoteError as exc:
                 stop = mine.get("stop") if mine is not None else None
-                if final or not exc.retry or (stop is not None and stop.is_set()):
-                    if not final and exc.retry:        # cancelled during an outage: counted as given up
+                wait = 0 if final else waits[round_]
+                budget = mine.get("budget") if mine is not None else None
+                late = budget is not None and time.monotonic() - began + wait > budget
+                if final or not exc.retry or late or (stop is not None and stop.is_set()):
+                    if not final and exc.retry:        # cancelled, or out of time, during an outage: given up
                         FAILED_REQUESTS.add(where(url or self.url), byte_range)
                     raise
-                wait = waits[round_]
                 if mine.get("waiting"):
                     mine["waiting"](f"the disk's source did not answer ({exc}); waiting {wait} s before trying "
                                     f"again ({round_ + 1} of {len(waits)})")

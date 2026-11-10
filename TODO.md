@@ -140,7 +140,8 @@ case), and the messages and docs on private files say what each platform does (p
   network error (fat-orphans and udf-history after 13 min, udf-history at 55%, evtx losing 4 logs and saying done,
   prefetch's 5 read failures): retry each failed item, or rerun only those. 3. (answered 2026-11-10: the MCP server's own tool; cdexp's raw
   download, on a failed source read, resets the connection (RST, which can drop bytes still unsent), so what a client
-  received is a prefix of the range: offset plus the bytes received, less the longest pattern's length less one, is a safe resume point, and the raw route takes any offset)
+  received is a prefix of the range: offset plus the bytes received, less the longest pattern's length less one, is a safe resume point, and the raw route takes any offset; and since then the raw
+  route waits out an outage within 240 s, `raw-outage-wait`, the MCP server's read timeout being 600 s)
   search_bytes over a whole disk cut off ("ReadError", read_failed) with no resume point. 4. volume_info's `last_mounted_on` read to the field's end, not its
   NUL ("/\u0000arget"). 5. zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
   said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. prefetch rows with no
