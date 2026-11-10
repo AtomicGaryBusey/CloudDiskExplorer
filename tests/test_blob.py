@@ -518,7 +518,8 @@ def test_each_job_counts_only_its_own_failed_reads(tmp_path, range_server):
 
     def fetch(first, count):
         if first == 4:                         # one run of the prefetch fails, in a pool thread
-            blob.FAILED_REQUESTS.add("http://127.0.0.1/disk.vhd", (first * disk.page, (first + count) * disk.page - 1))
+            blob.FAILED_REQUESTS.add(blob.where("http://127.0.0.1/s/TOKEN?sig=SECRET"),
+                                     (first * disk.page, (first + count) * disk.page - 1))
             raise OSError("gave up")
         real(first, count)
     disk._fetch_run = fetch
@@ -539,7 +540,10 @@ def test_each_job_counts_only_its_own_failed_reads(tmp_path, range_server):
             disk._ensure([0, 4, 8], parallel=True)
     done.set()
     t.join(10)
-    assert mine == {"count": 1, "requests": [{"source": "http://127.0.0.1/disk.vhd", "offset": 4 * 65536,
-                                              "length": 65536}]}
+    (failed,) = mine["requests"]
+    assert mine["count"] == 1 and (failed["offset"], failed["length"]) == (4 * 65536, 65536)
+    # result data never names the host, the file or the credential (the commit security review of 7e675fa)
+    assert failed["source"] == "the disk's source" and len(failed["file"]) == 12
+    assert not any(word in json.dumps(failed) for word in ("127.0.0.1", "TOKEN", "SECRET"))
     assert seen["other"] == {"count": 0, "requests": []}
     assert blob.FAILED_REQUESTS.count == before + 1

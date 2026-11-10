@@ -26,7 +26,7 @@ measured and validated.
   this way, or any open whose source did not answer, `503 source_unreachable` with `retry: true`, where it had been
   `no_disk` or `open_failed` by the path taken (feature `source-unreachable`).
 - **Changed:** an analysis's `read_failures` counts that job's own failed requests (its thread's and its prefetch
-  threads'), where it was the server process's; `failed_reads` names each one's source file and byte range, and the
+  threads'), where it was the server process's; `failed_reads` gives each one's byte range and a digest telling the set's files apart (never the host or file name), and the
   note no longer promises notes naming what was left out (feature `read-failures-per-job`).
 - **Fixed:** `text-logs` with no time zone known gave syslog lines (auth.log, syslog) a null `time_local`: their year
   came only from boots or the last-write time in local time. The year now rests on the last-write time in UTC,

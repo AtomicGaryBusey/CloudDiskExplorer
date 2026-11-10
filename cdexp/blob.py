@@ -63,8 +63,8 @@ MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job
 
 class _Failures:
     """Requests that failed after every retry. `count` is this process's; a job that runs in `counted()` also gets
-    its own list (the requests made by its thread and the prefetch threads it started), each with the source file and
-    byte range asked for (the cdexp MCP server's round r1109: the process's count put one job's failures in another's
+    its own list (the requests made by its thread and the prefetch threads it started), each with a digest naming the
+    source file and the byte range asked for (the cdexp MCP server's round r1109: the process's count put one job's failures in another's
     result)."""
 
     def __init__(self):
@@ -78,7 +78,12 @@ class _Failures:
             if mine is not None:
                 mine["count"] += 1
                 if len(mine["requests"]) < MAX_FAILURES_KEPT:
-                    mine["requests"].append({"source": source, "offset": byte_range[0] if byte_range else None,
+                    # Result data, which goes into reports: "the disk's source", as row notes say since r1104, never
+                    # the host or file name (a share link's last path segment can be its token). `file` tells the
+                    # files of a set apart: a one-way digest of where(), the same for every request to that file.
+                    file = hashlib.sha256(source.encode()).hexdigest()[:12] if source else None
+                    mine["requests"].append({"source": SOURCE, "file": file,
+                                             "offset": byte_range[0] if byte_range else None,
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
 
     @contextlib.contextmanager

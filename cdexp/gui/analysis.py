@@ -871,7 +871,7 @@ class Analyses:
                 result.summary["failed_reads"] = failures["requests"]
                 result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
                                        "job ran (a server error, or the connection lost): what they held is missing "
-                                       "from these results. failed_reads gives each one's source file and byte range"
+                                       "from these results. failed_reads gives each one's byte range in the source's files"
                                        + (f" (the first {len(failures['requests'])})"
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "
