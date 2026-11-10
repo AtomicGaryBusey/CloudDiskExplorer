@@ -114,7 +114,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "folder_depth": 3, "into_images": False,
+                    "folder_depth": 3, "into_images": False, "older_first": False,
                     "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -622,6 +622,7 @@ class Analyses:
                 raise ApiError(400, "folder_depth must be a whole number from 1 to 64", "bad_request")
             opts["folder_depth"] = depth
             opts["into_images"] = body.get("into_images") is True
+            opts["older_first"] = body.get("older_first") is True
         return argparse.Namespace(**opts)
 
     def _indexed_volumes(self, disk_state) -> list:

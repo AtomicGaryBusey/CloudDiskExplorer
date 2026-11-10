@@ -9,6 +9,7 @@ the same renderer's output, byte for byte. Errors are raised as SystemExit with 
 
 from __future__ import annotations
 
+import argparse
 import bisect
 import collections
 import csv
@@ -8615,7 +8616,53 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
     return rows
 
 
+def _side_time(session) -> tuple[int | None, str | None]:
+    """(UTC ns, what it rests on) of the moment a diff side shows: a shadow copy's creation, or an EnCase image's
+    acquisition in UTC; (None, None) when neither is known."""
+    import datetime
+
+    volume = getattr(session, "volume", None)
+    created = getattr(volume, "created_ns", None)
+    if created:
+        return created, f"shadow copy {getattr(volume, 'label', '?')} made {cli._time(created)}"
+    acquired = _acquired(session)
+    if acquired and acquired.endswith(" UTC"):
+        try:
+            when = datetime.datetime.strptime(acquired, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)
+        except ValueError:
+            return None, None
+        return int(when.timestamp()) * 1_000_000_000, f"acquired {acquired} (its EnCase header)"
+    return None, None
+
+
+def diff_order(a, b) -> dict:
+    """Which side of a diff shows the earlier moment: {"older": "A", "B" or None, "basis": why}. A shadow copy is older
+    than the volume it is a copy of (the same source, its base label) even when no acquisition time is known; else
+    the shadow copies' creation and the images' acquisition times are compared (the cdexp MCP server's round r1109:
+    a live-first diff of a shadow copy read history backwards)."""
+    (ta, why_a), (tb, why_b) = _side_time(a), _side_time(b)
+    labels = [getattr(getattr(s, "volume", None), "label", "") or "" for s in (a, b)]
+    same_source = getattr(a, "source", None) is not None and getattr(a, "source", None) == getattr(b, "source", None)
+    for older, (copy, base) in (("A", labels), ("B", labels[::-1])):
+        if same_source and "@vss" in copy and copy.partition("@vss")[0] == base:
+            return {"older": older, "basis": f"{copy} is a shadow copy of volume {base}"}
+    if ta is not None and tb is not None and ta != tb:
+        return {"older": "A" if ta < tb else "B", "basis": f"A: {why_a}; B: {why_b}"}
+    return {"older": None, "basis": "not known: neither side is a shadow copy of the other, and their times are not "
+                                    "both known" if ta is None or tb is None else "both show the same moment"}
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
+    order = diff_order(a, b)
+    swapped = False
+    if getattr(opts, "older_first", False) and order["older"] == "B":
+        # --older-first: the earlier side as A, so "added" is what appeared and "removed" what went
+        a, b, swapped = b, a, True
+        opts = argparse.Namespace(**{**vars(opts), "root_a": getattr(opts, "root_b", None),
+                                     "root_b": getattr(opts, "root_a", None),
+                                     "label_a": getattr(opts, "label_b", None),
+                                     "label_b": getattr(opts, "label_a", None)})
+        order = {"older": "A", "basis": order["basis"]}
     case_insensitive = a.case_insensitive and b.case_insensitive
     into_images = bool(getattr(opts, "into_images", False))
     images: list = []               # changed disk images, (row in A, row in B)
@@ -8666,6 +8713,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     def key_of(path: str) -> str:
         return path.lower() if case_insensitive else path
+
+    def born_alike(x, y) -> bool | None:
+        """Whether two entries of one record number were created at the same moment: a move or rename keeps a
+        record's created time, a record used again for another file or folder has that one's (the cdexp MCP server's
+        round r1109: a Recycle Bin folder in a shadow copy and Eraser's Logs folder, made after it in the same MFT
+        record, were called one directory moved). None when either side has none."""
+        if x["btime"] is None or y["btime"] is None:
+            return None
+        return x["btime"] == y["btime"]
 
     def same_path(x, y):
         return shift(key_of(relative(x["path"], roots[0]))) == key_of(relative(y["path"], roots[1]))
@@ -8730,16 +8786,25 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     # record, then its whole subtree compared at the new place, so a move is one line, not one per file.
     moved_dirs: dict[str, str] = {}
     moved_from: dict[str, str] = {}   # each moved directory's path in A as stored (keys are lowercase where case is not
+    moved_how: dict[str, str] = {}
+    reused: list[tuple[str, str]] = []    # (path in A, path in B) of records another file or folder took up
     if stable:                        # told apart, and must not be shown)
-        new_dirs = {row["ref"]: key for key, rows in new.items() for row in rows
+        new_dirs = {row["ref"]: (key, row) for key, rows in new.items() for row in rows
                     if row["kind"] == "dir" and not row["deleted"] and row["ref"] is not None}
         for key, rows in sorted(old.items()):
             for row in rows:
-                target = new_dirs.get(row["ref"]) if row["kind"] == "dir" and not row["deleted"] else None
+                target, there = new_dirs.get(row["ref"], (None, None)) if row["kind"] == "dir" and not row["deleted"] \
+                    else (None, None)
                 if target is not None and target != key and key not in new and \
                         not any(key.startswith(moved + "/") for moved in moved_dirs):
+                    born = born_alike(row, there)
+                    if born is False:     # the record number freed and used again by another folder: not a move
+                        reused.append((row["path"], there["path"]))
+                        continue
                     moved_dirs[key] = target
                     moved_from[key] = row["path"]
+                    moved_how[key] = "directory, same record" + (
+                        " and created time" if born else " (no created time on both sides to check it by)")
     if moved_dirs:
         def moved_key(key):
             for source, target in moved_dirs.items():
@@ -8828,7 +8893,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         candidates = [c for c in added if id(c) not in used and c[1]["size"] == row["size"]]
         how, found = None, []
         if stable and row["ref"] is not None:
-            found, how = [c for c in candidates if c[1]["ref"] == row["ref"]], "same record"
+            same = [c for c in candidates if c[1]["ref"] == row["ref"]]
+            found = [c for c in same if born_alike(row, c[1]) is not False]
+            reused.extend((row["path"], c[1]["path"]) for c in same if born_alike(row, c[1]) is False)
+            how = "same record" + (" and created time" if found and born_alike(row, found[0][1]) else
+                                   " (no created time on both sides to check it by)" if found else "")
         if not found and row["btime"] is not None:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
         if not found and hashing and candidates and len(candidates) <= 16:
@@ -8871,7 +8940,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         changes.append(("moved", arrived[1], how, gone[1]["path"]))
     for source, target in sorted(moved_dirs.items()):
         row = next(r for r in new[target] if r["kind"] == "dir")
-        changes.append(("moved", row, "directory, same record", moved_from[source]))
+        changes.append(("moved", row, moved_how[source], moved_from[source]))
     changes.sort(key=lambda c: (c[1]["path"].lower() if case_insensitive else c[1]["path"], c[0]))
 
     if opts.only:
@@ -8974,10 +9043,19 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     acquired = [_acquired(session) for session in (a, b)]
     if all(acquired):
         result.summary["acquired"] = {"a": acquired[0], "b": acquired[1]}
-        if acquired[0] > acquired[1] and all(t.endswith(" UTC") for t in acquired):
-            result.notes.append(f"A was acquired after B (A {acquired[0]}, B {acquired[1]}, as their EnCase headers "
-                                f"say): \"added\" means it was in the earlier image and gone from the later one; "
-                                f"swap them to read the changes forward in time")
+    result.summary["sides_order"] = {**order, "swapped": swapped}
+    if swapped:
+        result.notes.append(f"--older-first: the sides were swapped, so A is the earlier ({order['basis']}): "
+                            f"\"added\" is what appeared after it, \"removed\" what went")
+    elif order["older"] == "B":
+        result.notes.append(f"B is the earlier side ({order['basis']}): \"added\" means it was in the earlier one "
+                            f"and is gone from the later; \"removed\" that it appeared later. --older-first "
+                            f"(older_first) swaps them to read the changes forward in time")
+    if reused:
+        result.summary["records_reused"] = len(reused)
+        result.notes.append(f"{len(reused)} record number(s) held another file or folder on each side (the created "
+                            f"times differ: freed and used again), so they are not taken for moves, e.g. "
+                            + "; ".join(f"{cli._printable(x)} in A, {cli._printable(y)} in B" for x, y in reused[:3]))
     if hashing:
         tally = collections.Counter(r["hash"] for r in rows if r.get("hash"))
         result.summary["hash"] = dict(tally)

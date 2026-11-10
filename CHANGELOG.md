@@ -6,6 +6,14 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1109: remote reads, failures and years
+- **Fixed:** `diff` called two entries of one record number a move, though another file or folder had taken up the
+  freed record (on the Data Leakage PC, live against its shadow copy, a Recycle Bin folder and Eraser's Logs folder,
+  made after the copy). A move by record now needs the same created time too, which a move keeps; the rest are
+  counted (`records_reused`). The details say `same record and created time`, or that no created time was there to
+  check by (feature `diff-record-reuse`).
+- **Added:** `diff`'s summary says which side is the earlier (`sides_order`: a shadow copy of the other side, or the
+  shadow copies' and images' times), a note says so when it is B, and `--older-first` (`older_first`) swaps the
+  sides then, so changes read forward in time (feature `diff-sides-order`).
 - **Fixed:** on a shadow copy, a mail store or Windows Search database that Windows removed from the copy as it made
   it (FilesNotToSnapshot's `OutlookOST`; Windows Search's own files) was reported as a file the reader could not open
   ("not a PST/OST/PAB file libpff can open", "no SystemIndex_0A table: not a Windows Search index"). `mail` and

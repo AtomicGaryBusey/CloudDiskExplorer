@@ -5698,6 +5698,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--noise", choices=["include", "exclude", "only"], default="include",
                    help="changes the system makes on its own (Spotlight, fseventsd, ._ files, browser caches, "
                         "the search index, paging files): marked (include), left out, or alone")
+    p.add_argument("--older-first", action="store_true",
+                   help="swap the sides when B is the earlier (a shadow copy of A, or acquired before it), so "
+                        "'added' is what appeared and 'removed' what went")
     p.add_argument("--label-a", metavar="NAME", help="what to call A in the output (e.g. 'shadow copy 2026-10-01')")
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")

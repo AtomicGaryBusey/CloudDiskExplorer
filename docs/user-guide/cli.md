@@ -4871,7 +4871,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -4913,6 +4913,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--exclude PATTERN` | Leave out entries whose whole path matches (`*` and `?`, ignoring case), as [`find --exclude`](#find); repeatable. `--exclude '*/AppData/*'` leaves out every profile's AppData |
 | `--deleted` | Include deleted entries (see below) |
 | `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
+| `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
 | `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved` or `deleted`. Can be repeated. |
 | `--json` | Print a JSON list of `{change, path, kind, size, detail}` (and `from` for a move) instead |
@@ -4941,9 +4942,12 @@ local time) and to NTFS, HFS+ or a UDF disc show this. The files are still liste
 **Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly
 one candidate matches it, and the detail says how:
 
-- `same record`: the same MFT segment or inode (NTFS, ReFS, ext, XFS, APFS, HFS+, where a file keeps it when it
-  moves). A moved directory is matched this way too and listed once (`directory, same record`): its contents are
-  compared at the new place;
+- `same record and created time`: the same MFT segment or inode (NTFS, ReFS, ext, XFS, APFS, HFS+, where a file
+  keeps it when it moves) and the same created time, which a move keeps. A record freed and used again by another
+  file or folder has that one's created time: it is not taken for a move, and a note counts them (the summary's
+  `records_reused`). Where either side has no created time (ext3), the record alone decides, and the detail says
+  `same record (no created time on both sides to check it by)`. A moved directory is matched this way too and
+  listed once (`directory, same record and created time`): its contents are compared at the new place;
 - `same created time and size`: on file systems whose record numbers do not follow a file (FAT and exFAT, where they
   are a directory entry's place), or when the record changed;
 - `same contents (SHA-256) and size`: with `--hash`, for a copy made at the new place and the old one removed.
@@ -4977,8 +4981,12 @@ M /$MFT   (size 262144 -> 2621440)
 + /mid.txt
 ```
 
-When both are EnCase (E01) images, a note says if A was acquired after B, as their headers say (then `added` means
-in the earlier image only: swap them to read forward in time); the JSON summary's `acquired` gives both.
+**Which side is earlier.** The JSON summary's `sides_order` says which side shows the earlier moment (`older`: `A`,
+`B` or null) and why (`basis`): a shadow copy is earlier than the volume it is a copy of; otherwise shadow copies'
+creation times and EnCase (E01) images' acquisition times in UTC are compared (the summary's `acquired` gives both
+images' as their headers say). When B is the earlier, a note says so: `added` then means in the earlier side only.
+`--older-first` swaps the sides in that case, with their roots and labels, so the changes read forward in time
+(`swapped` true, and a note).
 
 Output lines start with `+` (only in B), `-` (only in A), `M` (in both, changed), `R` (moved) or `D` (deleted). The
 counts, the labels and the filters go to stderr.

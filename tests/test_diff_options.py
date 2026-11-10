@@ -47,7 +47,9 @@ def test_moves_by_record_and_by_creation_time(tmp_path):
                                 ("/kept.txt", "file", 5, 42, 4 * SEC, 4 * SEC, 0)])
     changes, rows, result = _diff(_session(a), _session(b))
     assert changes == {("moved", "/archive", "/docs"), ("moved", "/new name.txt", "/old name.txt")}
-    assert {r["detail"] for r in rows} == {"directory, same record", "same record"}
+    # the record and, where both sides have one, the created time (the fixture's /docs has none)
+    assert {r["detail"] for r in rows} == {"directory, same record (no created time on both sides to check it by)",
+                                           "same record and created time"}
     assert result.summary["counts"]["moved"] == 2 and "2 moved" in result.notes[-1]
     # FAT's ref is a directory entry's place, not the file's: moves there go by creation time and size.
     fat_a = _index(tmp_path / "fa", [("/x.txt", "file", 9, 1000, 7 * SEC, 7 * SEC, 0),
@@ -137,20 +139,20 @@ def test_moves_windows_made(tmp_path, monkeypatch, capsys):
             "--exclude", "/System Volume Information*"]
     cli.main(base)
     assert capsys.readouterr().out.splitlines() == [
-        "R /docs -> /archive   (directory, same record)",
+        "R /docs -> /archive   (directory, same record and created time)",
         "- /copyme.bin",
         "- /doomed.txt",
         "+ /elsewhere",
         "+ /elsewhere/copyme.bin",
-        "R /old name.txt -> /new name.txt   (same record)"]
+        "R /old name.txt -> /new name.txt   (same record and created time)"]
     cli.main(base + ["--deleted", "--hash"])
     assert capsys.readouterr().out.splitlines() == [
-        "R /docs -> /archive   (directory, same record)",
+        "R /docs -> /archive   (directory, same record and created time)",
         "D /doomed.txt   (live in A, deleted in B)",
         "+ /elsewhere",
         "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
         "in B)   [hash: same]",
-        "R /old name.txt -> /new name.txt   (same record)   [hash: same]"]     # its contents compared too
+        "R /old name.txt -> /new name.txt   (same record and created time)   [hash: same]"]     # its contents compared too
 
 
 def test_a_moved_directory_keeps_its_case(tmp_path):
@@ -248,10 +250,13 @@ def test_a_acquired_after_b_is_said(tmp_path):
         return found
     later, earlier = "2012-07-16 15:17:45 UTC", "2012-07-03 16:10:22 UTC"
     _, _, result = _diff(session(a, later), session(b, earlier))
-    assert any(n.startswith(f"A was acquired after B (A {later}, B {earlier}") for n in result.notes)
+    assert any(n.startswith(f"B is the earlier side (A: acquired {later} (its EnCase header); B: acquired "
+                            f"{earlier}") for n in result.notes)
     assert result.summary["acquired"] == {"a": later, "b": earlier}
+    assert result.summary["sides_order"] == {"older": "B", "basis": f"A: acquired {later} (its EnCase header); B: "
+                                             f"acquired {earlier} (its EnCase header)", "swapped": False}
     _, _, result = _diff(session(a, earlier), session(b, later))
-    assert not any("acquired after" in n for n in result.notes)
+    assert not any("earlier side" in n for n in result.notes) and result.summary["sides_order"]["older"] == "A"
     _, _, result = _diff(_session(a), _session(b))                       # no E01: nothing said
     assert "acquired" not in result.summary
 
@@ -279,8 +284,8 @@ def test_hash_compares_a_moved_files_contents(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", stream)
     _, rows, _ = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True)
     moved = {r["path"]: (r["hash"], r["detail"]) for r in rows if r["change"] == "moved"}
-    assert moved["/archive/kept.doc"] == ("same", "same record")
-    assert moved["/archive/edited.doc"] == ("differs", "same record; contents differ (SHA-256)")
+    assert moved["/archive/kept.doc"] == ("same", "same record and created time")
+    assert moved["/archive/edited.doc"] == ("differs", "same record and created time; contents differ (SHA-256)")
     assert moved["/archive/lost.doc"][0] == "unreadable on side B"
     from cdexp.gui import server
 
@@ -485,3 +490,48 @@ def test_an_image_path_that_would_parse_elsewhere_is_refused_and_errors_are_scru
     ops._diff_into_images(side, side, [({"path": "/x.vhd"}, {"path": "/x.vhd"})], types.SimpleNamespace(), inside,
                           lambda m: None)
     assert "SECRET" not in inside["/x.vhd"]["error"] and "<redacted>" in inside["/x.vhd"]["error"]
+
+
+def test_a_record_used_again_by_another_folder_or_file_is_no_move(tmp_path):
+    """The cdexp MCP server's round r1109: on the Data Leakage PC, live against its shadow copy, Eraser's Logs folder
+    (created 2015-03-25 15:29:37, after the copy) took up the MFT record of a Recycle Bin folder the copy had, and diff
+    called it one directory moved, "same record". A move keeps a record's created time; one used again has the new
+    file's or folder's."""
+    a = _index(tmp_path / "a", [("/Eraser 6", "dir", 0, 20, 1 * SEC, 1 * SEC, 0),
+                                ("/Eraser 6/Logs", "dir", 0, 25354, 9 * SEC, 9 * SEC, 0),
+                                ("/new.txt", "file", 5, 600, 8 * SEC, 8 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/Eraser 6", "dir", 0, 20, 1 * SEC, 1 * SEC, 0),
+                                ("/$Recycle.Bin/$R55Z163", "dir", 0, 25354, 3 * SEC, 3 * SEC, 0),
+                                ("/old.txt", "file", 5, 600, 2 * SEC, 2 * SEC, 0)])
+    changes, rows, result = _diff(_session(a), _session(b))
+    assert not any(c[0] == "moved" for c in changes)
+    assert {("removed", "/Eraser 6/Logs", None), ("added", "/$Recycle.Bin/$R55Z163", None),
+            ("removed", "/new.txt", None), ("added", "/old.txt", None)} <= changes
+    assert result.summary["records_reused"] == 2
+    assert any(n.startswith("2 record number(s) held another file or folder on each side") for n in result.notes)
+
+
+def test_diff_says_which_side_is_older_and_puts_it_first_when_asked(tmp_path):
+    """The cdexp MCP server's round r1109: a diff of the live volume against its shadow copy reads history backwards
+    ("added" is what was in the copy and is gone). A shadow copy of the other side is the earlier one; --older-first
+    swaps them, roots and labels with them."""
+    a = _index(tmp_path / "a", [("/kept.txt", "file", 1, 1, SEC, SEC, 0),
+                                ("/new.txt", "file", 2, 2, 5 * SEC, 5 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/kept.txt", "file", 1, 1, SEC, SEC, 0),
+                                ("/gone.txt", "file", 3, 3, 2 * SEC, 2 * SEC, 0)])
+    live, copy = _session(a, "ntfs", "1"), _session(b, "ntfs", "1@vss1")
+    live.source = copy.source = "pc.E01"
+    changes, _, result = _diff(live, copy, label_a="live", label_b="copy")
+    assert result.summary["sides_order"] == {"older": "B", "basis": "1@vss1 is a shadow copy of volume 1",
+                                             "swapped": False}
+    assert ("added", "/gone.txt", None) in changes and any(n.startswith("B is the earlier side") for n in result.notes)
+    changes, _, result = _diff(live, copy, label_a="live", label_b="copy", older_first=True)
+    assert result.summary["sides_order"]["swapped"] is True and result.summary["a"] == "copy"
+    assert {("added", "/new.txt", None), ("removed", "/gone.txt", None)} <= changes
+    assert any(n.startswith("--older-first: the sides were swapped") for n in result.notes)
+    other = _session(b, "ntfs", "1@vss1")
+    other.source = "another.E01"            # not the same source: nothing known
+    assert _diff(live, other)[2].summary["sides_order"]["older"] is None
+    from cdexp import cli
+
+    assert cli.build_parser().parse_args(["diff", "x", "y", "--older-first"]).older_first is True
