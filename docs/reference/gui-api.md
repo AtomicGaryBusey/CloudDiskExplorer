@@ -422,7 +422,8 @@ While a read of the disk waits out an outage of its source (an analysis job's, o
 `job-outage-wait` and `raw-outage-wait`), the response carries `source_waiting`: what failed, never the host or
 file name, and which wait it is on, as a job's status gives it (feature `disk-source-waiting`; with the feature, no
 `source_waiting` means no read of this disk is waiting). The call then reads nothing and waits on no lock a read
-holds: it gives the cached layout without `indexed`, or, when the layout is not known yet or is being read,
+holds: it gives the cached layout, `indexed` from the local index files (left out only where that cannot be
+told), or, when the layout is not known yet or is being read,
 `layout_skipped: true` and no `volumes`; `refresh` is ignored.
 
 | Query parameter | Default | Meaning |

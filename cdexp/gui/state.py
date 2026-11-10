@@ -856,14 +856,29 @@ class DiskState:
     def layout(self, nowait: bool = False) -> dict | None:
         """Disk summary and volume list (filesystem detection is cached after the first call). With `nowait`, the
         cached layout only, without the volumes' indexed flags, and None when it is not known yet or the lock is
-        held (a layout being read): this reads nothing and waits on nothing."""
+        held (a layout being read): this reads nothing from the source and waits on nothing. `indexed` comes from
+        the local index files, with the cached offsets."""
         if nowait:
             if not self.lock.acquire(blocking=False):
                 return None
             try:
-                return None if self._layout is None else json.loads(json.dumps(self._layout))
+                if self._layout is None:
+                    return None
+                layout = json.loads(json.dumps(self._layout))
+                states = {}
+                for v in layout["volumes"]:
+                    states[v["label"]] = self._volumes.get(v["label"]) or self._volumes.setdefault(
+                        v["label"], VolumeState(self, v["label"]))
             finally:
                 self.lock.release()
+            for v in layout["volumes"]:
+                state = states[v["label"]]
+                offset = v.get("offset") if isinstance(v.get("offset"), int) else None
+                try:
+                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset)
+                except Exception:
+                    pass                # unknown: left out, as the MCP server takes it
+            return layout
         layout = self._detected()
         layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
                              for v in layout["volumes"]]
