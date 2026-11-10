@@ -137,9 +137,9 @@ case), and the messages and docs on private files say what each platform does (p
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that
   run only, not the batch), 3 (`text-logs-utc-year`), 4 (`read-failures-per-job`: per job, `failed_reads` with source
   and range; the udf-history note's promise dropped), 5 (`source-unreachable`; a probe with no answer no longer ends a
-  set). Not checked against a real remote E01 at the MCP server's scale; their next round is the test. Open: 6. index
-  directories missed through a timeout look empty in ls and find (/usr/php, /etc with kind "other" on the Linux web
-  server): which branch bypasses 9f48f6e's unreadable_dirs. 7. a shadow copy's open database (search-index's "no
+  set). Not checked against a real remote E01 at the MCP server's scale; their next round is the test. 6 (done 2026-11-10,
+  `find-unread-note`: /usr/php was recorded, and ls's X-Cdexp-Note said so, but find under it had no note; /etc was a
+  failed inode read the walk took for kind "other", now retried and recorded). Open: 7. a shadow copy's open database (search-index's "no
   SystemIndex_0A table", mail in libpff on 1@vss1): say the copy's file is unreadable, caught mid-write. 8. diff: an
   older-to-newer order (or A as the earlier acquisition); a "moved" row pairing an MFT record an unrelated folder
   reused. 9. carried over: evtx rows in time order; duplicate CustomDestinations rows in jumplists; Office File MRU in

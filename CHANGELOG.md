@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1109: remote reads, failures and years
+- **Fixed:** an entry whose inode a remote read missed (a timeout) became kind `other`, was never walked, and left no
+  gap in the index (`/etc` on the Linux web server read remotely, listing nothing). Its inode is read again as a
+  directory listing is, and one still unread is recorded among the unreadable directories, so `ls` and the build say
+  what is missing. `find` under an unreadable directory now carries the same note as `ls` (feature `find-unread-note`).
 - **Fixed:** reads of a remote E01 or Ex01 sent together took turns: one lock was held across every segment file's
   read, and the GUI's view of the image held another. One slow request held up every other read (the cdexp MCP
   server's round r1109: five to seven hive reads sent together all hit its 600 s limit, and took seconds one at a

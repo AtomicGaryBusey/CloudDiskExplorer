@@ -484,11 +484,27 @@ class _Unreadable:
         except Exception as exc:
             last = exc
         if ignore is None or not ignore(last):
-            self.count += 1
-            if len(self.paths) < MAX_UNREADABLE_KEPT:
-                self.paths[path] = f"{type(last).__name__}: {last}"[:500]
-            self.log(f"  unreadable directory {path}: {last}")
+            self.record(path, last)
         return None
+
+    def record(self, path: str, exc: BaseException, what: str = "") -> None:
+        self.count += 1
+        if len(self.paths) < MAX_UNREADABLE_KEPT:
+            self.paths[path] = f"{what}{type(exc).__name__}: {exc}"[:500]
+        self.log(f"  unreadable directory {path}: {what}{exc}")
+
+    def kind(self, path: str, read):
+        """read() of an entry's kind, tried again as a listing is when it fails on a remote read; when it still does,
+        "other", and the entry is recorded as unreadable: it may be a directory whose contents are then missing (the
+        cdexp MCP server's round r1109: /etc on a remote ext volume, kind "other" and listing nothing). Any other
+        failure (damage) is "other", as before."""
+        try:
+            return retry_remote(read, lambda exc, wait: self.log(f"  reading {path}'s inode failed on a remote read "
+                                                                 f"({exc}); trying again in {wait} s"))
+        except Exception as exc:
+            if _remote_failure(exc):
+                self.record(path, exc, "its inode could not be read, so whether it is a directory is not known: ")
+            return "other"
 
     def report(self, info: dict) -> dict:
         info["unreadable_dirs"] = self.count
@@ -1371,10 +1387,7 @@ def _walk(root, index: Index, log, kind_of) -> dict:
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
-            try:
-                kind = kind_of(child)
-            except Exception:
-                kind = "other"
+            kind = unreadable.kind(child_path, lambda: kind_of(child))
             link = None
             if kind == "symlink":
                 try:

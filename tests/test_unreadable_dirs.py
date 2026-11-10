@@ -118,6 +118,48 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     assert "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(" ", "%20")
     missing = server.json("GET", vol_url("t", label, "ls", path=f"/{windows}/System32/hello.txt"), expect=404)
     assert "could not be read when the index was built" in missing["error"]
+    # find under it says so too (the cdexp MCP server's round r1109: find under /usr/php, which the build could not
+    # read, matched nothing, and nothing said why)
+    response, raw = server.request("GET", vol_url("t", label, "find", pattern="*", under=f"/{windows}/System32"))
+    assert json.loads(raw) == [] and "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(
+        " ", "%20")
+    response, _ = server.request("GET", vol_url("t", label, "find", pattern="*", under="/"))
+    assert response.getheader("X-Cdexp-Note") is None
+
+
+class Unstat(Node):
+    """An entry whose inode read fails on a remote read `fail` times: its kind is not known until it is read."""
+
+    def __init__(self, *args, unstat=0, **kwargs):
+        self.unstat = 0
+        super().__init__(*args, **kwargs)       # sets filetype, through the setter
+        self.unstat = unstat
+
+    @property
+    def filetype(self):
+        if self.unstat:
+            self.unstat -= 1
+            raise RemoteError("example.org did not answer in time")
+        return self.real_type
+
+    @filetype.setter
+    def filetype(self, value):
+        self.real_type = value
+
+
+def test_an_entry_whose_inode_a_remote_read_missed_is_tried_again_then_recorded(tmp_path):
+    """The cdexp MCP server's round r1109: /etc on the Linux web server, read remotely, was kind "other" and listed
+    nothing, and the index had no gap recorded: the walk took a failed inode read for an entry of no known kind."""
+    etc = Unstat("etc", [Node("passwd", inum=21)], inum=20, unstat=1)
+    ix = _build(tmp_path, Node("", [etc], inum=10))
+    assert ix.lookup("/etc")["kind"] == "dir" and ix.lookup("/etc/passwd") is not None and ix.unreadable() == {}
+
+    etc = Unstat("etc", [Node("passwd", inum=21)], inum=20, unstat=99)
+    (tmp_path / "again").mkdir()
+    ix = _build(tmp_path / "again", Node("", [etc, Node("kept.txt", inum=13)], inum=10))
+    assert ix.lookup("/etc")["kind"] == "other" and ix.meta()["unreadable_dirs"] == "1"
+    assert ix.unreadable()["/etc"].startswith("its inode could not be read, so whether it is a directory is not known")
+    assert cli.unread_note(ix, "/etc").startswith("this directory could not be read")
 
 
 # -- HFS+ and APFS (apple.py): the MCP session's reviewer of 9f48f6e found their unreadable directories went only to
