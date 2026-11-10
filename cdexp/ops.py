@@ -2337,9 +2337,7 @@ def run_search_index(session, opts, log) -> Result:
                 # cdexp MCP server's round r1109: "no SystemIndex_0A table" on the Data Leakage PC's 1@vss1)
                 from .vssexclude import removed_from_snapshot
 
-                why = removed_from_snapshot(session, row)
-                if why:
-                    told[:] = [t for t in told if "not shut down cleanly" not in t]
+                why = removed_from_snapshot(session, row)   # beside every other note: none is dropped on it
                 told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
                             f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
@@ -4399,9 +4397,7 @@ def run_srum(session, opts, log) -> Result:
                 # cdexp MCP server's round r1109: "no SystemIndex_0A table" on the Data Leakage PC's 1@vss1)
                 from .vssexclude import removed_from_snapshot
 
-                why = removed_from_snapshot(session, row)
-                if why:
-                    told[:] = [t for t in told if "not shut down cleanly" not in t]
+                why = removed_from_snapshot(session, row)   # beside every other note: none is dropped on it
                 told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
                             f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)

@@ -27,8 +27,10 @@ ROW = {"deleted": 1, "ref": (19 << 48) | 46112}
 def test_a_file_freed_only_in_the_shadow_copy_is_said_to_be_removed_by_windows(monkeypatch):
     session = _session(monkeypatch, {"Flags": 0, "SequenceNumber": 19}, {"Flags": 1, "SequenceNumber": 18})
     why = vssexclude.removed_from_snapshot(session, ROW)
-    assert why.startswith("Windows removed this file from the shadow copy when it made it")
-    assert "sequence 19" in why and "volume 1 with 18" in why and why.endswith("Read the file on volume 1, as it is today")
+    # the values first, then what they are consistent with: an inference from on-disk numbers, not a fact
+    assert why.startswith("its MFT record is free in this shadow copy with sequence 19, and in use on volume 1 with "
+                          "sequence 18")
+    assert "consistent with Windows having removed the file" in why and "Windows removed this file" not in why
 
 
 @pytest.mark.parametrize("snapshot, today, label, row", [

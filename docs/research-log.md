@@ -2068,9 +2068,11 @@ fault in cdexp's VSS reader.
   CiST0000.000 and SystemIndex.4.gthr. Windows.edb is not among the 12 only because of the LSN condition; its record
   shows the same sequence pattern. *Unverified:* what removed Windows Search's files, which FilesNotToSnapshot does
   not name (its VSS writer's own exclusions, probably).
-- **What cdexp does now:** `mail` and `search-index` say why such a file on a shadow copy cannot be read (Windows
-  removed it as it made the copy; the two records' sequence numbers) and to read it on the volume itself, with the
-  reader's own error after it (cdexp/vssexclude.py). A file deleted before the snapshot and its record used again
+- **What cdexp does now:** `mail` and `search-index` give, for such a file on a shadow copy, the two records'
+  sequence numbers and that they are consistent with Windows having removed it as it made the copy, and that the file
+  on the volume may be readable, with the reader's own error after it (cdexp/vssexclude.py). Said as an inference:
+  sequence numbers are on-disk values a crafted image can set, so no other note is left out on them (the commit
+  security review). A file deleted before the snapshot and its record used again
   since has a sequence number at least as high today, so it is not taken for one.
 
 ## 98. Open questions

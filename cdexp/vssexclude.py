@@ -21,9 +21,10 @@ from .disk import get_volume
 
 
 def removed_from_snapshot(session, row) -> str | None:
-    """When `row`, a deleted entry on a shadow copy (LABEL@vssN) of an NTFS volume, is a file Windows removed from that
-    shadow copy as it made it: why it cannot be read there, and where to read it. None otherwise, or when the volume it
-    is a copy of cannot be read."""
+    """When `row`, a deleted entry on a shadow copy (LABEL@vssN) of an NTFS volume, has the records of a file Windows
+    removed from that shadow copy as it made it: the two records' values, and what they are consistent with. None
+    otherwise, or when the volume it is a copy of cannot be read. The values are on-disk ones: the text is said as an
+    inference, and no caller drops another note on it."""
     volume = getattr(session, "volume", None)
     label = getattr(volume, "label", None) or ""
     if "@vss" not in label or not row["deleted"] or row["ref"] is None:
@@ -38,8 +39,10 @@ def removed_from_snapshot(session, row) -> str | None:
         return None
     if snapshot.Flags & 1 or not today.Flags & 1 or snapshot.SequenceNumber != today.SequenceNumber + 1:
         return None
-    return (f"Windows removed this file from the shadow copy when it made it (as it does for the files "
-            f"FilesNotToSnapshot names, Outlook's .ost by default, and those a writer excludes), so the copy does not "
-            f"hold its contents: its MFT record is free there with sequence {snapshot.SequenceNumber}, and in use on "
-            f"volume {base_label} with {today.SequenceNumber}, and NTFS raises it only when it frees a record. Read the "
-            f"file on volume {base_label}, as it is today")
+    # An inference from two on-disk values, which a crafted image can set: said as one, with the values, and never
+    # used to leave out another note (the commit security review of 9928d11)
+    return (f"its MFT record is free in this shadow copy with sequence {snapshot.SequenceNumber}, and in use on volume "
+            f"{base_label} with sequence {today.SequenceNumber}. NTFS raises the number only when it frees a record, so "
+            f"this is consistent with Windows having removed the file from the shadow copy as it made it (as it does "
+            f"for the files FilesNotToSnapshot names, Outlook's .ost by default, and those a writer excludes); the "
+            f"copy would then not hold its contents. The file on volume {base_label}, as it is today, may be readable")

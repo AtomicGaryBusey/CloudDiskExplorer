@@ -3162,9 +3162,9 @@ in `newsgroups`), else `mail`: Outlook Express keeps newsgroups and mail in the 
 
 On a shadow copy (`-v 1@vss1`), a store Windows removed from the copy as it made it (FilesNotToSnapshot names
 Outlook's `.ost` files by default) is a deleted entry whose contents are not there. `mail` and `search-index`
-say so: its MFT record is free in the copy with a sequence number one higher than the same record, in use, on
-the volume today, which only a removal in the copy itself gives. Read it on the volume instead (research log
-97).
+give both MFT records' sequence numbers when the copy's record is free with one a step higher than the same record,
+in use, on the volume today, and say this is consistent with such a removal (an inference: the numbers are on-disk
+values). Every other note on the file stays. Read it on the volume instead (research log 97).
 
 ### mail-diff
 
