@@ -50,7 +50,7 @@ from .analysis import Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import AT_LABEL
 from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
-                    hold_secret, iso_time, release_secret, resolve_entry, scrub)
+                    hold_secret, iso_time, release_secret, resolve_entry, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -496,6 +496,18 @@ class App:
             raise ApiError(502, f"cannot read disk {name!r}: {scrub(exc, state.secret())}", "read_failed") from None
 
     def disk_info(self, name, refresh=False):
+        """The disk's description and layout, and `source_waiting` while a read of it waits out an outage of its
+        source. While one does, this reads nothing and waits on no lock a read can hold: the layout is left out
+        (`layout_skipped`) if it is not already known, or is being read."""
+        waiting = source_waiting(name)
+        if waiting is not None:
+            state = self.library.opened(name)
+            layout = state.layout(nowait=True) if state is not None else None
+            source = self.library.transient.get(name) or cli._load_sources().get(name, "")
+            transient = name in self.library.transient
+            return {"name": name, "description": cli._describe(source, hide_paths=transient), **(layout or {}),
+                    **({"layout_skipped": True} if layout is None else {}),
+                    **({"transient": True} if transient else {}), "source_waiting": waiting}
         if refresh:
             busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
             self.library.refresh(name, busy=busy)
@@ -1925,7 +1937,8 @@ class Handler(BaseHTTPRequestHandler):
         600 s read timeout), before the download is cut (its round r1110: search_bytes over a whole disk cut off)."""
         from .. import blob
 
-        with blob.FAILED_REQUESTS.counted(patient=True, budget=blob.RAW_PATIENCE):
+        with waiting_on(name) as waits, blob.FAILED_REQUESTS.counted(patient=True, budget=blob.RAW_PATIENCE,
+                                                                      waiting=waits):
             self._raw_download_in(name, query)
 
     def _raw_download_in(self, name, query):

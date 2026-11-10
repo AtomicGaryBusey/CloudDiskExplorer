@@ -98,6 +98,66 @@ def release_secret(*values) -> None:
                 _HELD.pop(value, None)
 
 
+class Waits:
+    """The reads of one job or download that are waiting out an outage of the disk's source, by thread (a job's
+    prefetch threads wait each on its own read): blob.FAILED_REQUESTS.counted's `waiting` callback. Registered
+    against the disk's name while it runs, so GET /api/disks/{disk} can say a read of it is waiting (the cdexp MCP
+    server's round r1110) without taking any lock a read holds."""
+
+    def __init__(self, on_change=None):
+        self.lock = threading.Lock()
+        self.by_thread: dict[int, str] = {}
+        self.on_change = on_change
+
+    def __call__(self, text: str | None) -> None:
+        with self.lock:
+            if text is None:
+                self.by_thread.pop(threading.get_ident(), None)
+            else:
+                self.by_thread[threading.get_ident()] = scrub(text)
+        if self.on_change is not None:
+            self.on_change(self.text())
+
+    def text(self) -> str | None:
+        with self.lock:
+            return next(reversed(self.by_thread.values()), None)
+
+
+_WAITS_LOCK = threading.Lock()
+_WAITS: dict[str, list[Waits]] = {}
+
+
+class waiting_on:
+    """`with waiting_on(name) as waits:` registers a Waits against disk `name` for the block."""
+
+    def __init__(self, name: str | None, on_change=None):
+        self.name, self.waits = name, Waits(on_change)
+
+    def __enter__(self) -> Waits:
+        if self.name is not None:
+            with _WAITS_LOCK:
+                _WAITS.setdefault(self.name, []).append(self.waits)
+        return self.waits
+
+    def __exit__(self, *exc) -> None:
+        if self.name is not None:
+            with _WAITS_LOCK:
+                found = _WAITS.get(self.name, [])
+                if self.waits in found:
+                    found.remove(self.waits)
+                if not found:
+                    _WAITS.pop(self.name, None)
+
+
+def source_waiting(name: str) -> str | None:
+    """What a read of disk `name` is waiting out now, or None. Reads nothing, and takes only _WAITS_LOCK and each
+    Waits' own lock, which no read holds while it waits."""
+    with _WAITS_LOCK:
+        found = list(_WAITS.get(name, []))
+    texts = [t for t in (w.text() for w in found) if t]
+    return texts[-1] if texts else None
+
+
 def held_secrets() -> list[str]:
     with _HELD_LOCK:
         return sorted(_HELD, key=len, reverse=True)
@@ -793,8 +853,17 @@ class DiskState:
         self.invalidate(label)
         return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type, "saved": saved}
 
-    def layout(self) -> dict:
-        """Disk summary and volume list (filesystem detection is cached after the first call)."""
+    def layout(self, nowait: bool = False) -> dict | None:
+        """Disk summary and volume list (filesystem detection is cached after the first call). With `nowait`, the
+        cached layout only, without the volumes' indexed flags, and None when it is not known yet or the lock is
+        held (a layout being read): this reads nothing and waits on nothing."""
+        if nowait:
+            if not self.lock.acquire(blocking=False):
+                return None
+            try:
+                return None if self._layout is None else json.loads(json.dumps(self._layout))
+            finally:
+                self.lock.release()
         layout = self._detected()
         layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
                              for v in layout["volumes"]]
@@ -1015,6 +1084,11 @@ class Library:
             self.memory_zones.pop(name, None)
         for key in held.values():
             release_secret(*key.values())
+
+    def opened(self, name: str) -> DiskState | None:
+        """The disk's state if it is open already, else None: never opens it."""
+        with self.lock:
+            return self._disks.get(name)
 
     def disk(self, name: str) -> DiskState:
         with self.lock:

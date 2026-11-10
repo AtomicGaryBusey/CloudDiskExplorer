@@ -698,3 +698,53 @@ def test_a_raw_download_waits_out_an_outage(tmp_path, monkeypatch):
         app.analyses.close()
         app.library.close()
         server.shutdown()
+
+
+def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_path):
+    """The cdexp MCP server's ask (r1110): GET /api/disks/{disk} gives source_waiting while a read of the disk waits
+    out an outage, and answering it reads nothing and waits on no lock a read holds (the layout lock held here, as a
+    first layout read waiting on its source would hold it)."""
+    import time as _time
+
+    from cdexp.gui import state as gui_state
+    from cdexp.gui.server import FEATURES, make_server
+
+    image = tmp_path / "disk.img"
+    image.write_bytes(bytes(1 << 20))
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        from tests.test_gui import Client
+    except ImportError:
+        from test_gui import Client
+    gui = Client(app.port, app.token)
+    try:
+        assert "disk-source-waiting" in FEATURES
+        gui.json("POST", "/api/disks", {"name": "w", "url": str(image)}, expect=201)
+        first = gui.json("GET", "/api/disks/w")
+        assert "source_waiting" not in first and "volumes" in first
+        with gui_state.waiting_on("w") as waits:
+            waits("the disk's source did not answer (HTTP 503); waiting 15 s before trying again (1 of 4)")
+            answer = gui.json("GET", "/api/disks/w")
+            assert answer["source_waiting"].startswith("the disk's source did not answer")
+            assert answer["volumes"] == [{k: v for k, v in vol.items() if k != "indexed"} for vol in first["volumes"]]
+            disk_state = app.library.opened("w")
+            with disk_state.lock:                       # a layout being read: no queueing behind it
+                began = _time.monotonic()
+                answer = gui.json("GET", "/api/disks/w")
+                assert _time.monotonic() - began < 2
+            assert answer["layout_skipped"] is True and "volumes" not in answer and answer["source_waiting"]
+            # another thread's end of its wait leaves this one's
+            done = threading.Thread(target=waits, args=(None,))
+            done.start()
+            done.join()
+            assert gui.json("GET", "/api/disks/w")["source_waiting"]
+            waits(None)
+            assert "source_waiting" not in gui.json("GET", "/api/disks/w")
+        # never opens a disk that is not open
+        assert app.library.opened("nope") is None and gui_state.source_waiting("nope") is None
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()
+        app.library.close()

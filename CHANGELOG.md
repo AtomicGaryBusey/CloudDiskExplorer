@@ -15,6 +15,8 @@ measured and validated.
 - **Fixed:** the GUI's raw download (`GET .../raw`, the MCP server's search_bytes) was cut off by a passing outage of
   a remote source. It now waits the outage out too, within 240 s of the read's first attempt, under a client's 600 s
   read timeout (feature `raw-outage-wait`).
+- **Added:** `GET /api/disks/{disk}` gives `source_waiting` while a read of the disk waits out an outage, and answers
+  it without reading the disk or queueing behind the waiting read (feature `disk-source-waiting`).
 - **Added:** `lnk --all` (`all: true`) reads every `.lnk` on the volume, live and deleted. With the default, which reads
   only the users' Recent folders, the summary's `covered` says so and `elsewhere` counts the other `.lnk` files, and a
   note names their folders with the most first (feature `lnk-coverage`). On the CFReDS Hacking Case the default read

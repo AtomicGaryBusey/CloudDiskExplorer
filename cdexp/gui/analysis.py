@@ -21,7 +21,7 @@ from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
 from .jobs import Cancelled, Job
-from .state import ApiError, DiskView, VolumeState, scrub
+from .state import ApiError, DiskView, VolumeState, scrub, waiting_on
 
 PAGE_MAX = 5000
 TICKET_SECONDS = 60
@@ -845,18 +845,19 @@ class Analyses:
             stored = None
             failures = {"count": 0, "requests": [], "recovered": 0}
 
-            def waiting(text):
+            def show(text):
                 # While a read waits out an outage the job says so (its status's source_waiting), beside its progress
                 if text is None:
                     job.meta.pop("source_waiting", None)
                 else:
-                    job.meta["source_waiting"] = scrub(text)
+                    job.meta["source_waiting"] = text
 
             try:
                 # patient: a read that fails retryably waits out blob.PATIENT_WAITS before it is given up (the cdexp
-                # MCP server's round r1110: long jobs lost files to a passing outage); a cancel ends the wait
-                with blob.FAILED_REQUESTS.counted(patient=True, stop=job.cancel_requested,
-                                                  waiting=waiting) as failures:   # fill() too: rows are read as stored
+                # MCP server's round r1110: long jobs lost files to a passing outage); a cancel ends the wait. The
+                # waits are registered against the disk too, for GET /api/disks/{disk}'s source_waiting
+                with waiting_on(name, show) as waiting, blob.FAILED_REQUESTS.counted(
+                        patient=True, stop=job.cancel_requested, waiting=waiting) as failures:   # fill() too
                     result = build(job, log)
                     stored = StoredResult(job, result)
                     with self.lock:
