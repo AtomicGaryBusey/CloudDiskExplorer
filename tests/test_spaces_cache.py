@@ -468,7 +468,7 @@ def test_the_second_log_marks_rows_of_each_region_from_its_newest_record():
     newer = _parity_log_record(16, [(0, 1, bytes(bitmap)), (1 << 31, 2, _runs((5, False), (2, True), (4089, False)))])
     log[8 * SECTOR:8 * SECTOR + len(older)] = older
     log[16 * SECTOR:16 * SECTOR + len(newer)] = newer
-    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW)
+    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW, 4 << 30)
     assert journal.sequence == 16 and not journal.unknown
     assert journal.marked == [(0, ROW), (2 * ROW, ROW), (3961 * ROW, ROW), ((1 << 31) + 5 * ROW, 2 * ROW)]
 
@@ -477,7 +477,7 @@ def test_a_second_log_part_of_another_kind_is_said_not_read():
     log = bytearray(1 << 20)
     rec = _parity_log_record(8, [(0, 3, b""), (1 << 31, 2, _runs((1, True), (4095, False)))])
     log[8 * SECTOR:8 * SECTOR + len(rec)] = rec
-    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW)
+    journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW, 4 << 30)
     assert journal.unknown == [(0, 3)] and journal.marked == [(1 << 31, ROW)]
 
 
@@ -526,3 +526,19 @@ def test_spvdt_bits_past_its_slot_or_its_region_are_not_read():
     obj[0x2044] = 0xFF                    # rows 0-7, of which the region holds 4
     journal = spaces.read_journal(io.BytesIO(bytes(obj)), 0)
     assert journal.marked == [(0, 4 * ROW)]
+
+
+@pytest.mark.parametrize("where", ["spvdt", "second log"])
+def test_journal_runs_of_crafted_lengths_stay_ranges_within_the_space(where):
+    # runs of 32,767 marked units each, a slot or part full of them: decoded as ranges, clipped to the region or the
+    # space, never listed unit by unit (that was half a billion integers for one crafted part)
+    runs = _runs(*[(0x7FFF, True)] * 2000)
+    if where == "spvdt":
+        journal = spaces.read_journal(io.BytesIO(_spvdt([(1, 0, 2, runs)])), 0)
+        assert journal.marked == [(0, 1 << 31)]
+    else:
+        log = bytearray(1 << 20)
+        rec = _parity_log_record(8, [(0, 2, runs)])
+        log[8 * SECTOR:8 * SECTOR + len(rec)] = rec
+        journal = spaces.read_parity_log(io.BytesIO(bytes(log)), 0, len(log), ROW, 4 << 30)
+        assert journal.marked == [(0, 4 << 30)]

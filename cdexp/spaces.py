@@ -538,30 +538,41 @@ class Journal:
     unknown: list                   # (region start, kind) of parts of a kind not read
 
 
-def _journal_bits(kind: int, body: bytes) -> list | None:
-    """The bits set in a journal bitmap: kind 1 a plain bitmap (least significant bit first), kind 2 runs (u16: a
-    count, the high bit set for marked units). None for another kind."""
+def _journal_runs(kind: int, body: bytes, limit: int) -> list | None:
+    """The marked units of a journal bitmap as (first, count) runs, none past unit `limit`: kind 1 a plain bitmap
+    (least significant bit first), kind 2 runs (u16: a count, the high bit set for marked units). Decoded as runs,
+    never unit by unit: a crafted run claims up to 32,767 units. None for another kind."""
+    out = []
+
+    def add(first, count):
+        count = min(count, limit - first)
+        if count <= 0:
+            return
+        if out and out[-1][0] + out[-1][1] == first:
+            out[-1][1] += count
+        else:
+            out.append([first, count])
+
     if kind == 1:
-        return [i for i in range(len(body) * 8) if body[i >> 3] >> (i & 7) & 1]
+        for i, byte in enumerate(body[:-(-limit // 8)]):
+            for bit in range(8):
+                if byte >> bit & 1:
+                    add(i * 8 + bit, 1)
+        return [tuple(r) for r in out]
     if kind == 2:
-        out, at = [], 0
+        at = 0
         for (run,) in struct.iter_unpack("<H", body[:len(body) & ~1]):
+            if at >= limit:
+                break
             if run & 0x8000:
-                out.extend(range(at, at + (run & 0x7FFF)))
+                add(at, run & 0x7FFF)
             at += run & 0x7FFF
-        return out
+        return [tuple(r) for r in out]
     return None
 
 
-def _journal_ranges(bits, start: int, unit: int) -> list:
-    out = []
-    for b in bits:
-        at = start + b * unit
-        if out and out[-1][0] + out[-1][1] == at:
-            out[-1][1] += unit
-        else:
-            out.append([at, unit])
-    return [tuple(r) for r in out]
+def _journal_ranges(runs, start: int, unit: int) -> list:
+    return [(start + first * unit, count * unit) for first, count in runs]
 
 
 def read_journal(fh, base: int) -> Journal | None:
@@ -591,19 +602,19 @@ def read_journal(fh, base: int) -> Journal | None:
     marked, unknown = [], []
     for start, (sequence, at) in sorted(newest.items()):
         kind, length = struct.unpack_from("<HH", data, at + 0x40)
-        bits = _journal_bits(kind, data[at + 0x44:at + 0x44 + min(length, slot_size - 0x44)])
-        if bits is None:
+        runs = _journal_runs(kind, data[at + 0x44:at + 0x44 + min(length, slot_size - 0x44)], region // unit)
+        if runs is None:
             unknown.append((start, kind))
             continue
-        marked += _journal_ranges([b for b in bits if b * unit < region], start, unit)
+        marked += _journal_ranges(runs, start, unit)
     return Journal("SPVDT", max(s for s, _ in newest.values()), unit, marked, unknown)
 
 
-def read_parity_log(fh, base: int, size: int, unit: int) -> Journal | None:
+def read_parity_log(fh, base: int, size: int, unit: int, limit: int) -> Journal | None:
     """The second log of a SPACELOG write-back cache object, at `base`: SPACELOG records whose data are one part per
     region (u64 region start, u32 kind, u32 length, the bitmap, 8-aligned). A bit is one row of the space (`unit`
-    bytes: seen with 128 and 512 KiB rows; the record names no unit). The record with the highest LSN counts. None
-    where it does not read so."""
+    bytes: seen with 128 and 512 KiB rows; the record names no unit); nothing past byte `limit` of the space (its
+    size) is kept. The record with the highest LSN counts. None where it does not read so."""
     fh.seek(base)
     data = fh.read(min(size, 64 << 20))
     best = None
@@ -633,11 +644,11 @@ def read_parity_log(fh, base: int, size: int, unit: int) -> Journal | None:
         start, kind, length = struct.unpack_from("<QII", raw, at)
         if kind not in (1, 2, 3) or at + 16 + length > len(raw):
             break
-        bits = _journal_bits(kind, bytes(raw[at + 16:at + 16 + length]))
-        if bits is None:
+        runs = _journal_runs(kind, bytes(raw[at + 16:at + 16 + length]), max(0, (limit - start) // unit))
+        if runs is None:
             unknown.append((start, kind))
         else:
-            marked += _journal_ranges(bits, start, unit)
+            marked += _journal_ranges(runs, start, unit)
         at = (at + 16 + length + 7) & ~7
     return Journal("the write-back cache's second log", lsn, unit, marked, unknown)
 
@@ -1412,7 +1423,7 @@ class VirtualDisk(io.RawIOBase):
                     errors.append(f"copy {sl.copy}: {exc}")
                 if (sl.length or 1) > PARITY_LOG_AT // UNIT:    # the second log, from 1 GiB of the object
                     found = read_parity_log(member.fh, base + PARITY_LOG_AT, ((sl.length or 1) * UNIT) - PARITY_LOG_AT,
-                                            self.interleave * self.data_columns)
+                                            self.interleave * self.data_columns, self.size)
                     if found and (self.journal is None or found.sequence > self.journal.sequence):
                         self.journal = found
             if logs:
