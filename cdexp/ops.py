@@ -1950,12 +1950,21 @@ def run_zipscan(session, opts, log) -> Result:
         fh, size, start, where = session.disk, session.disk.size, disk_offset, "the disk"
     if start >= size and size:
         raise SystemExit(f"{where} has {size} bytes; offset {start} is past its end")
-    log(f"scanning {where} from byte {start} for ZIP signatures")
+    asked = (size if length is None else min(size, start + length)) - start
+    capped = asked > zipscan.MAX_SCAN_BYTES
+    # Said before the read, not only in the notes after it: a caller waiting on a whole disk learns at once that one
+    # scan covers 256 MiB (the MCP server's round r1110, item 5)
+    log(f"scanning {where} from byte {start} for ZIP signatures" +
+        (f": {asked} bytes asked for, the first {zipscan.MAX_SCAN_BYTES} ({zipscan.MAX_SCAN_BYTES >> 20} MiB) only, "
+         f"the most one scan reads" if capped else ""))
     data, read_notes = zipscan.read_range(fh, size, start, length)
     found = zipscan.scan(data)
     counts = {"bytes": len(data), "members": len(found.members),
               "paired": sum(m.record == "both" for m in found.members),
-              "mismatched": sum(bool(m.mismatch) for m in found.members), "end_records": len(found.ends)}
+              "mismatched": sum(bool(m.mismatch) for m in found.members), "end_records": len(found.ends),
+              "end_records_implausible": sum(zipscan.end_implausible(e, start, found.ends) is not None
+                                             for e in found.ends),
+              "next_offset": start + len(data) if capped else None}
     result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))
 
     def rows():
@@ -1965,6 +1974,10 @@ def run_zipscan(session, opts, log) -> Result:
                             f"{counts['mismatched']} where the two disagree, {counts['end_records']} end record(s); "
                             f"offsets are {'the disk' if not path else 'the file'}'s; dos_time is as written (local, "
                             f"no zone), mtime, atime and ctime from the extra fields are UTC")
+        if counts["end_records_implausible"]:
+            result.notes.append(f"{counts['end_records_implausible']} end record(s) marked implausible: their "
+                                f"signature is there, but their fields name places no archive can have (random bytes "
+                                f"hold one by chance about once in 4 GiB)")
         result.notes.extend(read_notes + found.notes)
 
     def as_csv(rows, _summary):

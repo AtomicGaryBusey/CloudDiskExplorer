@@ -6,6 +6,13 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `zipscan` marked nothing in the end records random bytes hold by chance: a Zip64 locator of disk 7 of 0
+  disks, or one whose EOCD offset puts the archive's start before the disk's byte 0, read like a real one. The new
+  `implausible` column says why such a record cannot be what its signature says, and the summary counts them
+  (`end_records_implausible`); a locator a Zip64 EOCD ends at is taken as real. The 256 MiB a scan reads at most is
+  now said by the job's first progress line, before the read, and `next_offset` gives where to scan from next. The
+  GUI's `400` with neither `path` nor `disk_offset` given no longer reads like a "not both" error (feature
+  `zipscan-implausible`).
 - **Fixed:** `volinfo` (`GET .../metadata`, the MCP server's volume_info) read ext's `last_mounted_on` and `label`,
   and XFS's `label`, to the field's end, past the NUL that ends them: a mount point of `/` written over `/target`
   read `/\u0000arget`. They now end at the NUL, and what follows it, the earlier value's tail, is kept as

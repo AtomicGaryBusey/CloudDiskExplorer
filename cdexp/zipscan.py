@@ -88,6 +88,9 @@ class End:
     cd_offset: int | None = None
     comment: str | None = None
     notes: list[str] = field(default_factory=list)
+    disk: int | None = None             # the disk this record is on (EOCD, Zip64 EOCD, locator: the Zip64 EOCD's)
+    disks: int | None = None            # locator: the total number of disks
+    record_size: int | None = None      # Zip64 EOCD: its size field (the bytes after it)
 
 
 @dataclass
@@ -287,22 +290,50 @@ def _end(data: bytes, pos: int, sig: bytes) -> End:
     if sig == EOCD:
         if pos + 22 > len(data):
             return End("eocd", pos, notes=["cut off by the end of the scanned bytes"])
-        _disk, _cd_disk, _here, entries, cd_size, cd_offset, comment_len = struct.unpack_from("<HHHHIIH", data, pos + 4)
+        disk, _cd_disk, _here, entries, cd_size, cd_offset, comment_len = struct.unpack_from("<HHHHIIH", data, pos + 4)
         comment = data[pos + 22:pos + 22 + min(comment_len, MAX_COMMENT)]
-        e = End("eocd", pos, entries, cd_size, cd_offset, comment.decode("cp437") if comment else None)
+        e = End("eocd", pos, entries, cd_size, cd_offset, comment.decode("cp437") if comment else None, disk=disk)
         if pos + 22 + comment_len > len(data):
             e.notes.append("its comment runs past the end of the scanned bytes")
         return e
     if sig == ZIP64_EOCD:
         if pos + 56 > len(data):
             return End("zip64-eocd", pos, notes=["cut off by the end of the scanned bytes"])
-        _size, _made, _needed, _disk, _cd_disk, _here, entries, cd_size, cd_offset = struct.unpack_from(
+        size, _made, _needed, disk, _cd_disk, _here, entries, cd_size, cd_offset = struct.unpack_from(
             "<QHHIIQQQQ", data, pos + 4)
-        return End("zip64-eocd", pos, entries, cd_size, cd_offset)
+        return End("zip64-eocd", pos, entries, cd_size, cd_offset, disk=disk, record_size=size)
     if pos + 20 > len(data):
         return End("zip64-locator", pos, notes=["cut off by the end of the scanned bytes"])
-    _disk, eocd64, _disks = struct.unpack_from("<IQI", data, pos + 4)
-    return End("zip64-locator", pos, cd_offset=eocd64, notes=[f"Zip64 EOCD at {eocd64} from the archive's start"])
+    disk, eocd64, disks = struct.unpack_from("<IQI", data, pos + 4)
+    return End("zip64-locator", pos, cd_offset=eocd64, disk=disk, disks=disks,
+               notes=[f"Zip64 EOCD at {eocd64} from the archive's start"])
+
+
+ZIP64_EOCD_MIN = 56             # a Zip64 EOCD's fixed part, signature to central directory offset (APPNOTE 4.3.14)
+
+
+def end_implausible(e: End, base: int = 0, ends: list[End] | None = None) -> str | None:
+    """Why an end record cannot be what its signature says, or None: random bytes hold PK 05 06 and PK 06 07 by chance
+    (once in every 4 GiB each), and their fields then name places no archive can have. `base` is where the scanned
+    bytes start in the file or disk, so an archive would begin before its byte 0. A locator a Zip64 EOCD ends at is
+    confirmed by it; one with none is only suspect when its numbers are impossible too."""
+    if e.record == "zip64-locator" and e.cd_offset is not None:
+        why = []
+        if e.disks == 0 or (e.disks is not None and e.disk is not None and e.disk >= e.disks):
+            why.append(f"disk {e.disk} of {e.disks} disks")
+        if e.cd_offset > base + e.offset - ZIP64_EOCD_MIN:
+            why.append(f"its Zip64 EOCD at {e.cd_offset} from the archive's start puts that start before byte 0")
+        if why and not any(z.record == "zip64-eocd" and z.record_size is not None and
+                           z.offset + 12 + z.record_size == e.offset for z in ends or ()):
+            return "not a Zip64 locator: " + "; ".join(why)
+        return None
+    if e.record in ("eocd", "zip64-eocd") and e.cd_size is not None and e.cd_offset is not None:
+        if e.record == "eocd" and (e.cd_size == 0xFFFFFFFF or e.cd_offset == 0xFFFFFFFF):
+            return None         # the real values are in the Zip64 EOCD
+        if e.cd_size + e.cd_offset > base + e.offset:
+            return (f"not an end record: a central directory of {e.cd_size} bytes at {e.cd_offset} from the archive's "
+                    f"start puts that start before byte 0")
+    return None
 
 
 def scan(data: bytes) -> Scan:
@@ -431,7 +462,7 @@ def _merge(local: Member, c: Member) -> Member:
 
 COLUMNS = ["offset", "record", "name", "method", "flags", "encrypted", "crc", "compressed_size", "uncompressed_size",
            "dos_time", "mtime", "atime", "ctime", "data_offset", "central_offset", "external_attributes", "comment",
-           "mismatch", "note"]
+           "mismatch", "implausible", "note"]
 
 
 def rows(result: Scan, base: int = 0):
@@ -452,14 +483,15 @@ def rows(result: Scan, base: int = 0):
                "data_offset": at(m.data_offset) if m.offset is not None else None,
                "central_offset": at(m.central_offset),
                "external_attributes": None if m.external_attributes is None else f"0x{m.external_attributes:08x}",
-               "comment": m.comment, "mismatch": "; ".join(m.mismatch) or None, "note": "; ".join(m.notes) or None}
+               "comment": m.comment, "mismatch": "; ".join(m.mismatch) or None, "implausible": None,
+               "note": "; ".join(m.notes) or None}
     for e in result.ends:
         notes = list(e.notes)
         if e.entries is not None:
             notes.insert(0, f"{e.entries} entries, central directory {e.cd_size} bytes at {e.cd_offset} from the "
                             f"archive's start")
         yield {**{c: None for c in COLUMNS}, "offset": base + e.offset, "record": e.record, "comment": e.comment,
-               "note": "; ".join(notes) or None}
+               "implausible": end_implausible(e, base, result.ends), "note": "; ".join(notes) or None}
 
 
 def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, list[str]]:
@@ -467,7 +499,8 @@ def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, l
     notes = []
     end = size if length is None else min(size, offset + length)
     if end - offset > MAX_SCAN_BYTES:
-        notes.append(f"only {MAX_SCAN_BYTES} bytes from {offset} are scanned, of {end - offset}")
+        notes.append(f"only {MAX_SCAN_BYTES} bytes ({MAX_SCAN_BYTES >> 20} MiB) from {offset} are scanned, of "
+                     f"{end - offset}: the rest is not; scan it from offset {offset + MAX_SCAN_BYTES} next")
         end = offset + MAX_SCAN_BYTES
     if offset >= size:
         return b"", [f"offset {offset} is past the end ({size} bytes)"]

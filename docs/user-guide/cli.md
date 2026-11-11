@@ -3373,8 +3373,9 @@ cdexp zipscan [--format csv|json] [-o FILE] DISK --disk-offset N [--length N]
 
 PATH is a file of the volume; `--offset` starts that many bytes into it and `--length` scans that many (decimal, or
 hex with `0x`). Without PATH, `--disk-offset` scans the disk's own bytes from that offset (as `read` and `owner
---disk-offset` address them), and `-v` is not needed. At most 256 MiB are scanned; a note says when the range was
-longer.
+--disk-offset` address them), and `-v` is not needed. At most 256 MiB are scanned. When the range is longer, the first
+progress line says so before anything is read, and a note and the summary's `next_offset` give where to scan from
+next.
 
 Python's `zipfile` needs the end of central directory record (EOCD), so it cannot list an archive whose end is
 missing, and a parser that sizes each member from its local header stops at the first streamed member. `zipscan`
@@ -3401,6 +3402,13 @@ otherwise code page 437), `method`, `flags`, `encrypted` (flag bit 0; the note n
 encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as written: local, in no stated zone, not
 UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
 starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
+
+An end record's `implausible` says why it cannot be what its signature says, when its fields name places no archive
+can have: a Zip64 locator of disk N of 0 disks, or of a disk past the count, or one whose Zip64 EOCD offset, or an
+EOCD whose central directory, would put the archive's start before byte 0 of the file or disk. Random bytes hold
+`PK 05 06` or `PK 06 07` about once in 4 GiB each, so a scan of a disk finds such rows. A locator that a Zip64 EOCD
+ends at is taken as real whatever its numbers say. The summary counts them (`end_records_implausible`). `implausible`
+is empty for members.
 
 Nothing is trusted: the EOCD's entry count never drives a loop, every length is checked against the bytes there are,
 and at most 500,000 signatures and 100,000 records are looked at. A crafted or damaged archive gives notes, never an

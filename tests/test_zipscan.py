@@ -289,3 +289,61 @@ def test_a_central_entry_without_sizes_is_compared_safely():
     central = zipscan.Member("central", crc=7, compressed_size=3, uncompressed_size=5)
     result = zipscan.Scan()
     zipscan._pair([local], [central], result)          # must not raise on the missing local values
+
+
+def test_end_records_in_random_bytes_are_marked_implausible():
+    """PK 05 06 and PK 06 07 turn up in random data about once in 4 GiB each, with fields that name places no archive
+    can have: a locator of disk 7 of 0 disks, an EOCD whose central directory would start before byte 0. Real end
+    records, a Zip64 trio included, stay unmarked (the MCP server's round r1110, item 5)."""
+    noise = b"\x11" * 64
+    locator = b"PK\x06\x07" + struct.pack("<IQI", 7, 0x7FFF_0000_0000, 0)
+    eocd = b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 3, 3, 0x1000, 0x9000_0000, 0)
+    ends = {r["record"]: r for r in _rows(noise + locator + noise + eocd + noise, base=4096)
+            if r["record"] in ("zip64-locator", "eocd")}
+    assert "disk 7 of 0 disks" in ends["zip64-locator"]["implausible"]
+    assert "before byte 0" in ends["eocd"]["implausible"]
+
+    archive = _zip([("a.txt", b"hello")])
+    real = [r for r in _rows(archive) if r["record"] == "eocd"]
+    assert real and real[0]["implausible"] is None
+    # A Zip64 EOCD, its locator and an EOCD of 0xFFFFFFFF, by APPNOTE 4.3.14 to 4.3.16, after the same members
+    cd_at = archive.index(b"PK\x01\x02")
+    cd = archive[cd_at:archive.index(b"PK\x05\x06")]
+    z64 = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 44, 45, 45, 0, 0, 1, 1, len(cd), cd_at)
+    trio = (archive[:cd_at] + cd + z64 + b"PK\x06\x07" + struct.pack("<IQI", 0, cd_at + len(cd), 1) +
+            b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0))
+    marks = {r["record"]: r["implausible"] for r in _rows(trio) if r["record"] in ("zip64-eocd", "zip64-locator", "eocd")}
+    assert marks == {"zip64-eocd": None, "zip64-locator": None, "eocd": None}
+    # A locator whose numbers look impossible only by the offset is confirmed by the Zip64 EOCD ending at it
+    shifted = list(_rows(trio[cd_at:]))         # the archive's first bytes cut off: its Zip64 EOCD offset now too big
+    assert [r["implausible"] for r in shifted if r["record"] == "zip64-locator"] == [None]
+
+
+def test_the_scan_cap_is_said_before_the_read_and_names_the_next_offset(monkeypatch):
+    monkeypatch.setattr(zipscan, "MAX_SCAN_BYTES", 1024)
+
+    class Disk(io.BytesIO):
+        size = 4096
+
+    seen = []
+    session = types.SimpleNamespace(disk=Disk(b"\0" * 4096))
+
+    def log(message):
+        seen.append((message, session.disk.tell()))
+
+    result = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=None, disk_offset="512"),
+                             log)
+    list(result.rows)
+    assert "the first 1024" in seen[0][0] and seen[0][1] == 0           # said before a byte was read
+    assert result.summary["next_offset"] == 1536 and result.summary["bytes"] == 1024
+    assert any("scan it from offset 1536 next" in n for n in result.notes)
+
+
+def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    with pytest.raises(ApiError, match="neither was given"):
+        analysis.Analyses._options("zipscan", {})
+    with pytest.raises(ApiError, match="not both"):
+        analysis.Analyses._options("zipscan", {"path": "/a", "disk_offset": 1})

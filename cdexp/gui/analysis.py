@@ -479,9 +479,11 @@ class Analyses:
                     numbers[key] = str(rawread.parse_number(value, key))
                 except ValueError as exc:
                     raise ApiError(400, str(exc), "bad_request")
-            if bool(path) == ("disk_offset" in numbers):
-                raise ApiError(400, "give path (a file, with offset into it), or disk_offset without path",
-                               "bad_request")
+            if path and "disk_offset" in numbers:
+                raise ApiError(400, "give path (a file, with offset into it) or disk_offset, not both", "bad_request")
+            if not path and "disk_offset" not in numbers:
+                raise ApiError(400, "give path (a file to scan, with offset into it) or disk_offset (bytes of the disk "
+                               "to scan, with length): neither was given", "bad_request")
             if not path and "offset" in numbers:
                 raise ApiError(400, "offset is into path; for the disk give disk_offset", "bad_request")
             body = dict(body, path=path or None)

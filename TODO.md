@@ -143,7 +143,7 @@ case), and the messages and docs on private files say what each platform does (p
   received is a prefix of the range: offset plus the bytes received, less the longest pattern's length less one, is a safe resume point, and the raw route takes any offset; and since then the raw
   route waits out an outage within 240 s, `raw-outage-wait`, the MCP server's read timeout being 600 s)
   search_bytes over a whole disk cut off ("ReadError", read_failed) with no resume point. 4. (done 2026-11-10, `volume-metadata-residue`: ext's label and last mount point, and XFS's label, end at the NUL; the rest is `KEY_residue`) volume_info's `last_mounted_on` read to the field's end, not its
-  NUL ("/\u0000arget"). 5. zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
+  NUL ("/\u0000arget"). 5. (done 2026-11-11, `zipscan-implausible`) zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
   said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. prefetch rows with no
   .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. browser-history: Chrome rows sharing one cut URL
   with different search_terms; omnibox and results-page near-duplicate pairs. 8. jumplists name IE 11 "Internet
