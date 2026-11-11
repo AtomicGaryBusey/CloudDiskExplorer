@@ -1959,10 +1959,11 @@ def run_zipscan(session, opts, log) -> Result:
          f"the most one scan reads" if capped else ""))
     data, read_notes = zipscan.read_range(fh, size, start, length)
     found = zipscan.scan(data)
+    confirmed = zipscan.zip64_ends(found.ends)
     counts = {"bytes": len(data), "members": len(found.members),
               "paired": sum(m.record == "both" for m in found.members),
               "mismatched": sum(bool(m.mismatch) for m in found.members), "end_records": len(found.ends),
-              "end_records_implausible": sum(zipscan.end_implausible(e, start, found.ends) is not None
+              "end_records_implausible": sum(zipscan.end_implausible(e, start, confirmed) is not None
                                              for e in found.ends),
               "next_offset": start + len(data) if capped else None}
     result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))

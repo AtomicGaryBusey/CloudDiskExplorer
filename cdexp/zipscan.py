@@ -312,19 +312,25 @@ def _end(data: bytes, pos: int, sig: bytes) -> End:
 ZIP64_EOCD_MIN = 56             # a Zip64 EOCD's fixed part, signature to central directory offset (APPNOTE 4.3.14)
 
 
-def end_implausible(e: End, base: int = 0, ends: list[End] | None = None) -> str | None:
+def zip64_ends(ends: list[End]) -> set[int]:
+    """Where each Zip64 EOCD ends, by its size field: a locator found at one of these is confirmed by it. Worked out
+    once per scan, so checking every locator is a lookup, not a pass over the end records (the commit security review
+    of 46f0ae9: up to MAX_MEMBERS locators against as many records)."""
+    return {z.offset + 12 + z.record_size for z in ends if z.record == "zip64-eocd" and z.record_size is not None}
+
+
+def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = frozenset()) -> str | None:
     """Why an end record cannot be what its signature says, or None: random bytes hold PK 05 06 and PK 06 07 by chance
     (once in every 4 GiB each), and their fields then name places no archive can have. `base` is where the scanned
-    bytes start in the file or disk, so an archive would begin before its byte 0. A locator a Zip64 EOCD ends at is
-    confirmed by it; one with none is only suspect when its numbers are impossible too."""
+    bytes start in the file or disk, so an archive would begin before its byte 0. A locator a Zip64 EOCD ends at
+    (`confirmed`, from zip64_ends) is confirmed by it; one with none is only suspect when its numbers are impossible too."""
     if e.record == "zip64-locator" and e.cd_offset is not None:
         why = []
         if e.disks == 0 or (e.disks is not None and e.disk is not None and e.disk >= e.disks):
             why.append(f"disk {e.disk} of {e.disks} disks")
         if e.cd_offset > base + e.offset - ZIP64_EOCD_MIN:
             why.append(f"its Zip64 EOCD at {e.cd_offset} from the archive's start puts that start before byte 0")
-        if why and not any(z.record == "zip64-eocd" and z.record_size is not None and
-                           z.offset + 12 + z.record_size == e.offset for z in ends or ()):
+        if why and e.offset not in confirmed:
             return "not a Zip64 locator: " + "; ".join(why)
         return None
     if e.record in ("eocd", "zip64-eocd") and e.cd_size is not None and e.cd_offset is not None:
@@ -485,13 +491,14 @@ def rows(result: Scan, base: int = 0):
                "external_attributes": None if m.external_attributes is None else f"0x{m.external_attributes:08x}",
                "comment": m.comment, "mismatch": "; ".join(m.mismatch) or None, "implausible": None,
                "note": "; ".join(m.notes) or None}
+    confirmed = zip64_ends(result.ends)
     for e in result.ends:
         notes = list(e.notes)
         if e.entries is not None:
             notes.insert(0, f"{e.entries} entries, central directory {e.cd_size} bytes at {e.cd_offset} from the "
                             f"archive's start")
         yield {**{c: None for c in COLUMNS}, "offset": base + e.offset, "record": e.record, "comment": e.comment,
-               "implausible": end_implausible(e, base, result.ends), "note": "; ".join(notes) or None}
+               "implausible": end_implausible(e, base, confirmed), "note": "; ".join(notes) or None}
 
 
 def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, list[str]]:

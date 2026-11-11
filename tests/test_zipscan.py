@@ -347,3 +347,15 @@ def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
         analysis.Analyses._options("zipscan", {})
     with pytest.raises(ApiError, match="not both"):
         analysis.Analyses._options("zipscan", {"path": "/a", "disk_offset": 1})
+
+
+def test_many_locators_are_checked_in_linear_time():
+    """The commit security review of 46f0ae9: each locator was checked against every end record, quadratic in the
+    100,000 records a scan keeps. 40,000 impossible locators and as many Zip64 EOCDs took minutes; now about a second."""
+    locator = b"PK\x06\x07" + struct.pack("<IQI", 7, 0x7FFF_0000_0000, 0)
+    z64 = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 1000, 45, 45, 0, 0, 0, 0, 0, 0)    # ending at no locator
+    data = (locator + z64) * 40_000
+    began = time.monotonic()
+    found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
+    assert len(found) == 40_000 and all(r["implausible"] for r in found)
+    assert time.monotonic() - began < 10
