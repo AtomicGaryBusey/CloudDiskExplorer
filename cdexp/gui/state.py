@@ -171,8 +171,8 @@ def fs_locked(state):
     read that holds it while it waits out an outage of the disk's source (minutes). It answers 503 source_waiting
     within about a second, with what that read waits for (asked by the MCP server, 2026-11-12: the volume routes
     hung behind such a read, and a client could only guess why)."""
-    name = state.disk_state.name
     while not state.fs_lock.acquire(timeout=1):
+        name = state.disk_state.name
         waiting = source_waiting(name)
         if waiting:
             raise ApiError(503, f"another read of {name} holds volume {state.label} while it waits out an outage "

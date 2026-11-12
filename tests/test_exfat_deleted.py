@@ -68,9 +68,9 @@ def test_a_deleted_file_whose_clusters_are_in_use_again_is_not_read(env, image, 
     edited.write_bytes(data)
     cli.main(["stat", str(edited), "/gone dir/a gone file.txt"])
     assert "clusters in use again" in capsys.readouterr().out
-    with pytest.raises(SystemExit):
+    # the error names the cluster and what holds it now (in the exit's message since 2c948f4, not on stderr before it)
+    with pytest.raises(SystemExit, match=f"cluster {gone.first_cluster} is in use again .*; its clusters are"):
         cli.main(["cat", str(edited), "/gone dir/a gone file.txt"])
-    assert f"cluster {gone.first_cluster} is in use again" in capsys.readouterr().err
 
 
 def test_gui_ls_by_ref_and_the_reason(server, image):

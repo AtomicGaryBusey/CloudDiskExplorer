@@ -71,3 +71,6 @@ exclude = ["frontend/node_modules", "frontend/*.tsbuildinfo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A passed test's tmp_path is removed when the test ends, not kept to the end of the run: the Storage Spaces tests
+# alone left 28 GB of pool images on disk in one run (2026-11-12). A failed test's folder is kept for a look.
+tmp_path_retention_policy = "failed"

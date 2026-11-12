@@ -258,11 +258,33 @@ def test_parity_files_come_from_the_write_back_cache_as_windows_wrote_them(mirro
 # cache in the SPCACHE format, NTFS and 35 files; manifest.csv holds their SHA-256 values as Windows computed them.
 
 
+_UNPACKED: dict = {}        # the pool fixture that unpacked a folder (its function's name) -> the folder
+
+
+@pytest.fixture(autouse=True)
+def _free_pools_no_later_test_uses(request):
+    """Delete an unpacked pool once no later test of this file asks for its fixture. The pools are module fixtures,
+    kept to the end of the file, and five of them unpack to 4 to 5 GB of data that is not zeros: together they left
+    28 GB on disk at once (the full run of 2026-11-12, stopped by its disk watcher)."""
+    yield
+    import shutil
+
+    items = request.session.items
+    later = set()
+    for item in items[items.index(request.node) + 1:]:
+        if item.module is request.module:
+            later.update(item.fixturenames)
+    for fixture in [f for f in _UNPACKED if f not in later]:
+        shutil.rmtree(_UNPACKED.pop(fixture), ignore_errors=True)
+
+
 def _unpack(tmp_path_factory, name):
     """Unpack tests/fixtures/NAME.tar.xz (flat) into a new folder, leaving its runs of zeros sparse."""
+    import sys
     import tarfile
 
     d = tmp_path_factory.mktemp(name)
+    _UNPACKED.setdefault(sys._getframe(1).f_code.co_name, d)    # the fixture calling: what tests ask for it by
     with tarfile.open(FIX / f"{name}.tar.xz") as tar:
         for member in tar:
             assert member.isfile() and "/" not in member.name

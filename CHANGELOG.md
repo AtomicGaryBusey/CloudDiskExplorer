@@ -102,6 +102,15 @@ program a hook runs is always shown, only its arguments withheld.
   built; a `404` under such a folder has `unread: true` (feature `unread-flag`). An ext folder's `ls` carries
   `X-Cdexp-Indexed`, `X-Cdexp-Slack-Names` and `X-Cdexp-Slack-State` (`read`, `capped`, `not-read`) (feature
   `ls-slack-counts`).
+- **Fixed (tests), from a full run of the suite on 2026-11-12** (3,210 passed, 24 skipped, in four parts; part 4
+  rerun file by file after its disk watcher stopped it):
+  - `test_registry.py`'s route test failed since a9865a5 for the same reason as the two below; `fs_locked` now asks
+    for the disk's name only when it has to wait, so a stand-in volume without one works.
+  - `test_exfat_deleted.py`'s reused-cluster test had failed since 2c948f4 (2026-11-07), which moved cat's error
+    into the exit message; the test read stderr. The behaviour was right; the test is updated.
+  - the Storage Spaces tests left 28 GB of unpacked pools on disk at once (five fixtures of 9 November unpack to 4
+    to 5 GB each, kept to the end of the file). Each pool is deleted once no later test asks for it: 7 GB at most.
+    A passed test's `tmp_path` is also removed when the test ends (`tmp_path_retention_policy`).
 - **Fixed (tests):** two download tests in `test_secreview_gui.py` had failed since the volume routes took their lock
   through `fs_locked` (a9865a5): their stand-in volume had no disk name. They were not run with that change.
 - **Changed:** the API's `nonzero-map` refuses a bad `granularity`, a `min_run` below it and a `start` not a multiple
