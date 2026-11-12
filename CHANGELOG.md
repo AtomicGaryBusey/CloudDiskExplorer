@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `nonzero-map`: a map of a volume's non-zero ranges, for a volume with no file system, a wiped one, or
+  space no file system accounts for. Runs of at least `--min-run` bytes (1 MiB), joined across shorter zero gaps, in
+  blocks of `--granularity` (4 KiB), as offsets into the volume and the disk; shorter runs counted; at most
+  `--max-runs`, with where to go on from. It needs no index (the MCP server's r1109 ask; feature `nonzero-map`).
 - **Added:** the API's `allocated=1` on `find` and `ls` gives each file's `allocated`: the bytes its contents take
   on the volume, from its data runs (a sparse file's holes take none), where the logical `size` alone had been given;
   null where not known, as for contents kept in the file's own record (feature `find-allocated`).

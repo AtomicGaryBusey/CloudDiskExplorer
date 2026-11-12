@@ -4401,6 +4401,30 @@ two minutes on a MacBook Air. On NTFS (a Windows 11 VHDX), every count was the s
 read: plain, LZNT1-compressed, WOF XPRESS4K, XPRESS8K, XPRESS16K and LZX, sparse, UTF-16LE (one match at an odd
 offset) and both encodings in one file; a file's alternate data stream was not searched.
 
+### nonzero-map
+
+A map of a volume's non-zero ranges: where anything is written at all. For a volume with no file system, a wiped
+one, or space no file system accounts for. It reads the whole volume (from `--start`), so over a network it takes as
+long as downloading it would; it needs no index.
+
+```
+cdexp nonzero-map [-v LABEL] [--start N] [--min-run N] [--granularity N] [--max-runs N] [--format csv|json] [-o FILE] DISK
+```
+
+The volume is read in blocks of `--granularity` bytes (a power of two from 512 to 1 MiB, default 4096): a block is
+non-zero when any byte of it is. Non-zero blocks are joined into a run across zero gaps shorter than `--min-run`
+(default 1 MiB), and a run is listed when it spans at least `--min-run`: `offset`, `length` and `end` in bytes of the
+volume, and `disk_offset` (the same place on the disk, as `read` and `zipscan --disk-offset` take it; empty for a
+volume that is not one range of the disk, such as an LVM volume). A run can hold zeros: the gaps it was joined
+across. Shorter runs are counted, not listed (`small_runs`, `small_bytes` in the summary: a stray sector, a backup
+boot sector), so a volume of mostly zeros gives a short map that says what it left out. At most `--max-runs` runs
+(default 1000) are given; the scan stops there, and the summary's `next_offset` and a note give the `--start` to go
+on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
+
+The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes` and
+`nonzero_blocks`. A zero block says only that its bytes are zero: an unwritten block, a wiped one and a file's own
+zeros read alike.
+
 ### free-search
 
 Search an ext volume's free space only: the blocks its block bitmaps mark unallocated, where a deleted file's data

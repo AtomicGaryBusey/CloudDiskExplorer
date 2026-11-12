@@ -6358,6 +6358,67 @@ def run_sqlite(session, opts, log) -> Result:
     return _simple_result("sqlite", SQLITE_COLUMNS, rows)
 
 
+NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset"]
+
+
+def run_nonzero_map(session, opts, log) -> Result:
+    """A map of the volume's non-zero ranges (nonzero.py): runs of at least min_run bytes, joined across shorter
+    zero gaps, as offsets into the volume; any volume, with or without a file system, and no index needed (the MCP
+    server's round r1109, carried over)."""
+    from . import nonzero, rawread
+
+    def number(name, default):
+        value = getattr(opts, name, None)
+        if value is None or value == "":
+            return default
+        try:
+            return rawread.parse_number(value, name)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+
+    volume, disk = session.volume, session.disk
+    start, min_run = number("start", 0), number("min_run", 1 << 20)
+    granularity, max_runs = number("granularity", 4096), number("max_runs", 1000)
+    place = volume.offset if volume.is_contiguous else None
+
+    def prefetch(pieces):
+        if place is not None and hasattr(disk, "prefetch_ranges"):
+            disk.prefetch_ranges([(place + offset, length) for offset, length in pieces])
+
+    try:
+        found = nonzero.scan(volume.fh, volume.size, start, min_run, granularity, max_runs, log, prefetch)
+        head = next(found)              # the options are checked before anything is read
+    except ValueError as exc:
+        raise SystemExit(f"nonzero-map: {exc}")
+
+    def rows(result):
+        item = head
+        while True:
+            if isinstance(item, dict):
+                totals = item
+                break
+            offset, length = item
+            yield {"offset": offset, "length": length, "end": offset + length,
+                   "disk_offset": place + offset if place is not None else None}
+            item = next(found)
+        result.summary.update(volume_size=volume.size, volume_disk_offset=place, scanned_from=start,
+                              min_run=min_run, granularity=granularity, **totals)
+        result.notes.append(
+            f"bytes {start} to {totals['scanned_to']} of the volume's {volume.size}: {totals['runs']} non-zero "
+            f"run(s) of at least {min_run} bytes, {totals['run_bytes']} bytes in all; a run joins non-zero "
+            f"{granularity}-byte blocks across zero gaps shorter than {min_run} bytes, so it can hold zeros; "
+            f"{totals['small_runs']} shorter run(s) ({totals['small_bytes']} bytes) are not listed. Offsets are the "
+            f"volume's" + (f"; disk_offset adds its place on the disk, {place}" if place is not None else
+                           " (it is not one range of the disk: no disk_offset)")
+            + ". A zero block says only that its bytes are zero: unwritten, wiped, and a file's own zeros read "
+              "alike")
+        if totals["truncated"]:
+            result.notes.append(f"stopped at {max_runs} runs: scan on with start {totals['next_offset']} "
+                                f"(--start, API start)")
+
+    return _simple_result("nonzero-map", NONZERO_COLUMNS, rows)
+
+
 FREE_SEARCH_COLUMNS = ["offset", "disk_offset", "block", "pattern", "encoding", "context"]
 
 

@@ -3367,6 +3367,15 @@ def cmd_sqlite(args):
     session.close()
 
 
+def cmd_nonzero_map(args):
+    """A map of a volume's non-zero ranges (see ops.run_nonzero_map)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_nonzero_map(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_free_search(args):
     """A keyword search of an ext volume's free blocks (see ops.run_free_search)."""
     from . import ops
@@ -6127,6 +6136,19 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, metavar="SECONDS", help="per file (default 60)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    p = disk_command("nonzero-map", cmd_nonzero_map, "a map of a volume's non-zero ranges: where anything is written "
+                                                     "at all, on a volume with no file system, a wiped one, or "
+                                                     "space no file system accounts for (reads the whole volume)")
+    p.add_argument("--start", metavar="N", help="scan from this byte of the volume (a multiple of the granularity; "
+                                                "where an earlier scan stopped)")
+    p.add_argument("--min-run", metavar="N", help="list runs of at least N bytes, joined across zero gaps shorter "
+                                                  "than N (default 1 MiB)")
+    p.add_argument("--granularity", metavar="N", help="block size: a block is non-zero when any byte is (a power "
+                                                      "of two, default 4096)")
+    p.add_argument("--max-runs", metavar="N", help="stop after N runs, and say where to go on (default 1000)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
     p = disk_command("free-search", cmd_free_search, "search an ext volume's free blocks only (what its block bitmaps "
                                                      "mark unallocated, where deleted files' data stays) for text "
                                                      "(UTF-8 and UTF-16LE) or bytes")

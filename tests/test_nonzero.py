@@ -1,0 +1,82 @@
+"""A map of a volume's non-zero ranges (cdexp/nonzero.py; `cdexp nonzero-map`), the MCP server's round r1109 ask:
+runs of at least min_run bytes, joined across shorter zero gaps, in blocks of `granularity`; at most max_runs, with
+where to go on from."""
+
+import io
+import json
+import time
+
+import pytest
+
+from cdexp import cli, nonzero
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+K = 4096
+
+
+def _scan(data, **kw):
+    found = list(nonzero.scan(io.BytesIO(data), len(data), **kw))
+    return found[:-1], found[-1]
+
+
+def _image():
+    """8 MiB: a 2 MiB run at 1 MiB with a 64 KiB zero gap inside; a lone 4 KiB block at 5 MiB; data to the end from
+    7 MiB less one block."""
+    data = bytearray(8 << 20)
+    data[1 << 20:3 << 20] = b"\xaa" * (2 << 20)
+    data[2 << 20:(2 << 20) + (64 << 10)] = bytes(64 << 10)
+    data[(5 << 20) + 100] = 1
+    data[(7 << 20) - K:] = b"\x55" * ((1 << 20) + K)
+    return bytes(data)
+
+
+def test_runs_join_across_short_gaps_and_short_runs_are_counted():
+    runs, totals = _scan(_image())
+    assert runs == [(1 << 20, 2 << 20), ((7 << 20) - K, (1 << 20) + K)]          # the gap inside the first is joined
+    assert (totals["runs"], totals["small_runs"], totals["small_bytes"]) == (2, 1, K)
+    assert totals["scanned_to"] == 8 << 20 and not totals["truncated"]
+    assert totals["run_bytes"] == (3 << 20) + K
+    # a smaller min_run lists the lone block, and splits nothing more (the gap is 64 KiB, under 1 MiB and over 16 KiB)
+    runs, totals = _scan(_image(), min_run=16 << 10, granularity=K)
+    assert [r for r in runs if r[1] == K] == [] and totals["small_runs"] == 1    # 4 KiB is still under 16 KiB
+    assert len(runs) == 3 and runs[0] == (1 << 20, 1 << 20)                     # the 64 KiB gap now splits the run
+    runs, _ = _scan(_image(), min_run=K)
+    assert (5 << 20, K) in runs
+
+
+def test_the_run_limit_says_where_to_go_on():
+    runs, totals = _scan(_image(), max_runs=1)
+    assert runs == [(1 << 20, 2 << 20)] and totals["truncated"]
+    assert totals["next_offset"] == (7 << 20) - K
+    rest, after = _scan(_image(), start=totals["next_offset"])
+    assert rest == [((7 << 20) - K, (1 << 20) + K)] and not after["truncated"]
+    assert _scan(bytes(1 << 20))[0] == [] and _scan(b"")[1]["runs"] == 0
+
+
+def test_options_are_checked_and_zeros_are_fast():
+    for bad in (dict(granularity=1000), dict(granularity=256), dict(min_run=512), dict(start=100),
+                dict(start=1 << 30)):
+        with pytest.raises(ValueError):
+            _scan(bytes(1 << 20), **bad)
+    began = time.monotonic()
+    _scan(bytes(256 << 20))
+    assert time.monotonic() - began < 10
+
+
+def test_the_command_and_the_job_on_a_volume(env, tmp_path, capsys, server):  # noqa: F811
+    """A raw image with no partition table or file system: the whole disk as volume at:0, no index needed."""
+    image = tmp_path / "blank.img"
+    image.write_bytes(_image())
+    cli.main(["nonzero-map", "-v", "at:0", "--format", "json", str(image)])
+    out = capsys.readouterr()
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    assert [(r["offset"], r["length"], r["disk_offset"]) for r in rows] == [
+        (1 << 20, 2 << 20, 1 << 20), ((7 << 20) - K, (1 << 20) + K, (7 << 20) - K)]
+    assert "1 shorter run(s) (4096 bytes) are not listed" in out.err
+    with pytest.raises(SystemExit, match="granularity must be a power of two"):
+        cli.main(["nonzero-map", "-v", "at:0", "--granularity", "1000", str(image)])
+    server.json("POST", "/api/disks", {"name": "z", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), {"max_runs": 1}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done"
+    server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), {"min_run": True}, expect=400)

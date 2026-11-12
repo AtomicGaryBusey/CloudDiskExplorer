@@ -1,0 +1,100 @@
+"""A map of a volume's non-zero ranges: where anything is written at all (`cdexp nonzero-map`), for a volume with no
+file system, a wiped one, or the space a file system does not account for.
+
+The volume is read from a start offset in blocks of `granularity` bytes (4 KiB by default): a block is non-zero when
+any byte of it is. Non-zero blocks are joined into a run across zero gaps shorter than `min_run` (1 MiB by default),
+and a run is listed when it spans at least `min_run`: its offset and length, in bytes of the volume. Shorter runs
+are counted, not listed (a stray sector, a partition's backup boot sector), so the map stays short on a volume of
+mostly zeros and says how much it left out. At most `max_runs` runs are given; the scan stops there and says where
+to go on from.
+
+A zero block says only that its bytes are zero: an unwritten block, a wiped one, and a file's own zeros read alike.
+"""
+
+from __future__ import annotations
+
+READ = 4 << 20                  # bytes read at a time
+MIN_GRANULARITY, MAX_GRANULARITY = 512, 1 << 20
+MAX_RUNS = 100_000              # runs one scan gives at most, whatever is asked
+
+
+def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int = 4096, max_runs: int = 1000,
+         log=lambda message: None, prefetch=None):
+    """Yield (offset, length) of the non-zero runs of `fh` from `start`, then one dict of totals: scanned_to, runs,
+    run_bytes, small_runs, small_bytes, nonzero_blocks, truncated and next_offset (where to scan from next, when the
+    run limit ended the scan). `prefetch([(offset, length)])` is asked for each piece before it is read."""
+    if not MIN_GRANULARITY <= granularity <= MAX_GRANULARITY or granularity & (granularity - 1):
+        raise ValueError(f"granularity must be a power of two from {MIN_GRANULARITY} to {MAX_GRANULARITY} bytes")
+    if min_run < granularity:
+        raise ValueError("min_run must be at least the granularity")
+    if not 0 <= start <= size or start % granularity:
+        raise ValueError(f"start must be a multiple of the granularity ({granularity}) within the volume's {size} "
+                         f"bytes")
+    max_runs = max(1, min(max_runs, MAX_RUNS))
+    zeros = bytes(granularity)
+    piece = max(granularity, READ - READ % granularity)
+    totals = {"scanned_to": start, "runs": 0, "run_bytes": 0, "small_runs": 0, "small_bytes": 0,
+              "nonzero_blocks": 0, "truncated": False, "next_offset": None}
+    first = last = None             # the run being built: its first block's offset, the end of its last
+    said = 0
+
+    def close():
+        """The run built so far: listed when long enough, else counted. False when the run limit is reached."""
+        nonlocal first, last
+        length = last - first
+        if length < min_run:
+            totals["small_runs"] += 1
+            totals["small_bytes"] += length
+        else:
+            if totals["runs"] >= max_runs:
+                totals["truncated"], totals["next_offset"] = True, first
+                return None
+            totals["runs"] += 1
+            totals["run_bytes"] += length
+            found = (first, length)
+            first = last = None
+            return found
+        first = last = None
+        return ()
+
+    at = start
+    while at < size:
+        want = min(piece, size - at)
+        if prefetch is not None:
+            prefetch([(at, want)])
+        fh.seek(at)
+        data = fh.read(want)
+        if not data:
+            break
+        if data.count(0) != len(data):          # not all zeros: look at each block
+            for offset in range(0, len(data), granularity):
+                block = data[offset:offset + granularity]
+                if block == zeros[:len(block)]:
+                    continue
+                totals["nonzero_blocks"] += 1
+                here = at + offset
+                if first is not None and here - last >= min_run:
+                    done = close()
+                    if done is None:
+                        totals["scanned_to"] = totals["next_offset"]
+                        yield totals
+                        return
+                    if done:
+                        yield done
+                if first is None:
+                    first = here
+                last = here + len(block)
+        at += len(data)
+        totals["scanned_to"] = at
+        said += 1
+        if said % 16 == 0 or at >= size:        # every 64 MiB
+            log(f"read {at - start} of {size - start} bytes: {totals['runs']} runs")
+        if len(data) < want:
+            break
+    if first is not None:
+        done = close()
+        if done is None:
+            totals["scanned_to"] = totals["next_offset"]
+        elif done:
+            yield done
+    yield totals

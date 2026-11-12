@@ -188,7 +188,7 @@ case), and the messages and docs on private files say what each platform does (p
   MCP tool passed none); the "duplicate" CustomDestinations rows were asked for without `arguments` and
   `description`, which tell a jump list's tasks apart (unverified: the image was not read again). doc-meta previews for Word 97-2003 .doc files done 2026-11-10
   (`doc-meta-doc-text`, cdexp/wordtext.py; checked on textutil's .doc only: Word itself could not be driven, a
-  dialog; .xls and .ppt text not read). Open: a map of a volume's non-zero ranges
+  dialog; .xls and .ppt text not read). Open: (done 2026-11-12, `nonzero-map`) a map of a volume's non-zero ranges
   (the MCP server's shape, 2026-11-10: runs of at least `min_run` bytes, default 1 MiB, as offset and length, merged
   across zero gaps under `min_run`; `granularity`, default 4 KiB, a block non-zero if any byte is; `max_runs`, default
   1000, with `truncated` and the offset to resume from; per volume, offsets relative to it, with

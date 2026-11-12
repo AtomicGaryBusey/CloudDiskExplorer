@@ -78,6 +78,8 @@ KINDS = {
     "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
                        "max_size": None, "format": "csv", "output": None}),
     "sqlite": (None, {"path": None, "table": None, "state": None, "format": "csv", "output": None}),
+    "nonzero-map": (None, {"start": None, "min_run": None, "granularity": None, "max_runs": None, "format": "csv",
+                           "output": None}),
     "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
@@ -449,6 +451,19 @@ class Analyses:
             if not paths:
                 raise ApiError(400, "path: the database file to read", "bad_request")
             opts.update(path=paths, table=strings("table"), state=strings("state", {"live", "older copy", "deleted"}))
+        elif kind == "nonzero-map":
+            from .. import rawread
+
+            for key in ("start", "min_run", "granularity", "max_runs"):
+                value = body.get(key)
+                if value is None or value == "":
+                    continue
+                try:
+                    if isinstance(value, bool) or not isinstance(value, (int, str)):
+                        raise ValueError(f"{key} must be a number of bytes (or a string with 0x for hex)")
+                    opts[key] = str(rawread.parse_number(value, key))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc), "bad_request")
         elif kind == "free-search":
             from .. import freesearch
 
@@ -695,7 +710,7 @@ class Analyses:
             names = [FS_NAMES.get(f, f) for f in allowed]
             listed = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
             raise ApiError(400, f"{kind} works on {listed} volumes only", "bad_request")
-        if not state.is_indexed() or self.app.index_running(state):
+        if kind != "nonzero-map" and (not state.is_indexed() or self.app.index_running(state)):   # (it reads no index)
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
         opts = self._options(kind, body)
@@ -703,7 +718,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
         if kind in ("diff", "mail-diff"):
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -821,6 +836,8 @@ class Analyses:
                 return ops.run_sticky_notes(session, opts, log)
             if kind == "google-drive":
                 return ops.run_google_drive(session, opts, log)
+            if kind == "nonzero-map":
+                return ops.run_nonzero_map(session, opts, log)
             if kind == "free-search":
                 return ops.run_free_search(session, opts, log)
             if kind == "sqlite":
