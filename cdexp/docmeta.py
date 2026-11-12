@@ -188,11 +188,32 @@ def _word_preview(data: bytes, found: dict) -> None:
             found["text_note"] = f"no text preview: its streams could not be read ({str(exc)[:120]})"
             return
     if "WordDocument" not in streams:
-        other = "an Excel 97-2003 workbook" if "Workbook" in streams or "Book" in streams else \
-            "a PowerPoint 97-2003 presentation" if "PowerPoint Document" in streams else None
-        found["text_note"] = (f"no text preview: {other}, whose text is not read here (only Word's is)" if other else
-                              "no text preview: not a Word document (no WordDocument stream), and no other "
-                              "compound file's text is read here")
+        # an Excel workbook's shared strings, a PowerPoint presentation's text atoms (officetext.py: the MCP
+        # server's round r1109, carried over)
+        from . import officetext
+        from .mailstore import PREVIEW, preview
+
+        try:
+            if "Workbook" in streams:
+                text, what = officetext.xls_text(streams["Workbook"]), "the workbook has no shared strings (no " \
+                    "text typed into its cells; numbers and formula results are not read)"
+            elif "Book" in streams:
+                raise officetext.OfficeTextError("an Excel 95 or earlier workbook (a Book stream): its text is in "
+                                                 "its cells and is not read")
+            elif "PowerPoint Document" in streams:
+                text, what = officetext.ppt_text(streams["PowerPoint Document"]), "the presentation has no text " \
+                    "(or it is encrypted, which leaves no text record readable)"
+            else:
+                found["text_note"] = ("no text preview: not a Word, Excel or PowerPoint document (none of their "
+                                      "streams), and no other compound file's text is read here")
+                return
+        except (officetext.OfficeTextError, struct.error) as exc:
+            found["text_note"] = f"no text preview: {exc}"
+            return
+        if text:
+            found["text_preview"] = preview(text, PREVIEW)
+        else:
+            found["text_note"] = f"no text preview: {what}"
         return
     try:
         text = wordtext.text(streams["WordDocument"], streams)

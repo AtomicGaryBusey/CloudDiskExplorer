@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `doc-meta`'s `text_preview` for Excel 97-2003 `.xls` files (the shared string table: the text typed
+  into cells, a string that crosses into a CONTINUE record included) and PowerPoint 97-2003 `.ppt` files (its text
+  atoms, in the stream's order). An encrypted or Excel 95 workbook says so. Read from [MS-XLS] and [MS-PPT] and
+  checked on hand-built streams only: Excel and PowerPoint on the test machine could not be driven to save files
+  (feature `doc-meta-xls-ppt-text`).
 - **Added:** `nonzero-map`: a map of a volume's non-zero ranges, for a volume with no file system, a wiped one, or
   space no file system accounts for. Runs of at least `--min-run` bytes (1 MiB), joined across shorter zero gaps, in
   blocks of `--granularity` (4 KiB), as offsets into the volume and the disk; shorter runs counted; at most
