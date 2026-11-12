@@ -327,6 +327,60 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert "RENAME_NEW_NAME" in renamed["reasons"] and renamed["records"] >= 2
 
 
+def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_excluded(monkeypatch):
+    """The MCP server's round r1110, item 9: a rename into $Recycle.Bin had no deleted_as "recycled", so an exclude of
+    the bin dropped the deletion. The rename into a bin is seen before any filter; the lifecycle says "recycled",
+    and whether it was deleted from the bin after."""
+    from cdexp import ops
+
+    where = {(5, 5): "/Users/alice/Documents", (9, 9): "/$Recycle.Bin/S-1-5-21-1-2-3-1001", (7, 7): "/RECYCLER/S-1"}
+
+    class Paths:
+        def __init__(self, fs, live):
+            pass
+
+        def learn_ahead(self, record):
+            pass
+
+        learn = learn_ahead
+
+        def path(self, record):
+            return f"{where[record.parent]}/{record.name}"
+
+        def file_now(self, ref):
+            return None
+
+    def rec(usn, reason, ref, parent, name, second):
+        return journal.Record(usn, 1_793_000_000_000_000_000 + second * 10 ** 9, reason, ref, parent, name, 0, 0, 0, 2)
+    records = [rec(1, 0x100, (40, 1), (5, 5), "secret.docx", 0),                          # FILE_CREATE
+               rec(2, 0x1000, (40, 1), (5, 5), "secret.docx", 60),                        # RENAME_OLD_NAME
+               rec(3, 0x2000, (40, 1), (9, 9), "$RAB12CD.docx", 60),                      # RENAME_NEW_NAME
+               rec(4, 0x2000 | 0x80000000, (40, 1), (9, 9), "$RAB12CD.docx", 60),
+               rec(5, 0x100, (41, 1), (5, 5), "plan.txt", 70),
+               rec(6, 0x1000, (41, 1), (5, 5), "plan.txt", 80),
+               rec(7, 0x2000, (41, 1), (7, 7), "Dc1.txt", 80),                            # XP's bin
+               rec(8, 0x200 | 0x80000000, (41, 1), (7, 7), "Dc1.txt", 90),                # FILE_DELETE: emptied
+               rec(9, 0x100, (42, 1), (5, 5), "other.txt", 95),
+               rec(10, 0x200, (42, 1), (5, 5), "other.txt", 99)]
+    monkeypatch.setattr(journal, "Paths", Paths)
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
+        mft=types.SimpleNamespace(get=lambda path: None))), disk=None,
+        index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *a: [])))
+    for exclude in (None, ["/$Recycle.Bin/*", "/RECYCLER/*"]):
+        opts = types.SimpleNamespace(rules=None, ref=None, name=None, reason=None, since=None, until=None,
+                                     summary=False, lifecycles=True, exclude=exclude)
+        result = ops.run_journal(session, opts, lambda m: None)
+        lives = {r["file"]: r for r in result.rows}
+        assert lives["40-1"]["deleted_as"].startswith(
+            "recycled: moved into the Recycle Bin as /$Recycle.Bin/S-1-5-21-1-2-3-1001/$RAB12CD.docx at ")
+        assert lives["40-1"]["deleted_as"].endswith("and not deleted from it in these records")
+        assert lives["41-1"]["deleted_as"].endswith("Z (the bin emptied, or the item deleted there)")
+        assert "then deleted from it at 2026-" in lives["41-1"]["deleted_as"]
+        assert lives["42-1"]["deleted_as"] == "deleted"
+        assert result.summary["deleted_as"] == {"recycled": 2, "deleted": 1}
+
+
 def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsys):
     """The cdexp MCP server's round 31: took_name_of and name_taken_by on the journal's own rows too, found in its
     first pass over every record (so a filter does not hide the other file); and file_now on lifecycle rows."""

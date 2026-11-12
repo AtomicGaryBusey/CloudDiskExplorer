@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** the journal's lifecycles gave a file moved to the Recycle Bin no `deleted_as`, and with the bin excluded
+  (`--exclude '/$Recycle.Bin/*'`) its deletion was lost: only the rename away from its folder was left. `deleted_as`
+  is now `recycled: ...`, naming its path in the bin (`$Recycle.Bin`, `RECYCLER` or `RECYCLED`), when it was moved
+  there, and when it was deleted from it, if it was; those records are seen before the exclude (feature
+  `journal-recycled`).
 - **Fixed:** `jumplists` named AppID `28c8b86deab549a1` "Internet Explorer 8 / 9", and so named Internet Explorer 11
   on the Data Leakage PC. That AppID is the CRC-64 of IE's AppUserModelID, `Microsoft.InternetExplorer.Default`, which
   IE 8 to 11 all set: it is now "Internet Explorer 8 to 11", the version not being in it. IE's own path in Program

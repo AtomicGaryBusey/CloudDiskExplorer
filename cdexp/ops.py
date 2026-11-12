@@ -204,6 +204,9 @@ def run_journal(session, opts, log) -> Result:
                             f"written or deleted under the other)")
 
     replacements: dict = {}         # see _replacement
+    # Files renamed into a Recycle Bin, seen before any filter: a lifecycle's deleted_as says "recycled" though an
+    # exclude of the bin left out the rename's record (the MCP server's round r1110, item 9)
+    recycled: dict = {}
     named_files: set = set()        # with a name filter: every file that had a matching name, by (segment, sequence)
 
     def rows():
@@ -229,6 +232,15 @@ def run_journal(session, opts, log) -> Result:
                 elif record.reason & 0x2000:        # RENAME_NEW_NAME: the old name it pairs with, by file ref
                     renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
                         else pending_renames.get(tuple(record.ref))
+                    into = paths.path(record) or ""
+                    if RECYCLE_BIN.match(into) and not (renamed_from and RECYCLE_BIN.match(renamed_from)) and \
+                            len(recycled) < MAX_LIFECYCLES:
+                        recycled.setdefault(show(record.ref), [into, cli._time_full(record.time)
+                                                               if record.time is not None else "an unknown time", None])
+                if record.reason & 0x200 and recycled:      # FILE_DELETE: one of those deleted from the bin after
+                    gone = recycled.get(show(record.ref))
+                    if gone is not None and gone[2] is None:
+                        gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
                 if not wanted.match(record) and not (
                         unnamed is not None and unnamed.match(record) and (
                             tuple(record.ref) in named_files
@@ -328,7 +340,7 @@ def run_journal(session, opts, log) -> Result:
 
     result.rows = rows()
     if getattr(opts, "lifecycles", False) and not opts.summary:
-        result.rows = _lifecycles(result.rows, result)
+        result.rows = _lifecycles(result.rows, result, recycled)
         result.columns = [(c, c.replace("_", " ")) for c in LIFECYCLE_COLUMNS]
 
         def lifecycle_csv(rows, _summary):
@@ -353,9 +365,11 @@ DOWNLOAD_SUFFIXES = {".crdownload": "Chromium (Chrome, Edge, Brave, Opera, Vival
                      ".partial": "Internet Explorer and the old Edge", ".download": "Safari"}
 MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
+# A Recycle Bin at a volume's root: Vista and later ($Recycle.Bin), NT to XP (RECYCLER), Windows 9x (RECYCLED)
+RECYCLE_BIN = re.compile(r"/(?:\$recycle\.bin|recycler|recycled)/", re.IGNORECASE)
 
 
-def _lifecycles(records, result):
+def _lifecycles(records, result, recycled=None):
     """journal --lifecycles: the journal's rows (as filtered) gathered into one row per file (MFT segment and sequence),
     in the order each first appears: its names in order, first and last records, its creation and deletion, how many
     records and closes, the union of its reasons; and where a file took a name another gave up (deleted, or renamed
@@ -429,9 +443,10 @@ def _lifecycles(records, result):
                 if before[0] in files and files[before[0]]["name_taken_by"] is None:
                     files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
     kinds: Counter = Counter()
+    recycled = recycled or {}       # filled while the records were read: complete by now
     for key in order:
         life = files[key]
-        life["deleted_as"] = _deleted_as(life)
+        life["deleted_as"] = _deleted_as(life, recycled.get(key))
         if life["deleted_as"]:
             kinds[life["deleted_as"].split(":", 1)[0]] += 1
         yield dict(life, names=json.dumps(life["names"], ensure_ascii=False), name_times=json.dumps(life["name_times"]),
@@ -454,13 +469,23 @@ def _lifecycles(records, result):
                         f"or .download: a download given up, failed or finished under another name, which the user did "
                         f"not delete as a file), \"replaced\" (its name taken by another file within "
                         f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
-                        f"writing a new file and swapping it in), or \"deleted\". The journal does not record who "
-                        f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first two "
-                        f"rest on the file's name, which any program can choose")
+                        f"writing a new file and swapping it in), \"recycled\" (renamed into a Recycle Bin, "
+                        f"$Recycle.Bin, RECYCLER or RECYCLED, whether or not it was deleted from it after, and though "
+                        f"an exclude of the bin left that record out), or \"deleted\". The journal does not record who "
+                        f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first three "
+                        f"rest on the file's name or folder, which any program can choose")
 
 
-def _deleted_as(life) -> str | None:
-    """What a deleted file's lifecycle says its deletion was (see _lifecycles' note), None when it was not deleted."""
+def _deleted_as(life, recycled=None) -> str | None:
+    """What a deleted file's lifecycle says its deletion was (see _lifecycles' note), None when it was not deleted.
+    `recycled`: [the path in a Recycle Bin it was renamed to, when, when it was deleted from there or None], when it
+    was; seen before any filter, so an exclude of the bin does not hide it."""
+    if recycled:
+        into, when, emptied = recycled
+        if emptied:
+            return (f"recycled: moved into the Recycle Bin as {into} at {when}, then deleted from it at {emptied} (the "
+                    f"bin emptied, or the item deleted there)")
+        return f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
     if not life["deleted"]:
         return None
     name = (life["path"] or "").rsplit("/", 1)[-1].lower()

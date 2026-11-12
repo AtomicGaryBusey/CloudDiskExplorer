@@ -147,7 +147,7 @@ case), and the messages and docs on private files say what each platform does (p
   said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. (done 2026-11-11, `prefetch-only-here`: they had `file` and `prefetch_hash`, not asked for; now `executable_path` and `loaded_only_here`) prefetch rows with no
   .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. (done 2026-11-11, `browser-search-once`) browser-history: Chrome rows sharing one cut URL
   with different search_terms; omnibox and results-page near-duplicate pairs. 8. (done 2026-11-11: the AppID is IE's AppUserModelID's, IE 8 to 11 alike) jumplists name IE 11 "Internet
-  Explorer 8 / 9" by its AppID. 9. journal: a rename into $Recycle.Bin has no deleted_as "recycled". 10.
+  Explorer 8 / 9" by its AppID. 9. (done 2026-11-11, `journal-recycled`) journal: a rename into $Recycle.Bin has no deleted_as "recycled". 10.
   clock-changes: a forward jump after records already stamped past it, unexplained (a note on a jump made at boot).
   Carried over: recycle-bin rows found only in a shadow copy neither typed nor hashed; mail attachments unhashed, and
   attachment_count 0 where the body says files are attached; on ext, `ls /tmp` shows no deleted entries ext-deleted
