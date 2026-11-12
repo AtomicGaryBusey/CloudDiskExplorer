@@ -805,3 +805,36 @@ def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_ar
     reused = names["notes.txt"]
     assert reused["ref"] is None and reused["size"] is None and "in use again" in json.loads(reused["ntfs"])["carved"]
     assert json.loads(reused["ntfs"])["inode"] == facts["inode"]
+
+
+def test_allocated_bytes_on_find_and_ls_rows(tmp_path, server, monkeypatch):
+    """Asked by the MCP server (2026-11-11): a find row's size is the logical one, which for a sparse or compressed
+    file is more than it takes on disk. allocated=1 adds the bytes its data runs take; a hole takes none; null where
+    not known (contents in the file's own record, or no runs)."""
+    from cdexp import files
+    from test_gui import vol_url
+
+    monkeypatch.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [(10, 2), (None, 100), (40, 1)],
+                                                                             4096))
+    sparse = {"kind": "file", "size": 500_000}
+    assert files.allocated_bytes(None, sparse) == 3 * 4096                  # the hole of 100 units takes none
+    assert files.allocated_bytes(None, {"kind": "file", "size": 0}) == 0
+    assert files.allocated_bytes(None, {"kind": "dir", "size": 0}) is None
+    monkeypatch.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [], 4096))
+    assert files.allocated_bytes(None, sparse) is None                      # resident or inline: not known
+    monkeypatch.undo()
+    image = tmp_path / "plain.img"
+    image.write_bytes(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    server.json("POST", "/api/disks", {"name": "p", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/p")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("p", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    found = server.json("GET", vol_url("p", label, "find", pattern="notes.txt", allocated=1))
+    found = found["entries"] if isinstance(found, dict) else found
+    (notes,) = [e for e in found if e["path"] == "/home/alice/notes.txt"]
+    assert notes["allocated"] is not None and notes["allocated"] >= notes["size"] and notes["allocated"] % 1024 == 0
+    plain = server.json("GET", vol_url("p", label, "find", pattern="notes.txt"))
+    plain = plain["entries"] if isinstance(plain, dict) else plain
+    assert all("allocated" not in e for e in plain)
+    listed = server.json("GET", vol_url("p", label, "ls", path="/home/alice", allocated=1))
+    assert any(e.get("allocated") for e in listed)

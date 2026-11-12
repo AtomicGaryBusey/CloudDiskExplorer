@@ -6,6 +6,9 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** the API's `allocated=1` on `find` and `ls` gives each file's `allocated`: the bytes its contents take
+  on the volume, from its data runs (a sparse file's holes take none), where the logical `size` alone had been given;
+  null where not known, as for contents kept in the file's own record (feature `find-allocated`).
 - **Fixed:** `ls` of a FAT volume's root said nothing of its volume label entry, which is not a file and is not
   listed, so a label showed only in `volinfo`. A note on the root's listing (the API's `X-Cdexp-Note`) names the
   label entry, when it was written, and any deleted label entries.

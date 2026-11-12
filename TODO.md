@@ -170,7 +170,7 @@ case), and the messages and docs on private files say what each platform does (p
   authorized_keys), or at least a note naming the platform read. 4. (done 2026-11-11: a row with no preview always says why) doc-meta's text_preview null with no reason on
   the USB images' $R8FAFWF.doc and NGDC_blank.doc (words 0): a reason. 5. (done 2026-11-11: a note on the root's listing names the label entry) (low) a FAT root's `ls` leaves out the
   volume-label entry: list it, or say so.
-  Asked 2026-11-11 (the MCP server's review of its 30f9016, low): find rows' allocated (on-disk) bytes beside the
+  Asked 2026-11-11 (the MCP server's review of its 30f9016, low): (done 2026-11-12, `find-allocated`) find rows' allocated (on-disk) bytes beside the
   logical size, feature-declared, for its hashed-diff cost estimate (a sparse or compressed file's size is more than
   it takes); and (done 2026-11-11: summary `roots`) the diff summary to say which root each side was compared from (a Time Machine side picks its
   backup folder by itself), so an absolute-path exclude is known not to match.

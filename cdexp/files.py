@@ -1213,6 +1213,25 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
 
 
+def allocated_bytes(volume, entry) -> int | None:
+    """The bytes of the volume a file's contents take: the sum of its data runs that are on the disk (a sparse
+    file's holes take none, a compressed file's runs are the compressed ones), which is what reading it whole reads
+    from the disk. 0 for an empty file; None for a directory, and where it is not known: contents kept in the file's
+    own record (NTFS resident data, ext inline data), a reader that gives no runs, or contents that cannot be opened
+    (asked by the MCP server, 2026-11-11: a logical size is no upper bound on what a hashed diff reads)."""
+    if entry["kind"] != "file":
+        return None
+    if not entry["size"]:
+        return 0
+    try:
+        _, runs, unit = open_entry(volume, entry)
+    except Exception:
+        return None
+    if not runs:
+        return None
+    return sum(length for start, length in runs if start is not None) * unit
+
+
 def file_type(volume, entry) -> dict:
     """{"file_type", "type_mismatch"} of an index entry from its first bytes (filetype.py); both None for directories,
     empty files and contents that cannot be read (a deleted file whose clusters are in use again)."""
