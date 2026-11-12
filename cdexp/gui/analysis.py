@@ -477,6 +477,14 @@ class Analyses:
                     opts[key] = str(rawread.parse_number(value, key))
                 except ValueError as exc:
                     raise ApiError(400, str(exc), "bad_request")
+            # refused now, not by a job that starts and then fails (asked by the MCP server, 2026-11-12); a start
+            # past the volume's end is still the job's to say, with the volume open
+            from .. import nonzero
+            try:
+                nonzero.check_options(int(opts.get("start") or 0), int(opts.get("min_run") or 1 << 20),
+                                      int(opts.get("granularity") or 4096))
+            except ValueError as exc:
+                raise ApiError(400, str(exc), "bad_request")
         elif kind == "free-search":
             from .. import freesearch
 

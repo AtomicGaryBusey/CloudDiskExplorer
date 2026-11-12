@@ -85,6 +85,9 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Changed:** the API's `nonzero-map` refuses a bad `granularity`, a `min_run` below it and a `start` not a multiple
+  of it with `400` at once; it had started a job that then failed (asked by the MCP server). A `start` past the
+  volume's end is still the job's error: it needs the volume open.
 - **Added:** a `503 source_waiting`, and a disk's description while a read of it waits, carry `retry_after`: the
   whole seconds until the waiting read tries the disk's source again, so a client can say "try again in about N s"
   (feature `source-waiting-retry-after`; asked by the MCP server). It is when the answer can next change, not when

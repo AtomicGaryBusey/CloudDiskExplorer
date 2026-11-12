@@ -176,6 +176,7 @@ case), and the messages and docs on private files say what each platform does (p
   backup folder by itself), so an absolute-path exclude is known not to match.
   Asked 2026-11-12 (the MCP server, after adopting e326a19): (done 2026-11-12, `ls-slack-paged`) `ls` repeated an ext
   folder's slack names on every page at or past its indexed count; they are paged by offset and limit.
+  Asked 2026-11-12: (done 2026-11-12) nonzero-map's option errors as a 400 at once, not a failed job.
   Asked 2026-11-12: (done 2026-11-12, `source-waiting-retry-after`) a time on `503 source_waiting`. Open: the same
   on a running job's status (its `source_waiting` text names the wait's length, not what is left of it).
   Asked 2026-11-12 (its scorer leftovers, 3b9525c): (done 2026-11-12, `evtx-ranges`) each log's oldest and newest record

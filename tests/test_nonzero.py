@@ -80,6 +80,19 @@ def test_the_command_and_the_job_on_a_volume(env, tmp_path, capsys, server):  # 
     done = server.wait_job(job["id"])
     assert done["status"] == "done"
     server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), {"min_run": True}, expect=400)
+    # option errors are a 400 at once, not a job that starts and fails (asked by the MCP server, 2026-11-12)
+    for bad, why in (({"granularity": 3000}, "granularity must be a power of two"),
+                     ({"granularity": "0x100"}, "granularity must be a power of two"),
+                     ({"min_run": 512}, "min_run must be at least the granularity"),
+                     ({"granularity": 8192, "min_run": 4096}, "min_run must be at least"),
+                     ({"start": 100}, "start must be a multiple of the granularity (4096)"),
+                     ({"start": 4096, "granularity": 8192, "min_run": 8192}, "start must be a multiple")):
+        refused = server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), bad, expect=400)
+        assert why in refused["error"] and refused["code"] == "bad_request", bad
+    # a start past the end needs the volume: still the job's to say
+    job = server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), {"start": 1 << 40}, expect=202)["job"]
+    late = server.wait_job(job["id"])
+    assert late["status"] == "error" and "within the volume's" in late["message"]
 
 
 def test_counts_resume_exactly_and_a_short_read_is_said():

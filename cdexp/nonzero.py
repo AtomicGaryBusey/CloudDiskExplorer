@@ -18,18 +18,23 @@ MIN_GRANULARITY, MAX_GRANULARITY = 512, 1 << 20
 MAX_RUNS = 100_000              # runs one scan gives at most, whatever is asked
 
 
+def check_options(start: int, min_run: int, granularity: int, size: int | None = None) -> None:
+    """ValueError for options a scan would refuse; without `size`, all that can be told before the volume is open."""
+    if not MIN_GRANULARITY <= granularity <= MAX_GRANULARITY or granularity & (granularity - 1):
+        raise ValueError(f"granularity must be a power of two from {MIN_GRANULARITY} to {MAX_GRANULARITY} bytes")
+    if min_run < granularity:
+        raise ValueError("min_run must be at least the granularity")
+    if start < 0 or start % granularity or (size is not None and start > size):
+        raise ValueError(f"start must be a multiple of the granularity ({granularity})" +
+                         (f" within the volume's {size} bytes" if size is not None else ", and not negative"))
+
+
 def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int = 4096, max_runs: int = 1000,
          log=lambda message: None, prefetch=None):
     """Yield (offset, length) of the non-zero runs of `fh` from `start`, then one dict of totals: scanned_to, runs,
     run_bytes, small_runs, small_bytes, nonzero_blocks, truncated and next_offset (where to scan from next, when the
     run limit ended the scan). `prefetch([(offset, length)])` is asked for each piece before it is read."""
-    if not MIN_GRANULARITY <= granularity <= MAX_GRANULARITY or granularity & (granularity - 1):
-        raise ValueError(f"granularity must be a power of two from {MIN_GRANULARITY} to {MAX_GRANULARITY} bytes")
-    if min_run < granularity:
-        raise ValueError("min_run must be at least the granularity")
-    if not 0 <= start <= size or start % granularity:
-        raise ValueError(f"start must be a multiple of the granularity ({granularity}) within the volume's {size} "
-                         f"bytes")
+    check_options(start, min_run, granularity, size)
     max_runs = max(1, min(max_runs, MAX_RUNS))
     zeros = bytes(granularity)
     piece = max(granularity, READ - READ % granularity)
