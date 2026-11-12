@@ -186,3 +186,15 @@ def test_the_second_reviews_findings_in_network():
                                    "method=auto\n", "z")
     assert "Tr0ub4dor" not in json.dumps(proxy) and proxy["options"]["proxy.method"] == "1"
     assert proxy["method"] == "auto"
+
+
+def test_a_hook_that_names_a_secret_by_a_longer_word_is_not_shown():
+    """The commit security review of 6215081: whole-word matching let api_key=, --auth-token and a user:password
+    pair through. The stems match anywhere; authorized_keys is exempt, so the hook writing it is still shown."""
+    for command in ("curl -H api_key=Tr0ub4dor http://x", "vpn --auth-token Tr0ub4dor", "curl -u admin:Tr0ub4dor x",
+                    "wget http://bob:Tr0ub4dor@host/x", "iwconfig wlan0 enc s:Tr0ub4dor", "x --username bob y",
+                    "wpa_passphrase Home Tr0ub4dor"):
+        assert linuxnet.names_a_secret(command), command
+    for command in ("cat /tmp/k >> /root/.ssh/authorized_keys", "/home/user/.cache/beacon --quiet",
+                    "ip route add 10.0.0.0/8 via 192.0.2.1", "/usr/local/bin/encoder -x"):
+        assert not linuxnet.names_a_secret(command), command

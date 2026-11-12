@@ -38,8 +38,18 @@ MAX_LINE = 4096                 # a rule line longer than this is not one udev w
 HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
 # A hook's command is shown as written (it is where a planted command would be) unless it names a key or a password
 # by any of these words. This is a word list, so it is not complete: the docs say so.
-SECRET_WORD = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:key|psk|pass\w*|secret\w*|cred\w*|token|enc|xauth|wpa\w*|"
-                         r"wep\w*|cak)(?![A-Za-z0-9_])")
+# The stems are matched anywhere in a word (api_key, --auth-token, wpa_passphrase): whole-word matching let those
+# through (the commit security review of 6215081). `enc` alone is a word (iwconfig's), and a user:password pair is
+# matched by its shape (-u NAME:PW, NAME:PW@host). authorized_keys is taken out first: a hook that writes it names
+# no key, and is the line an examiner most needs to see.
+SECRET_WORD = re.compile(r"(?i)(?:key|psk|pass|secret|token|cred|auth|wpa|wep|cak|login|(?<![A-Za-z0-9])enc(?![A-Za-z0-9])"
+                         r"|-u[ =]?\S+:\S|--user(?:name)?[ =]\S|://[^/\s:@]+:[^/\s@]+@)")
+NOT_SECRET = re.compile(r"(?i)authorized_keys2?")
+
+
+def names_a_secret(command: str) -> bool:
+    """Whether a hook's command names a key or a password by SECRET_WORD (a word list: not complete)."""
+    return SECRET_WORD.search(NOT_SECRET.sub(" ", command)) is not None
 NOT_SHOWN = "(not shown: not a setting known to hold no key or password; read the file with cat)"
 # Settings are kept by name, from lists of the ones known to hold no key or password; any other is named and not
 # shown. A list of secret names was tried first and missed wireless-enc, a key on a continuation line, a hook naming a
@@ -144,7 +154,7 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
         elif current is not None and len(current["options"]) < 64:
             value = " ".join(words[1:])[:500]
             if words[0] in HOOKS:
-                if SECRET_WORD.search(value):
+                if names_a_secret(value):
                     # a hook's command can carry a key (up iwconfig wlan0 key s:...): that it is there, not its text
                     value = "(not shown: a command that may name a key or password; read the file with cat)"
                 before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
