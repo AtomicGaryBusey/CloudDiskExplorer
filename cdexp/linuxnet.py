@@ -47,6 +47,26 @@ SECRET_WORD = re.compile(r"(?i)(?:key|psk|pass|secret|token|cred|auth|wpa|wep|ca
 NOT_SECRET = re.compile(r"(?i)authorized_keys2?")
 
 
+PLAIN_PROGRAM = re.compile(r"^[\w./+-]{1,300}$")
+
+
+def hook_shown(command: str) -> str:
+    """A hook's command that may name a key or a password, as it is shown: the program it runs, and nothing of
+    its arguments. Assignments before the program (VAR=value) are named with their values masked, as a value can be
+    the secret; and the program is given only when it is a plain path (letters, digits, . / + - _), since any other
+    first word can hold one too (the commit security review of a8fe9d0: `up PSK=... /bin/x` showed the key as the
+    "program")."""
+    words = command.split()
+    names = []
+    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) and len(names) < 8:
+        names.append(words.pop(0).split("=", 1)[0][:64] + "=(not shown)")
+    program = words[0] if words and PLAIN_PROGRAM.match(words[0]) else None
+    shown = " ".join(names + [program]) if program else " ".join(names)
+    rest = ("its arguments are not shown" if program else
+            "the command is not shown (its first word is not a plain program path)")
+    return f"{shown + ' ' if shown else ''}({rest}: they may name a key or password; read the file with cat)"
+
+
 def names_a_secret(command: str) -> bool:
     """Whether a hook's command names a key or a password by SECRET_WORD (a word list: not complete)."""
     return SECRET_WORD.search(NOT_SECRET.sub(" ", command)) is not None
@@ -158,9 +178,7 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
                     # a hook's command can carry a key (up iwconfig wlan0 key s:...). The program it runs is
                     # always shown, and only its arguments withheld: hiding the whole command let a planted one
                     # hide itself by naming a key (the commit security review of f3ab1c5)
-                    program = value.split(None, 1)[0][:300]
-                    value = (f"{program} (its arguments are not shown: they may name a key or password; read the "
-                             f"file with cat)")
+                    value = hook_shown(value)
                 before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
                 value = f"{before} ; {value}"[:2000] if before else value
             elif not IFACE_SHOWN.match(words[0]):

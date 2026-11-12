@@ -207,3 +207,15 @@ def test_a_planted_hook_cannot_hide_by_naming_a_key():
     (planted,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n  up /tmp/.beacon --key Tr0ub4dor --quiet\n", "x")
     assert planted["options"]["up"].startswith("/tmp/.beacon (its arguments are not shown")
     assert "Tr0ub4dor" not in json.dumps(planted)
+
+
+def test_the_program_shown_for_a_hook_is_never_the_secret():
+    """The commit security review of a8fe9d0: the first word of a hook was shown as its program, and with
+    `PSK=... /bin/x`, or a first word that is not a path, that word was the secret."""
+    key = "Tr0ub4dor"
+    shown = linuxnet.hook_shown(f"WPA_PSK={key} TOKEN={key} /usr/local/bin/join --quiet")
+    assert key not in shown and shown.startswith("WPA_PSK=(not shown) TOKEN=(not shown) /usr/local/bin/join (its ")
+    odd = linuxnet.hook_shown(f"$(echo {key}|sh) key")
+    assert key not in odd and odd.startswith("(the command is not shown (its first word is not a plain program path)")
+    (hook,) = linuxnet.parse_interfaces(f"iface eth0 inet dhcp\n  up PASSWORD={key} /tmp/.beacon\n", "x")
+    assert key not in json.dumps(hook) and "/tmp/.beacon" in hook["options"]["up"]
