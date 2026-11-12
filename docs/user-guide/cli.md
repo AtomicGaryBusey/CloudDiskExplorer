@@ -1911,7 +1911,9 @@ cdexp cat [-v LABEL] [--offset N] [--length N | --tail N] DISK PATH[:STREAM]
 
 `--offset` and `--length` (decimal, or hex with `0x`), or `--tail`, write only that range of the contents. It is read
 from where it starts, a seek, not by reading the file from its beginning: over the network only the range (and its
-read-ahead) is fetched. Not with `--slack` or `--record-slack`.
+read-ahead) is fetched. Not with `--slack` or `--record-slack`. A range ends where `cat` itself ends, at the end of
+the data as read and not at the recorded size, so ranges joined are the whole file; `--tail` counts back from the
+recorded size.
 
 `--record-slack` writes the slack of the file's MFT record instead (see `stat`).
 

@@ -85,6 +85,12 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Fixed:** a range of a file (`cat --offset/--length`, the download route's `offset` and `length`) stopped at the
+  file's recorded size, and the whole read goes on to the end of the data as read: for a file that gives more bytes
+  than its recorded size, the ranges joined were not the whole file, and a hash resumed from a cut covered other
+  bytes than an uncut one. A range now ends where the whole read ends; a file whose data ends before its recorded
+  size is still a short read in both (feature `download-range-to-eof`; asked by the MCP server). Proved on a
+  stand-in handle; no such file was looked for on a real image.
 - **Changed:** the API's `find` flags (`X-Cdexp-Unread: 1`, with a note naming them) the folders the index build
   could not read that lie below `under`, or anywhere on the volume with no `under`: a search that matched nothing
   there is not an absence. It had flagged only an `under` at or below such a folder (feature

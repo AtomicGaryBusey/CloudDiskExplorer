@@ -702,26 +702,34 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
 
 
 def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: int | None) -> Iterator[bytes]:
-    """Bytes [start, start + length) of an open file (to its end without a length), prefetched as stream() does."""
+    """Bytes [start, start + length) of an open file (to its end without a length), prefetched as stream() does.
+
+    The end is the handle's own, as in stream(): where a handle gives more bytes than the recorded `size`, a range
+    gives them too, so a file read in ranges is byte for byte the file read whole (the two had differed there: a
+    range stopped at the recorded size; asked by the MCP server, 2026-11-12). A handle that ends before the
+    recorded size is a short read in both."""
     if start < 0 or (length is not None and length < 0):
         raise ValueError("the offset and length cannot be negative")
-    end = size if length is None else min(size, start + length)
-    if start >= end:
+    stop = None if length is None else start + length       # where the caller's range ends; None: the file's end
+    need = size if stop is None else min(size, stop)        # the recorded bytes of it: fewer is a short read
+    if stop is not None and start >= stop:
         return
     if hasattr(fh, "prefetch_size"):    # WOF: the runs describe the compressed stream, read all of it once
         disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
         runs = []
     fh.seek(start)
     offset = prefetched_to = start
-    while offset < end:
-        if runs and offset >= prefetched_to:
-            window_end = min(end, offset + WINDOW)
+    while stop is None or offset < stop:
+        if runs and offset >= prefetched_to and offset < need:
+            window_end = min(need, offset + WINDOW)
             disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, offset, window_end)))
             prefetched_to = window_end
-        data = fh.read(min(READ, end - offset))
+        data = fh.read(READ if stop is None else min(READ, stop - offset))
         if not data:
-            raise ShortRead(f"short read: only {offset - start} of {end - start} bytes could be read (the image "
-                            f"ends inside this file's data, or its runs point past the end)")
+            if offset < need:
+                raise ShortRead(f"short read: only {offset - start} of {need - start} bytes could be read (the "
+                                f"image ends inside this file's data, or its runs point past the end)")
+            return
         offset += len(data)
         yield data
 

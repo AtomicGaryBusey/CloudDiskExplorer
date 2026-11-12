@@ -64,3 +64,23 @@ def test_the_features_of_2026_10_23_are_declared(server):
     assert {"journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "evtx-decoded",
             "evtx-evt", "pcap", "timezone-history", "clock-changes-windows", "evtx-free", "check-volume-fat", "check-volume-udf", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http"} <= set(
         server.json("GET", "/api/info")["features"])
+
+
+def test_a_range_ends_where_the_whole_read_ends():
+    """A handle that gives more bytes than the recorded size: the ranges joined are the whole read (the MCP server's
+    question of 2026-11-12: a resumed hash covered other bytes than an uncut one); one that ends early is a short
+    read in both."""
+    import io
+
+    data = bytes(range(256)) * 40                       # 10,240 bytes read, 10,000 recorded
+    def ranged(start, length, size=10_000, body=data):
+        return b"".join(files._stream_range(None, None, io.BytesIO(body), [], 512, size, start, length))
+    assert ranged(0, None) == data and ranged(9_000, None) == data[9_000:]
+    assert ranged(9_990, 100) == data[9_990:10_090]     # across the recorded size
+    assert ranged(10_100, 1_000) == data[10_100:] and ranged(10_240, 5) == b"" and ranged(99_999, None) == b""
+    assert b"".join(ranged(at, 4_096) for at in range(0, 12_288, 4_096)) == data
+    assert ranged(5, 0) == b""
+    for start, length in ((0, None), (9_000, 2_000), (9_000, None)):
+        with pytest.raises(files.ShortRead):
+            ranged(start, length, body=data[:9_500])
+    assert ranged(0, 9_000, body=data[:9_500]) == data[:9_000]      # the range itself was all there
