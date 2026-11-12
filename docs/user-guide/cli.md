@@ -409,6 +409,11 @@ while Windows brought a returning member up to date marks nothing on its extents
 member's column returns older data. `info` warns where the parity journal shows a repair had begun; run
 `check-disk`, which says which source to read.
 
+A simple or mirror space of several columns is opened only when a volume inside (NTFS or BitLocker on a GPT)
+confirms the stripe size, since a wrong one would read as scrambled data. A space of one column has no stripe size to
+get wrong, so it is opened whatever it holds (ReFS, a raw volume, an MBR table, nothing): when no such volume
+confirms it, `info` says the layout was not checked against a volume inside.
+
 Members can be VHD or VHDX files as well as disks.
 
 ### Optical disc and Apple disk images

@@ -29,10 +29,8 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - (Done 2026-11-09, research log 96, for mirrors: a mirror imaged while Windows brought a member back read the stale
   copy; the copy not marked is now read, and the description names the marked ones. Checked on `spaces-mirror-regen`
   and `spaces-mirror-rebuild`.)
-- **One-column spaces with no NTFS or BitLocker volume on GPT are refused** ("could not verify the layout of this
-  space"): a ReFS, raw or MBR-partitioned one-column simple or mirror space cannot be opened, although one column
-  maps alike for every interleave (found in research log 96, where the tests patch the check out). Decide what a
-  one-column space must show instead, e.g. the pool database's own size and the members' slabs.
+- (Done 2026-11-12, the owner's decision: opened, and `info` says the layout was not checked against a volume
+  inside.) One-column spaces with no NTFS or BitLocker volume on GPT were refused.
 - (Done 2026-11-09, research log 91: extent runs of fixed and thin mirror and simple spaces, checked on
   `spaces-runs-mirror`.)
 - (Done 2026-11-09, research log 92: write-back caches on a pool of 4 KiB sectors, and chunks cached again after a

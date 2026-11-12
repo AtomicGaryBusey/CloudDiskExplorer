@@ -984,13 +984,15 @@ def test_a_mirror_imaged_while_a_member_is_brought_back_reads_the_copy_not_marke
     # stale copy 0 used to be read first: 262,144 blocks of older data, said nowhere. A raw space: no volume to check.
     from cdexp import cli, spaces
 
-    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
     d, logged = mirror_regen_pool
     for members in ((1, 2, 3), (2, 3), (1, 3), (1, 2)):
         disk = cli.open_any(_members_of(d, members, "Regen"))
         assert _blocks_unlike_the_log(disk, logged) == 0, members
     text = cli.open_any(_members_of(d, (1, 2, 3), "Regen")).describe()
     assert text.startswith("Storage Spaces two-way mirror space 'Regen'")      # the copy being built is not counted
+    # a raw space, one column: opened though no volume inside could confirm the layout, and said (it was refused:
+    # the owner's decision of 2026-11-12)
+    assert spaces.UNCHECKED_NOTE in text and cli.open_any(_members_of(d, (1, 2, 3), "Regen")).interleave_verified is False
     assert "column 0 of bytes 0x0-0x40000000 of the space: copy 0 on disk" in text
     assert "(stale), copy 1 on disk" in text and "(being regenerated); copy 1 read, the one not marked" in text
     # without the unmarked copy's disk (m3): the copy being regenerated, not the stale one
@@ -1001,7 +1003,6 @@ def test_a_mirror_imaged_while_a_member_is_brought_back_reads_the_copy_not_marke
 def test_a_mirror_repair_s_copies_read_as_asked(mirror_regen_pool, monkeypatch, copy, wrong):
     from cdexp import cli, spaces
 
-    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
     d, logged = mirror_regen_pool
     disk = cli.open_any(_members_of(d, (1, 2, 3), "Regen", f",copy={copy}"))
     assert f"copy {copy} read as asked (copy=)" in disk.describe()
@@ -1013,7 +1014,6 @@ def test_a_mirror_imaged_while_repaired_onto_a_new_disk(tmp_path_factory, monkey
     # cache's had not. The lost disk's cache copy (stale) is read last, and the description says so.
     from cdexp import cli, spaces
 
-    monkeypatch.setattr(spaces, "_looks_valid", lambda vdisk: True)
     d = _unpack(tmp_path_factory, "spaces-mirror-rebuild")
     logged = _logged(d)
     for members in ((1, 2, 3, 4), (2, 3, 4)):

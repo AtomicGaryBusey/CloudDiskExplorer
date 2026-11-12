@@ -1922,6 +1922,11 @@ class VirtualDisk(io.RawIOBase):
         return len(data)
 
 
+UNCHECKED_NOTE = ("the layout was not checked against a volume inside: no NTFS or BitLocker volume on a GPT was "
+                  "found in it (a one-column space maps the same for every stripe size, so nothing was guessed; what "
+                  "it holds may be ReFS, a raw volume, an MBR table, or nothing)")
+
+
 def _looks_valid(vdisk: VirtualDisk) -> bool:
     """Check structures spread far across the space, so a wrong interleave can't pass.
 
@@ -2025,9 +2030,16 @@ def assemble(members: list[Member], space_name: str | None = None, parity_copy: 
     if space.columns == 1:   # one column: every interleave maps alike; take the recorded one, verify the volume
         interleave = 1 << (space.interleave_log2 or 16)
         vdisk = VirtualDisk(members, space.id, interleave)
-        if not _looks_valid(vdisk):
-            raise SpacesError("could not verify the layout of this space (no recognizable volume inside)")
-        vdisk.interleave_verified = True
+        # With one column there is no stripe size to choose, so a volume inside proves nothing about the layout:
+        # the check only kept out a space that holds ReFS, a raw volume or an MBR table, which is evidence all the
+        # same (the owner's decision, 2026-11-12: open it, and say it was not checked). A damaged GPT must not
+        # stop it either.
+        try:
+            vdisk.interleave_verified = _looks_valid(vdisk)
+        except Exception:
+            vdisk.interleave_verified = False
+        if not vdisk.interleave_verified:
+            vdisk.pool_notes.append(UNCHECKED_NOTE)
         return vdisk
     VirtualDisk(members, space.id, 1 << 16)   # refuses parity and missing slabs before the search
     valid = [1 << log2 for log2 in range(12, 25) if _looks_valid(VirtualDisk(members, space.id, 1 << log2))]

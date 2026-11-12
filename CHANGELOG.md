@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** a one-column simple or mirror Storage Space is opened whatever it holds. It was refused ("could not
+  verify the layout of this space") unless it held NTFS or BitLocker on a GPT, which kept out a space holding ReFS,
+  a raw volume or an MBR table, though one column maps the same for every stripe size. `info` says when no volume
+  inside confirmed the layout (the owner's decision). Spaces of several columns still need a volume that confirms
+  the stripe size.
 - **Checked:** macOS's exFAT times. Created, modified and set access times are stored the same way on macOS 27.2.1
   and in 2012 (NGDC's usb-0716, against its Spotlight store's UTC dates), so cdexp's UTC for them is right. Access
   times that macOS wrote alone on usb-0716 are not settled (they fall at night, three before the files' creation):
