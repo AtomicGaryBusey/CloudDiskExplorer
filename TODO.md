@@ -172,7 +172,7 @@ case), and the messages and docs on private files say what each platform does (p
   volume-label entry: list it, or say so.
   Asked 2026-11-11 (the MCP server's review of its 30f9016, low): find rows' allocated (on-disk) bytes beside the
   logical size, feature-declared, for its hashed-diff cost estimate (a sparse or compressed file's size is more than
-  it takes); and the diff summary to say which root each side was compared from (a Time Machine side picks its
+  it takes); and (done 2026-11-11: summary `roots`) the diff summary to say which root each side was compared from (a Time Machine side picks its
   backup folder by itself), so an absolute-path exclude is known not to match.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none

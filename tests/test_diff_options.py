@@ -600,3 +600,17 @@ def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
         in order["basis"]
     assert result.summary["acquired"] == {"a": later, "b": earlier}
     assert result.summary["acquired_from"] == {"a": "the image it is a file in", "b": "the image it is a file in"}
+
+
+def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
+    """Asked by the MCP server (2026-11-11): a Time Machine side is compared from its backup folder with no root
+    given, so an absolute-path exclude does not match; the summary's roots say where, and whether diff chose it."""
+    a = _index(tmp_path / "a", [("/2026-01-01-000000.backup", "dir", 0, 5, None, None, 0),
+                                ("/2026-01-01-000000.backup/x.txt", "file", 1, 6, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/x.txt", "file", 1, 6, SEC, SEC, 0)])
+    _, _, result = _diff(_session(a, "apfs", "a"), _session(b, "apfs", "b"))
+    assert result.summary["roots"] == {"a": "/2026-01-01-000000.backup", "b": "/", "a_chosen": True,
+                                       "b_chosen": False}
+    assert any("relative to those folders" in n for n in result.notes)
+    _, _, plain = _diff(_session(b, "apfs", "b"), _session(b, "apfs", "b"))
+    assert plain.summary["roots"] == {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}

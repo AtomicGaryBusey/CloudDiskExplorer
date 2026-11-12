@@ -5094,6 +5094,11 @@ M /$MFT   (size 262144 -> 2621440)
 + /mid.txt
 ```
 
+**Where each side is compared from.** The JSON summary's `roots` gives each side's folder (`a`, `b`: `/` for the
+whole volume) and whether diff chose it (`a_chosen`, `b_chosen`: a Time Machine backup's own folder, picked with no
+`--root-a` or `--root-b`). Paths in the rows, `--under` and `--exclude` are relative to those folders, so an exclude
+written as the volume's absolute path does not match a side compared from inside one.
+
 **Which side is earlier.** The JSON summary's `sides_order` says which side shows the earlier moment (`older`: `A`,
 `B` or null) and why (`basis`): a shadow copy is earlier than the volume it is a copy of; otherwise shadow copies'
 creation times and EnCase (E01) images' acquisition times in UTC are compared (the summary's `acquired` gives both

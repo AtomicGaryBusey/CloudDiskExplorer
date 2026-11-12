@@ -9389,9 +9389,16 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({named}"
                             f"{'; ...' if len(unread) > 10 else ''}): the {not_compared} entries under them are not "
                             f"compared, as one side does not list them; index that volume again to try them again")
+    # Where each side was compared from, and whether diff chose it (a Time Machine side's backup folder, with no
+    # root given): paths in the rows, and under and exclude, are relative to these (asked by the MCP server,
+    # 2026-11-11: an absolute-path exclude does not match a side compared from inside a folder)
+    result.summary["roots"] = {
+        "a": roots[0], "b": roots[1],
+        "a_chosen": roots[0] != "/" and not getattr(opts, "root_a", None),
+        "b_chosen": roots[1] != "/" and not getattr(opts, "root_b", None)}
     if roots != ("/", "/"):
         result.notes.append(f"compared {a.volume.label} from {cli._printable(roots[0])} with {b.volume.label} from "
-                            f"{cli._printable(roots[1])}")
+                            f"{cli._printable(roots[1])}: paths, under and exclude are relative to those folders")
     if ignored:
         result.notes.append("a Time Machine backup is compared without what Time Machine changes in every copy: its "
                             "ACL and xattrs (" + ", ".join(sorted(ignored)) + "), and times within 2 microseconds"

@@ -6,6 +6,9 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `diff`'s summary says where each side was compared from (`roots`: `a`, `b`, and `a_chosen`, `b_chosen`
+  when diff picked a Time Machine backup's folder by itself), as paths, `--under` and `--exclude` are relative to
+  those folders: an absolute-path exclude does not match such a side.
 - **Fixed:** `doc-meta` gave an empty `text_preview` with no reason (two blank `.doc` files on the USB images,
   words 0), so an empty document and one not read looked alike. A row with no preview now always says why in its
   note: the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file whose text is not read, a
