@@ -1602,13 +1602,20 @@ Case both adapters are like that, and the laptop's address (192.168.1.111) is kn
 or `HOSTNAME=` in `/etc/sysconfig/network`, or `/etc/HOSTNAME`); the interfaces as configured, each with the file and
 line it comes from: Debian's `/etc/network/interfaces` and `interfaces.d` (method, address, netmask, gateway, DNS,
 and whether `auto` or `allow-hotplug` brings it up), Red Hat's `/etc/sysconfig/network-scripts/ifcfg-*`, and
-NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi network's SSID; its key and other
-secrets are never kept); interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
+NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi network's SSID). Settings are shown
+by a list of the ones known to hold no key or password (addresses, names, methods, SSIDs); any other setting is named
+with its value not shown, so a Wi-Fi key, a VPN secret or a MACsec key is never given. A hook's command (`up`,
+`pre-up`, ...) is shown as written, each one when a hook is given more than once, as that is where a planted command
+would be, unless it names a key or a password by a word such as key, pass, enc or auth: that check is a word list,
+not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
 from `/etc/resolv.conf`; and `/etc/hosts`. netplan's YAML and systemd-networkd's files are named in a note, not
 parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
 client's leases: dhclient's lease files in `/var/lib/dhcp`, `/var/lib/dhclient` and `/var/lib/NetworkManager`, one
 row per lease with its interface, address, mask, router, DNS, DHCP server, and renew, rebind and expire times (UTC,
-as dhclient writes them); `start` is the expiry less the lease time, as the start itself is not written. A
+as dhclient writes them, or its `epoch N` form); `start` is the expiry less the lease time, as the start itself is
+not written. NetworkManager's own client's lease files (`internal-UUID-IFACE.lease`, `KEY=VALUE` lines) give one
+lease each, with no times: the file's modified time is when it was written. A folder of more than 64 files is read
+to 64, and a note says so. A
 `resolv.conf` that is a symbolic link into `/run` is said, not followed: `/run` is made at boot and is not in a disk
 image. On the OSDFCon 2019 web server: host name `VulnOSv2`, `eth0` on DHCP, and ten leases, one of 192.168.56.104 in
 2016 and nine of 192.168.210.135 from 09:41 to 11:54 UTC on 2019-10-05, the day of the attack.

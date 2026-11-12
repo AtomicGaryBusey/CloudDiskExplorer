@@ -831,8 +831,8 @@ A SOFTWARE hive that cannot be read gives `software_error`; the SYSTEM hive's fi
 
 A Linux root on the volume gives a finding with `"system": "linux"` (feature `network-linux`): `artifact`,
 `host_name`, `host_name_from`, `interfaces` (`name`, `family`, `method`, `address`, `netmask`, `gateway`, `dns`,
-`mac`, `at_boot`, `source`, `line`, `options`; a NetworkManager connection also `ssid` and `connection_type`, never a
-key), `interface_names` (`name`, `mac`, from udev), `leases` (dhclient's: `interface`, `address`, `netmask`, `routers`,
+`mac`, `at_boot`, `source`, `line`, `options`; a NetworkManager connection also `ssid` and `connection_type`; in
+`options` only settings known to hold no key or password have their value, the rest `(not shown: ...)`), `interface_names` (`name`, `mac`, from udev), `leases` (dhclient's: `interface`, `address`, `netmask`, `routers`,
 `dns`, `server`, `domain`, `host_name`, `lease_seconds`, `start`, `renew`, `rebind`, `expire` as ISO 8601 UTC,
 `source`; oldest first), `lease_addresses`, `resolvers`, `search`, `hosts` (`address`, `names`, `line`) and `notes`.
 Without the feature, a Linux volume gives an empty `found`.

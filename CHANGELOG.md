@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### An adversarial review of the r1110 work (2026-11-12)
+Three independent reviewers attacked the round's commits, each defect proved by a script. Fixed:
+- **Linux `network`:** a Wi-Fi or link key still reached the finding's `options` four ways (a key on a continuation
+  line, `wireless-enc`, a hook naming a key as `enc`, a keyfile's `[macsec] mka-cak`): settings are now shown by a
+  list of the ones known to hold no key, any other named with its value not shown. dhclient's `epoch` lease times,
+  which have a comment after each, lost their rebind and expiry; a superscript digit in a lease time lost the whole
+  finding; NetworkManager's own lease files gave nothing; a folder of more than 64 files was cut with no note; a
+  hook given twice kept only the last; an `ifcfg` with no `ONBOOT` was said not to come up at boot; and a `#` inside
+  a value (an SSID) cut it.
+
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400
   past_end` and the `size`, where the code had been the general `bad_request` (the message is the same). A client

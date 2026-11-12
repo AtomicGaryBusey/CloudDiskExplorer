@@ -36,10 +36,29 @@ UDEV_MAC = re.compile(r'ATTR\{address\}=="([0-9A-Fa-f:]{17})"')
 UDEV_NAME = re.compile(r'\bNAME="([^"]{1,32})"')
 MAX_LINE = 4096                 # a rule line longer than this is not one udev wrote
 HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
-SECRET_WORD = re.compile(r"(?i)(key|psk|pass|secret|credential|token)")
-# Option names that hold a key or a password (wpa-psk, wireless-key, WPA_PSK, KEY1, password ...): never kept
-SECRET_NAME = re.compile(r"(?i)(psk|pass(?:word|phrase)?|secret|private[-_]?key|wep|(?:^|[-_.])key\d*$|pin$|"
-                         r"identity|credential)")
+# A hook's command is shown as written (it is where a planted command would be) unless it names a key or a password
+# by any of these words. This is a word list, so it is not complete: the docs say so.
+SECRET_WORD = re.compile(r"(?i)(key|psk|pass|secret|cred|token|\benc\b|auth|wpa|wep|cak\b|login|user)")
+NOT_SHOWN = "(not shown: not a setting known to hold no key or password; read the file with cat)"
+# Settings are kept by name, from lists of the ones known to hold no key or password; any other is named and not
+# shown. A list of secret names was tried first and missed wireless-enc, a key on a continuation line, a hook naming a
+# key by another word, and a keyfile's [macsec] mka-cak (the adversarial review of 2026-11-12).
+IFACE_SHOWN = re.compile(r"^(?:address|netmask|gateway|broadcast|network|pointopoint|metric|mtu|hwaddress|hostname|"
+                         r"dns-(?:nameservers|search|domain)|bridge[_-]\w+|bond[_-]\w+|vlan[_-]raw[_-]device|"
+                         r"wpa-(?:ssid|driver|ap-scan|scan-ssid|key-mgmt|proto|pairwise|group|conf|roam|iface)|"
+                         r"wireless-(?:essid|mode|channel|ap|freq|rate|power)|accept_ra|autoconf|privext|scope|"
+                         r"leasehours|leasetime|vendor|client|media|ttl|local|endpoint|mode)$")
+IFCFG_SHOWN = re.compile(r"^(?:DEVICE|NAME|TYPE|UUID|BOOTPROTO|ONBOOT|HOTPLUG|IPADDR\d*|NETMASK\d*|PREFIX\d*|"
+                         r"GATEWAY\d*|BROADCAST|NETWORK|DNS\d+|DOMAIN|SEARCH|PEERDNS|PEERROUTES|DEFROUTE|HWADDR|"
+                         r"MACADDR|MTU|ESSID|MODE|CHANNEL|KEY_MGMT|NM_CONTROLLED|USERCTL|ZONE|BRIDGE|MASTER|SLAVE|"
+                         r"VLAN|VLAN_ID|PHYSDEV|BONDING_OPTS|BONDING_MASTER|ETHTOOL_OPTS|LINKDELAY|"
+                         r"IPV6\w+|IPV4_FAILURE_FATAL|PROXY_METHOD|BROWSER_ONLY|DHCP_HOSTNAME|STP|DELAY)$")
+KEYFILE_SHOWN = re.compile(r"^(?:connection\.[\w-]+|ipv[46]\.[\w-]+|proxy\.[\w-]+|"
+                           r"(?:ethernet|802-3-ethernet|wifi|802-11-wireless|bridge|bond|vlan)\."
+                           r"(?:mac-address|cloned-mac-address|mtu|ssid|mode|bssid|band|channel|hidden|id|parent|"
+                           r"interface-name|stp|auto-negotiate|duplex|speed)|"
+                           r"(?:wifi-security|802-11-wireless-security)\.(?:key-mgmt|auth-alg|proto|pairwise|group)|"
+                           r"vpn\.service-type)$")
 
 
 def _live(index, path: str):
@@ -47,12 +66,16 @@ def _live(index, path: str):
     return rows[0] if rows else None
 
 
-def _children(index, folder: str) -> list:
+def _children(index, folder: str, notes: list | None = None) -> list:
     row = _live(index, folder)
     if row is None or row["kind"] != "dir":
         return []
     found = [r for r in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND parent_path = ? ORDER BY name "
                                          "LIMIT ?", (row["path"], MAX_FILES + 1))]
+    if len(found) > MAX_FILES:      # said, never silent: files past the cap can be the ones that matter
+        if notes is not None:
+            notes.append(f"{row['path']}: more than {MAX_FILES} entries: only the first {MAX_FILES} by name are read")
+        found = found[:MAX_FILES]
     return found
 
 
@@ -86,9 +109,13 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
     brings it up."""
     found, current = [], None
     auto: set = set()
+    held = ""               # a line ending in a backslash goes on in the next (interfaces(5))
     for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.split("#", 1)[0].strip()
-        if not line:
+        if raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
+            held += raw.rstrip()[:-1] + " "
+            continue
+        line, held = (held + raw).strip(), ""
+        if not line or line.startswith("#"):        # a comment is a line that begins with #, not text after one
             continue
         words = line.split()
         if words[0] in ("auto", "allow-auto", "allow-hotplug"):
@@ -103,15 +130,16 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
         elif words[0] in ("source", "source-directory", "mapping"):
             current = None
         elif current is not None and len(current["options"]) < 64:
-            # a Wi-Fi key in the file (wpa-psk, wireless-key) is never kept: only that the option is there
             value = " ".join(words[1:])[:500]
-            if SECRET_NAME.search(words[0]):
-                value = "(not shown: a key or password)"
-            elif words[0] in HOOKS and SECRET_WORD.search(value):
-                # a hook's command can carry a key (up iwconfig wlan0 key s:...): that it is there, not its text
-                # (the commit security review of a6fed61)
-                value = "(not shown: a command that names a key or password; read the file with cat)"
-            current["options"][words[0]] = value
+            if words[0] in HOOKS:
+                if SECRET_WORD.search(value):
+                    # a hook's command can carry a key (up iwconfig wlan0 key s:...): that it is there, not its text
+                    value = "(not shown: a command that may name a key or password; read the file with cat)"
+                before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
+                value = f"{before} ; {value}"[:2000] if before else value
+            elif not IFACE_SHOWN.match(words[0]):
+                value = NOT_SHOWN
+            current["options"][words[0][:64]] = value
     for item in found:
         options = item["options"]
         item.update(address=options.get("address"), netmask=options.get("netmask"), gateway=options.get("gateway"),
@@ -124,11 +152,17 @@ def parse_ifcfg(text: str, source: str) -> dict | None:
     """Red Hat's ifcfg-NAME: KEY=VALUE lines, as one interface."""
     values = {}
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
+        line = raw.strip()
+        if line.startswith("#"):
+            continue
         key, eq, value = line.partition("=")
         if eq and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) and len(values) < 128:
-            values[key.upper()] = "(not shown: a key or password)" if SECRET_NAME.search(key) \
-                else value.strip().strip("\"'")[:500]
+            value = value.strip()
+            if value[:1] in "\"'" and value[1:].find(value[:1]) >= 0:          # a quoted value, then a comment
+                value = value[1:1 + value[1:].find(value[0])]
+            else:
+                value = re.split(r"\s#", value, maxsplit=1)[0].strip()
+            values[key.upper()] = value[:500] if IFCFG_SHOWN.match(key.upper()) else NOT_SHOWN
     name = values.get("DEVICE") or values.get("NAME")
     if not name:
         return None
@@ -137,7 +171,8 @@ def parse_ifcfg(text: str, source: str) -> dict | None:
             "netmask": values.get("NETMASK") or values.get("PREFIX"), "gateway": values.get("GATEWAY"),
             "dns": " ".join(filter(None, (values.get("DNS1"), values.get("DNS2")))) or None,
             "mac": values.get("HWADDR") or values.get("MACADDR"),
-            "at_boot": (values.get("ONBOOT") or "").lower() == "yes", "options": values}
+            # ONBOOT defaults to yes: only "no" keeps an interface down at boot
+            "at_boot": (values.get("ONBOOT") or "yes").lower() != "no", "options": values}
 
 
 def parse_keyfile(text: str, source: str) -> dict | None:
@@ -153,9 +188,8 @@ def parse_keyfile(text: str, source: str) -> dict | None:
             values[f"{section}.{key.strip().lower()}"] = value.strip()[:500]
     if not any(k.startswith("connection.") for k in values):
         return None
-    # no key of a secrets section (vpn-secrets, 802-1x secrets ...), whatever its name (the review of a6fed61)
-    kept = {k: v for k, v in values.items() if not k.split(".", 1)[0].endswith("-secrets")
-            and not SECRET_NAME.search(k.split(".", 1)[1])}
+    # only settings known to hold no key (KEYFILE_SHOWN); the rest are named, their values not shown
+    kept = {k: (v if KEYFILE_SHOWN.match(k) else NOT_SHOWN) for k, v in values.items()}
     return {"name": values.get("connection.interface-name") or values.get("connection.id"), "family": "inet",
             "method": values.get("ipv4.method"), "source": source, "line": None,
             "address": values.get("ipv4.address1") or values.get("ipv4.addresses"), "netmask": None,
@@ -187,7 +221,9 @@ def parse_leases(text: str, source: str) -> list[dict]:
         lease = {"source": source, "interface": None, "address": None, "netmask": None, "routers": None, "dns": None,
                  "server": None, "domain": None, "host_name": None, "lease_seconds": None, "renew": None,
                  "rebind": None, "expire": None, "start": None}
-        for statement in block.group(1).split(";"):
+        # a comment runs from # to the line's end (dhclient writes one after each `epoch N;` time)
+        body = "\n".join(line.split("#", 1)[0] for line in block.group(1).splitlines())
+        for statement in body.split(";"):
             words = statement.strip().split(None, 1)
             if len(words) != 2:
                 continue
@@ -199,7 +235,7 @@ def parse_leases(text: str, source: str) -> list[dict]:
                          "dhcp-server-identifier": "server", "domain-name": "domain", "host-name": "host_name"}.get(name)
                 if field:
                     lease[field] = value
-                elif name == "dhcp-lease-time" and value.isdigit() and len(value) < 11:
+                elif name == "dhcp-lease-time" and value.isascii() and value.isdigit() and len(value) < 11:
                     lease["lease_seconds"] = int(value)
             elif key == "interface":
                 lease["interface"] = value.strip('"')[:64]
@@ -218,6 +254,27 @@ def parse_leases(text: str, source: str) -> list[dict]:
         if lease["address"]:
             found.append(lease)
     return found
+
+
+def parse_internal_lease(text: str, source: str) -> list[dict]:
+    """NetworkManager's own DHCP client's lease file (internal-UUID-IFACE.lease): KEY=VALUE lines, one lease, with
+    no time in it (the file's own modified time is when it was written)."""
+    values = {}
+    for raw in text.splitlines()[:200]:
+        key, eq, value = raw.strip().partition("=")
+        if eq and key.isascii() and key.replace("_", "").isalnum():
+            values[key.upper()] = value.strip()[:300]
+    if not values.get("ADDRESS"):
+        return []
+    seconds = values.get("LIFETIME", "")
+    name = source.rsplit("/", 1)[-1]
+    interface = name[:-len(".lease")].rsplit("-", 1)[-1] if name.endswith(".lease") and "-" in name else None
+    return [{"source": source, "interface": interface, "address": values["ADDRESS"][:64],
+             "netmask": values.get("NETMASK"), "routers": values.get("ROUTER"), "dns": values.get("DNS"),
+             "server": values.get("SERVER_ADDRESS"), "domain": values.get("DOMAINNAME"),
+             "host_name": values.get("HOSTNAME"),
+             "lease_seconds": int(seconds) if seconds.isascii() and seconds.isdigit() and len(seconds) < 11 else None,
+             "renew": None, "rebind": None, "expire": None, "start": None}]
 
 
 def find_network(volume, disk, index) -> list[dict]:
@@ -239,26 +296,26 @@ def find_network(volume, disk, index) -> list[dict]:
             host_name, host_from = match[1][:255], "/etc/sysconfig/network"
 
     interfaces: list = []
-    sources = [_live(index, "/etc/network/interfaces")] + _children(index, "/etc/network/interfaces.d")
+    sources = [_live(index, "/etc/network/interfaces")] + _children(index, "/etc/network/interfaces.d", notes)
     for row in sources:
         text = _text(volume, disk, row, notes) if row is not None and row["kind"] == "file" else None
         if text:
             interfaces += parse_interfaces(text, row["path"])
-    for row in _children(index, "/etc/sysconfig/network-scripts"):
+    for row in _children(index, "/etc/sysconfig/network-scripts", notes):
         if row["kind"] == "file" and row["name"].startswith("ifcfg-") and not row["name"].endswith((".bak", ".orig",
                                                                                                     ".rpmsave", "~")):
             text = _text(volume, disk, row, notes)
             found = parse_ifcfg(text, row["path"]) if text else None
             if found:
                 interfaces.append(found)
-    for row in _children(index, "/etc/NetworkManager/system-connections"):
+    for row in _children(index, "/etc/NetworkManager/system-connections", notes):
         if row["kind"] == "file":
             text = _text(volume, disk, row, notes)
             found = parse_keyfile(text, row["path"]) if text else None
             if found:
                 interfaces.append(found)
     not_parsed = [row["path"] for folder in ("/etc/netplan", "/etc/systemd/network")
-                  for row in _children(index, folder) if row["kind"] == "file"
+                  for row in _children(index, folder, notes) if row["kind"] == "file"
                   and row["name"].endswith((".yaml", ".yml", ".network"))]
     if not_parsed:
         notes.append("not parsed here (netplan's YAML, systemd-networkd's files); read them with cat: "
@@ -266,11 +323,15 @@ def find_network(volume, disk, index) -> list[dict]:
 
     leases: list = []
     for folder in LEASE_FOLDERS:
-        for row in _children(index, folder):
+        for row in _children(index, folder, notes):
             if row["kind"] == "file" and LEASE_NAME.match(row["name"]):
                 text = _text(volume, disk, row, notes, tail=True)
                 if text:
-                    leases += parse_leases(text, row["path"])
+                    got = parse_leases(text, row["path"]) or parse_internal_lease(text, row["path"])
+                    if not got and text.strip():
+                        notes.append(f"{row['path']}: no lease read from it (not dhclient's lease blocks, nor "
+                                     f"NetworkManager's KEY=VALUE form)")
+                    leases += got
     if len(leases) > MAX_LEASES:
         notes.append(f"{len(leases)} leases: the last {MAX_LEASES} read are kept")
         leases = leases[-MAX_LEASES:]

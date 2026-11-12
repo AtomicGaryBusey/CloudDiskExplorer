@@ -102,8 +102,50 @@ def test_secrets_sections_and_hook_commands_are_not_kept():
     command that carries a key (up iwconfig wlan0 key s:...) were still kept."""
     vpn = linuxnet.parse_keyfile("[connection]\nid=Work\ntype=vpn\n[vpn]\ngateway=vpn.example.test\n"
                                  "[vpn-secrets]\nXauth=hunter2secret\ncert-pass=hunter2secret\n", "z")
-    assert vpn["options"]["vpn.gateway"] == "vpn.example.test" and "hunter2secret" not in json.dumps(vpn)
+    assert vpn["options"]["connection.type"] == "vpn" and "hunter2secret" not in json.dumps(vpn)
+    assert vpn["options"]["vpn.gateway"] == linuxnet.NOT_SHOWN          # not on the list of settings shown
     (wifi,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  up iwconfig wlan0 key s:hunter2secret\n"
                                         "  post-up /usr/local/bin/beacon --quiet\n", "x")
     assert "hunter2secret" not in json.dumps(wifi) and wifi["options"]["up"].startswith("(not shown")
     assert wifi["options"]["post-up"] == "/usr/local/bin/beacon --quiet"         # a plain hook is evidence: kept
+
+
+def test_settings_are_shown_by_a_list_of_known_ones_not_hidden_by_a_list_of_secret_names():
+    """The adversarial review of 2026-11-12: a list of secret names missed a key on a continuation line (it became an
+    option's name), wireless-enc, a hook naming a key as `enc`, and a keyfile's [macsec] mka-cak; and the tests'
+    password held the word "secret", which hid it for the wrong reason. Only settings known to hold no key are
+    shown."""
+    key = "Tr0ub4dor&3"
+    (wifi,) = linuxnet.parse_interfaces(f"iface wlan0 inet dhcp\n  wpa-ssid Home\n  wpa-psk \\\n    {key}\n"
+                                        f"  wireless-enc s:{key}\n  up iwconfig wlan0 enc s:{key}\n"
+                                        f"  pre-up vpnc --username bob --xauth {key}\n"
+                                        f"  up /usr/local/bin/beacon --quiet\n  up ip route add 10.0.0.0/8\n", "x")
+    assert key not in json.dumps(wifi) and wifi["options"]["wpa-ssid"] == "Home"
+    assert wifi["options"]["wpa-psk"] == linuxnet.NOT_SHOWN and wifi["options"]["wireless-enc"] == linuxnet.NOT_SHOWN
+    assert "/usr/local/bin/beacon --quiet ; ip route add 10.0.0.0/8" in wifi["options"]["up"]   # both hooks kept
+    mac = linuxnet.parse_keyfile(f"[connection]\nid=m\n[macsec]\nmka-cak={key}\n[wifi]\nssid=Net\n", "z")
+    assert key not in json.dumps(mac) and mac["ssid"] == "Net"
+    red = linuxnet.parse_ifcfg(f"DEVICE=eth0\nBOOTPROTO=dhcp\nWEP_KEY={key}\nIPADDR=192.0.2.9 # the address\n", "y")
+    assert key not in json.dumps(red) and red["address"] == "192.0.2.9" and red["at_boot"] is True   # ONBOOT: yes
+    assert linuxnet.parse_ifcfg("DEVICE=eth0\nONBOOT=no\n", "y")["at_boot"] is False
+    # a comment is a line that begins with #: an SSID with one in it is whole
+    (net,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  wpa-ssid my#net\n# a comment\n", "x")
+    assert net["options"]["wpa-ssid"] == "my#net"
+
+
+def test_lease_forms_and_a_hostile_statement():
+    """The same review: dhclient's epoch times have a comment after each, which lost rebind and expire; a
+    superscript digit passed isdigit and raised, losing the whole finding; NetworkManager's own lease files gave
+    nothing and no note."""
+    epoch = ('lease {\n  interface "eth0";\n  fixed-address 198.51.100.7;\n  option dhcp-lease-time 600;\n'
+             "  renew epoch 1570267000; # Sat Oct 05 09:16:40 2019\n  rebind epoch 1570267100; # Sat\n"
+             "  expire epoch 1570270313; # Sat Oct 05 10:11:53 2019\n}\n")
+    (lease,) = linuxnet.parse_leases(epoch, "x")
+    assert (lease["rebind"], lease["expire"], lease["start"]) == (
+        "2019-10-05T09:18:20Z", "2019-10-05T10:11:53Z", "2019-10-05T10:01:53Z")
+    (odd,) = linuxnet.parse_leases('lease {\n fixed-address 198.51.100.9;\n option dhcp-lease-time \u00b2;\n}', "x")
+    assert odd["lease_seconds"] is None
+    (own,) = linuxnet.parse_internal_lease("ADDRESS=198.51.100.20\nROUTER=198.51.100.1\nLIFETIME=3600\n",
+                                           "/var/lib/NetworkManager/internal-1234-eth0.lease")
+    assert (own["address"], own["interface"], own["lease_seconds"], own["expire"]) == (
+        "198.51.100.20", "eth0", 3600, None)
