@@ -85,6 +85,10 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** `GET /api/disks/{disk}/volumes/{label}/diff-root` says where `diff` would compare a volume from (the
+  folder given, a Time Machine backup's own folder, or `/`), from the index alone and by diff's own rule (feature
+  `diff-root-route`); and the feature `diff-summary-roots` declares the summary's `roots`, so a client can tell an
+  older server from a diff with no roots (both asked by the MCP server). Tested on built indexes, not a real backup.
 - **Added:** flags for what a client had to read out of a note's words (asked by the MCP server, whose security
   review found that a folder's name, which is evidence, could make a match on those words miss the warning). `ls`
   and `find` carry `X-Cdexp-Unread`: `1` when the folder, or one above it, could not be read when the index was

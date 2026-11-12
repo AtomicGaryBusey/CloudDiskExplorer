@@ -637,6 +637,28 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     assert any("relative to those folders" in n for n in result.notes)
     _, _, plain = _diff(_session(b, "apfs", "b"), _session(b, "apfs", "b"))
     assert plain.summary["roots"] == {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}
+    # the same answer before a job, from the index alone, by diff's own rule (GET .../diff-root; asked by the MCP
+    # server, 2026-11-12, so its gate need not copy the folder test)
+    import threading
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    def ask(index, **query):
+        state = types.SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index)
+        app = types.SimpleNamespace(volume=lambda name, label: state)
+        return gui_server.App.diff_root(app, "d", "0", query)
+
+    assert ask(a) == {"root": "/2026-01-01-000000.backup", "chosen": True}
+    assert ask(b) == {"root": "/", "chosen": False}
+    assert ask(a, root="/2026-01-01-000000.backup/") == {"root": "/2026-01-01-000000.backup", "chosen": False}
+    assert ask(a, root="/") == {"root": "/", "chosen": False}
+    with pytest.raises(ApiError, match="not a folder on 0"):
+        ask(a, root="/2026-01-01-000000.backup/x.txt")
+    two = _index(tmp_path / "two", [("/2026-01-01-000000.backup", "dir", 0, 5, None, None, 0),
+                                    ("/2026-01-02-000000.previous", "dir", 0, 6, None, None, 0)])
+    assert ask(two) == {"root": "/", "chosen": False}             # two backup folders: none is chosen
+    assert {"diff-summary-roots", "diff-root-route"} <= set(gui_server.FEATURES)
 
 
 def test_two_inner_disks_of_one_image_are_not_the_same_moment(tmp_path):
