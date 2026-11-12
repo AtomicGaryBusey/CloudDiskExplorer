@@ -20,6 +20,7 @@ from . import mailstore
 MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
 MAX_MESSAGE = 64 << 20          # bytes of one message parsed (the rest of a larger one is not)
+BASE64_TEXT = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 MAX_PARTS = 1_000
 MAX_HEADER = 4096               # characters of a header kept (and parsed for addresses)
 MAX_ENVELOPE = 1024             # bytes of the "From " line looked at
@@ -112,10 +113,18 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             except Exception:
                 payload, length = None, None
             digest = None
-            damaged = bool(getattr(part, "defects", None))
+            # damaged: base64 text with a character base64 does not have. Missing padding, and spaces or line ends
+            # anywhere, decode to the same bytes and are not damage (the parser's own defect list has both: the
+            # second adversarial review of 2026-11-12: such attachments lost their hash)
+            damaged = False
+            if (part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
+                text = part.get_payload(decode=False)
+                damaged = isinstance(text, str) and BASE64_TEXT.fullmatch("".join(text.split())) is None
             if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":
                 if cut_short or damaged or not length:
-                    unhashed.append(f"{name or 'an attachment'} ({'the message is cut short' if cut_short else 'its encoding is damaged' if damaged else 'empty'})")
+                    if cut_short or damaged:
+                        unhashed.append(f"{name or 'an attachment'} "
+                                        f"({'the message is cut short' if cut_short else 'its encoding is damaged'})")
                     if cut_short or damaged:
                         length = None           # the size decoded is not the file's either
                 else:

@@ -142,8 +142,16 @@ def _sql_shape(sql: str) -> tuple[str, str]:
             shape.append(" " * (end - at))
             at = end
         elif c in closers:
-            end = sql.find(closers[c], at + 1)
-            end = size if end < 0 else end + 1
+            end = at + 1                    # to the closing quote; a doubled one inside is the quote itself ("a""b")
+            while True:
+                end = sql.find(closers[c], end)
+                if end < 0:
+                    end = size
+                    break
+                end += 1
+                if c == "[" or sql[end:end + 1] != closers[c]:
+                    break
+                end += 1
             clean.append(sql[at:end])
             shape.append("".join("\x00" if x in ",()" else x for x in sql[at:end]))
             at = end
@@ -187,12 +195,16 @@ def parse_create(sql: str) -> Table | None:
     for part in parts:
         # the column's name: quoted (it can then hold spaces and commas, and is never a constraint's keyword), or
         # the first word; then its declaration
-        named = re.match(r"(?s)\s*(?:\"([^\"]*)\"|\[([^\]]*)\]|`([^`]*)`|'([^']*)')\s*(.*)$", part)
+        named = re.match(r"(?s)\s*(?:\"((?:[^\"]|\"\")*)\"|\[([^\]]*)\]|`((?:[^`]|``)*)`|'((?:[^']|'')*)')\s*(.*)$",
+                         part)
         if named:
-            name = next(g for g in named.groups()[:4] if g is not None)
+            # as SQLite names it: a doubled quote inside is one quote, and an empty name is a column all the same
+            # (dropping it shifted every column after it: the second adversarial review of 2026-11-12)
+            at_group = next(n for n, g in enumerate(named.groups()[:4]) if g is not None)
+            name = named.groups()[at_group]
+            quote = ('"', None, "`", "'")[at_group]
+            name = name.replace(quote * 2, quote) if quote else name
             rest = named[5].split()
-            if not name:
-                continue
         else:
             words = part.strip().split()
             # the first word up to a parenthesis: UNIQUE(x) and CHECK(x > 0) are constraints, not columns named so

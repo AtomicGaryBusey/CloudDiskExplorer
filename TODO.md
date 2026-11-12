@@ -187,7 +187,12 @@ case), and the messages and docs on private files say what each platform does (p
   reader swallows a damaged stream's error, which then reads as "none of their streams"; a .ppt's master
   placeholder text ("Click to edit Master title style") and text of earlier edits appear in previews (needs a real
   .ppt); recycle-bin `--contents-info` hashes a live file of any size; mail hashes up to 200 attachments of
-  256 MiB each per message; netplan and systemd-networkd are still not parsed.
+  256 MiB each per message; netplan and systemd-networkd are still not parsed. From the review of the repairs, also unverified: clock-changes'
+  `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
+  log, so `--clock-corrected` then corrects nothing; a set-back logged only in Security, with System rolled over,
+  could still give a false slow_since in System (stretches are per log); the 20,000-jump timing test may pass on
+  the old code on a fast machine; an ext slack row with no ref whose path is a live file's is opened by path and
+  gives the live file's bytes; the hook word list still shows `curl -u user:password`.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that

@@ -42,6 +42,10 @@ CRON_LINE = re.compile(rf"^(?P<when>@\w+|{CRON_FIELD}(?:[ \t]+{CRON_FIELD}){{4}}
 CRON_D_DEBIAN = re.compile(r"^[A-Za-z0-9_-]+$")
 CRON_D_CRONIE_SKIPS = (".rpmsave", ".rpmorig", ".rpmnew", "~")
 MAX_LINE = 8192
+MAX_EXEC_LINES = 64             # Exec lines of one unit shown; past it the row says how many more
+MAX_KEY_LINE = 1 << 16          # an authorized_keys line: a large key after long options
+CRON_ENV_USUAL = ("PATH", "MAILTO", "MAILFROM", "HOME", "LOGNAME", "CRON_TZ", "TZ", "RANDOM_DELAY",
+                  "START_HOURS_RANGE", "CONTENT_TYPE", "CONTENT_TRANSFER_ENCODING")
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
 NOT_READ = ("not read here: shell start files (~/.bashrc, ~/.profile, /etc/profile.d), PAM modules, udev rules, "
@@ -113,8 +117,17 @@ def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = 
     text = reader.text(row)
     for number, raw in enumerate((text or "").splitlines(), 1):
         line = raw.strip()[:MAX_LINE]
-        if not line or line.startswith("#") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*[ \t]*=", line):
-            continue                    # a comment, or an environment setting (SHELL=, PATH=, MAILTO=)
+        if not line or line.startswith("#"):
+            continue
+        setting = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$", line)
+        if setting:
+            # an environment setting for the jobs below: the usual ones are passed by, but one that changes what
+            # runs (another SHELL, LD_PRELOAD, BASH_ENV) is a row
+            name, value = setting[1], setting[2].strip("\"'")
+            if name not in CRON_ENV_USUAL and not (name == "SHELL" and value in ("/bin/sh", "/bin/bash")):
+                reader.add(row, "cron setting", scope=scope, user=user, label=name, program=value[:1000],
+                           line=number, note="an environment setting for the jobs of this crontab")
+            continue
         found = CRON_LINE.match(line)
         if not found:
             # never left out silently: a form this reader does not know may still be one some cron runs (the
@@ -127,6 +140,9 @@ def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = 
         if user is None:
             parts = rest.split(None, 1)             # USER, then the command, split at the first space or tab
             if len(parts) < 2:
+                reader.add(row, "cron job", scope=scope, schedule=" ".join(found["when"].split()),
+                           program=rest[:1000], line=number,
+                           note="no USER field before the command, which a system crontab has: the line as written")
                 continue
             who, rest = parts[0], parts[1].strip()
         reader.add(row, "cron job", scope=scope, user=who[:64] or None, schedule=" ".join(found["when"].split()),
@@ -145,11 +161,13 @@ def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
     """(the Exec lines, User, WantedBy and RequiredBy) of a unit file or a drop-in. A line ending in a backslash
     goes on in the next (systemd.syntax); ExecStart's lines are given as they are, the other Exec settings with
     their name (ExecStop=...)."""
-    runs, runs_as, wanted, held = [], None, [], ""
-    for raw in text.splitlines():
-        if raw.lstrip().startswith(("#", ";")):
+    runs, runs_as, wanted, held, more = [], None, [], "", 0
+    lines = text.splitlines()
+    for number, raw in enumerate(lines + [""]):         # (one more turn, so a line continued to the file's end is
+        last = number == len(lines)                     # still read: it was dropped, the second review of 2026-11-12)
+        if not last and raw.lstrip().startswith(("#", ";")):
             continue        # a comment, inside a continued line too (systemd.syntax): it never begins or ends one
-        if raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
+        if not last and raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
             held += raw.rstrip()[:-1] + " "
             continue
         line, held = (held + raw).strip(), ""
@@ -157,12 +175,17 @@ def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
         key, value = key.strip(), " ".join(value.split())
         if not eq:
             continue
-        if key.startswith("Exec") and value and len(runs) < 16:     # every Exec setting (ExecCondition, ...)
-            runs.append(value[:600] if key == "ExecStart" else f"{key}={value[:600]}")
+        if key.startswith("Exec") and value:            # every Exec setting (ExecCondition, ...)
+            if len(runs) < MAX_EXEC_LINES:
+                runs.append(value[:600] if key == "ExecStart" else f"{key}={value[:600]}")
+            else:
+                more += 1
         elif key == "User":
             runs_as = value[:64]
         elif key in ("WantedBy", "RequiredBy") and len(wanted) < 8:
             wanted.append(value[:200])
+    if more:        # never cut unsaid: the line that matters can be the last
+        runs.append(f"({more} more Exec line(s) not shown: read the file with cat)")
     return runs, runs_as, wanted
 
 
@@ -207,7 +230,11 @@ def _systemd(reader: Reader, folders: list[str], scope: str, user: str | None) -
             elif entry["kind"] == "dir" and name.endswith(".d"):
                 # drop-ins: settings added to the unit of that name, a place to add a command to a package's unit
                 for part in reader.children(entry["path"]):
-                    if part["kind"] != "file" or not part["name"].endswith(".conf"):
+                    if not part["name"].endswith(".conf") or part["kind"] not in ("file", "symlink"):
+                        continue
+                    if part["kind"] == "symlink":
+                        reader.add(part, "systemd drop-in", scope=here, user=user, label=name[:-2],
+                                   note=f"a link to {part['link']}: the settings are there, not read")
                         continue
                     text = reader.text(part)
                     if text is None:
@@ -235,7 +262,8 @@ def _init(reader: Reader) -> None:
                 if not found:
                     continue
                 target = link["link"] or ""
-                if link["kind"] == "symlink" and re.search(r"(?:^|/)init\.d/[^/]+$", target):
+                if link["kind"] == "symlink" and re.match(
+                        r"^(?:\.\./init\.d|/etc/init\.d|/etc/rc\.d/init\.d|\.\./\.\./init\.d)/[^/]+$", target):
                     started.setdefault(target.rsplit("/", 1)[-1], set()).add(level)
                 else:
                     direct.append((link, level))
@@ -318,7 +346,7 @@ def key_line(line: str) -> tuple[str | None, str, str | None, str | None] | None
     first word outside double quotes that is one (an option's value can hold a key type's name, and spaces, inside
     quotes: command="ssh-rsa ..."), the options are what comes before it; None when no key type is found."""
     words, word, quoted, at = [], "", False, 0
-    line = line[:MAX_LINE]
+    line = line[:MAX_KEY_LINE]
     while at < len(line):
         c = line[at]
         if c == "\\" and quoted and at + 1 < len(line) and line[at + 1] == '"':
@@ -375,9 +403,8 @@ def _homes(reader: Reader) -> list[tuple[str, str]]:
             homes.setdefault(row["path"], row["name"])
     for raw in (reader.text(reader.live("/etc/passwd")) or "").splitlines()[:100_000]:
         fields = raw.split(":")
-        if len(fields) >= 6 and fields[5].startswith("/") and fields[5] not in ("/", "/nonexistent") \
-                and len(homes) < 5000:
-            homes.setdefault(fields[5].rstrip("/") or "/", fields[0][:64])
+        if len(fields) >= 6 and fields[5].startswith("/") and fields[5] != "/nonexistent" and len(homes) < 5000:
+            homes.setdefault(fields[5].rstrip("/"), fields[0][:64])     # a home of / is "" here: /.ssh
     return list(homes.items())
 
 

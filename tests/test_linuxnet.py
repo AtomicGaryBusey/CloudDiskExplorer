@@ -146,9 +146,10 @@ def test_lease_forms_and_a_hostile_statement():
     (odd,) = linuxnet.parse_leases('lease {\n fixed-address 198.51.100.9;\n option dhcp-lease-time \u00b2;\n}', "x")
     assert odd["lease_seconds"] is None
     (own,) = linuxnet.parse_internal_lease("ADDRESS=198.51.100.20\nROUTER=198.51.100.1\nLIFETIME=3600\n",
-                                           "/var/lib/NetworkManager/internal-1234-eth0.lease")
+                                           "/var/lib/NetworkManager/internal-0a1b2c3d-1111-2222-3333-"
+                                           "444455556666-br-lan.lease")
     assert (own["address"], own["interface"], own["lease_seconds"], own["expire"]) == (
-        "198.51.100.20", "eth0", 3600, None)
+        "198.51.100.20", "br-lan", 3600, None)          # after the UUID: the name can hold a dash
 
 
 def test_an_empty_value_and_a_file_that_fails_lose_nothing_else(tmp_path, monkeypatch):
@@ -163,3 +164,25 @@ def test_an_empty_value_and_a_file_that_fails_lose_nothing_else(tmp_path, monkey
     (finding,) = winsys.find_network(types.SimpleNamespace(fs_type="ext"), None, ix)
     assert finding["host_name"] == "web01" and "error" not in finding
     assert any("ifcfg-eth0: not parsed: ZeroDivisionError" in n for n in finding["notes"])
+
+
+def test_the_second_reviews_findings_in_network():
+    """The second adversarial review of 2026-11-12, of the repairs: a line continued to the file's end was dropped; a
+    comment ending in a backslash swallowed the next line; a backslash then a space was taken for a continuation;
+    keyfile wildcards showed any key under connection, ipv4 and proxy; the hook word list hid a command that names
+    no key (authorized_keys) and a /home/user path."""
+    (a,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n  post-up /tmp/evil.sh \\", "x")
+    assert a["options"]["post-up"] == "/tmp/evil.sh"
+    (b,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n# see the wiki \\\n  up /tmp/evil.sh\n  mtu 1400\n", "x")
+    assert b["options"] == {"up": "/tmp/evil.sh", "mtu": "1400"}
+    (c,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  wpa-psk abc \\ \n  up /tmp/evil.sh\n", "x")
+    assert c["options"]["up"] == "/tmp/evil.sh" and c["options"]["wpa-psk"] == linuxnet.NOT_SHOWN
+    (d,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n  up cat /tmp/k >> /root/.ssh/authorized_keys\n"
+                                     "  down /home/user/.cache/beacon\n  dns-nameserver 192.0.2.53\n", "x")
+    assert d["options"]["up"].endswith("authorized_keys") and d["options"]["down"] == "/home/user/.cache/beacon"
+    assert d["options"]["dns-nameserver"] == "192.0.2.53"
+    proxy = linuxnet.parse_keyfile("[connection]\nid=p\npassword=Tr0ub4dor\n[proxy]\nmethod=1\n"
+                                   "pac-url=http://u:Tr0ub4dor@proxy.example.test/x.pac\n[ipv4]\npsk=Tr0ub4dor\n"
+                                   "method=auto\n", "z")
+    assert "Tr0ub4dor" not in json.dumps(proxy) and proxy["options"]["proxy.method"] == "1"
+    assert proxy["method"] == "auto"

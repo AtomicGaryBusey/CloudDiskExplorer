@@ -637,3 +637,21 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     assert any("relative to those folders" in n for n in result.notes)
     _, _, plain = _diff(_session(b, "apfs", "b"), _session(b, "apfs", "b"))
     assert plain.summary["roots"] == {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}
+
+
+def test_two_inner_disks_of_one_image_are_not_the_same_moment(tmp_path):
+    """The second adversarial review of 2026-11-12: with equal times the bound logic was passed by, and two inner
+    disks of one image read "both show the same moment"."""
+    import io
+
+    from cdexp.inner import InnerDisk
+
+    a = _index(tmp_path / "a", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
+    outer = types.SimpleNamespace(evidence=types.SimpleNamespace(details={"acquired": "2012-07-03 16:10:22 UTC"}))
+
+    def inner():
+        found = _session(a)
+        found.disk = InnerDisk(io.BytesIO(), 0, outer, None, [], 1, "0:/vm.vmdk", "vm.vmdk")
+        return found
+    order = _diff(inner(), inner())[2].summary["sides_order"]
+    assert order["older"] is None and order["basis"].startswith("not known: A: acquired")

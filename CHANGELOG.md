@@ -61,6 +61,18 @@ Three independent reviewers attacked the round's commits, each defect proved by 
 - **`nonzero-map`:** `nonzero_blocks` counted the run the limit stopped at, so a resumed scan counted it twice; a
   read that ended early was not said; the note named the limit asked for, not the one applied.
 
+A fourth reviewer then attacked the repairs: every one of the 38 held, and 14 defects in the repairs themselves were
+fixed. Two were regressions: a unit's command, and an `interfaces` hook, continued with a backslash to the file's
+end was dropped, and a comment ending in a backslash swallowed the next line. Also: an `S` link to a script in
+another folder named `init.d`, a drop-in that is a link, and the authorized keys of an account whose home is `/`
+were not listed; a long option cut the key after it; Exec lines past a cap were dropped unsaid; a crontab's
+`SHELL=` or `LD_PRELOAD=` setting, and a system line with no user, were passed by (`cron setting` rows now); the
+renamed-file note stated a rename as fact (the inode number can also be a deleted file's, given again); a chance
+EOCD was confirmed by any central entry anywhere when its directory size was huge; two inner disks of one image
+read "the same moment"; an empty quoted column name shifted a table's columns; base64 without padding lost its
+hash as damaged; the keyfile lists showed any key under `connection`, `ipv4` and `proxy`; and the hook word list
+hid a command writing `authorized_keys`.
+
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400
   past_end` and the `size`, where the code had been the general `bad_request` (the message is the same). A client

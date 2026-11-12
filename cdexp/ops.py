@@ -9138,6 +9138,10 @@ def diff_order(a, b) -> dict:
                 "basis": f"not known for certain: A: {why_a}; B: {why_b}. An inner disk shows a moment no later than "
                          f"its image's acquisition, and possibly much earlier, so these times do not order the "
                          f"sides; side {first}'s image was acquired first"}
+    if ta is not None and tb is not None and (bound_a or bound_b):
+        # the same time, one of them a bound: not "the same moment" (two inner disks of one image)
+        return {"older": None, "basis": f"not known: A: {why_a}; B: {why_b}. An inner disk shows a moment no later "
+                                        f"than its image's acquisition, and possibly much earlier"}
     return {"older": None, "basis": "not known: neither side is a shadow copy of the other, and their times are not "
                                     "both known" if ta is None or tb is None else "both show the same moment"}
 

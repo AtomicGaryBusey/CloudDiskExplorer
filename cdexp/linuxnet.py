@@ -38,22 +38,30 @@ MAX_LINE = 4096                 # a rule line longer than this is not one udev w
 HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
 # A hook's command is shown as written (it is where a planted command would be) unless it names a key or a password
 # by any of these words. This is a word list, so it is not complete: the docs say so.
-SECRET_WORD = re.compile(r"(?i)(key|psk|pass|secret|cred|token|\benc\b|auth|wpa|wep|cak\b|login|user)")
+SECRET_WORD = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:key|psk|pass\w*|secret\w*|cred\w*|token|enc|xauth|wpa\w*|"
+                         r"wep\w*|cak)(?![A-Za-z0-9_])")
 NOT_SHOWN = "(not shown: not a setting known to hold no key or password; read the file with cat)"
 # Settings are kept by name, from lists of the ones known to hold no key or password; any other is named and not
 # shown. A list of secret names was tried first and missed wireless-enc, a key on a continuation line, a hook naming a
 # key by another word, and a keyfile's [macsec] mka-cak (the adversarial review of 2026-11-12).
 IFACE_SHOWN = re.compile(r"^(?:address|netmask|gateway|broadcast|network|pointopoint|metric|mtu|hwaddress|hostname|"
-                         r"dns-(?:nameservers|search|domain)|bridge[_-]\w+|bond[_-]\w+|vlan[_-]raw[_-]device|"
+                         r"dns-(?:nameservers?|search|domain)|slaves|provider|bridge[_-]\w+|bond[_-]\w+|vlan[_-]raw[_-]device|"
                          r"wpa-(?:ssid|driver|ap-scan|scan-ssid|key-mgmt|proto|pairwise|group|conf|roam|iface)|"
                          r"wireless-(?:essid|mode|channel|ap|freq|rate|power)|accept_ra|autoconf|privext|scope|"
                          r"leasehours|leasetime|vendor|client|media|ttl|local|endpoint|mode)$")
 IFCFG_SHOWN = re.compile(r"^(?:DEVICE|NAME|TYPE|UUID|BOOTPROTO|ONBOOT|HOTPLUG|IPADDR\d*|NETMASK\d*|PREFIX\d*|"
                          r"GATEWAY\d*|BROADCAST|NETWORK|DNS\d+|DOMAIN|SEARCH|PEERDNS|PEERROUTES|DEFROUTE|HWADDR|"
                          r"MACADDR|MTU|ESSID|MODE|CHANNEL|KEY_MGMT|NM_CONTROLLED|USERCTL|ZONE|BRIDGE|MASTER|SLAVE|"
-                         r"VLAN|VLAN_ID|PHYSDEV|BONDING_OPTS|BONDING_MASTER|ETHTOOL_OPTS|LINKDELAY|"
-                         r"IPV6\w+|IPV4_FAILURE_FATAL|PROXY_METHOD|BROWSER_ONLY|DHCP_HOSTNAME|STP|DELAY)$")
-KEYFILE_SHOWN = re.compile(r"^(?:connection\.[\w-]+|ipv[46]\.[\w-]+|proxy\.[\w-]+|"
+                         r"VLAN|VLAN_ID|PHYSDEV|BONDING_OPTS|BONDING_MASTER|ETHTOOL_OPTS|LINKDELAY|METRIC|ONPARENT|"
+                         r"DHCPV6C|GATEWAYDEV|SRCADDR|IPV6INIT|IPV6ADDR|IPV6ADDR_SECONDARIES|IPV6_AUTOCONF|"
+                         r"IPV6_DEFROUTE|IPV6_FAILURE_FATAL|IPV6_PEERDNS|IPV6_PEERROUTES|IPV6_DEFAULTGW|"
+                         r"IPV6_ADDR_GEN_MODE|IPV6_PRIVACY|IPV6FORWARDING|IPV6_MTU|"
+                         r"IPV4_FAILURE_FATAL|PROXY_METHOD|BROWSER_ONLY|DHCP_HOSTNAME|STP|DELAY)$")
+KEYFILE_SHOWN = re.compile(r"^(?:connection\.(?:id|uuid|type|interface-name|autoconnect|autoconnect-priority|"
+                           r"timestamp|permissions|zone|master|slave-type|metered|stable-id)|"
+                           r"ipv[46]\.(?:method|address\d*|addresses|gateway|dns|dns-search|dns-priority|routes|"
+                           r"route\d*|route-metric|never-default|may-fail|ignore-auto-dns|ignore-auto-routes|"
+                           r"dhcp-hostname|dhcp-client-id|addr-gen-mode|ip6-privacy)|proxy\.(?:method|browser-only)|"
                            r"(?:ethernet|802-3-ethernet|wifi|802-11-wireless|bridge|bond|vlan)\."
                            r"(?:mac-address|cloned-mac-address|mtu|ssid|mode|bssid|band|channel|hidden|id|parent|"
                            r"interface-name|stp|auto-negotiate|duplex|speed)|"
@@ -110,12 +118,16 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
     found, current = [], None
     auto: set = set()
     held = ""               # a line ending in a backslash goes on in the next (interfaces(5))
-    for number, raw in enumerate(text.splitlines(), 1):
-        if raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
-            held += raw.rstrip()[:-1] + " "
+    lines = text.splitlines()
+    for number, raw in enumerate(lines + [""], 1):      # (one more turn: a line continued to the file's end is read)
+        last = number > len(lines)
+        if not last and raw.lstrip().startswith("#"):
+            continue        # a comment is a line that begins with #: skipped whole, a continuation mark in it too
+        if not last and raw.endswith("\\") and len(held) < MAX_LINE:     # the line's very last character
+            held += raw[:-1] + " "
             continue
         line, held = (held + raw).strip(), ""
-        if not line or line.startswith("#"):        # a comment is a line that begins with #, not text after one
+        if not line:
             continue
         words = line.split()
         if words[0] in ("auto", "allow-auto", "allow-hotplug"):
@@ -267,8 +279,9 @@ def parse_internal_lease(text: str, source: str) -> list[dict]:
     if not values.get("ADDRESS"):
         return []
     seconds = values.get("LIFETIME", "")
-    name = source.rsplit("/", 1)[-1]
-    interface = name[:-len(".lease")].rsplit("-", 1)[-1] if name.endswith(".lease") and "-" in name else None
+    named = re.match(r"^internal-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}-(.{1,64})\.lease$",
+                     source.rsplit("/", 1)[-1])
+    interface = named[1] if named else None           # after the connection's UUID: an interface name can hold a -
     return [{"source": source, "interface": interface, "address": values["ADDRESS"][:64],
              "netmask": values.get("NETMASK"), "routers": values.get("ROUTER"), "dns": values.get("DNS"),
              "server": values.get("SERVER_ADDRESS"), "domain": values.get("DOMAINNAME"),

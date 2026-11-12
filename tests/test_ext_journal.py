@@ -878,7 +878,7 @@ def test_a_renamed_files_old_name_and_the_file_systems_own_inodes():
     (old,) = [r for r in slack if r["name"] == "notes.txt"]
     said = json.loads(old["ntfs"])["carved"]
     assert old["ref"] is None and f"inode {number} is live in this folder as renamed.txt" in said
-    assert "not a deleted file" in said
+    assert "do not say which" in said               # renamed, or deleted and the number given again: not claimed
     for reserved in (7, 8):
         with pytest.raises(ValueError, match="reserved inodes"):
             cli.carved_ext_entry(volume, reserved)

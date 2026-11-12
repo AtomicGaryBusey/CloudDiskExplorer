@@ -2289,6 +2289,8 @@ are given as numbers. Cron jobs, configuration profiles and the login items of m
 **Linux.** On a volume with a Linux root and no macOS one, the rows are what that system starts by itself and who
 may log in without a password, in the same columns:
 
+- **cron setting**: an environment setting of a crontab that changes what its jobs run (`SHELL` other than
+  `/bin/sh` or `/bin/bash`, `LD_PRELOAD`, `BASH_ENV` and any other but the usual `PATH`, `MAILTO`, `HOME` ...).
 - **cron job**: each line of `/etc/crontab` and `/etc/cron.d/*` (their USER field is `user`), of users' crontabs in
   `/var/spool/cron/crontabs` or `/var/spool/cron` (the file's name is the user); `schedule` is the five time fields
   or `@reboot` and the like, `program` the command, `path` the file and line. Only a line whose five time fields are

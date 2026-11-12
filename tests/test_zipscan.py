@@ -395,3 +395,13 @@ def test_a_record_lying_across_the_scan_cap_is_whole_in_the_next_scan(monkeypatc
                                                            disk_offset=str(first.summary["next_offset"])),
                             lambda m: None)
     assert [(r["offset"], r["name"]) for r in again.rows if r["record"] == "both"] == [(4094, "across.txt")]
+
+
+def test_a_central_entry_far_away_confirms_no_end_record():
+    """The second adversarial review of 2026-11-12: a chance EOCD with a huge directory size made the window the
+    whole scan, so a real zip a megabyte earlier confirmed it. A directory larger than the bytes before the record
+    cannot be there."""
+    real = _zip([("a.txt", b"hello")])
+    fake = b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 3, 3, 0x7654321, 0x9000_0000, 0)
+    ends = [r for r in _rows(real + bytes(1 << 20) + fake) if r["record"] == "eocd"]
+    assert ends[0]["implausible"] is None and ends[1]["implausible"].startswith("not confirmed")

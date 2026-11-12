@@ -338,3 +338,15 @@ def test_the_no_table_note_is_not_sized_by_the_evidence(tmp_path):
     tables, _ = sqlitecarve.read(path.read_bytes(), None, "many.db", notes)
     said = next(n for n in notes if "no table found" in n)
     assert not tables and len(said) < 2000 and "(other types)" in said
+
+
+def test_quoted_names_as_sqlite_reads_them():
+    """The second adversarial review of 2026-11-12: an empty quoted column name was dropped, shifting every column
+    after it, and a doubled quote inside a name cut it."""
+    import sqlite3
+
+    for sql in ('CREATE TABLE t (a INT, "" TEXT, b INT)', 'CREATE TABLE t ("a""b" INT, `e``f` TEXT, c INT)',
+                "CREATE TABLE t (a TEXT DEFAULT 'it''s, here', b INT)"):
+        con = sqlite3.connect(":memory:")
+        con.execute(sql)
+        assert sqlitecarve.parse_create(sql).columns == [row[1] for row in con.execute("PRAGMA table_info(t)")], sql

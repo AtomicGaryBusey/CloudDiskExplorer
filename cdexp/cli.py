@@ -1581,8 +1581,10 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 # a directory block's split leaves a copy (the adversarial review of 2026-11-12: such a name was
                 # said to be another file's)
                 now = escape_component(escape_lone_surrogates(live[number].decode("utf-8", "surrogateescape")))
-                why = (f"inode {number} is live in this folder as {now}: this is that file's earlier name here (it "
-                       f"was renamed), not a deleted file; its fields are the live entry's and are not given here")
+                why = (f"inode {number} is live in this folder as {now}: this name is that file's earlier one "
+                       f"here (it was renamed), or a deleted file's whose inode number {now} was then given; the "
+                       f"directory entries alone do not say which, and the inode's fields are {now}'s, not given "
+                       f"here")
             else:
                 why = (f"inode {number} is not a deleted one now: in use (by another file, or by this one under a "
                        f"name in another folder, if it was moved) or free; which is not checked, and its fields "

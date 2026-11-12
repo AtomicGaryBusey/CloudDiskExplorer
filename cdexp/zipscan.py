@@ -350,9 +350,12 @@ def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = fro
 
             # its directory, cd_size bytes ending at this record (or at the Zip64 records before it): a central
             # entry found there confirms it
+            # (a directory larger than the bytes before the record cannot be there: without that check a huge
+            # cd_size made the window the whole scan, and any central entry anywhere confirmed a chance record:
+            # the second adversarial review of 2026-11-12)
             lo = e.offset - e.cd_size - 128
             at = bisect.bisect_left(centrals or (), lo)
-            if e.cd_size and centrals and at < len(centrals) and centrals[at] < e.offset:
+            if e.cd_size and e.cd_size <= e.offset and centrals and at < len(centrals) and centrals[at] < e.offset:
                 return None
             return (f"not confirmed: its central directory ({e.cd_size} bytes at {e.cd_offset} from the archive's "
                     f"start) would begin the archive before byte 0, and no central directory entry is found before "

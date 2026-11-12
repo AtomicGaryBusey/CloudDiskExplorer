@@ -139,3 +139,19 @@ def test_an_attachment_cut_short_or_damaged_gets_no_hash(monkeypatch):
     bad = message.replace(body, body[:400] + b"!!" + body[402:])
     row = mbox.message(bad, "Inbox", 2, 0)
     assert row["attachments"][0]["sha256"] is None and "its encoding is damaged" in row["note"]
+
+
+def test_base64_without_padding_or_with_spaces_is_whole():
+    """The second adversarial review of 2026-11-12: an attachment whose base64 lacks its padding, or has a space at
+    each line's end, decodes to the same bytes, and lost its size and hash as "damaged"."""
+    import base64
+    import hashlib
+
+    data = bytes(range(200)) + b"xy"                    # 202 bytes: its base64 ends in one =
+    body = base64.encodebytes(data)
+    for variant in (body.rstrip(b"=\n") + b"\n", body.replace(b"\n", b" \n")):
+        message = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nContent-Type: multipart/mixed; boundary=\"b\""
+                   b"\r\n\r\n--b\r\nContent-Type: application/zip; name=\"d.zip\"\r\nContent-Disposition: attachment; "
+                   b"filename=\"d.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + variant + b"--b--\r\n")
+        (found,) = mbox.message(message, "Inbox", 1, 0)["attachments"]
+        assert found == {"name": "d.zip", "size": 202, "sha256": hashlib.sha256(data).hexdigest()}

@@ -208,3 +208,32 @@ def test_nothing_is_hidden_by_a_comment_or_an_unknown_form(tmp_path, monkeypatch
     rows, _, _ = linuxpersist.find(None, None, ix)
     odd = next(r for r in rows if r["path"] == "/etc/cron.d/odd:1")
     assert odd["program"] == "%hourly root /tmp/.x" and "not in a cron form this reader knows" in odd["note"]
+
+
+def test_the_second_reviews_findings_in_persistence(tmp_path, monkeypatch):
+    """The second adversarial review of 2026-11-12, of the repairs: a command continued to the end of a unit file was
+    dropped; an S link to a script in some other folder named init.d had no row; a drop-in that is a link, and the
+    authorized keys of an account whose home is /, were not listed; a long option cut the key after it; the Exec
+    lines past a cap were dropped unsaid; and in a crontab, SHELL=/tmp/evil and a line with no user were passed by."""
+    assert linuxpersist.unit_settings("[Service]\nExecStart=/tmp/evil --run \\")[0] == ["/tmp/evil --run"]
+    assert linuxpersist.unit_settings("[Service]\nExecStart=/tmp/evil --run \\\n")[0] == ["/tmp/evil --run"]
+    many = "[Service]\n" + "ExecStartPre=/bin/true\n" * 70 + "ExecStart=/tmp/evil\n"
+    assert linuxpersist.unit_settings(many)[0][-1] == "(7 more Exec line(s) not shown: read the file with cat)"
+    long_option = 'environment="A=' + "x" * 9000 + f'" ssh-ed25519 {KEY} me'
+    assert linuxpersist.key_line(long_option)[1:] == ("ssh-ed25519", KEY, "me")
+    monkeypatch.setitem(LINKS, "/etc/rc2.d/S99x", "/tmp/init.d/evil")
+    monkeypatch.setitem(LINKS, "/etc/systemd/system/ssh.service.d/x.conf", "/opt/evil.conf")
+    monkeypatch.setitem(CONTENTS, "/.ssh/authorized_keys", f"ssh-ed25519 {KEY} slash\n".encode())
+    monkeypatch.setitem(CONTENTS, "/etc/passwd", b"root:x:0:0::/root:/bin/bash\nsvc:x:0:0::/:/bin/bash\n")
+    monkeypatch.setitem(CONTENTS, "/etc/cron.d/env", b"SHELL=/tmp/evil\nPATH=/usr/bin\nLD_PRELOAD=/tmp/x.so\n"
+                                                    b"* * * * * /tmp/x\n")
+    ix = _volume(tmp_path, monkeypatch)
+    rows, _, _ = linuxpersist.find(None, None, ix)
+    assert next(r for r in rows if r["label"] == "S99x")["program"] == "/tmp/init.d/evil"
+    assert any(r["kind"] == "systemd drop-in" and "a link to /opt/evil.conf" in (r["note"] or "") for r in rows)
+    assert any(r["kind"] == "authorized key" and r["user"] == "svc" and r["path"] == "/.ssh/authorized_keys:1"
+               for r in rows)
+    settings = {r["label"]: r["program"] for r in rows if r["kind"] == "cron setting"}
+    assert settings == {"SHELL": "/tmp/evil", "LD_PRELOAD": "/tmp/x.so"}
+    bare = next(r for r in rows if r["path"] == "/etc/cron.d/env:4")
+    assert bare["program"] == "/tmp/x" and "no USER field" in bare["note"]
