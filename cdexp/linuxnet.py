@@ -42,34 +42,95 @@ HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
 # through (the commit security review of 6215081). `enc` alone is a word (iwconfig's), and a user:password pair is
 # matched by its shape (-u NAME:PW, NAME:PW@host). authorized_keys is taken out first: a hook that writes it names
 # no key, and is the line an examiner most needs to see.
-SECRET_WORD = re.compile(r"(?i)(?:key|psk|pass|secret|token|cred|auth|wpa|wep|cak|login|(?<![A-Za-z0-9])enc(?![A-Za-z0-9])"
-                         r"|-u[ =]?\S+:\S|--user(?:name)?[ =]\S|://[^/\s:@]+:[^/\s@]+@)")
+SECRET_WORD = re.compile(r"(?i)(?:key|psk|pmk|pass|secret|token|cred|auth|wpa|wep|cak|login|cookie|aead"
+                         r"|(?<![A-Za-z0-9])enc(?![A-Za-z0-9])"
+                         r"|-u[ =]?\S+[:,%]\S|--user(?:name)?[ =]\S|(?<![A-Za-z0-9])-p\S|://[^/\s:@]*:[^/\s@]+@)")
 NOT_SECRET = re.compile(r"(?i)authorized_keys2?")
 
 
-PLAIN_PROGRAM = re.compile(r"^[\w./+-]{1,300}$")
+PLAIN_PROGRAM = re.compile(r"^[\w./+~$-]{1,300}$")      # ~ and $HOME name a place, and hold no value
+PLAIN_PATH = re.compile(r"^/[\w./+-]{1,300}$")
+SEGMENTS = re.compile(r"\|\||&&|[;|&\n`]|\$\(")       # where sh begins another command
+WRAPPERS = {"exec", "sh", "bash", "dash", "env", "nohup", "sudo", "eval", "command", "-c", "nice", "setsid"}
+MAX_HOOK = 4096                 # characters of one hook kept (a line of interfaces(5) has no limit of its own)
+MAX_HOOKS = 16 * 1024           # of every hook of one kind of an interface, joined
+CUT = " ... (cut here: read the file with cat)"
+
+
+def _unquoted(command: str) -> str:
+    """A command as sh reads its words: quotes and backslashes taken out (k''ey and ke\\y are `key`)."""
+    return re.sub(r"['\"\\]", "", command)
+
+
+def _commands(command: str) -> list[str]:
+    """A command line cut where sh begins another command, outside quotes only: inside them a `;` is text, and the
+    word after it would be shown as a program (`--pass 'a; hunter2'`)."""
+    found, start, quote, at = [], 0, "", 0
+    while at < len(command):
+        char = command[at]
+        if char == "\\" and quote != "'":
+            at += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        else:
+            hit = SEGMENTS.match(command, at)
+            if hit:
+                found.append(command[start:at])
+                start = at = hit.end()
+                continue
+        at += 1
+    found.append(command[start:])
+    return found
 
 
 def hook_shown(command: str) -> str:
-    """A hook's command that may name a key or a password, as it is shown: the program it runs, and nothing of
-    its arguments. Assignments before the program (VAR=value) are named with their values masked, as a value can be
-    the secret; and the program is given only when it is a plain path (letters, digits, . / + - _), since any other
-    first word can hold one too (the commit security review of a8fe9d0: `up PSK=... /bin/x` showed the key as the
-    "program")."""
-    words = command.split()
-    names = []
-    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) and len(names) < 8:
-        names.append(words.pop(0).split("=", 1)[0][:64] + "=(not shown)")
-    program = words[0] if words and PLAIN_PROGRAM.match(words[0]) else None
-    shown = " ".join(names + [program]) if program else " ".join(names)
-    rest = ("its arguments are not shown" if program else
-            "the command is not shown (its first word is not a plain program path)")
-    return f"{shown + ' ' if shown else ''}({rest}: they may name a key or password; read the file with cat)"
+    """A hook's command that may name a key or a password, as it is shown: the program of every command in it, and
+    nothing of their arguments but the plain absolute paths among them. Assignments before a program (VAR=value)
+    are named with their values masked, as a value can be the secret; a program is given only when it is a plain
+    path (letters, digits, . / + - _ ~ $), since any other first word can hold one too (the commit security review
+    of a8fe9d0: `up PSK=... /bin/x` showed the key as the "program").
+
+    Every command, not the first alone: `/bin/true && /tmp/x --key k`, `exec /tmp/x`, and `sh -c '/tmp/x'` showed a
+    harmless program and called the planted one an argument (the adversarial review of 2026-11-12). A word that is
+    a plain absolute path is a program or a file, and is shown, except right after a word that names a secret."""
+    parts, withheld = [], 0
+    for segment in _commands(command):
+        words = _unquoted(segment).split()
+        if not words:
+            continue
+        names = []
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) and len(names) < 8:
+            names.append(words.pop(0).split("=", 1)[0][:64] + "=(not shown)")
+        shown = list(names)
+        if words:
+            if PLAIN_PROGRAM.match(words[0]):
+                shown.append(words[0])
+            else:
+                shown.append("(a program not shown: not a plain path)")
+            before = words[0]
+            for word in words[1:]:
+                if (PLAIN_PATH.match(word) or word in WRAPPERS) and not SECRET_WORD.search(before):
+                    shown.append(word)
+                else:
+                    withheld += 1
+                before = word
+        parts.append(" ".join(shown))
+        if len(parts) >= 32:
+            parts.append("(more commands not shown)")
+            break
+    return (" ; ".join(parts) + f" ({withheld} argument(s) not shown: they may name a key or password; read the "
+                                f"file with cat)")
 
 
 def names_a_secret(command: str) -> bool:
-    """Whether a hook's command names a key or a password by SECRET_WORD (a word list: not complete)."""
-    return SECRET_WORD.search(NOT_SECRET.sub(" ", command)) is not None
+    """Whether a hook's command names a key or a password by SECRET_WORD (a word list: not complete), read as sh
+    reads it (quotes and backslashes out)."""
+    return SECRET_WORD.search(NOT_SECRET.sub(" ", _unquoted(command))) is not None
+
+
 NOT_SHOWN = "(not shown: not a setting known to hold no key or password; read the file with cat)"
 # Settings are kept by name, from lists of the ones known to hold no key or password; any other is named and not
 # shown. A list of secret names was tried first and missed wireless-enc, a key on a continuation line, a hook naming a
@@ -148,15 +209,23 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
     found, current = [], None
     auto: set = set()
     held = ""               # a line ending in a backslash goes on in the next (interfaces(5))
-    lines = text.splitlines()
+    dropped = False         # a continued line past MAX_LINE: the rest of it is not read as settings of its own
+    # ifupdown ends a line at a newline only: splitlines() also broke at a form feed, a vertical tab, U+2028 and
+    # the like, and the rest of a hook's line (its key) became a setting's name, which is shown (the adversarial
+    # review of 2026-11-12)
+    lines = [raw.rstrip("\r") for raw in text.split("\n")]
     for number, raw in enumerate(lines + [""], 1):      # (one more turn: a line continued to the file's end is read)
         last = number > len(lines)
         if not last and raw.lstrip().startswith("#"):
             continue        # a comment is a line that begins with #: skipped whole, a continuation mark in it too
-        if not last and raw.endswith("\\") and len(held) < MAX_LINE:     # the line's very last character
-            held += raw[:-1] + " "
+        if not last and raw.endswith("\\"):                # the line's very last character
+            if len(held) < MAX_LINE:
+                held += raw[:-1] + " "
+            else:
+                dropped = True
             continue
-        line, held = (held + raw).strip(), ""
+        line, held = (held + ("" if dropped else raw)).strip(), ""
+        cut, dropped = dropped, False
         if not line:
             continue
         words = line.split()
@@ -171,19 +240,30 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
                 break
         elif words[0] in ("source", "source-directory", "mapping"):
             current = None
-        elif current is not None and len(current["options"]) < 64:
-            value = " ".join(words[1:])[:500]
-            if words[0] in HOOKS:
-                if names_a_secret(value):
-                    # a hook's command can carry a key (up iwconfig wlan0 key s:...). The program it runs is
-                    # always shown, and only its arguments withheld: hiding the whole command let a planted one
-                    # hide itself by naming a key (the commit security review of f3ab1c5)
-                    value = hook_shown(value)
-                before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
-                value = f"{before} ; {value}"[:2000] if before else value
-            elif not IFACE_SHOWN.match(words[0]):
-                value = NOT_SHOWN
-            current["options"][words[0][:64]] = value
+        elif current is not None and words[0] in HOOKS:
+            # hooks are kept past the cap on settings, each one, and a cut is marked: 64 settings before a hook, or
+            # four long hooks before it, left a planted one out with nothing said (the same review)
+            command = " ".join(words[1:])
+            # the whole command is looked at before it is cut: a naming word past the cut showed the key before it
+            value = hook_shown(command) if names_a_secret(command) else command
+            if len(value) > MAX_HOOK or cut:
+                value = value[:MAX_HOOK] + CUT
+            before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
+            if before and len(before) + len(value) > MAX_HOOKS:
+                value = before if before.endswith(CUT) else before + " ;" + CUT
+            elif before:
+                value = f"{before} ; {value}"
+            current["options"][words[0]] = value
+        elif current is not None:
+            options = current["options"]
+            # a setting's name is shown, so it must look like one: anything else is counted, not named
+            name = words[0] if re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", words[0]) else "(settings whose names are not shown)"
+            if name not in options and sum(1 for key in options if key not in HOOKS) >= 64:
+                name = "(more settings not shown)"
+            if name.startswith("("):
+                options[name] = str(int(options.get(name) or 0) + 1)
+            else:
+                options[name] = " ".join(words[1:])[:500] if IFACE_SHOWN.match(name) else NOT_SHOWN
     for item in found:
         options = item["options"]
         item.update(address=options.get("address"), netmask=options.get("netmask"), gateway=options.get("gateway"),

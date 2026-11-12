@@ -94,6 +94,26 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed (the same review), unread folders, each a false absence before:** a path in another case than the
+  volume's (`/WINDOWS/SYSTEM32/drivers` under an unread `/Windows/System32`, a hive path in XP's case, `/STRASSE`
+  for `/Straße`) was said to be read: unread folders are matched with case folded everywhere (feature
+  `unread-any-case`). On a volume with more unread folders than the index names (1,000), a folder that lists
+  nothing and a `404` said nothing: they are flagged now, as the folder may be one of the unnamed (feature
+  `unread-unnamed`). `diff-root`'s totals under an unread folder were short with nothing said: `unread_dirs` and
+  `unread_dirs_unnamed` (feature `diff-root-unread`). `export`'s 404 and a path under a folder named `@...` had no
+  `unread`. Also: `diff-root` was a 500 when sizes summed past 2^63; a `find` note naming long unread folders made
+  a header line Python's client refuses (over 65,536 bytes), losing the rows: names in it are cut at 200
+  characters and any note at 4,000.
+- **Fixed (the same review), Linux `network` hooks:** a key reached the finding as a setting's name when a hook's
+  line was broken at a form feed, vertical tab, U+2028 or lone CR (only a newline ends a line now), or continued
+  past the line cap; past a cut made before the check; and by spellings the shell reads as a key's (`k''ey`,
+  `set_pmk`, `-pPASSWORD`, `-u user,pw`, `user%pw`, `--cookie=`, `aead`, a URL with an empty user). A planted
+  program was not shown when it came after a harmless first command (`/bin/true && /tmp/x --key k`, `exec`,
+  `sh -c`), and hooks were dropped by the 64-setting cap and cut by length with nothing said. Every command's
+  program and the plain paths among its arguments are shown now, hooks are kept past the settings cap, and each
+  cut is marked.
+- **Fixed:** `diff`'s note said row paths are relative to each side's folder: only `under`, `exclude` and the
+  matching are; a row's path is the whole path on its volume (found by the MCP server's review).
 - **Documented:** Linux `persistence` shows commands whole, so a password on a cron line, an `ExecStart` or an
   authorized key's `command=` is in its output in clear, on purpose (the owner's decision): the guide now says so.
 - **Added:** `nonzero-map`'s summary gives `bytes_read`, what the scan read: when the run limit ends a map,
@@ -185,8 +205,9 @@ program a hook runs is always shown, only its arguments withheld.
   listed, so a label showed only in `volinfo`. A note on the root's listing (the API's `X-Cdexp-Note`) names the
   label entry, when it was written, and any deleted label entries.
 - **Added:** `diff`'s summary says where each side was compared from (`roots`: `a`, `b`, and `a_chosen`, `b_chosen`
-  when diff picked a Time Machine backup's folder by itself), as paths, `--under` and `--exclude` are relative to
-  those folders: an absolute-path exclude does not match such a side.
+  when diff picked a Time Machine backup's folder by itself), as `--under` and `--exclude` are relative to
+  those folders: an absolute-path exclude does not match such a side. (A row's path is the whole path on its
+  volume: the note first said row paths were relative too, which the MCP server's review found wrong.)
 - **Fixed:** `doc-meta` gave an empty `text_preview` with no reason (two blank `.doc` files on the USB images,
   words 0), so an empty document and one not read looked alike. A row with no preview now always says why in its
   note: the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file whose text is not read, a

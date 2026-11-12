@@ -9646,7 +9646,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         "b_chosen": roots[1] != "/" and not getattr(opts, "root_b", None)}
     if roots != ("/", "/"):
         result.notes.append(f"compared {a.volume.label} from {cli._printable(roots[0])} with {b.volume.label} from "
-                            f"{cli._printable(roots[1])}: paths, under and exclude are relative to those folders")
+                            f"{cli._printable(roots[1])}: under and exclude, and the matching of one side's paths "
+                            f"with the other's, are relative to those folders; a row's path is the whole path on "
+                            f"its volume, the folder included")
     if ignored:
         result.notes.append("a Time Machine backup is compared without what Time Machine changes in every copy: its "
                             "ACL and xattrs (" + ", ".join(sorted(ignored)) + "), and times within 2 microseconds"

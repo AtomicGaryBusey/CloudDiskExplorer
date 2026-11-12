@@ -10,12 +10,13 @@ orphans) never overwrite each other. tests/test_gui.py checks the header matches
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import files, private
 from ..blob import redact
-from ..cli import manifest_times
+from ..cli import AT_REF, REF_WITH_SEQUENCE, manifest_times, unread_note
 from ..files import safe_destination
 from .jobs import Job
 from .state import ApiError, VolumeState, resolve_entry, scrub
@@ -40,7 +41,11 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
             stream = item.get("stream") if isinstance(item, dict) else None
             entry = resolve_entry(index, str(path), ref)
             if entry is None:
-                raise ApiError(404, f"not found: {path}", "not_found")
+                named = str(path or "")        # a path, not an "@N" ref: under a folder the index could not read?
+                gap = unread_note(index, named) if named and not (
+                    re.fullmatch(r"@\d+", named) or AT_REF.fullmatch(named) or REF_WITH_SEQUENCE.fullmatch(named)) else None
+                raise ApiError(404, f"not found: {path}" + (f" ({gap})" if gap else ""), "not_found",
+                               **({"unread": True} if gap else {}))
             if stream:  # one alternate data stream (a search result such as dir:x.dll), always copied
                 if stream not in json.loads(entry["streams"] or "{}"):
                     raise ApiError(404, f"no stream {stream!r} on {path}", "not_found")

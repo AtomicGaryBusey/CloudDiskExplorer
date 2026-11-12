@@ -178,18 +178,31 @@ class Index:
         return found if isinstance(found, dict) else {}
 
     def unread_above(self, path: str) -> tuple[str, str] | None:
-        """(directory, why) when `path` is an unreadable directory or under one, else None."""
+        """(directory, why) when `path` is an unreadable directory or under one, else None. Names are compared with
+        their case folded, on every file system: Windows paths ignore case, a client's spelling need not be the
+        volume's, and a folder flagged that need not be is the safe mistake (the adversarial review of 2026-11-12:
+        /WINDOWS/SYSTEM32/drivers under an unread /Windows/System32 was said to be read)."""
         unreadable = self.unreadable()
         if not unreadable:
             return None
-        path = "/" + path.strip("/") if path.strip("/") else "/"
-        current = path
+        folded = {}
+        for name, why in unreadable.items():
+            folded.setdefault(name.casefold(), (name, why))
+        current = ("/" + path.strip("/") if path.strip("/") else "/").casefold()
         while True:
-            if current in unreadable:
-                return current, unreadable[current]
+            if current in folded:
+                return folded[current]
             if current == "/":
                 return None
             current = current.rsplit("/", 1)[0] or "/"
+
+    def unread_unnamed(self) -> int:
+        """How many directories the build could not read are not among the named ones (unreadable()): they could be
+        anywhere on the volume."""
+        try:
+            return max(0, int(self.meta().get("unreadable_dirs") or 0) - len(self.unreadable()))
+        except ValueError:
+            return 0
 
     def lookup(self, path: str):
         path = "/" + path.strip("/") if path.strip("/") else "/"

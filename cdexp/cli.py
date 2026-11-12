@@ -2140,7 +2140,7 @@ def cmd_ls(args):
                   + _markers(row))
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
-    why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"])
+    why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"], unnamed=not rows)
                                                         if entry["kind"] == "dir" else None)
     if slack_note:          # said beside any other note, never in place of it
         log(f"note: {_shown(entry['path'], path=True)}: {_printable(slack_note)}")
@@ -2181,14 +2181,22 @@ def cmd_tree(args):
 NTFS_FIRST = 743_731_200 * 1_000_000_000      # 1993-07-27 00:00 UTC, Windows NT 3.1's release: no NTFS time before
 
 
-def unread_note(index, path: str) -> str | None:
+def unread_note(index, path: str, unnamed: bool = True) -> str | None:
     """When `path` is a directory the index build could not list, or under one: what is missing, and what to do (ls,
-    not found, and the API's X-Cdexp-Note)."""
+    not found, and the API's X-Cdexp-Note). With `unnamed`, also when the build could not read more directories than
+    it kept the names of (index.MAX_UNREADABLE_KEPT): `path` may then be one of them or under one, and saying
+    nothing would be saying it was read (the adversarial review of 2026-11-12)."""
     found = index.unread_above(path)
     if found is None:
-        return None
+        more = index.unread_unnamed() if unnamed else 0
+        if not more:
+            return None
+        return (f"{more} directories the index build could not read are not named in the index (it keeps the first "
+                f"{len(index.unreadable())}): this path may be one of them or under one, so what is missing here may "
+                f"be missing from the index, not absent from the volume; index the volume again to try them again")
     directory, why = found
-    return (f"{'this directory' if directory == ('/' + path.strip('/') if path.strip('/') else '/') else directory} "
+    here = "/" + path.strip("/") if path.strip("/") else "/"
+    return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
             f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
             f"absent from the volume; index the volume again to try it again")
 

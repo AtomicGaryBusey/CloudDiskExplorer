@@ -634,7 +634,8 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     _, _, result = _diff(_session(a, "apfs", "a"), _session(b, "apfs", "b"))
     assert result.summary["roots"] == {"a": "/2026-01-01-000000.backup", "b": "/", "a_chosen": True,
                                        "b_chosen": False}
-    assert any("relative to those folders" in n for n in result.notes)
+    assert any("relative to those folders; a row's path is the whole path on its volume" in n for n in result.notes)
+    assert all(r["path"].startswith("/") for r in result.rows)
     _, _, plain = _diff(_session(b, "apfs", "b"), _session(b, "apfs", "b"))
     assert plain.summary["roots"] == {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}
     # the same answer before a job, from the index alone, by diff's own rule (GET .../diff-root; asked by the MCP
@@ -644,7 +645,7 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     from cdexp.gui import server as gui_server
     from cdexp.gui.state import ApiError
 
-    NONE_GONE = {"deleted_files": 0, "deleted_bytes": 0}
+    NONE_GONE = {"deleted_files": 0, "deleted_bytes": 0, "unread_dirs": 0, "unread_dirs_unnamed": 0}
 
     def ask(index, **query):
         state = types.SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index)
@@ -664,9 +665,10 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
                                         ("/d2", "dir", 0, 10, None, None, 0), ("/d2/c", "file", 5000, 11, SEC, SEC, 0),
                                         ("/d.txt", "file", 7, 12, SEC, SEC, 0)])
     assert ask(sized, root="/d") == {"root": "/d", "chosen": False, "files": 2, "bytes": 123,
-                                     "deleted_files": 1, "deleted_bytes": 1000}
+                                     "deleted_files": 1, "deleted_bytes": 1000, "unread_dirs": 0,
+                                     "unread_dirs_unnamed": 0}
     assert ask(sized) == {"root": "/", "chosen": False, "files": 4, "bytes": 5130,
-                          "deleted_files": 1, "deleted_bytes": 1000}
+                          "deleted_files": 1, "deleted_bytes": 1000, "unread_dirs": 0, "unread_dirs_unnamed": 0}
     assert ask(sized, root="/d2")["deleted_files"] == 0 and "diff-root-deleted" in gui_server.FEATURES
     assert ask(sized, root="/d/sub")["bytes"] == 23 and "diff-root-bytes" in gui_server.FEATURES
     with pytest.raises(ApiError, match="not a folder on 0"):

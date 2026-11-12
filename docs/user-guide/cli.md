@@ -1606,8 +1606,13 @@ NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi n
 by a list of the ones known to hold no key or password (addresses, names, methods, SSIDs); any other setting is named
 with its value not shown, so a Wi-Fi key, a VPN secret or a MACsec key is never given. A hook's command (`up`,
 `pre-up`, ...) is shown as written, each one when a hook is given more than once, as that is where a planted command
-would be. When it names a key or a password by a word such as key, pass, enc or auth, the program it runs is still
-shown and only its arguments are withheld, so a planted command cannot hide itself by naming one. That check is a
+would be; hooks are kept whatever the number of settings, and a hook cut for its length (4,096 characters, 16 KiB
+for one kind of hook) ends with a mark that says so. When a command names a key or a password by a word such as
+key, pass, enc or auth (read as the shell reads it: quotes and backslashes out), the program of every command in it
+is still shown (after `;`, `&&`, `|` and the like, and inside `$( )`), with the plain absolute paths among its
+arguments, and the other arguments are withheld and counted: a planted command cannot hide itself by naming a key,
+or behind a harmless first command. A setting whose name is not a setting's (anything but lower-case letters,
+digits, `-` and `_`) is counted, not named, since a line broken oddly can put a key there. That check is a
 word list, not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
 from `/etc/resolv.conf`; and `/etc/hosts`. netplan's YAML and systemd-networkd's files are named in a note, not
 parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
@@ -5191,8 +5196,9 @@ M /$MFT   (size 262144 -> 2621440)
 
 **Where each side is compared from.** The JSON summary's `roots` gives each side's folder (`a`, `b`: `/` for the
 whole volume) and whether diff chose it (`a_chosen`, `b_chosen`: a Time Machine backup's own folder, picked with no
-`--root-a` or `--root-b`). Paths in the rows, `--under` and `--exclude` are relative to those folders, so an exclude
-written as the volume's absolute path does not match a side compared from inside one.
+`--root-a` or `--root-b`). `--under` and `--exclude`, and the matching of one side's paths with the other's, are
+relative to those folders, so an exclude written as the volume's absolute path does not match a side compared from
+inside one. A row's `path` is the whole path on its volume, the folder included: do not put the folder in front of it.
 
 **Which side is earlier.** The JSON summary's `sides_order` says which side shows the earlier moment (`older`: `A`,
 `B` or null) and why (`basis`): a shadow copy is earlier than the volume it is a copy of; otherwise shadow copies'

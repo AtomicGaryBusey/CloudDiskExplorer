@@ -107,7 +107,7 @@ def test_secrets_sections_and_hook_commands_are_not_kept():
     (wifi,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  up iwconfig wlan0 key s:hunter2secret\n"
                                         "  post-up /usr/local/bin/beacon --quiet\n", "x")
     assert "hunter2secret" not in json.dumps(wifi)
-    assert wifi["options"]["up"].startswith("iwconfig (its arguments are not shown")     # the program always is
+    assert wifi["options"]["up"].startswith("iwconfig (3 argument(s) not shown")     # the program always is
     assert wifi["options"]["post-up"] == "/usr/local/bin/beacon --quiet"         # a plain hook is evidence: kept
 
 
@@ -205,7 +205,7 @@ def test_a_planted_hook_cannot_hide_by_naming_a_key():
     """The commit security review of f3ab1c5: a hook's whole command was withheld when it named a key, so a planted
     program could hide itself by adding the word. The program is always shown; only its arguments are withheld."""
     (planted,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n  up /tmp/.beacon --key Tr0ub4dor --quiet\n", "x")
-    assert planted["options"]["up"].startswith("/tmp/.beacon (its arguments are not shown")
+    assert planted["options"]["up"].startswith("/tmp/.beacon (")
     assert "Tr0ub4dor" not in json.dumps(planted)
 
 
@@ -214,8 +214,47 @@ def test_the_program_shown_for_a_hook_is_never_the_secret():
     `PSK=... /bin/x`, or a first word that is not a path, that word was the secret."""
     key = "Tr0ub4dor"
     shown = linuxnet.hook_shown(f"WPA_PSK={key} TOKEN={key} /usr/local/bin/join --quiet")
-    assert key not in shown and shown.startswith("WPA_PSK=(not shown) TOKEN=(not shown) /usr/local/bin/join (its ")
+    assert key not in shown and shown.startswith("WPA_PSK=(not shown) TOKEN=(not shown) /usr/local/bin/join (1 argument(s) not shown")
     odd = linuxnet.hook_shown(f"$(echo {key}|sh) key")
-    assert key not in odd and odd.startswith("(the command is not shown (its first word is not a plain program path)")
+    assert key not in odd and "(a program not shown: not a plain path)" in odd
     (hook,) = linuxnet.parse_interfaces(f"iface eth0 inet dhcp\n  up PASSWORD={key} /tmp/.beacon\n", "x")
     assert key not in json.dumps(hook) and "/tmp/.beacon" in hook["options"]["up"]
+
+
+def test_hooks_under_the_third_adversarial_review():
+    """2026-11-12, each proved by a script first: a key reached the finding as a setting's name (a line broken at
+    a form feed, or past the cap on a continued line), past a cut made before the check, and by spellings sh reads
+    as a key's; a planted program hid behind a harmless first command; hooks were dropped by caps with nothing
+    said."""
+    key, head = "Tr0ub4dor", "auto wlan0\niface wlan0 inet dhcp\n"
+
+    def options(body):
+        return linuxnet.parse_interfaces(head + body, "/etc/network/interfaces")[0]["options"]
+
+    for sep in ("\x0c", "\x0b", "\x1c", "\x85", "\u2028", "\r"):
+        assert key not in json.dumps(options(f"  up iwconfig wlan0 key {sep}s:{key}\n")), repr(sep)
+    long_first = "  up /sbin/iwconfig wlan0 essid " + "A" * 5000 + " \\\n  key \\\n  s:" + key + "\n"
+    assert key not in json.dumps(options(long_first)) and options(long_first)["up"].endswith(linuxnet.CUT)
+    assert key not in json.dumps(options("  s:" + key + " x\n"))           # a name that is no setting's is not shown
+    assert options("  s:" + key + " x\n  Odd!name y\n") == {"(settings whose names are not shown)": "2"}
+    late = "  up /usr/bin/printf %s " + key + " > /run/x ; " + "/bin/true ; " * 60 + "/sbin/wpa_cli\n"
+    assert key not in json.dumps(options(late))
+    for command in (f"wl -i eth1 set_pmk {key}", f"iwconfig wlan0 k''ey s:{key}", f"iwconfig wlan0 ke\\y s:{key}",
+                    f"ip xfrm state add proto esp spi 1 aead 'rfc4106(gcm(aes))' 0x{key} 128",
+                    f"mysql -uroot -p{key} -e 'flush hosts'", f"lftp -u bob,{key} host", f"smbclient //n/s -U bob%{key}",
+                    f"openconnect --cookie={key} vpn.example.org", f"/usr/local/bin/sync redis://:{key}@10.0.0.5/0",
+                    f"foo --pass 'a; {key}'"):
+        assert key not in json.dumps(options(f"  up {command}\n")), command
+    for command in ('"/tmp/.beacon" --key x', "/bin/true && /tmp/.beacon --key x", "exec /tmp/.beacon --key x",
+                    "sh -c '/tmp/.beacon' # key", "K=1 /bin/true ; /tmp/.beacon --key x",
+                    "/bin/true | /tmp/.beacon --key x"):
+        assert "/tmp/.beacon" in options(f"  up {command}\n")["up"], command
+    assert "~/../tmp/.beacon" in options("  up ~/../tmp/.beacon --key x\n")["up"]
+    many = "".join(f"  x-setting-{n} v\n" for n in range(70)) + "  up /tmp/.beacon\n"
+    assert options(many)["up"] == "/tmp/.beacon" and options(many)["(more settings not shown)"] == "6"
+    four = "".join("  up /bin/echo " + "a" * 500 + "\n" for _ in range(4)) + "  up /tmp/.beacon\n"
+    assert options(four)["up"].endswith("; /tmp/.beacon")
+    assert options("  up /bin/echo " + "a" * 500 + " ; /tmp/.beacon\n")["up"].endswith("; /tmp/.beacon")
+    huge = "".join("  up /bin/echo " + "a" * 4000 + "\n" for _ in range(8))
+    assert options(huge)["up"].endswith(linuxnet.CUT) and len(options(huge)["up"]) < 17_000
+    assert options("  up /bin/echo " + "a" * 9000 + "\n")["up"].endswith(linuxnet.CUT)
