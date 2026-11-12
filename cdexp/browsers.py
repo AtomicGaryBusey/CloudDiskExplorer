@@ -388,6 +388,23 @@ def search_terms(url: str | None) -> str | None:
     return search_match(url)[0]
 
 
+def earlier_in_query(url: str | None) -> str | None:
+    """For a results page whose fragment holds the search (Google Instant: search?q=EARLIER...#q=THIS): a line that
+    says so, since the URL begins with the earlier search's terms and a URL shown cut loses the fragment (the cdexp
+    MCP server's round r1112: "intellectual property theft" beside ...q=information+leakage+cases... read as a
+    wrong pairing). None for any other URL."""
+    terms, where = search_match(url)
+    if not terms or not (where or "").endswith("fragment"):
+        return None
+    from urllib.parse import urlsplit
+
+    before = search_match(urlsplit(url[:8192])._replace(fragment="").geturl())[0]
+    if not before or before.casefold() == terms.casefold():
+        return None
+    return (f"this search is in the URL's fragment (#...={terms!r}); its query string still holds the search before "
+            f"it ({before!r}), which the page was first opened for")
+
+
 def search_match(url: str | None) -> tuple[str | None, str | None]:
     """(the terms of a search, where in `url` they are: "HOST's NAME parameter, in the query" or "... the fragment"),
     when `url` is a known search engine's results page; else (None, None)."""
@@ -524,6 +541,8 @@ def _chromium(db, notes, kinds):
                                     search_from="the browser's keyword_search_terms table: the terms as typed")
             if seen is None:
                 seen = times.get(term.get("url_id")) or [None]     # one row per visit of the search's URL
+            if state is None and u:
+                state = earlier_in_query(u.get("url"))
             for v in seen:
                 yield Event("search", webkit_ns(v.get("visit_time") if v else u.get("last_visit_time")),
                             url=u.get("url"), title=u.get("title"), search_terms=term.get("term"),

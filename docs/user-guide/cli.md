@@ -3191,7 +3191,8 @@ listed from each (its time to within a second: XP writes each copy's time apart,
   decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
   URL's fragment is read before its query string: Google Instant keeps the search actually run there
   (`search?q=earlier...#q=latest`), so a Chromium search row's URL can show an earlier search in its query string
-  and still be its own. A Chromium search whose URL row is gone, or is a search engine's page for other terms (its
+  and still be its own. Such a row says so in `state`, naming both searches, since a URL shown cut loses the
+  fragment. A Chromium search whose URL row is gone, or is a search engine's page for other terms (its
   id reused), says so in `state`. Then that row's times are another search's, so the search takes its URL, title and
   times from the URL rows whose own query is its terms; when those have keyword rows of their own, which list their
   visits, it gives one row with no time that names them; with none, it has no time.

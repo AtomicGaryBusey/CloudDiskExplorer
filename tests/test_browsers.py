@@ -742,6 +742,13 @@ def test_a_google_instant_url_gives_the_search_in_its_fragment():
            "+theft")
     assert browsers.search_terms(url) == "intellectual property theft"
     assert browsers.search_terms("https://www.google.com/search?q=only+here") == "only here"
+    # and a row with such a URL says so: the URL begins with the earlier search's terms, and shown cut it read as a
+    # wrong pairing (the MCP server's round r1112)
+    said = browsers.earlier_in_query(url)
+    assert "'intellectual property theft'" in said and "the search before it ('information leakage cases')" in said
+    for plain in ("https://www.google.com/search?q=cats", "https://www.google.com/search?q=cats#q=cats",
+                  "https://example.com/#q=x", None, ""):
+        assert browsers.earlier_in_query(plain) is None
 
 
 def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, monkeypatch):

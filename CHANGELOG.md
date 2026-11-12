@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** a `browser-history` search row whose URL keeps the search in its fragment (Google Instant:
+  `search?q=EARLIER...#q=THIS`) says so in `state`: the URL begins with the earlier search's terms, and a client
+  that showed it cut read the row as a wrong pairing (the MCP server's round r1112; the pairing was right).
 - **Added:** `nonzero-map --live` (API `live`): each run's `live_bytes`, how much of it lies in live files' extents,
   and the totals, so what no live file accounts for can be told (feature `nonzero-live`; asked by the MCP server).
   Checked on the FAT test image only.
