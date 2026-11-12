@@ -3024,10 +3024,15 @@ no record, so it is quick on a large log or a remote disk. Use it to see whether
 a shadow copy's) overlap before reading either whole. It takes none of the filters, `--sort` or `--free`.
 
 - An `.evtx` is read by its headers alone (`read` is `headers`): the file header, each chunk's 512-byte header with
-  the header of its first record, and the header of the newest chunk's last record. That is 536 bytes a chunk, where
+  the headers of its first and its last record. That is 560 bytes a chunk, where
   a chunk is 64 KiB. Every chunk the file's size holds is looked at, not only those the file header counts, and in
   any order (a log that wrapped). A chunk whose header fails its checksum is not counted, and the row's `note` says
   how many. The numbers are the record headers' own; where a chunk header names another, the note says so.
+  The oldest and the newest are chosen by the record headers, never by a chunk header's numbers: a chunk whose
+  header names a last record that is not there is said, with the number it names, and only its first record
+  counts. A file cut inside its last chunk is said, and that chunk is still looked at. The record headers are not
+  checked against the records' data or checksum, which are not read: on a log that was tampered with, a full read
+  (which numbers records by their data) can differ.
   `chunks` is how many 64 KiB chunks the file's size holds, used or not; `chunks_with_records` those with a record;
   `header_chunks` the file header's own count, which is lower on a log not closed cleanly. `next_record` is the file
   header's too: on such a log it is stale, and the note says how many records past it the log holds. `dirty` says

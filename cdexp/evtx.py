@@ -178,28 +178,42 @@ def _written_ns(filetime: int) -> int | None:
 
 def record_range(read_at, size: int, problems: list[str], progress=lambda done, of: None) -> dict:
     """The oldest and newest record of a log, from its headers alone: the file header, each chunk's 512-byte header
-    and the header of the chunk's first record (24 bytes after it), then the header of the newest chunk's last
-    record. No record is decoded. `read_at(offset, length)` reads the file.
+    and the headers of the chunk's first record (24 bytes after it) and of its last record. No record is decoded. `read_at(offset, length)` reads the file.
 
     A chunk counts when its signature is there and its header passes its checksum; every chunk the file's size
     holds is looked at, not only those the file header counts (a log not closed cleanly does not count its newest).
     The oldest record is the lowest first record number among the chunks, the newest the highest last: a log that
-    wrapped keeps them in any order. Each number is the record header's own (EventRecordID); where a chunk header
-    names another, that is said. Times are the record headers' written times, ns since 1970."""
+    wrapped keeps them in any order. Each number is the record header's own; where a chunk header names another,
+    that is said. Times are the record headers' written times, ns since 1970. The record headers are not checked
+    against the records' data or the chunk's records checksum (neither is read): a crafted log can give other
+    numbers here than a full read, which takes EventRecordID from each record's data."""
+    whole, rest = divmod(max(0, size - 4096), CHUNK_SIZE)
+    need = CHUNK_HEADER + 24
+    # a last chunk the file is cut inside is looked at too, as the full read does (the adversarial review of
+    # 2026-11-12: it was skipped in silence, so a log a byte short read as empty)
     out = {"oldest_record": None, "oldest_written": None, "newest_record": None, "newest_written": None,
-           "chunks": max(0, (size - 4096) // CHUNK_SIZE), "chunks_with_records": 0, "header_chunks": None,
+           "chunks": whole + (rest >= need), "chunks_with_records": 0, "header_chunks": None,
            "next_record": None, "dirty": None}
     header = read_header(read_at(0, 128))
     problems.extend(header.problems)
     if not header.problems or header.problems != ["no EVTX file header (ElfFile) at the start"]:
         out["next_record"], out["dirty"], out["header_chunks"] = header.next_record, header.dirty, header.chunks
-    oldest = newest = None      # (record number, written FILETIME); (last record number, chunk, its offset in it)
-    unsound = differs = 0
-    need = CHUNK_HEADER + 24
+    if rest:
+        problems.append(f"the file is cut short: its last chunk has only {rest} of {CHUNK_SIZE} bytes" +
+                        ("" if rest >= need else ", too few for its header: not looked at") +
+                        "; records at the chunk's end are missing, so the newest record may be one of them")
+    if out["header_chunks"] is not None and out["header_chunks"] > whole + bool(rest):
+        problems.append(f"the file header counts {out['header_chunks']} chunk(s) and the file's size holds "
+                        f"{whole + bool(rest)}: the file is cut short, and the records of the missing chunks are "
+                        f"not in these numbers")
+    oldest = newest = None      # (record number, written FILETIME), each from a record's own header
+    claimed = None              # the highest last record number a chunk header names with no record header there
+    unsound = differs = lost = 0
     for number in range(out["chunks"]):
         if number % 256 == 0:
             progress(number, out["chunks"])
-        data = read_at(4096 + number * CHUNK_SIZE, need)
+        at = 4096 + number * CHUNK_SIZE
+        data = read_at(at, need)
         if data[:8] != CHUNK_MAGIC:
             continue            # never used, or cleared
         if len(data) < need or not header_sound(data[:CHUNK_HEADER]):
@@ -214,25 +228,32 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
         differs += record != first_id
         if oldest is None or record < oldest[0]:
             oldest = (record, written)
-        if newest is None or last_id > newest[0]:
-            newest = (last_id, number, last_at)
+        # The newest is chosen by each chunk's last record's own header, as the oldest is by its first's: by the
+        # chunk header's number, one forged header (its checksum recomputed) hid every later record (the same
+        # review). A chunk header's number is used only when no chunk has a record header to give
+        tail = read_at(at + last_at, 24) if CHUNK_HEADER <= last_at <= CHUNK_SIZE - 24 else b""
+        magic, _size, last, last_written = struct.unpack_from("<IIQQ", tail) if len(tail) == 24 else (0, 0, 0, 0)
+        if magic != RECORD_MAGIC:
+            lost += 1
+            claimed = last_id if claimed is None else max(claimed, last_id)
+            last, last_written = record, written        # its first record, at the least
+        else:
+            differs += last != last_id
+        if newest is None or last > newest[0]:
+            newest = (last, last_written)
     if unsound:
         problems.append(f"{unsound} chunk(s) whose header fails its checksum: not counted")
+    stale = False
     if oldest is not None:
         out["oldest_record"], out["oldest_written"] = oldest[0], _written_ns(oldest[1])
-        last_id, number, last_at = newest
-        data = read_at(4096 + number * CHUNK_SIZE + last_at, 24) if CHUNK_HEADER <= last_at <= CHUNK_SIZE - 24 else b""
-        magic, _size, record, written = struct.unpack_from("<IIQQ", data) if len(data) == 24 else (0, 0, 0, 0)
-        if magic == RECORD_MAGIC:
-            out["newest_record"], out["newest_written"] = record, _written_ns(written)
-            differs += record != last_id
-        else:
-            out["newest_record"] = last_id
-            problems.append(f"chunk {number}: no record header where its header says its last record is: the newest "
-                            f"record's number is the chunk header's, and its time is not known")
+        out["newest_record"], out["newest_written"] = newest[0], _written_ns(newest[1])
+        stale = out["next_record"] is not None and newest[0] >= out["next_record"]
+        if lost:
+            problems.append(f"{lost} chunk(s) have no record header where their header says their last record is "
+                            f"(the highest number such a header names is {claimed}, not confirmed by any record): "
+                            f"their first records are counted, so the newest record may be a later one than given")
     # what a reader of the row would take wrongly (the MCP server's check on the Data Leakage PC, 2026-11-12)
-    if out["newest_record"] is not None and out["next_record"] is not None \
-            and out["newest_record"] >= out["next_record"]:
+    if stale:
         problems.append(f"next_record ({out['next_record']}) is the file header's and is stale: the log holds "
                         f"records up to {out['newest_record']}, which the header does not account for (written "
                         f"after it was last flushed)")

@@ -1296,6 +1296,9 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
                                 "time order, so these two times do not bound the log's times")
                 flags = struct.unpack_from("<I", data, 0x24)[0]
                 row["next_record"], row["dirty"] = struct.unpack_from("<I", data, 0x18)[0], bool(flags & evt.DIRTY)
+                if row["newest_record"] is not None and row["newest_record"] >= row["next_record"]:
+                    told.append(f"next_record ({row['next_record']}) is the file header's and is stale: the log "
+                                f"holds records up to {row['newest_record']}")
             else:
                 row["format"], row["read"] = "evtx", "headers"
                 got = evtx.record_range(read_at, size, told,

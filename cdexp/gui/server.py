@@ -1629,8 +1629,10 @@ def _count(query, key, default, low, high):
         value = int(query.get(key, default))
     except ValueError:
         raise ApiError(400, f"{key} must be a whole number", "bad_request") from None
-    if value < low or (high is not None and value > high):
-        raise ApiError(400, f"{key} must be from {low}" + (f" to {high}" if high is not None else " up"),
+    if high is None:
+        high = (1 << 63) - 1        # what the index can be asked: a larger one was a 500 (OverflowError)
+    if value < low or value > high:
+        raise ApiError(400, f"{key} must be from {low}" + (f" to {high}" if high < (1 << 63) - 1 else " up"),
                        "bad_request")
     return value
 

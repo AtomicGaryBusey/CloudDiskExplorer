@@ -388,6 +388,8 @@ class Analyses:
                 raise ApiError(400, 'sort must be "record" or "time"', "bad_request")
             opts["sort"] = body.get("sort", "record")
             opts["free"] = body.get("free") is True
+            if not isinstance(body.get("ranges", False), bool):     # "true" or 1 ran the whole read in silence
+                raise ApiError(400, "ranges must be true or false", "bad_request")
             opts["ranges"] = body.get("ranges") is True
             if opts["ranges"] and (body.get("ids") or body.get("providers") or body.get("after") or body.get("before")
                                    or opts["free"] or opts["sort"] != "record"):

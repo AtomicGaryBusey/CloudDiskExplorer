@@ -85,6 +85,15 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Fixed (a third adversarial review, 2026-11-12, each proved by a script):** `evtx --ranges` skipped a last chunk
+  the file is cut inside, with no note, so a log one byte short read as empty; it chose the newest record by the
+  chunk headers' numbers, so one forged chunk header hid every later record, and a forged number with no record
+  behind it was given as the newest and repeated in the stale-header note. Each chunk's last record header is now
+  read and decides (560 bytes a chunk, not 536); a cut file, a header that counts more chunks than the file holds,
+  and a chunk header naming a record that is not there are each said. A dirty `.evt`'s stale `next_record` is said,
+  as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
+  `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
+  against the records' data, so a tampered log can give other numbers than a full read.
 - **Documented:** Linux `persistence` shows commands whole, so a password on a cron line, an `ExecStart` or an
   authorized key's `command=` is in its output in clear, on purpose (the owner's decision): the guide now says so.
 - **Added:** `nonzero-map`'s summary gives `bytes_read`, what the scan read: when the run limit ends a map,

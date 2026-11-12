@@ -560,7 +560,7 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     chunk = data[4096:4096 + 0x10000]
     bad = bytearray(_renumbered(chunk, 900, 999))
     bad[60] ^= 1
-    wrapped = data[:4096] + _renumbered(chunk, 101, 105) + bytes(0x10000) + chunk + bytes(bad) + b"tail"
+    wrapped = data[:4096] + _renumbered(chunk, 101, 105) + bytes(0x10000) + chunk + bytes(bad)
     told = []
     got = evtx.record_range(lambda o, n: wrapped[o:o + n], len(wrapped), told)
     assert (got["oldest_record"], got["newest_record"], got["chunks"], got["chunks_with_records"]) == (1, 105, 4, 2)
@@ -585,7 +585,7 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     assert told[0].startswith("next_record (3) is the file header's and is stale: the log holds records up to 5, which")
     assert told[1].startswith("the oldest record by number was written after the newest") and len(told) == 2
     # nothing readable: no numbers, said, never raised
-    for junk in (b"", b"ElfFile\0" + bytes(200), data[:4096], data[:5000], bytes(70000)):
+    for junk in (b"", b"ElfFile\0" + bytes(200), data[:4096], data[:4500], bytes(70000)):
         got = evtx.record_range(lambda o, n: junk[o:o + n], len(junk), [])
         assert got["oldest_record"] is None and got["newest_record"] is None
     # the command: one row per log, an .evt read whole (its live records only)
@@ -626,3 +626,57 @@ def test_ranges_takes_no_filters():
     args = cli.build_parser().parse_args(["evtx", "disk", "--ranges", "--id", "5"])
     with pytest.raises(SystemExit, match="--ranges gives one row per log"):
         cli.cmd_evtx(args)
+
+
+def test_ranges_against_a_cut_or_forged_log():
+    """The adversarial review of 2026-11-12: a log cut inside its last chunk read as empty with no note; the newest
+    record was chosen by the chunk headers' numbers, so one forged header hid every later record, and a forged
+    number with no record behind it was given as fact."""
+    data = DISSECT_LOG.read_bytes()
+    chunk = data[4096:4096 + 0x10000]
+
+    def ranges(log):
+        told = []
+        return evtx.record_range(lambda offset, length: log[offset:offset + length], len(log), told), told
+
+    def forged(last_id, last_at=None):
+        out = bytearray(chunk)
+        struct.pack_into("<Q", out, 32, last_id)
+        if last_at is not None:
+            struct.pack_into("<I", out, 44, last_at)
+        struct.pack_into("<I", out, 124, zlib.crc32(bytes(out[:120]) + bytes(out[128:512])))
+        return bytes(out)
+
+    got, told = ranges(data[:-1])                               # a byte short: its one chunk is still looked at
+    assert (got["oldest_record"], got["newest_record"], got["chunks"]) == (1, 5, 1)
+    assert "cut short: its last chunk has only 65535 of 65536 bytes" in told[0]
+    got, told = ranges(data[:4096] + chunk + _renumbered(chunk, 6, 10)[:-4096])
+    assert (got["newest_record"], got["chunks"], got["chunks_with_records"]) == (10, 2, 2) and "cut short" in told[0]
+    got, told = ranges(data[:4096 + 300])                       # too little of a chunk for its header
+    assert got["chunks"] == 0 and got["oldest_record"] is None and "too few for its header" in told[0]
+    got, told = ranges(_with_header(data, chunks=3))            # the header counts chunks the file does not hold
+    assert any("counts 3 chunk(s) and the file's size holds 1" in t for t in told)
+    # a chunk header that names a far later last record: the record headers decide
+    got, told = ranges(data[:4096] + forged(1_000_000) + _renumbered(chunk, 6, 10) + _renumbered(chunk, 11, 15))
+    assert (got["oldest_record"], got["newest_record"]) == (1, 15)
+    assert any("1 chunk header(s) name a first or last record number other" in t for t in told)
+    # and one whose last record is nowhere: its number is said to be unconfirmed, never given as the newest
+    got, told = ranges(data[:4096] + forged(2**64 - 1, 0xFF00) + _renumbered(chunk, 6, 10))
+    assert got["newest_record"] == 10
+    assert any("the highest number such a header names is 18446744073709551615, not confirmed" in t for t in told)
+    assert not any("up to 18446744073709551615" in t for t in told)
+    got, told = ranges(data[:4096] + forged(2**64 - 1, 0xFF00))     # alone: its first record, at the least
+    assert (got["oldest_record"], got["newest_record"]) == (1, 1) and got["newest_written"] == got["oldest_written"]
+
+
+def test_ranges_and_offsets_refuse_what_they_would_misread():
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    for bad in ("true", 1, None):
+        with pytest.raises(ApiError, match="ranges must be true or false"):
+            analysis.Analyses._options("evtx", {"ranges": bad})
+    with pytest.raises(ApiError, match="offset must be from 0 up"):      # was a 500 (OverflowError in SQLite)
+        gui_server._count({"offset": str(10**30)}, "offset", 0, 0, None)
+    assert gui_server._count({"offset": "7"}, "offset", 0, 0, None) == 7
