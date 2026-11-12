@@ -174,6 +174,8 @@ case), and the messages and docs on private files say what each platform does (p
   logical size, feature-declared, for its hashed-diff cost estimate (a sparse or compressed file's size is more than
   it takes); and (done 2026-11-11: summary `roots`) the diff summary to say which root each side was compared from (a Time Machine side picks its
   backup folder by itself), so an absolute-path exclude is known not to match.
+  Asked 2026-11-12 (the MCP server, after adopting e326a19): (done 2026-11-12, `ls-slack-paged`) `ls` repeated an ext
+  folder's slack names on every page at or past its indexed count; they are paged by offset and limit.
 - **An adversarial review of the r1110 work (2026-11-12).** Three reviewers, 38 defects each proved by a script, all
   fixed the same day (CHANGELOG). Suspected by them and not reproduced, so open and unverified: `allocated=1` may
   undercount on UDF, ISO, HFS and APFS (runs not aligned to 2048 bytes are dropped by open_entry), and counts a

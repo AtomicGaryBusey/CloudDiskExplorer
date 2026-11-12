@@ -85,6 +85,12 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Fixed:** the API's `ls` of an ext folder gave every deleted name from the folder's directory blocks on any page
+  with no indexed entries after it, whatever its `offset` and `limit`: a client paging by `offset` plus the entries
+  returned got them again on each later page, and a page could hold more than `limit`. The names take the offsets
+  after the indexed entries, in the blocks' order, and `X-Cdexp-Truncated` says when more of them follow (feature
+  `ls-slack-paged`; asked by the MCP server). Tested with made-up names on the ext test image, not on a real folder
+  with slack names.
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400

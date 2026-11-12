@@ -882,3 +882,58 @@ def test_a_renamed_files_old_name_and_the_file_systems_own_inodes():
     for reserved in (7, 8):
         with pytest.raises(ValueError, match="reserved inodes"):
             cli.carved_ext_entry(volume, reserved)
+
+
+def test_ls_pages_a_folders_slack_names_by_offset_and_limit(tmp_path, monkeypatch):
+    """The MCP server, 2026-11-12: every slack name was added to any page past the indexed entries, whatever its
+    offset and limit, so a client paging by offset plus the entries returned saw them again. They take the offsets
+    after the indexed entries."""
+    import threading
+
+    from cdexp import cli
+    from cdexp.gui.server import make_server
+    from test_gui import Client, vol_url
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "ext.img"
+    image.write_bytes(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    inode = {"kind": "file", "size": 0, "crtime": None, "mtime": None, "ctime": None, "atime": None, "uid": 0,
+             "gid": 0, "mode_octal": "100644", "links": 0, "dtime": None}
+    made = [cli._ext_row(None, inode, f"/gone{n}", f"gone{n}", {"carved": "a name"}) for n in range(5)]
+    monkeypatch.setattr(cli, "ext_slack_entries",
+                        lambda volume, folder: (list(made), None) if folder["path"] == "/" else ([], None))
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        server = Client(app.port, app.token)
+        server.json("POST", "/api/disks", {"name": "e", "url": str(image)}, expect=201)
+        label = server.json("GET", "/api/disks/e")["volumes"][0]["label"]
+        job = server.json("POST", vol_url("e", label, "index"), {}, expect=202)["job"]
+        assert server.wait_job(job["id"])["status"] == "done"
+        whole = server.json("GET", vol_url("e", label, "ls", path="/"))
+        indexed = len(whole) - 5
+        assert indexed > 0 and [row["name"] for row in whole[indexed:]] == [f"gone{n}" for n in range(5)]
+        assert len(server.json("GET", vol_url("e", label, "ls", path="/", deleted=0))) <= indexed    # none when not asked
+        for limit in (1, 2, indexed, indexed + 2, 3):
+            paged, offset = [], 0
+            while True:
+                response, raw = server.request("GET", vol_url("e", label, "ls", path="/", offset=offset, limit=limit))
+                page = json.loads(raw)
+                assert response.status == 200 and len(page) <= limit
+                paged += page
+                offset += len(page)
+                if response.headers.get("X-Cdexp-Truncated") != "1":
+                    break
+                assert page, "more was said after an empty page"
+            assert [row["path"] for row in paged] == [row["path"] for row in whole], limit
+        # at and past the indexed count: only the slack names from there, and nothing past them
+        assert [r["name"] for r in server.json("GET", vol_url("e", label, "ls", path="/", offset=indexed + 3))] == \
+            ["gone3", "gone4"]
+        assert server.json("GET", vol_url("e", label, "ls", path="/", offset=indexed + 5)) == []
+        assert server.json("GET", vol_url("e", label, "ls", path="/", offset=indexed + 50)) == []
+        assert "ls-slack-paged" in server.json("GET", "/api/info")["features"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.library.close()

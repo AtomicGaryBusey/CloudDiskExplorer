@@ -223,6 +223,14 @@ class Index:
             return self.db.execute(query, (path,)).fetchall()
         return self.db.execute(query + " LIMIT ? OFFSET ?", (path, limit, offset)).fetchall()
 
+    def child_count(self, path: str, include_deleted: bool = True) -> int:
+        """How many entries `children` gives for a directory."""
+        path = "/" + path.strip("/") if path.strip("/") else "/"
+        query = "SELECT COUNT(*) FROM entries WHERE parent_path = ?"
+        if not include_deleted:
+            query += " AND deleted = 0"
+        return self.db.execute(query, (path,)).fetchone()[0]
+
     def walk(self, path: str = "/"):
         stack = [path]
         while stack:
