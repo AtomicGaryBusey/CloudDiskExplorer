@@ -374,6 +374,33 @@ SHADOW_FIELDS = {1: "password", 2: "password last changed", 3: "min days", 4: "m
                  6: "inactive days", 7: "expiry"}
 
 
+def moved_lines(before: dict, now: dict) -> dict:
+    """{name: (line in the backup, line now)} of the accounts in both files whose line is out of the order the others
+    keep: the fewest that explain the new order (those outside the longest run of names still in the backup's order),
+    so an account added or removed above, which shifts every later line, moves none. shadow-utils rewrite a file in
+    its order and append new accounts: a line moved was moved by hand (the MCP server's round r1110c, item 1: php
+    moved from line 29 up to line 12 of /etc/passwd, among the system accounts, and no field said so)."""
+    import bisect
+
+    shared = [name for name in now if name in before]              # in the file's order now
+    old_rank = {name: n for n, name in enumerate(n for n in before if n in now)}
+    ranks = [old_rank[name] for name in shared]
+    tails, links, at_tail = [], [None] * len(ranks), []            # the longest increasing run of the old ranks
+    for i, rank in enumerate(ranks):
+        k = bisect.bisect_left(tails, rank)
+        if k == len(tails):
+            tails.append(rank)
+            at_tail.append(i)
+        else:
+            tails[k], at_tail[k] = rank, i
+        links[i] = at_tail[k - 1] if k else None
+    kept, i = set(), at_tail[-1] if at_tail else None
+    while i is not None:
+        kept.add(i)
+        i = links[i]
+    return {name: (before[name].get("line"), now[name].get("line")) for i, name in enumerate(shared) if i not in kept}
+
+
 def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_text, groups: list[dict],
                     notes) -> dict | None:
     """The accounts against /etc/passwd-, shadow- and group-: the copies shadow-utils (useradd, usermod, userdel,
@@ -395,6 +422,7 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
     old_shadow_text = _read_text(volume, disk, shadow_row, own)
     old_shadow = _shadow_fields(old_shadow_text) if old_shadow_text is not None else None
     new_shadow = _shadow_fields(shadow_text) if shadow_text is not None else None
+    moved = moved_lines(before, as_read)
     for user in users:
         was = before.get(user["name"])
         if was is None:
@@ -402,6 +430,10 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
             continue
         now = as_read.get(user["name"], user)
         changed = [label for label, key in PASSWD_FIELDS if now.get(key) != was.get(key)]
+        if user["name"] in moved:
+            then_line, now_line = moved[user["name"]]
+            changed.append(f"line moved (line {then_line} in the backup, line {now_line} now)")
+            user["line_moved"] = {"backup_line": then_line, "line": now_line}
         if old_shadow is not None and new_shadow is not None:
             now, then = new_shadow.get(user["name"]), old_shadow.get(user["name"])
             if (now is None) != (then is None):
@@ -440,6 +472,7 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
             "group": group_row["path"] if group_row is not None and group_text is not None else None,
             "added": sum(1 for u in users if u.get("since_backup") == "added"),
             "changed": sum(1 for u in users if isinstance(u.get("since_backup"), list)),
+            "moved": len(moved),
             "removed": removed, "group_changes": group_changes}
 
 
@@ -495,7 +528,10 @@ def find_accounts(volume, disk, index) -> list[dict]:
         notes.append("since_backup: each account against /etc/passwd- (and shadow-, group-), the copies useradd, "
                      "usermod, userdel, passwd, vipw and the like write before their change: what the last such "
                      "change did. A hand edit of /etc/passwd leaves the backup as it was, so the difference then "
-                     "spans more than one change, and an editor that wrote no backup leaves no trace in it")
+                     "spans more than one change, and an editor that wrote no backup leaves no trace in it. "
+                     "\"line moved\" (line_moved): the account's line is out of the order the other accounts keep "
+                     "between the two files; the tools rewrite a file in its order and append new accounts, so a "
+                     "moved line was moved by hand, as to put an account among the system ones")
     known = {u["name"] for u in users}
     for name in shadow:
         if name not in known:

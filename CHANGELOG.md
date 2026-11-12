@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** Linux `accounts` says when an account's `/etc/passwd` line was moved since the backup copy
+  (`/etc/passwd-`): `line moved (line N in the backup, line M now)` in `since_backup`, and `line_moved`. The tools
+  append new accounts and keep the file's order, so a moved line was moved by hand. On the OSDFCon 2019 web server,
+  `php` went from line 29 up to line 12, among the system accounts, and nothing had said so (feature
+  `accounts-line-moved`).
 - **Fixed:** `fat-orphans` and `udf-history` showed their scan's last line ("1 file entries") for minutes while the
   files found were typed and hashed. That second phase now says every 2 s how many of the entries found it has read
   and how many bytes, as a GUI job's progress, and a cancel is taken there, inside a large file too.

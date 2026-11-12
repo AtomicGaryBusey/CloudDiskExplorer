@@ -1559,7 +1559,11 @@ accounts the backup has and passwd does not (`removed`), and group changes (join
 A hand edit of `/etc/passwd` leaves the backup as it was, so the difference then spans more than one change; an edit
 by a tool that writes no backup leaves no trace in it. On the OSDFCon webserver image, the system account `mail`
 was given a password and `/bin/bash` and joined `sudo` between the backup (2019-10-05 11:06 UTC) and passwd
-(11:14 UTC).
+(11:14 UTC). An account whose line is out of the order the other accounts keep between the two files gets `line
+moved (line N in the backup, line M now)` among its changes, and `line_moved` (`backup_line`, `line`); the backup part
+counts them (`moved`). The tools rewrite a file in its order and append new accounts, so a moved line was moved by
+hand; only the fewest accounts that explain the new order are named, so one added or removed above, which shifts
+every later line, moves none. There, `php` went from line 29 up to line 12, among the system accounts.
 
 ### network
 

@@ -161,7 +161,7 @@ case), and the messages and docs on private files say what each platform does (p
   lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. (done 2026-11-11: the files found are read with progress) fat-orphans and
   udf-history: progress stuck at "1 file entries" for minutes: a figure that moves (clusters or bytes of the total).
   r1110c (2026-11-10, 18 runs, cdexp dfb932c; 0 leaks, 0 hallucinations, lnk-coverage's note in 10 runs), new:
-  1. accounts `since_backup` misses a moved passwd line (the Linux web server's php at line 12, at line 29 in
+  1. (done 2026-11-11, `accounts-line-moved`) accounts `since_backup` misses a moved passwd line (the Linux web server's php at line 12, at line 29 in
   /etc/passwd-; moving an account up is a hiding step): a `line_moved` with both lines. 2. journal lifecycles call a
   replaced Chrome placeholder "deleted" (download.jpg, QCSetup.exe, SDelete.zip: a zero-length file deleted, the live
   file of the same path created within a second): deleted_as "replaced", or a note; c908395 covered only the

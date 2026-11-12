@@ -512,3 +512,28 @@ def test_large_groups_compared_at_once(tmp_path, monkeypatch):
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     changes = {c["group"]: c for c in finding["backup"]["group_changes"]}
     assert changes["sudo"]["joined"] == ["mallory"]
+
+
+def test_an_account_moved_up_the_file_since_the_backup_is_said(tmp_path, monkeypatch):
+    """The MCP server's round r1110c, item 1: on the web server, php was at line 29 of /etc/passwd- and line 12 of
+    /etc/passwd, moved up among the system accounts, and no field said so. Only the moved account is named: one
+    removed above, which shifts every later line, moves none."""
+    lines = PASSWD.splitlines(keepends=True)
+    carol = next(line for line in lines if line.startswith("carol:"))
+    old = [line for line in lines if not line.startswith("carol:")]
+    old.insert(old.index(next(line for line in old if line.startswith("old:"))) + 1, carol)      # carol was lower
+    old.insert(1, "gone:x:50:50::/nonexistent:/bin/false\n")                                    # and one was removed
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd-": "".join(old).encode()})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    users = {u["name"]: u for u in finding["users"]}
+    assert users["carol"]["line_moved"] == {"backup_line": 8, "line": 5}
+    assert users["carol"]["since_backup"] == ["line moved (line 8 in the backup, line 5 now)"]
+    assert all("line_moved" not in u for name, u in users.items() if name != "carol")
+    assert users["alice"]["since_backup"] is None and finding["backup"]["moved"] == 1
+    assert any("moved by hand" in n for n in finding["notes"])
+    assert linuxusers.moved_lines({}, {}) == {}
+    # many accounts in reverse order: linear, and all but one named
+    names = [f"u{n}" for n in range(20000)]
+    before = {n: {"line": i} for i, n in enumerate(names)}
+    now = {n: {"line": i} for i, n in enumerate(reversed(names))}
+    assert len(linuxusers.moved_lines(before, now)) == 19999
