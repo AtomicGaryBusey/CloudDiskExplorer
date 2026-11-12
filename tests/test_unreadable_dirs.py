@@ -123,8 +123,18 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     response, raw = server.request("GET", vol_url("t", label, "find", pattern="*", under=f"/{windows}/System32"))
     assert json.loads(raw) == [] and "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(
         " ", "%20")
+    assert response.getheader("X-Cdexp-Unread") == "1"
     response, _ = server.request("GET", vol_url("t", label, "find", pattern="*", under="/"))
-    assert response.getheader("X-Cdexp-Note") is None
+    assert response.getheader("X-Cdexp-Note") is None and response.getheader("X-Cdexp-Unread") == "0"
+    # the same as a flag that names no text (the MCP server's security review, 2026-11-12: the note begins with a
+    # folder's path, which is evidence, so a client telling "not read" by the note's words could be fooled)
+    response, _ = server.request("GET", vol_url("t", label, "ls", path=f"/{windows}/System32"))
+    assert response.getheader("X-Cdexp-Unread") == "1"
+    response, _ = server.request("GET", vol_url("t", label, "ls", path="/"))
+    assert response.getheader("X-Cdexp-Unread") == "0"
+    assert missing["unread"] is True
+    assert "unread" not in server.json("GET", vol_url("t", label, "ls", path="/nothing here"), expect=404)
+    assert "unread-flag" in server.json("GET", "/api/info")["features"]
 
 
 class Unstat(Node):

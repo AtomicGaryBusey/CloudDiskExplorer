@@ -1523,6 +1523,9 @@ def fat_label_note(volume, folder: dict) -> str | None:
             "listed (volinfo gives them, and read --fat-entries the root's raw entries)")
 
 
+EXT_SLACK_UNREAD = "its directory blocks were not read for deleted names"     # how ext_slack_entries' note begins then
+
+
 def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     """ext: the deleted names a folder's own directory blocks still hold (extdeleted.dir_entries' slack), as deleted
     index-row-shaped entries under it, each with its inode's fields while that inode is still a deleted one (the MCP
@@ -1539,7 +1542,7 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         inode = layout.read_inode(folder["ref"])
         runs = extdeleted.extents(inode, layout.read_block) if inode else []
     except Exception as exc:
-        return [], f"its directory blocks were not read for deleted names: {str(exc)[:200]}"
+        return [], f"{EXT_SLACK_UNREAD}: {str(exc)[:200]}"
     out, blocks, more = [], 0, False
     seen = set()
     slack: list = []            # (block, entry) of the names left in slack

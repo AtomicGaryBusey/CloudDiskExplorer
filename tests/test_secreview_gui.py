@@ -26,6 +26,8 @@ FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "src"
 
 class _FakeVolumeState:
     fs_lock = threading.RLock()
+    disk_state = SimpleNamespace(name="d")      # what state.fs_locked names in a 503
+    label = "0"
 
     def open_volume(self):
         return None
@@ -136,7 +138,7 @@ def test_ls_is_paged(tmp_path, monkeypatch):
     app = _app_over(_big_index(tmp_path, 250))
     seen, offset, pages = [], 0, 0
     while True:
-        rows, more, _ = app.ls("d", "0", {"path": "/big", "offset": str(offset)})
+        rows, more, _, _ = app.ls("d", "0", {"path": "/big", "offset": str(offset)})
         assert len(rows) <= 100
         seen += [row["path"] for row in rows]
         offset += len(rows)
@@ -145,9 +147,9 @@ def test_ls_is_paged(tmp_path, monkeypatch):
             break
     assert pages == 3 and len(seen) == len(set(seen)) == 253
     assert seen[:3] == ["/big/d0", "/big/d1", "/big/d2"]  # folders first, as before
-    rows, more, _ = app.ls("d", "0", {"path": "/big/f000001"})  # a file: itself
+    rows, more, _, _ = app.ls("d", "0", {"path": "/big/f000001"})  # a file: itself
     assert [row["path"] for row in rows] == ["/big/f000001"] and not more
-    rows, more, _ = app.ls("d", "0", {"path": "/big", "limit": "5"})
+    rows, more, _, _ = app.ls("d", "0", {"path": "/big", "limit": "5"})
     assert len(rows) == 5 and more
     for bad in ({"limit": "0"}, {"limit": "101"}, {"offset": "-1"}, {"limit": "x"}):
         with pytest.raises(gui_server.ApiError):

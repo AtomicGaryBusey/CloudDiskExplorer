@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -762,10 +762,16 @@ class App:
             entry = carved or found   # @N as the CLI takes it
             if entry is None:
                 gap = cli.unread_note(index, query.get("path") or "/")
-                raise ApiError(404, f"not found: {query.get('path')}" + (f" ({gap})" if gap else ""), "not_found")
+                raise ApiError(404, f"not found: {query.get('path')}" + (f" ({gap})" if gap else ""), "not_found",
+                               **({"unread": True} if gap else {}))
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
             note, more, indexed = None, False, 0
+            # Whether this folder, or one above it, could not be read when the index was built: a flag that names no
+            # text. The note's words begin with the folder's path, which is evidence: a client telling "not read"
+            # by the note could be made to miss it by a folder's name (the MCP server's security review, 2026-11-12)
+            unread = cli.unread_note(index, entry["path"])
+            told = {"X-Cdexp-Unread": "1" if unread else "0"}
             if entry["kind"] != "dir":
                 rows = [entry]
             else:
@@ -775,7 +781,7 @@ class App:
                     # how many indexed entries the folder has: where its slack names start among the offsets
                     indexed = offset + len(rows) if rows or not offset else index.child_count(entry["path"])
                 # why a deleted directory lists nothing, or that the index could not read this one
-                note = cli.empty_listing_note(entry, rows, fs_type) or cli.unread_note(index, entry["path"])
+                note = cli.empty_listing_note(entry, rows, fs_type) or unread
         if entry["kind"] == "dir" and include_deleted and fs_type == "ext" and not more:
             # after the indexed entries: the deleted names the folder's own blocks still hold, which the index has
             # not (the MCP server's round r1110, carried over: ls /tmp listed none of those ext-deleted found).
@@ -785,6 +791,11 @@ class App:
             with fs_locked(state):
                 slack, slack_note = cli.ext_slack_entries(state.open_volume(), entry)
             total = len(slack)
+            # the counts as headers, so a client need not read them out of the note (asked by the MCP server,
+            # 2026-11-12): the folder's indexed entries, its slack names, and whether those are all of them
+            told |= {"X-Cdexp-Indexed": str(indexed), "X-Cdexp-Slack-Names": str(total),
+                    "X-Cdexp-Slack-State": "read" if slack_note is None else
+                    "not-read" if slack_note.startswith(cli.EXT_SLACK_UNREAD) else "capped"}
             begin = max(0, offset - indexed)
             slack = slack[begin:begin + limit - len(rows)]
             more = begin + len(slack) < total
@@ -802,7 +813,7 @@ class App:
             self._add_owners(state, rows, listed)
         if query.get("allocated", "0") not in ("", "0"):
             self._add_allocated(state, rows, listed)
-        return listed, more, note
+        return listed, more, note, told
 
     @staticmethod
     def _add_allocated(state, rows, listed) -> None:
@@ -1756,8 +1767,8 @@ class Handler(BaseHTTPRequestHandler):
             case ("POST", "disks", name, "volumes", label, "index"):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):
-                rows, truncated, note = app.ls(name, label, query)
-                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0",
+                rows, truncated, note, told = app.ls(name, label, query)
+                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0", **told,
                                               **({"X-Cdexp-Note": quote(note, safe=" :;,()/$")} if note else {})})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
@@ -1779,6 +1790,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows, truncated = app.find(name, label, query)
                 note = app.unread_under(name, label, query.get("under"))
                 return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0",
+                                              "X-Cdexp-Unread": "1" if note else "0",
                                               **({"X-Cdexp-Note": quote(note, safe=" :;,()/$")} if note else {})})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
                 return self._json(201, app.issue_ticket(name, label, self._body()))

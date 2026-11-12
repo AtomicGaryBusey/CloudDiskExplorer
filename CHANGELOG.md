@@ -85,6 +85,14 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** flags for what a client had to read out of a note's words (asked by the MCP server, whose security
+  review found that a folder's name, which is evidence, could make a match on those words miss the warning). `ls`
+  and `find` carry `X-Cdexp-Unread`: `1` when the folder, or one above it, could not be read when the index was
+  built; a `404` under such a folder has `unread: true` (feature `unread-flag`). An ext folder's `ls` carries
+  `X-Cdexp-Indexed`, `X-Cdexp-Slack-Names` and `X-Cdexp-Slack-State` (`read`, `capped`, `not-read`) (feature
+  `ls-slack-counts`).
+- **Fixed (tests):** two download tests in `test_secreview_gui.py` had failed since the volume routes took their lock
+  through `fs_locked` (a9865a5): their stand-in volume had no disk name. They were not run with that change.
 - **Changed:** the API's `nonzero-map` refuses a bad `granularity`, a `min_run` below it and a `start` not a multiple
   of it with `400` at once; it had started a job that then failed (asked by the MCP server). A `start` past the
   volume's end is still the job's error: it needs the volume open.

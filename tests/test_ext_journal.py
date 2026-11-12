@@ -921,6 +921,10 @@ def test_ls_pages_a_folders_slack_names_by_offset_and_limit(tmp_path, monkeypatc
                 response, raw = server.request("GET", vol_url("e", label, "ls", path="/", offset=offset, limit=limit))
                 page = json.loads(raw)
                 assert response.status == 200 and len(page) <= limit
+                if response.headers.get("X-Cdexp-Truncated") != "1" or offset + len(page) > indexed:
+                    # every page that reaches past the indexed entries says the counts (asked by the MCP server)
+                    assert (response.headers["X-Cdexp-Indexed"], response.headers["X-Cdexp-Slack-Names"],
+                            response.headers["X-Cdexp-Slack-State"]) == (str(indexed), "5", "read")
                 paged += page
                 offset += len(page)
                 if response.headers.get("X-Cdexp-Truncated") != "1":
@@ -932,7 +936,15 @@ def test_ls_pages_a_folders_slack_names_by_offset_and_limit(tmp_path, monkeypatc
             ["gone3", "gone4"]
         assert server.json("GET", vol_url("e", label, "ls", path="/", offset=indexed + 5)) == []
         assert server.json("GET", vol_url("e", label, "ls", path="/", offset=indexed + 50)) == []
-        assert "ls-slack-paged" in server.json("GET", "/api/info")["features"]
+        assert {"ls-slack-paged", "ls-slack-counts"} <= set(server.json("GET", "/api/info")["features"])
+        response, _ = server.request("GET", vol_url("e", label, "ls", path="/", deleted=0))
+        assert "X-Cdexp-Slack-Names" not in response.headers        # not asked for: not read, no counts
+        for note, state in ((cli.EXT_SLACK_UNREAD + ": a block past the end", "not-read"),
+                            ("more deleted names than 4096, or directory blocks than 4096: the rest are not listed",
+                             "capped")):
+            monkeypatch.setattr(cli, "ext_slack_entries", lambda volume, folder, note=note: ([], note))
+            response, _ = server.request("GET", vol_url("e", label, "ls", path="/"))
+            assert (response.headers["X-Cdexp-Slack-State"], response.headers["X-Cdexp-Slack-Names"]) == (state, "0")
     finally:
         httpd.shutdown()
         httpd.server_close()
