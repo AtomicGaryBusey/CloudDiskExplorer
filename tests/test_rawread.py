@@ -152,3 +152,45 @@ def test_gui_raw_reads_of_a_locked_and_an_unlocked_volume(server, luks_disk, luk
     assert base64.b64decode(plain["base64"]) == b"\x53\xef"
     for body in server.bodies:
         assert b"SECRET" not in body and LUKS_PASSPHRASE.encode() not in body
+
+
+def test_a_volumes_lock_is_held_for_a_piece_not_a_download_and_a_waiting_holder_is_said(server, wiped):  # noqa: F811
+    """Asked by the MCP server (2026-11-12): a raw download of a volume held the volume's parser lock from its first
+    byte to its last, so every other call on the volume waited behind it; and behind a read waiting out an outage
+    (minutes) a small bytes read just hung. The lock is taken for each piece; and a call that finds it held by a
+    read that is waiting out an outage answers 503 source_waiting at once."""
+    import threading
+    import time
+
+    from cdexp.gui.state import waiting_on
+
+    path, offset = wiped
+    server.json("POST", "/api/disks", {"name": "k", "url": str(path)}, expect=201)
+    label = f"at:{offset}"
+    pieces, size = server.app.raw_chunks("k", label, 0, 4096)
+    assert next(pieces)                                   # a download under way, between two pieces:
+    state = server.app.volume("k", label)
+    assert state.fs_lock.acquire(timeout=1)               # the lock is free
+    state.fs_lock.release()
+    pieces.close()
+    # a read holding the lock while it waits out an outage
+    release, holding = threading.Event(), threading.Event()
+
+    def waiter():
+        with state.fs_lock, waiting_on("k") as waiting:
+            waiting("the disk's source did not answer (HTTP 503); waiting 60 s before trying again (2 of 4)")
+            holding.set()
+            release.wait(20)
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    assert holding.wait(5)
+    began = time.monotonic()
+    response, raw = server.request("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")
+    refused = json.loads(raw)
+    release.set()
+    thread.join(5)
+    assert response.status == 503 and refused["code"] == "source_waiting" and refused["retry"] is True
+    assert "waiting 60 s" in refused["source_waiting"] and time.monotonic() - began < 10
+    got = server.json("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")        # and after: as before
+    assert got["read"] == 16

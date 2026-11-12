@@ -155,8 +155,12 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
             value = " ".join(words[1:])[:500]
             if words[0] in HOOKS:
                 if names_a_secret(value):
-                    # a hook's command can carry a key (up iwconfig wlan0 key s:...): that it is there, not its text
-                    value = "(not shown: a command that may name a key or password; read the file with cat)"
+                    # a hook's command can carry a key (up iwconfig wlan0 key s:...). The program it runs is
+                    # always shown, and only its arguments withheld: hiding the whole command let a planted one
+                    # hide itself by naming a key (the commit security review of f3ab1c5)
+                    program = value.split(None, 1)[0][:300]
+                    value = (f"{program} (its arguments are not shown: they may name a key or password; read the "
+                             f"file with cat)")
                 before = current["options"].get(words[0])       # a hook can be given more than once: all are kept
                 value = f"{before} ; {value}"[:2000] if before else value
             elif not IFACE_SHOWN.match(words[0]):

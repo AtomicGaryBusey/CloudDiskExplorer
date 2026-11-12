@@ -73,6 +73,15 @@ read "the same moment"; an empty quoted column name shifted a table's columns; b
 hash as damaged; the keyfile lists showed any key under `connection`, `ipv4` and `proxy`; and the hook word list
 hid a command writing `authorized_keys`.
 
+After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`, `user:password`) was shown again
+by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
+program a hook runs is always shown, only its arguments withheld.
+
+- **Changed:** a raw download of a volume (`GET .../raw` with `volume`) held that volume's lock from its first
+  byte to its last, so every other call on the volume waited behind it, for minutes when the download was waiting
+  out an outage. The lock is taken for each piece read; and a volume's `bytes` or `raw` that finds it held by a read
+  waiting out an outage answers `503 source_waiting` at once (feature `raw-lock-per-chunk`).
+
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400
   past_end` and the `size`, where the code had been the general `bad_request` (the message is the same). A client

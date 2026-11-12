@@ -1606,8 +1606,9 @@ NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi n
 by a list of the ones known to hold no key or password (addresses, names, methods, SSIDs); any other setting is named
 with its value not shown, so a Wi-Fi key, a VPN secret or a MACsec key is never given. A hook's command (`up`,
 `pre-up`, ...) is shown as written, each one when a hook is given more than once, as that is where a planted command
-would be, unless it names a key or a password by a word such as key, pass, enc or auth: that check is a word list,
-not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
+would be. When it names a key or a password by a word such as key, pass, enc or auth, the program it runs is still
+shown and only its arguments are withheld, so a planted command cannot hide itself by naming one. That check is a
+word list, not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
 from `/etc/resolv.conf`; and `/etc/hosts`. netplan's YAML and systemd-networkd's files are named in a note, not
 parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
 client's leases: dhclient's lease files in `/var/lib/dhcp`, `/var/lib/dhclient` and `/var/lib/NetworkManager`, one

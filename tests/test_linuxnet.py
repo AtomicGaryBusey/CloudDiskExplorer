@@ -106,7 +106,8 @@ def test_secrets_sections_and_hook_commands_are_not_kept():
     assert vpn["options"]["vpn.gateway"] == linuxnet.NOT_SHOWN          # not on the list of settings shown
     (wifi,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  up iwconfig wlan0 key s:hunter2secret\n"
                                         "  post-up /usr/local/bin/beacon --quiet\n", "x")
-    assert "hunter2secret" not in json.dumps(wifi) and wifi["options"]["up"].startswith("(not shown")
+    assert "hunter2secret" not in json.dumps(wifi)
+    assert wifi["options"]["up"].startswith("iwconfig (its arguments are not shown")     # the program always is
     assert wifi["options"]["post-up"] == "/usr/local/bin/beacon --quiet"         # a plain hook is evidence: kept
 
 
@@ -198,3 +199,11 @@ def test_a_hook_that_names_a_secret_by_a_longer_word_is_not_shown():
     for command in ("cat /tmp/k >> /root/.ssh/authorized_keys", "/home/user/.cache/beacon --quiet",
                     "ip route add 10.0.0.0/8 via 192.0.2.1", "/usr/local/bin/encoder -x"):
         assert not linuxnet.names_a_secret(command), command
+
+
+def test_a_planted_hook_cannot_hide_by_naming_a_key():
+    """The commit security review of f3ab1c5: a hook's whole command was withheld when it named a key, so a planted
+    program could hide itself by adding the word. The program is always shown; only its arguments are withheld."""
+    (planted,) = linuxnet.parse_interfaces("iface eth0 inet dhcp\n  up /tmp/.beacon --key Tr0ub4dor --quiet\n", "x")
+    assert planted["options"]["up"].startswith("/tmp/.beacon (its arguments are not shown")
+    assert "Tr0ub4dor" not in json.dumps(planted)
