@@ -6,6 +6,9 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400
+  past_end` and the `size`, where the code had been the general `bad_request` (the message is the same). A client
+  that resumes a download cut at the very end tells "nothing more to read" by the code (feature `raw-past-end`).
 - **Added:** `doc-meta`'s `text_preview` for Excel 97-2003 `.xls` files (the shared string table: the text typed
   into cells, a string that crosses into a CONTINUE record included) and PowerPoint 97-2003 `.ppt` files (its text
   atoms, in the stream's order). An encrypted or Excel 95 workbook says so. Read from [MS-XLS] and [MS-PPT] and

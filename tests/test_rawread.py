@@ -2,6 +2,7 @@
 at an offset the partition table does not list (at:OFFSET[:SIZE] volume labels)."""
 
 import base64
+import json
 import struct
 
 import pytest
@@ -78,7 +79,7 @@ def test_gui_bytes_and_tickets(server, wiped):
     assert at["volume"] == f"at:{offset}" and base64.b64decode(at["base64"]) == data[offset + 11:offset + 13]
     tail = server.json("GET", f"/api/disks/w/bytes?offset={len(data) - 3}&length=16")
     assert tail["read"] == 3
-    for query, code, status in ((f"offset={len(data)}", "bad_request", 400), ("offset=-1", "bad_request", 400),
+    for query, code, status in ((f"offset={len(data)}", "past_end", 400), ("offset=-1", "bad_request", 400),
                                 (f"offset=0&length={(64 << 10) + 1}", "bad_request", 400),
                                 ("offset=0&volume=9", "no_volume", 404), ("offset=0&volume=at:00", "no_volume", 404)):
         response, raw = server.request("GET", f"/api/disks/w/bytes?{query}")
@@ -98,6 +99,14 @@ def test_gui_bytes_and_tickets(server, wiped):
     response, raw = server.request("GET", f"/api/disks/w/raw?ticket={ticket}", token=False)
     assert response.status == 200 and raw == data[offset:offset + (1 << 20)]
     assert response.getheader("Content-Disposition") == f'attachment; filename="w-disk-{offset}-1048576.bin"'
+    # A download resumed exactly at the disk's end (asked by the MCP server, 2026-11-12): the ticket is given, and the
+    # download is a 400 with its own code and the size, so "nothing more to read" needs no match on the text
+    ticket = server.json("POST", "/api/disks/w/raw-ticket", {"offset": str(len(data)), "length": "1"},
+                         expect=201)["ticket"]
+    response, raw = server.request("GET", f"/api/disks/w/raw?ticket={ticket}", token=False)
+    refused = json.loads(raw)
+    assert response.status == 400 and refused["code"] == "past_end" and refused["size"] == len(data)
+    assert f"offset {len(data)} is past its end" in refused["error"]
     response, _ = server.request("GET", f"/api/disks/w/raw?ticket={ticket}", token=False)
     assert response.status == 401
     response, _ = server.request("GET", "/api/disks/w/raw?offset=0", token=False)     # no ticket, no token
