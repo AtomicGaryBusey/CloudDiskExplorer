@@ -4459,6 +4459,9 @@ def cmd_evtx(args):
     """Windows event log records (see ops.run_evtx)."""
     from . import ops
 
+    if args.ranges and (args.ids or args.providers or args.after or args.before or args.free or args.sort != "record"):
+        raise SystemExit("--ranges gives one row per log, from its headers: it takes no --id, --provider, --after, "
+                         "--before, --sort or --free")
     session = Session(args)
     _emit(ops.run_evtx(session, args, log), args.format, args.output)
     session.close()
@@ -6355,6 +6358,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="record: each file in record order (the default); time: all rows by time_created")
     p.add_argument("--free", action="store_true",
                    help="also carve event log chunks from the volume's free space (NTFS, ext): reads all of it")
+    p.add_argument("--ranges", action="store_true",
+                   help="one row per log instead: its oldest and newest record's number and written time, read "
+                        "from the log's headers with no record decoded (an .evt is read whole)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

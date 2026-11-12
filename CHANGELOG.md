@@ -85,6 +85,11 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** `evtx --ranges` (API `ranges`: true, feature `evtx-ranges`): one row per event log with its oldest and
+  newest record's number and written time, read from the log's headers with no record decoded (536 bytes a 64 KiB
+  chunk; an `.evt` is read whole). For telling whether a live log still holds a shadow copy's oldest record without
+  reading both (asked by the MCP server). The same as a full read on the two `.evtx` test logs and the Hacking
+  Case's three `.evt` logs; not checked on a real `.evtx` of more than one chunk.
 - **Fixed:** the API's `ls` of an ext folder gave every deleted name from the folder's directory blocks on any page
   with no indexed entries after it, whatever its `offset` and `limit`: a client paging by `offset` plus the entries
   returned got them again on each later page, and a page could hold more than `limit`. The names take the offsets

@@ -60,7 +60,7 @@ KINDS = {
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
-                    "free": False, "format": "csv", "output": None}),
+                    "free": False, "ranges": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
                                "format": "csv",
                                "output": None}),
@@ -388,6 +388,11 @@ class Analyses:
                 raise ApiError(400, 'sort must be "record" or "time"', "bad_request")
             opts["sort"] = body.get("sort", "record")
             opts["free"] = body.get("free") is True
+            opts["ranges"] = body.get("ranges") is True
+            if opts["ranges"] and (body.get("ids") or body.get("providers") or body.get("after") or body.get("before")
+                                   or opts["free"] or opts["sort"] != "record"):
+                raise ApiError(400, "ranges gives one row per log, from its headers: it takes no ids, providers, "
+                                    "after, before, sort or free", "bad_request")
             for key in ("after", "before"):
                 try:
                     cli._when(text(key))

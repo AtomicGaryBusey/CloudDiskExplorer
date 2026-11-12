@@ -166,6 +166,76 @@ def read(data: bytes, problems: list[str]):
                         f"written after it was last flushed); each says why in `recovered`")
 
 
+FILETIME_EPOCH = 116_444_736_000_000_000        # 1601 to 1970, in 100 ns
+
+
+def _written_ns(filetime: int) -> int | None:
+    """A record header's written time (a FILETIME) as ns since 1970; None for 0 or a time outside 1601 to 9999."""
+    if not 0 < filetime < 2_650_467_744_000_000_000:
+        return None
+    return (filetime - FILETIME_EPOCH) * 100
+
+
+def record_range(read_at, size: int, problems: list[str], progress=lambda done, of: None) -> dict:
+    """The oldest and newest record of a log, from its headers alone: the file header, each chunk's 512-byte header
+    and the header of the chunk's first record (24 bytes after it), then the header of the newest chunk's last
+    record. No record is decoded. `read_at(offset, length)` reads the file.
+
+    A chunk counts when its signature is there and its header passes its checksum; every chunk the file's size
+    holds is looked at, not only those the file header counts (a log not closed cleanly does not count its newest).
+    The oldest record is the lowest first record number among the chunks, the newest the highest last: a log that
+    wrapped keeps them in any order. Each number is the record header's own (EventRecordID); where a chunk header
+    names another, that is said. Times are the record headers' written times, ns since 1970."""
+    out = {"oldest_record": None, "oldest_written": None, "newest_record": None, "newest_written": None,
+           "chunks": max(0, (size - 4096) // CHUNK_SIZE), "chunks_with_records": 0, "next_record": None,
+           "dirty": None}
+    header = read_header(read_at(0, 128))
+    problems.extend(header.problems)
+    if not header.problems or header.problems != ["no EVTX file header (ElfFile) at the start"]:
+        out["next_record"], out["dirty"] = header.next_record, header.dirty
+    oldest = newest = None      # (record number, written FILETIME); (last record number, chunk, its offset in it)
+    unsound = differs = 0
+    need = CHUNK_HEADER + 24
+    for number in range(out["chunks"]):
+        if number % 256 == 0:
+            progress(number, out["chunks"])
+        data = read_at(4096 + number * CHUNK_SIZE, need)
+        if data[:8] != CHUNK_MAGIC:
+            continue            # never used, or cleared
+        if len(data) < need or not header_sound(data[:CHUNK_HEADER]):
+            unsound += 1
+            continue
+        first_id, last_id = struct.unpack_from("<QQ", data, 24)
+        last_at = struct.unpack_from("<I", data, 44)[0]
+        magic, _size, record, written = struct.unpack_from("<IIQQ", data, CHUNK_HEADER)
+        if magic != RECORD_MAGIC:
+            continue            # a chunk with no record in it
+        out["chunks_with_records"] += 1
+        differs += record != first_id
+        if oldest is None or record < oldest[0]:
+            oldest = (record, written)
+        if newest is None or last_id > newest[0]:
+            newest = (last_id, number, last_at)
+    if unsound:
+        problems.append(f"{unsound} chunk(s) whose header fails its checksum: not counted")
+    if oldest is not None:
+        out["oldest_record"], out["oldest_written"] = oldest[0], _written_ns(oldest[1])
+        last_id, number, last_at = newest
+        data = read_at(4096 + number * CHUNK_SIZE + last_at, 24) if CHUNK_HEADER <= last_at <= CHUNK_SIZE - 24 else b""
+        magic, _size, record, written = struct.unpack_from("<IIQQ", data) if len(data) == 24 else (0, 0, 0, 0)
+        if magic == RECORD_MAGIC:
+            out["newest_record"], out["newest_written"] = record, _written_ns(written)
+            differs += record != last_id
+        else:
+            out["newest_record"] = last_id
+            problems.append(f"chunk {number}: no record header where its header says its last record is: the newest "
+                            f"record's number is the chunk header's, and its time is not known")
+    if differs:
+        problems.append(f"{differs} chunk header(s) name a first or last record number other than the record's own "
+                        f"header does: the record headers' numbers are given")
+    return out
+
+
 def header_sound(chunk: bytes) -> bool:
     """Whether a 64 KiB chunk's header passes its checksum."""
     return chunk[:8] == CHUNK_MAGIC and len(chunk) >= CHUNK_HEADER and \

@@ -1242,6 +1242,91 @@ def _carved_evtx(session, told: list, log):
     yield from evtx.carve(read_at, offsets, told)
 
 
+EVTX_RANGE_COLUMNS = ["file", "format", "oldest_record", "oldest_written", "newest_record", "newest_written",
+                      "chunks", "chunks_with_records", "next_record", "dirty", "read", "note"]
+
+
+def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Result:
+    """`evtx --ranges`: one row per log, its oldest and newest record's number and written time, and no record
+    decoded (the MCP server, 2026-11-12: whether a live log still holds a shadow copy's oldest record could not be
+    told without reading both whole). An .evtx is read by its headers alone (evtx.record_range); an .evt, which is
+    small and whose header is stale in a log not closed cleanly, is read whole."""
+    from . import evt, evtx, files
+
+    def when(ns):
+        return cli._time_full(ns) if ns is not None else None
+
+    rows, unread = [], 0
+    for count, (path, entry) in enumerate(sorted(found.items())):
+        log(f"reading the headers of {count + 1} of {len(found)}: {cli._printable(path)}")
+        row = dict.fromkeys(EVTX_RANGE_COLUMNS)
+        row["file"] = path
+        told: list[str] = []
+        size = entry["size"] or 0
+        try:
+            if size > evtx.MAX_EVTX:
+                raise ValueError(f"{size} bytes, larger than {evtx.MAX_EVTX}; not read")
+            fh, _runs, _unit = files.open_entry(session.volume, entry)
+
+            def read_at(offset: int, length: int, fh=fh, size=size) -> bytes:
+                if offset >= size:
+                    return b""
+                fh.seek(offset)
+                return fh.read(min(length, size - offset))
+
+            start = read_at(0, 128)
+            if evt.is_evt(start):
+                row["format"], row["read"] = "evt", "whole file"
+                data = b"".join(files.stream(session.volume, session.disk, entry))
+                first = last = None
+                for rec in evt.read(data, told, evt.channel_of(path)):
+                    if rec.recovered is not None:
+                        continue        # outside the live range: not one of the log's records now
+                    if first is None or rec.record < first.record:
+                        first = rec
+                    if last is None or rec.record > last.record:
+                        last = rec
+                for key, rec in (("oldest", first), ("newest", last)):
+                    if rec is not None:
+                        written = datetime.datetime.fromisoformat(rec.data["TimeWritten"])
+                        row[key + "_record"] = rec.record
+                        row[key + "_written"] = when(int(written.timestamp()) * 1_000_000_000)
+                flags = struct.unpack_from("<I", data, 0x24)[0]
+                row["next_record"], row["dirty"] = struct.unpack_from("<I", data, 0x18)[0], bool(flags & evt.DIRTY)
+            else:
+                row["format"], row["read"] = "evtx", "headers"
+                got = evtx.record_range(read_at, size, told,
+                                        lambda done, of: done and log(f"{cli._printable(path)}: {done} of {of} chunks"))
+                for key in ("oldest", "newest"):
+                    got[key + "_written"] = when(got[key + "_written"])
+                row.update(got)
+        except Exception as exc:
+            unread += 1
+            row["read"] = "not read"
+            told.append(f"not read: {cli._printable(str(exc))[:200]}")
+        row["note"] = "; ".join(cli._printable(t) for t in told if t != evtx.DIRTY_NOTE) or None
+        rows.append(row)
+    result = Result("evtx", [(c, c.replace("_", " ")) for c in EVTX_RANGE_COLUMNS], rows, {})
+    result.summary.update(files=len(rows), with_records=sum(r["oldest_record"] is not None for r in rows),
+                          not_read=unread, dirty=sum(bool(r["dirty"]) for r in rows), ranges=True)
+    result.notes.append(f"{len(rows)} event log file(s): each one's oldest and newest record, by number, with the "
+                        f"time each was written (UTC); read from the logs' headers, no record decoded (.evt logs "
+                        f"are read whole). A record number is the log's own count: a cleared log starts again, so "
+                        f"the same number in two copies of a log is the same record only when its time is the same "
+                        f"too. A log with no record has no numbers")
+    if default and found:
+        missing = []
+    result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EVTX_RANGE_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EVTX_RANGE_COLUMNS])
+
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 def run_evtx(session, opts, log) -> Result:
     """Windows event log records (evtx.py; evt.py for Windows NT to XP and Server 2003's .evt): each file named, or
     under each folder named, record by record, filtered by event ID, provider and time as it is read; damaged chunks
@@ -1266,6 +1351,8 @@ def run_evtx(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+    if getattr(opts, "ranges", False):
+        return _evtx_ranges(session, found, missing, default, log)
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
     by_event: Counter = Counter()      # (provider, event ID) -> records read

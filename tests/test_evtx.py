@@ -519,3 +519,98 @@ def test_a_binary_dump_is_shown_as_hex_not_as_text():
                                 "Binary": "000008000200560000000000020006400f000000000000000000000000000000000000000000000078fe000000000000"})
     assert evtx.decode(serial) == ("the driver's event packet (IO_ERROR_LOG_PACKET, informational): final status 0x0; "
                                    "dump data (binary) 78fe000000000000")
+
+
+def _renumbered(chunk: bytes, first: int, last: int) -> bytes:
+    """A chunk whose headers name records `first` to `last` (the first and last record headers and the chunk
+    header, its checksum made good again). The records' own checksum is left: headers alone are read."""
+    out = bytearray(chunk)
+    last_at = struct.unpack_from("<I", out, 44)[0]
+    struct.pack_into("<QQQQ", out, 8, first, last, first, last)
+    struct.pack_into("<Q", out, 512 + 8, first)
+    struct.pack_into("<Q", out, last_at + 8, last)
+    struct.pack_into("<I", out, 124, zlib.crc32(bytes(out[:120]) + bytes(out[128:512])))
+    return bytes(out)
+
+
+def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch):
+    """The MCP server, 2026-11-12: whether a live log still holds a shadow copy's oldest record could not be told
+    without reading both logs whole. `evtx --ranges` gives each log's oldest and newest record number and written
+    time from the file and chunk headers and two record headers: the same as a full read gives."""
+    import io
+
+    from cdexp import evt
+    from test_evt import T, eof, header, record
+
+    data = DISSECT_LOG.read_bytes()
+    records, _ = _read(data)
+    reads = []
+
+    def read_at(offset, length, source=data):
+        reads.append(length)
+        return source[offset:offset + length]
+
+    told = []
+    got = evtx.record_range(read_at, len(data), told)
+    ns = lambda rec: int(rec.time_created.timestamp() * 1_000_000) * 1000      # noqa: E731
+    assert (got["oldest_record"], got["newest_record"], got["next_record"], got["dirty"]) == (1, 5, 6, False)
+    assert abs(got["oldest_written"] - ns(records[0])) < 1000 and abs(got["newest_written"] - ns(records[-1])) < 1000
+    assert told == [] and sum(reads) == 128 + 536 + 24           # headers only: 688 bytes of a 69,632-byte log
+    # a log that wrapped: the chunks in any order, an unused one between, and one whose header fails its checksum
+    chunk = data[4096:4096 + 0x10000]
+    bad = bytearray(_renumbered(chunk, 900, 999))
+    bad[60] ^= 1
+    wrapped = data[:4096] + _renumbered(chunk, 101, 105) + bytes(0x10000) + chunk + bytes(bad) + b"tail"
+    told = []
+    got = evtx.record_range(lambda o, n: wrapped[o:o + n], len(wrapped), told)
+    assert (got["oldest_record"], got["newest_record"], got["chunks"], got["chunks_with_records"]) == (1, 105, 4, 2)
+    assert told == ["1 chunk(s) whose header fails its checksum: not counted"]
+    # a chunk header that names other numbers than its records' own headers: the records' are given, and it is said
+    lying = bytearray(chunk)
+    struct.pack_into("<Q", lying, 24, 7)
+    struct.pack_into("<I", lying, 124, zlib.crc32(bytes(lying[:120]) + bytes(lying[128:512])))
+    told = []
+    got = evtx.record_range(lambda o, n: (data[:4096] + bytes(lying))[o:o + n], len(data), told)
+    assert got["oldest_record"] == 1 and "1 chunk header(s) name a first or last record number other" in told[0]
+    # nothing readable: no numbers, said, never raised
+    for junk in (b"", b"ElfFile\0" + bytes(200), data[:4096], data[:5000], bytes(70000)):
+        got = evtx.record_range(lambda o, n: junk[o:o + n], len(junk), [])
+        assert got["oldest_record"] is None and got["newest_record"] is None
+    # the command: one row per log, an .evt read whole (its live records only)
+    first = record(7, T, 1, "A", ["one"])
+    second = record(8, T + 60, 2, "B", ["two"])
+    body = first + second
+    old = evt.HEADER + len(body)
+    evt_log = header(evt.HEADER, old, 9, 7, old + 0x28) + body + eof(evt.HEADER, old, 9, 7)
+    contents = {"/Logs/App.evtx": data, "/Logs/Sys.evt": evt_log, "/Logs/Junk.evtx": b"not a log" * 100}
+    session = _session(tmp_path, monkeypatch, contents)
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), [], 1))
+    opts = _opts(path=["/Logs"])
+    opts.ranges = True
+    result = ops.run_evtx(session, opts, lambda m: None)
+    rows = {r["file"]: r for r in result.rows}
+    app, sys_, junk = rows["/Logs/App.evtx"], rows["/Logs/Sys.evt"], rows["/Logs/Junk.evtx"]
+    assert (app["format"], app["read"], app["oldest_record"], app["newest_record"]) == ("evtx", "headers", 1, 5)
+    assert app["oldest_written"].startswith("2021-07-22T15:44:21.4167") and app["note"] is None
+    assert (sys_["format"], sys_["read"], sys_["oldest_record"], sys_["newest_record"], sys_["next_record"]) == \
+        ("evt", "whole file", 7, 8, 9)
+    assert sys_["oldest_written"] == "2004-08-20T11:06:41.0000000Z" and sys_["newest_written"].startswith("2004-08-20T11:07:41")
+    assert junk["oldest_record"] is None and "no EVTX file header" in junk["note"]
+    assert result.summary["files"] == 3 and result.summary["with_records"] == 2 and result.summary["ranges"] is True
+    assert "".join(result.render("csv")).splitlines()[0].startswith("file,format,oldest_record,oldest_written")
+
+
+def test_ranges_takes_no_filters():
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    assert "evtx-ranges" in gui_server.FEATURES
+    assert analysis.Analyses._options("evtx", {"ranges": True, "path": "/Logs"}).ranges is True
+    assert analysis.Analyses._options("evtx", {}).ranges is False
+    for bad in ({"ids": [1]}, {"providers": ["x"]}, {"after": "2024-01-01"}, {"sort": "time"}, {"free": True}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("evtx", {"ranges": True, **bad})
+    args = cli.build_parser().parse_args(["evtx", "disk", "--ranges", "--id", "5"])
+    with pytest.raises(SystemExit, match="--ranges gives one row per log"):
+        cli.cmd_evtx(args)

@@ -176,6 +176,10 @@ case), and the messages and docs on private files say what each platform does (p
   backup folder by itself), so an absolute-path exclude is known not to match.
   Asked 2026-11-12 (the MCP server, after adopting e326a19): (done 2026-11-12, `ls-slack-paged`) `ls` repeated an ext
   folder's slack names on every page at or past its indexed count; they are paged by offset and limit.
+  Asked 2026-11-12 (its scorer leftovers, 3b9525c): (done 2026-11-12, `evtx-ranges`) each log's oldest and newest record
+  number and written time from the headers alone, to hold back a shadow copy's clock-changes, burns and evtx offer
+  where the live log still holds the copy's oldest record. Unverified: a real .evtx of more than one chunk (the MCP
+  session has the Data Leakage PC image; asked to compare there).
 - **An adversarial review of the r1110 work (2026-11-12).** Three reviewers, 38 defects each proved by a script, all
   fixed the same day (CHANGELOG). Suspected by them and not reproduced, so open and unverified: `allocated=1` may
   undercount on UDF, ISO, HFS and APFS (runs not aligned to 2048 bytes are dropped by open_entry), and counts a

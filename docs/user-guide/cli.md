@@ -2940,7 +2940,7 @@ record on the same `line`.
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
@@ -3010,6 +3010,28 @@ three logs it returns what dissect.eventlog's own EVT reader does, record for re
 
 Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
 are not searched for.
+
+`--ranges` gives one row per log instead of its records: `oldest_record` and `newest_record`, the lowest and highest
+record number the log holds, with `oldest_written` and `newest_written`, the time each was written (UTC). It decodes
+no record, so it is quick on a large log or a remote disk. Use it to see whether two copies of a log (the live one and
+a shadow copy's) overlap before reading either whole. It takes none of the filters, `--sort` or `--free`.
+
+- An `.evtx` is read by its headers alone (`read` is `headers`): the file header, each chunk's 512-byte header with
+  the header of its first record, and the header of the newest chunk's last record. That is 536 bytes a chunk, where
+  a chunk is 64 KiB. Every chunk the file's size holds is looked at, not only those the file header counts, and in
+  any order (a log that wrapped). A chunk whose header fails its checksum is not counted, and the row's `note` says
+  how many. The numbers are the record headers' own; where a chunk header names another, the note says so.
+  `chunks`, `chunks_with_records`, `next_record` (the file header's, stale when `dirty`) and `dirty` are given too.
+- An `.evt` is small, and its header is stale in a log not closed cleanly, so it is read whole (`read` is `whole
+  file`): the range is of its live records, not the recovered ones.
+- A record number is the log's own count, and a cleared log starts again at 1. The same number in two copies is the
+  same record only when its written time is the same too.
+- The written time is the record header's. It can differ from `time_created`, which is in the record's data (30
+  seconds apart on the Hacking Case's first System record).
+
+Checked against a full read: the two `.evtx` test logs (one chunk each), and the Hacking Case's three `.evt` logs
+(records 1 to 41 and 1 to 141, and an empty Security log). Not checked on a real `.evtx` of more than one chunk: the
+wrapped and damaged cases are built ones.
 
 Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows wrote with `Write-EventLog`), and on
 copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the
