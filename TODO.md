@@ -132,17 +132,16 @@ case), and the messages and docs on private files say what each platform does (p
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
 - **The MCP server's eval round r1112 (2026-11-12, 18 runs, cdexp cadfccb; details in the server's private eval
-  data, scores/r1112/score-r1112.md section 5). Open, in its order:** 1. (done 2026-11-12, cdexp/cstructfix.py: dissect.cstruct's expression evaluator is not thread-safe, so jobs decoding at once lost records; each note now names its log) evtx chunks fail to decode in some runs
-  only, on the same images and build (USB r1 clock-changes large_records 6 against 8; DL PC r2 lost Security and
-  Application chunks; W10 r3): the read path is suspected; also the clock-changes note names no log, and "the
-  chunk's later records are not read" was taken to mean the rest of the log. 2. the mail attachment note misses
-  "Here are those documents..." (attachment_count 0: ATTACH_WORDS). 3. a Chrome search term paired with another
-  query's URL (DL PC r3). 4. persistence's kind is "cron job" in rows and cron_job in the summary keys. 5. ext slack
-  names in ls carry a reused inode's fields; ext-deleted shows size 0 for a zeroed inode. 6. (low) XP prefetch
-  executable_path null for programs run from the CD. 7. (low) .ppt previews start with the slide master's
-  placeholder text; a 35 MB .docx gives no preview and no reason. 8. (low) partition types in decimal with no
-  scheme; check-archive says "9 members" and lists 6; mail-diff and mail disagree on whether the Drafts copy is
-  deleted; a symlink's target text served as the file's content.
+  data, scores/r1112/score-r1112.md section 5).** Done 2026-11-12: 1 (51afd86: dissect.cstruct's expression
+  evaluator is not thread-safe, so jobs decoding at once lost records; `parse-thread-safe`), 2 (042e5a5), 3
+  (13cc012: the pairing was right, the fragment held the search; said in `state`), 4 (042e5a5: summary `kinds`), 5
+  (45a14df: `inode_names`, and a cleared size is null). Also its three later asks: used bytes (diff-root with
+  root=/ already gives them), `X-Cdexp-Kind` and `X-Cdexp-Link` on download (3570b56), `nonzero-map --live`
+  (167368b; checked on FAT only: try NTFS, ext and APFS). **Open, all low:** 6. XP prefetch executable_path null
+  for programs run from the CD (CAIN25B45.EXE, CUTE3032.EXE). 7. .ppt previews start with the slide master's
+  placeholder text; a 35 MB .docx gives no preview and no reason. 8. partition types in decimal with no scheme;
+  check-archive says "9 members" and lists 6; mail-diff and mail disagree on whether the Drafts copy is deleted; a
+  symlink's target text served as the file's content (the download now says it is a link).
 - **The MCP server's eval round r1110 (2026-11-10, 18 runs, cdexp 6c9aca6; transcripts in the server's private eval
   data, read in place).** Open, most useful first: 1. (done 2026-11-10, `lnk-coverage`: `--all`, and the default's
   `covered`, `elsewhere` and a note naming the folders left out; 153 on the Hacking Case) `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
