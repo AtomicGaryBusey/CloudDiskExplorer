@@ -170,3 +170,29 @@ def test_a_job_says_how_long_its_reads_waited_out_an_outage(env, tmp_path, serve
     assert "source_waiting" not in done
     features = server.json("GET", "/api/info")["features"]
     assert "outage-waited-seconds" in features and "nonzero-bytes-read" in features
+
+
+def test_live_says_how_much_of_a_run_is_in_live_files(env, fat_image, capsys, server, tmp_path):  # noqa: F811
+    """Asked by the MCP server (2026-11-12): the map alone cannot tell a live file's data from what nothing accounts
+    for. /big.bin (3 MiB and 123 bytes) is the one run of the FAT fixture at this run size."""
+    cli.main(["nonzero-map", "--live", "--min-run", "65536", "--format", "json", str(fat_image)])
+    out = capsys.readouterr()
+    (row,) = [json.loads(line) for line in out.out.splitlines()]
+    size = 3 * 1024 * 1024 + 123
+    assert size <= row["live_bytes"] <= row["length"] and row["live_bytes"] - size < 65536
+    assert "are in no live file" in out.err
+    cli.main(["nonzero-map", "--min-run", "65536", "--format", "json", str(fat_image)])
+    assert json.loads(capsys.readouterr().out.splitlines()[0])["live_bytes"] is None
+    import shutil
+
+    fresh = tmp_path / "fresh.img"          # a copy the command above did not index
+    shutil.copy(fat_image, fresh)
+    server.json("POST", "/api/disks", {"name": "l", "url": str(fresh)}, expect=201)
+    label = server.json("GET", "/api/disks/l")["volumes"][0]["label"]
+    url = vol_url("l", label, "analysis/nonzero-map")
+    assert server.json("POST", url, {"live": True}, expect=409)["code"] == "not_indexed"
+    assert server.json("POST", url, {"live": "yes"}, expect=400)["code"] == "bad_request"
+    job = server.json("POST", vol_url("l", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    done = server.wait_job(server.json("POST", url, {"live": True, "min_run": 65536}, expect=202)["job"]["id"])
+    assert done["status"] == "done" and "nonzero-live" in server.json("GET", "/api/info")["features"]

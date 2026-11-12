@@ -6189,6 +6189,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--granularity", metavar="N", help="block size: a block is non-zero when any byte is (a power "
                                                       "of two, default 4096)")
     p.add_argument("--max-runs", metavar="N", help="stop after N runs, and say where to go on (default 1000)")
+    p.add_argument("--live", action="store_true", help="also say how much of each run is in live files' extents "
+                                                       "(needs the volume's index)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

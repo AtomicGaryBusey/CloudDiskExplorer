@@ -78,7 +78,8 @@ KINDS = {
     "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
                        "max_size": None, "format": "csv", "output": None}),
     "sqlite": (None, {"path": None, "table": None, "state": None, "format": "csv", "output": None}),
-    "nonzero-map": (None, {"start": None, "min_run": None, "granularity": None, "max_runs": None, "format": "csv",
+    "nonzero-map": (None, {"start": None, "min_run": None, "granularity": None, "max_runs": None, "live": False,
+                           "format": "csv",
                            "output": None}),
     "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
@@ -479,6 +480,9 @@ class Analyses:
                     opts[key] = str(rawread.parse_number(value, key))
                 except ValueError as exc:
                     raise ApiError(400, str(exc), "bad_request")
+            if not isinstance(body.get("live", False), bool):
+                raise ApiError(400, "live must be true or false", "bad_request")
+            opts["live"] = body.get("live") is True
             # refused now, not by a job that starts and then fails (asked by the MCP server, 2026-11-12); a start
             # past the volume's end is still the job's to say, with the volume open
             from .. import nonzero
@@ -733,7 +737,9 @@ class Analyses:
             names = [FS_NAMES.get(f, f) for f in allowed]
             listed = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
             raise ApiError(400, f"{kind} works on {listed} volumes only", "bad_request")
-        if kind != "nonzero-map" and (not state.is_indexed() or self.app.index_running(state)):   # (it reads no index)
+        # (nonzero-map reads no index, but for its `live`)
+        needs_index = kind != "nonzero-map" or (isinstance(body, dict) and body.get("live") is True)
+        if needs_index and (not state.is_indexed() or self.app.index_running(state)):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
         opts = self._options(kind, body)

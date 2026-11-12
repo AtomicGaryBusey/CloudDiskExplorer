@@ -295,6 +295,39 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
     return {"owners": found, "note": note}
 
 
+def live_bytes(index, path: Path, lo: int, hi: int) -> int:
+    """How many of the volume's bytes [lo, hi) are in the extents of live entries (files and folders not deleted, by
+    the index): the union of their extents there, so bytes two entries share count once. A deleted FAT or exFAT
+    entry's claimed extent is not one."""
+    spans = []
+    db = sqlite3.connect(path)
+    try:
+        for start, end, entry, stream, reach in db.execute(
+                "SELECT start, end, entry, stream, reach FROM extents WHERE start < ? ORDER BY start DESC", (hi,)):
+            if reach <= lo:
+                break
+            if end > lo and stream != CLAIMED:
+                spans.append((max(lo, start), min(hi, end), entry))
+    finally:
+        db.close()
+    if not spans:
+        return 0
+    deleted = {}
+    entries = sorted({entry for _, _, entry in spans})
+    for at in range(0, len(entries), 500):
+        part = entries[at:at + 500]
+        deleted.update(index.db.execute(
+            f"SELECT rowid, deleted FROM entries WHERE rowid IN ({','.join('?' * len(part))})", part).fetchall())
+    total, reached = 0, lo
+    for start, end, entry in sorted(spans):
+        if deleted.get(entry, 1):       # deleted, or no longer in the index: not a live file's
+            continue
+        if end > reached:
+            total += end - max(start, reached)
+            reached = end
+    return total
+
+
 def overlapping(index, path: Path, lo: int, hi: int, limit: int = 20) -> tuple[list[dict], int]:
     """Entries whose data overlaps volume bytes [lo, hi): up to `limit` of them ({path, stream, deleted, claimed}, one
     per entry and stream), and how many more there are."""

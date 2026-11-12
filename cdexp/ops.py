@@ -6521,7 +6521,7 @@ def run_sqlite(session, opts, log) -> Result:
     return _simple_result("sqlite", SQLITE_COLUMNS, rows)
 
 
-NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset"]
+NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "live_bytes"]
 
 
 def run_nonzero_map(session, opts, log) -> Result:
@@ -6543,6 +6543,15 @@ def run_nonzero_map(session, opts, log) -> Result:
     start, min_run = number("start", 0), number("min_run", 1 << 20)
     granularity, max_runs = number("granularity", 4096), number("max_runs", 1000)
     place = volume.offset if volume.is_contiguous else None
+    # --live: how much of each run is in live files' extents, so what is left is what no live file accounts for
+    # (asked by the MCP server, 2026-11-12: its "bytes nothing accounts for" took the recovery jobs' runs off the
+    # map, and had nothing to take live files off with). From the owner analysis's extent table, built here if
+    # it is not there; it needs the volume's index, which the map alone does not.
+    table = None
+    if getattr(opts, "live", False):
+        from . import owner
+
+        table = owner.build(volume, session.index, log)
 
     def prefetch(pieces):
         if place is not None and hasattr(disk, "prefetch_ranges"):
@@ -6554,6 +6563,8 @@ def run_nonzero_map(session, opts, log) -> Result:
     except ValueError as exc:
         raise SystemExit(f"nonzero-map: {exc}")
 
+    live_total = [0]
+
     def rows(result):
         item = head
         while True:
@@ -6561,8 +6572,12 @@ def run_nonzero_map(session, opts, log) -> Result:
                 totals = item
                 break
             offset, length = item
+            in_live = None
+            if table is not None:
+                in_live = owner.live_bytes(session.index, table, offset, offset + length)
+                live_total[0] += in_live
             yield {"offset": offset, "length": length, "end": offset + length,
-                   "disk_offset": place + offset if place is not None else None}
+                   "disk_offset": place + offset if place is not None else None, "live_bytes": in_live}
             item = next(found)
         result.summary.update(volume_size=volume.size, volume_disk_offset=place, scanned_from=start,
                               min_run=min_run, granularity=granularity, **totals)
@@ -6575,6 +6590,25 @@ def run_nonzero_map(session, opts, log) -> Result:
                            " (it is not one range of the disk: no disk_offset)")
             + ". A zero block says only that its bytes are zero: unwritten, wiped, and a file's own zeros read "
               "alike")
+        if table is not None:
+            import sqlite3
+
+            db = sqlite3.connect(table)
+            try:
+                unknown = int(dict(db.execute("SELECT key, value FROM meta")).get("unknown") or 0)
+            finally:
+                db.close()
+            result.summary.update(live=True, live_bytes=live_total[0],
+                                  not_live_bytes=totals["run_bytes"] - live_total[0], files_not_located=unknown)
+            result.notes.append(
+                f"live_bytes is how much of each run lies in the extents of live files and folders (not deleted, by "
+                f"the index): {live_total[0]} of the runs' {totals['run_bytes']} bytes, so "
+                f"{totals['run_bytes'] - live_total[0]} are in no live file. Those are not all remnants: the file "
+                f"system's own structures that are not files (boot sectors, bitmaps, inode tables, journals), "
+                f"deleted files' data, slack after a file's end within its last block, and the zero gaps a run "
+                f"joins across are among them; and a run's live bytes include zeros a file holds"
+                + (f". {unknown} file(s) of the index, deleted ones among them, could not be located (resident, "
+                   f"compressed or damaged): a live one's bytes count as in no live file" if unknown else ""))
         if totals["truncated"]:
             result.notes.append(f"stopped at {totals['max_runs']} runs: scan on with start {totals['next_offset']} "
                                 f"(--start, API start)")

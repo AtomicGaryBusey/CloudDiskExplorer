@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `nonzero-map --live` (API `live`): each run's `live_bytes`, how much of it lies in live files' extents,
+  and the totals, so what no live file accounts for can be told (feature `nonzero-live`; asked by the MCP server).
+  Checked on the FAT test image only.
 - **Added:** the API's `download` says what the entry is: `X-Cdexp-Kind`, and `X-Cdexp-Link` (the target,
   percent-encoded) for a symbolic link, whose bytes are the target's text (feature `download-kind-header`; asked by
   the MCP server).
