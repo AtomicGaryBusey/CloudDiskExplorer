@@ -93,6 +93,8 @@ def extract(fs, member):
     if member.backslash and "\\" in member.stored:
         names.insert(0, member.stored.replace("\\", "/"))
     tools = [t for t in (_extract, _extract_7zip) if t is not _extract or bsdtar()]
+    if fs.kind == "rar":        # RARLAB's own unrar, when installed: the one tool that unpacks RAR 7 compression
+        tools.append(_extract_unrar)
     # A RAR volume set reaches bsdtar as one stream, its volumes end to end (libarchive reads sets that way);
     # 7-Zip, next, is given the volumes as separate files.
     first = None
@@ -101,11 +103,86 @@ def extract(fs, member):
             try:
                 return tool(fs, member, name)
             except ArchiveError as exc:
+                if "is not installed" in str(exc):
+                    continue        # no reason of its own: said below when no tool was there at all
+                if first is not None and str(exc) not in str(first):
+                    exc = ArchiveError(f"{first}; and {exc}")       # each tool's own reason, not only the first's
+                    first = None
                 first = first or exc
     method = member.info.get("method", "this method")
+    # bsdtar 3.7.7 and 7-Zip 26.05 do not unpack RAR 7 compression: say what does, when it is not installed
+    rar7 = "RAR 7 compression" in str(method) and shutil.which("unrar") is None
     if first is None:
-        raise ArchiveError(f"{method} is not decompressed by cdexp itself; install libarchive's bsdtar or 7-Zip to read it")
+        raise ArchiveError(f"{method} is not decompressed by cdexp itself; install " +
+                           ("RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 compression)" if rar7
+                            else "libarchive's bsdtar or 7-Zip to read it"))
+    if rar7:
+        raise ArchiveError(f"{first}; RARLAB's unrar unpacks RAR 7 compression: install it to read this member")
     raise first
+
+
+def _extract_unrar(fs, member, name: str):
+    """RARLAB's unrar (freeware; cdexp runs it as a separate program and takes none of its code). bsdtar 3.7.7 and
+    7-Zip 26.05 both refuse RAR 7 compression ("Declared dictionary size is not supported", "Unsupported Method":
+    seen on RAR 7.23's -md8g archive, research log 98); unrar unpacks it."""
+    exe = shutil.which("unrar")
+    if exe is None or any(c in name for c in "*?@") or name.startswith("-"):
+        raise ArchiveError("unrar is not installed")
+    memory = [f"-mdx{switch[6:]}" for switch in _memory_switch(fs, member)]     # (-smemx6g: unrar's -mdx6g)
+    with tempfile.TemporaryDirectory() as work:
+        volumes = getattr(fs, "volumes", None)
+        if volumes:
+            width = len(str(len(volumes)))
+            names = [os.path.join(work, f"set.part{n:0{width}d}.rar") for n in range(1, len(volumes) + 1)]
+            for path, (start, size) in zip(names, volumes):
+                with open(path, "wb") as part:
+                    _feed_range(fs.fh, start, size, part)
+            first = names[0]
+        else:
+            first = os.path.join(work, "archive.rar")
+            with open(first, "wb") as copy:
+                _feed(fs.fh, copy)
+        # p: to standard output; -inul: no messages there; -p-: never ask for a password; -y: no questions
+        code, out, message = _run("unrar", [exe, "p", "-inul", "-p-", "-y", *memory, "--", first, name], fs, member)
+    size = out.seek(0, 2)
+    if code != 0 or size != member.size:
+        out.close()
+        raise ArchiveError(f"unrar could not extract it ({member.info.get('method', '')}): exit code {code}, "
+                           f"{size} of {member.size} bytes")
+    return _checked(out, member, "unrar")
+
+
+SEVEN_ZIP_DEFAULT = 4 << 30        # the memory 7-Zip lets an extraction use without being told otherwise
+
+
+def physical_memory() -> int | None:
+    """This machine's memory in bytes, or None where it cannot be asked (Windows has no such sysconf)."""
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def _memory_switch(fs, member) -> list[str]:
+    """7-Zip's -smemx for a RAR member whose dictionary is over its default limit (RAR 7's, over 4 GiB): without it
+    7-Zip skips the member ("Memory usage limit was exceeded"). The dictionary's size is the archive's word, so it
+    is allowed only up to half this machine's memory: a crafted header naming 64 GiB must not make 7-Zip take it."""
+    if fs.kind != "rar":
+        return []
+    try:
+        from .rar import _dict_size
+
+        need = _dict_size(fs.version, member)
+    except Exception:
+        return []
+    if need < SEVEN_ZIP_DEFAULT - (256 << 20):
+        return []
+    have = physical_memory()
+    if have is None or need + (1 << 30) > have // 2:
+        raise ArchiveError(f"its dictionary is {need >> 20} MiB, and 7-Zip needs that much memory to unpack it: more "
+                           f"than half of this machine's" + (f" {have >> 20} MiB" if have else " (its size is not "
+                           "known here)") + ", so it is not tried. Unpack it with RAR or 7-Zip on a larger machine")
+    return [f"-smemx{(need >> 30) + 2}g"]
 
 
 def _extract_7zip(fs, member, name: str):
@@ -125,7 +202,8 @@ def _extract_7zip(fs, member, name: str):
             first = os.path.join(work, "archive." + {"cab": "cab", "rar": "rar", "zip": "zip"}.get(fs.kind, "7z"))
             with open(first, "wb") as copy:
                 _feed(fs.fh, copy)
-        code, out, message = _run("7-Zip", [exe, "e", "-so", "-bd", "-y", "-p", first, "--", name], fs, member)
+        code, out, message = _run("7-Zip", [exe, "e", "-so", "-bd", "-y", "-p", *_memory_switch(fs, member), first,
+                                            "--", name], fs, member)
     lines = message.splitlines()
     size = out.seek(0, 2)
     if code != 0 or size != member.size:

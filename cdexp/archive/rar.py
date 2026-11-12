@@ -11,8 +11,9 @@ is decoded through the members before it, with the decoder kept between reads. W
 Encryption, with the password from `cdexp unlock` (key derivation and AES in crypto.py): RAR 5 (AES-256, keys from
 PBKDF2-HMAC-SHA256, a password check value, checksums optionally made into MACs) and RAR 3/4 (AES-128, keys from
 RAR's SHA-1 derivation, no password check: the CRC-32 tells). Encrypted headers are decrypted to list the files.
-Member data is decrypted on the way into the decoder, piece by piece for a member split across volumes (each
-volume's header has its own salt and IV).
+Member data is decrypted on the way into the decoder. A RAR 5 member split across volumes is one cipher stream over
+its pieces (each volume's header repeats the first's salt and IV, and a piece ends where its volume does, not on an
+AES block); a piece whose header gives another key or IV is decrypted from that header.
 """
 
 from __future__ import annotations
@@ -366,8 +367,16 @@ class RarFS(ArchiveFS):
                     head.info.setdefault("_pieces", [_crypt_of(head)]).append(_crypt_of(m))
                     head.info["_segments"] += m.info["_segments"]
                     head.info["packed"] += m.info["packed"]
-                    if m.info.get("crc32") is not None:   # the last piece's header has the whole file's CRC-32
-                        head.info["crc32"] = m.info["crc32"]
+                    # The last piece's header has the whole file's CRC-32, keyed (a MAC) when the data is encrypted
+                    # without the headers (-p). The pieces before it have the CRC-32 of their own packed part,
+                    # never keyed: kept as the file's, an encrypted member in three volumes or more was checked
+                    # against the middle piece's (research log 98).
+                    head.info.pop("crc32", None)
+                    head.info.pop("_mac_crc", None)
+                    if not m.info.get("_to_next"):
+                        for key in ("crc32", "_mac_crc"):
+                            if m.info.get(key) is not None:
+                                head.info[key] = m.info[key]
                     head.info["_to_next"] = m.info.get("_to_next")
                     if not head.info["_to_next"]:
                         del open_by_name[m.stored]
@@ -420,7 +429,11 @@ class RarFS(ArchiveFS):
         m = Member(stored=name, kind="dir" if file_flags & 0x01 else "file", size=0 if file_flags & 0x01 else size,
                    ref=at, backslash=False)
         method = (comp >> 7) & 7
-        m.info.update(method=METHODS5.get(method, f"method {method}") + (f" (RAR {comp & 0x3F} format)" if method else ""),
+        # (algorithm version 0 is RAR 5's; 1 is RAR 7's, which RAR writes for dictionaries over 4 GiB only)
+        how = "" if not method else " (RAR 5 compression)" if not comp & 0x3F else \
+            f" (RAR 7 compression, a {_dict5(comp) >> 20} MiB dictionary)" if comp & 0x3F == 1 else \
+            f" (compression version {comp & 0x3F})"
+        m.info.update(method=METHODS5.get(method, f"method {method}") + how,
                       packed=data_size, offset=data_at, host={0: "Windows", 1: "Unix"}.get(host, f"system {host}"))
         m.info["_method"] = method
         m.info["_comp"] = comp
@@ -649,29 +662,54 @@ class RarFS(ArchiveFS):
         pieces = member.info.get("_pieces") or [_crypt_of(member)] * len(segments)
         # Encrypted data is decrypted a chunk at a time into `buf` (CBC: a chunk's last cipher block is the next
         # chunk's IV), and `buf` is read from `off` on: never a whole segment in memory, nor a copy per read.
-        state = {"i": -1, "buf": b"", "off": 0, "at": 0, "left": 0, "key": None, "iv": None}
+        state = {"i": -1, "buf": b"", "off": 0, "at": 0, "left": 0, "key": None, "iv": None, "carry": b"",
+                 "first": None}
+
+        def one_stream(i: int) -> bool:
+            """Whether piece `i` goes on the cipher stream of the pieces before it. RAR 5 writes one CBC stream
+            over a member's pieces: each volume's header repeats the first's salt and IV, and a piece ends where
+            the volume does, not on an AES block (seen on RAR 7.23's sets, checked against the files packed:
+            research log 98). Each piece had been decrypted from its own header's IV, whole blocks only, so a
+            member in more than one volume read wrong from the first boundary. A piece whose header gives another
+            key or IV starts anew, as before (RAR 3/4's volumes each have a salt; not seen with this)."""
+            return i > 0 and state["first"] is not None and \
+                self._piece_key(pieces[i], password) == state["first"]
 
         def next_segment():
             state["i"] += 1
             if state["i"] >= len(segments):
                 return False
             offset, length = segments[state["i"]]
-            state.update(buf=b"", off=0, at=offset, left=length, key=None)
+            state.update(buf=b"", off=0, at=offset, left=length)
             if password is not None and member.info.get("encrypted"):
+                if one_stream(state["i"]):
+                    return True         # the key, the chain's IV and the bytes carried over stay
                 state["key"], state["iv"] = self._piece_key(pieces[state["i"]], password)
-                state["left"] = length - length % 16   # whole AES blocks only
+                state["carry"] = b""
+                if state["i"] == 0:
+                    state["first"] = (state["key"], state["iv"])
+                if not (state["i"] + 1 < len(segments) and one_stream(state["i"] + 1)):
+                    state["left"] = length - length % 16   # whole AES blocks only
+            else:
+                state["key"] = None
             return True
 
         def decrypt_more() -> bool:
             self.fh.seek(state["at"])
-            cipher = self.fh.read(min(DECRYPT_CHUNK, state["left"]))
-            cipher = cipher[:len(cipher) - len(cipher) % 16]
+            got = self.fh.read(min(DECRYPT_CHUNK, state["left"]))
+            if not got:
+                state["left"] = 0       # the file ends inside the piece
+                return bool(state["buf"][state["off"]:])
+            state["at"] += len(got)
+            state["left"] -= len(got)
+            cipher = state["carry"] + got
+            whole = len(cipher) - len(cipher) % 16
+            cipher, state["carry"] = cipher[:whole], cipher[whole:]   # a block cut by a volume's end: with the next
             if not cipher:
-                return False
+                state["buf"], state["off"] = b"", 0
+                return True
             state["buf"], state["off"] = cbc_decrypt(state["key"], state["iv"], cipher), 0
             state["iv"] = cipher[-16:]
-            state["at"] += len(cipher)
-            state["left"] -= len(cipher)
             return True
 
         def read(n: int) -> bytes:
@@ -1053,9 +1091,17 @@ def _crypt_of(member: Member) -> dict:
 
 def _dict_size(version: int, member: Member) -> int:
     if version == 5:
-        comp = member.info["_comp"]
-        return 0x20000 << ((comp >> 10) & 15)
+        return _dict5(member.info["_comp"])
     return member.info["_dict"]
+
+
+def _dict5(comp: int) -> int:
+    """A RAR 5 member's dictionary, from its compression information: 128 KiB doubled N times (bits 10-13; RAR 7's
+    algorithm version 1 has a fifth bit, and bits 15-19 add that many 32nds, for sizes over 4 GiB that are not
+    powers of two). Read off RAR 7.23's `-md8g` archive of a 4.4 GB file, which `rar lt` shows as -md=4224m."""
+    if comp & 0x3F:
+        return (0x20000 << ((comp >> 10) & 0x1F)) * (32 + ((comp >> 15) & 0x1F)) // 32
+    return 0x20000 << ((comp >> 10) & 15)
 
 
 def _unsupported(version: int, member: Member) -> str | None:

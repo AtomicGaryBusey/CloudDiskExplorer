@@ -94,6 +94,15 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** an encrypted RAR 5 file that continues into another volume was read wrong, or refused as "wrong
+  password, or damaged": each volume's piece was decrypted from its own header, and RAR writes one cipher stream
+  over the pieces, which end where the volumes do. With `-p` (names not encrypted) a file in three volumes or more
+  was also checked against a middle piece's checksum. Found and fixed with sets made by RARLAB's RAR 7.23, each
+  checked against the files packed and `unrar` (research log 98). RAR 3/4 encrypted sets were not seen.
+- **Added:** RAR 7 compression (a dictionary over 4 GiB) is read through RARLAB's `unrar` when it is installed:
+  bsdtar 3.7.7 and 7-Zip 26.05 both refuse it. The memory the tool may take is held to half the machine's, and a
+  member's method now says "RAR 7 compression, a N MiB dictionary" (it said "RAR 1 format"). When several tools
+  fail, each one's reason is given, not only the first's.
 - **Changed:** a one-column simple or mirror Storage Space is opened whatever it holds. It was refused ("could not
   verify the layout of this space") unless it held NTFS or BitLocker on a GPT, which kept out a space holding ReFS,
   a raw volume or an MBR table, though one column maps the same for every stripe size. `info` says when no volume

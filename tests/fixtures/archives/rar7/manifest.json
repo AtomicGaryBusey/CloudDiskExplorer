@@ -1,0 +1,16 @@
+{
+ "password": "Tr0ub4dor-test",
+ "files": {
+  "/random.bin": "ee6a24c46f984ec4db0f9b6c379f4fee7ec20ee75d726801b0f55cbda891e720",
+  "/docs/report.txt": "ecb613ad841fb61e2d7c00503ce8bc20adc2560bc4d749ef81797c0edd7924f1",
+  "/docs/notes.txt": "2d7dbccee2ad530ceb392f83d63e937aa3119086720646858b972943bb40ccaa",
+  "/small.txt": "283de18a92b91eca91b96146822214f63c5a6a08238ab8acf97896a6036b5ab5",
+  "/empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+ },
+ "sets": {
+  "enc-p.part1.rar": 4,
+  "enc-hp.part1.rar": 4,
+  "enc-solid-hp.part1.rar": 4,
+  "stored-p.part1.rar": 3
+ }
+}

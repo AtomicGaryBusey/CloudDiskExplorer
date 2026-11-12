@@ -1201,3 +1201,71 @@ def test_check_archive_reads_a_member_recorded_as_a_fifo():
     buf = io.BytesIO(buf.getvalue().replace(b"piped data", b"piped dat4", 1))   # one stored byte changed
     rows = {r["path"]: r for r in check(open_archive(buf))}
     assert rows["/-"]["status"] == "bad"
+
+
+@pytest.mark.parametrize("first", ["enc-p.part1.rar", "enc-hp.part1.rar", "enc-solid-hp.part1.rar", "stored-p.part1.rar"])
+def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
+    """Sets made with RARLAB's rar 7.23 (research log 98): a member in more than one volume is one cipher stream
+    over its pieces, which end where their volumes do and not on an AES block, and only the last piece's header
+    has the file's checksum (keyed with -p). Each piece had been decrypted from its own header's IV, whole blocks
+    only, and a middle piece's checksum taken for the file's: such members read wrong, or failed. Read here with no
+    bsdtar or 7-Zip, in reverse order, and checked."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setenv("PATH", "/nonexistent")
+    want = json.loads((HERE / "rar7" / "manifest.json").read_text())
+    disk = cli.open_any(str(HERE / "rar7" / first))
+    assert len(disk.disks) == want["sets"][first]
+    volume = get_volume(disk, "0")
+    if "-hp" in first:
+        with pytest.raises(ArchiveError, match="wrong password"):
+            open_archive(volume.fh, "rar", password="nope")
+    fs = open_archive(volume.fh, "rar", password=["nope", want["password"]])
+    got = {m.path: m for m in fs.entries() if m.path in want["files"]}
+    assert set(got) == (set(want["files"]) if first != "stored-p.part1.rar" else {"/random.bin"})
+    assert max(len(m.info["_segments"]) for m in got.values()) >= 2          # a member does cross a volume's end
+    for path, member in sorted(got.items(), reverse=True):
+        assert hashlib.sha256(fs.open(member).read()).hexdigest() == want["files"][path], (first, path)
+    assert {r["status"] for r in check(fs)} == {"ok"}
+    if "-hp" not in first:      # the names are readable without the password; the data is not
+        locked = open_archive(get_volume(cli.open_any(str(HERE / "rar7" / first)), "0").fh, "rar", password="nope")
+        with pytest.raises(ArchiveError, match="wrong password"):
+            locked.open(next(m for m in locked.entries() if m.path == "/random.bin")).read()
+
+
+def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path):
+    """RAR 7.23's -md8g archive of a 4.4 GB file (research log 98): RAR 7 compression, a 4,224 MiB dictionary.
+    cdexp's decoder does not read it, bsdtar 3.7.7 and 7-Zip 26.05 refuse it, and RARLAB's unrar unpacks it: the
+    method says what it is, the refusal says what reads it, and the memory a tool is allowed is bounded by this
+    machine's, since the dictionary's size is the archive's word."""
+    import tempfile
+
+    from cdexp.archive import external
+    from cdexp.archive import rar as rarmod
+
+    fs = open_archive(open(HERE / "rar7" / "far-md8g.rar", "rb"))
+    (member,) = list(fs.entries())
+    assert member.size == 4_400_537_645 and member.info["method"] == "normal (RAR 7 compression, a 4224 MiB dictionary)"
+    assert rarmod._dict_size(5, member) == 4224 << 20
+    assert rarmod._dict5(4 << 10 | 3 << 7) == 2 << 20 and rarmod._dict5(3 << 10) == 1 << 20       # RAR 5's own
+    monkeypatch.setattr(external, "physical_memory", lambda: 64 << 30)
+    assert external._memory_switch(fs, member) == ["-smemx6g"]
+    for memory in (8 << 30, None):                      # a machine too small, or one that cannot say
+        monkeypatch.setattr(external, "physical_memory", lambda memory=memory: memory)
+        with pytest.raises(ArchiveError, match="more than half of this machine's"):
+            external._memory_switch(fs, member)
+    small = open_archive(open(HERE / "libarchive" / "rar5_solid.rar", "rb"))
+    assert external._memory_switch(small, next(iter(small.entries()))) == []
+    monkeypatch.undo()
+    unrar = shutil.which("unrar")
+    monkeypatch.setenv("PATH", "/nonexistent")
+    with pytest.raises(ArchiveError, match="install RARLAB's unrar to read it"):
+        fs.open(member)
+    if unrar is None or shutil.disk_usage(tmp_path).free < 40 << 30:
+        pytest.skip("unrar is not installed (or under 40 GiB free): the 4.4 GB member is not unpacked")
+    monkeypatch.setenv("PATH", str(Path(unrar).parent))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    digest = hashlib.sha256()
+    with open_archive(open(HERE / "rar7" / "far-md8g.rar", "rb")).open(member) as out:
+        for block in iter(lambda: out.read(1 << 22), b""):
+            digest.update(block)
+    assert digest.hexdigest() == "196a8422faf7c62115ab4f2dcb4d496ca9462f731d0c7a2562fd68996b989e06"

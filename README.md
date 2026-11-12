@@ -358,8 +358,9 @@ and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
 LZX and Quantum (Quantum with a caution: checked on one small sample); RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
-few rarer methods are read through libarchive's `bsdtar` or 7-Zip when one is installed; RAR 7 and RAR 1.5-2.6
-compression are handed to them too (no such archive was available to check whether they read it). PKWARE strong encryption with AES (SecureZIP), the file list too, is decrypted with the password; its other ciphers and certificates are listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
+few rarer methods are read through libarchive's `bsdtar` or 7-Zip when one is installed; RAR 1.5-2.6
+compression is handed to them too (no such archive was available to check whether they read it). RAR 7
+compression (a dictionary over 4 GiB) is read through RARLAB's `unrar` when it is installed: bsdtar and 7-Zip refuse it. PKWARE strong encryption with AES (SecureZIP), the file list too, is decrypted with the password; its other ciphers and certificates are listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
 [docs/design/archives.md](docs/design/archives.md).
 
@@ -614,6 +615,7 @@ listed here.
 | [indexed_gzip](https://github.com/pauldmccarthy/indexed_gzip) by Paul McCarthy, with zlib's zran | Optional (`[gzip]`): seek points of large gzip files saved in the cache, so a reopened .tar.gz is not decompressed again | zlib |
 | [python-zstandard](https://github.com/indygreg/python-zstandard) by Gregory Szorc, with [Zstandard](https://facebook.github.io/zstd/) by Meta | Optional (`[zstd]`, before Python 3.14): Zstandard-compressed tars, files and archive members | BSD-3-Clause |
 | [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (7z BCJ2 and PPMd, and RAR methods `rardec.py` lacks; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
+| [RARLAB](https://www.rarlab.com)'s `unrar` by Alexander Roshal | Optional, run as a separate program when installed: RAR members in RAR 7 compression, which the tools above refuse (`cdexp/archive/external.py`). None of its code is in cdexp | RARLAB's unrar licence (freeware) |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |
 | [AWS SDK for Python (Boto3)](https://github.com/boto/boto3), with [botocore](https://github.com/boto/botocore), [s3transfer](https://github.com/boto/s3transfer), [AWS CRT](https://github.com/awslabs/aws-crt-python) and [jmespath](https://github.com/jmespath/jmespath.py) | Optional (`[aws]`): the `aws` commands and reading EBS snapshots through the EBS direct APIs | Apache-2.0 (jmespath: MIT) |
 
@@ -697,6 +699,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   undefined, **Igor Pavlov**'s 7-Zip (`ZipStrong.cpp`, read for the algorithm only) and Microsoft's CryptDeriveKey
   documentation. The SecureZIP test archives come from **Gildas Lormeau**'s [zip.js](https://github.com/gildas-lormeau/zip.js)
   (BSD-3-Clause), kept in `tests/fixtures/archives/securezip/` with its licence.
+- RARLAB's **RAR 7.23** (trial version) made the encrypted RAR 5 volume sets and the RAR 7 compression sample in
+  [tests/fixtures/archives/rar7/](tests/fixtures/archives/rar7/README.md), from data generated for the purpose;
+  its `unrar` is their reference.
 - **libarchive**'s test archives (BSD-2-Clause): 42 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make. **libmspack**'s Quantum test cabinets (Stuart Caie,

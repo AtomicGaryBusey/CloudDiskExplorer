@@ -2075,7 +2075,37 @@ fault in cdexp's VSS reader.
   security review). A file deleted before the snapshot and its record used again
   since has a sequence number at least as high today, so it is not taken for one.
 
-## 98. Open questions
+## 98. RAR 7.23's own archives: encrypted volume sets, and RAR 7 compression (2026-11-12)
+
+RARLAB's `rar` 7.23 for macOS (trial version, downloaded with the owner's OK) made what no free tool could: RAR 5
+volume sets with encryption, and an archive in RAR 7 compression. Each was checked against the files packed and
+against RARLAB's `unrar`.
+
+- **An encrypted member in more than one volume was read wrong.** cdexp decrypted each volume's piece from its own
+  header's IV, whole AES blocks only. RAR writes one CBC stream over the member's pieces: every volume's header
+  repeats the first's salt and IV, and a piece ends where its volume does (61,178, 61,177 and 27,645 bytes of a
+  stored 150,000-byte file: none a multiple of 16). Decrypted as one stream the stored file is byte for byte the
+  original; piece by piece it is right up to the last whole block of the first volume and wrong after. Compressed
+  members then failed their checksum, or their block headers. Fixed: pieces whose headers give the same key and IV
+  are one stream; a piece that gives another starts anew, as before (RAR 3/4's volumes each have a salt: not
+  seen, as RAR 7 does not write RAR 4).
+- **The joined member's checksum came from the wrong piece.** With `-p` (the data encrypted, the names not) the
+  last piece's header has the file's CRC-32 keyed into a MAC, and each earlier piece's has the plain CRC-32 of its
+  own packed part. The join kept an earlier piece's as the file's, so a member in three volumes or more failed
+  `check-archive` and its read. Fixed: the last piece's, in whichever form.
+- **RAR 7 compression** (algorithm version 1) is written only for a dictionary over 4 GiB, and RAR cuts the
+  dictionary to the data, so a sample needs more than 4 GiB of data: a sparse 4.4 GB file gave a 594 KB archive
+  with `-md=4224m` (128 KiB doubled 15 times, plus one 32nd: bits 15-19 of the compression information).
+  bsdtar 3.7.7 refuses it ("Declared dictionary size is not supported") and so does 7-Zip 26.05, with any memory
+  limit ("Unsupported Method"); `unrar` unpacks it in 16 s. cdexp now runs `unrar` for such members when it is
+  installed, allowing it the dictionary's memory only up to half the machine's (the size is the archive's word),
+  and its messages name what it is and what reads it. cdexp's own decoder does not read it: libarchive's, which
+  it is a port of, does not either, and unrar's source may not be used for it.
+
+Not checked: RAR 3/4 encrypted volume sets; a RAR 7 dictionary that is a power of two (8 GiB and up needs more
+memory than this machine has to pack); `unrar` on Windows and Linux.
+
+## 99. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

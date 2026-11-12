@@ -26,6 +26,8 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | Files opened with `os.open` | binary | binary | text mode unless `O_BINARY` is given: added where cdexp reads or writes through a descriptor | `private.open_new`, `gcp_reader`, bundle openers | handled, untested on Windows |
 | **libarchive's bsdtar** (members in methods cdexp does not decode) | part of macOS | a package (`libarchive-tools`) | Windows 10 and later ship it as `System32\tar.exe`: taken by its full path, never a `tar.exe` from the PATH (Git's is GNU tar), and only when `--version` says bsdtar | `archive/external.bsdtar` | handled, untested on Windows |
 | 7-Zip (the fallback for the same members) | `7zz` (Homebrew) | `7z`/`7zz` | `7z.exe` if installed | `archive/external` | handled |
+| RARLAB's unrar (RAR 7 compression, which the two above refuse) | `unrar` on the PATH | `unrar` on the PATH | `unrar.exe` on the PATH | `archive/external._extract_unrar` | handled; untested on Windows and Linux |
+| The machine's memory, to bound what a tool may take for a RAR 7 dictionary | `os.sysconf` | `os.sysconf` | not available: such a member is not tried | `archive/external.physical_memory` | a gap on Windows |
 | Console output | UTF-8 | UTF-8 | redirected output is set to UTF-8 with LF; a console is left alone | `cli._utf8_redirected_output` | handled |
 | Connection errors in words | `Connection refused` | as macOS | `WinError 10061` | `blob._plain_failure` | handled |
 | A file held open | can be deleted | can be deleted | cannot be deleted while open (`WinError 32`) | (tests) | known |
