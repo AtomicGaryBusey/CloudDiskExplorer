@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -1072,17 +1072,45 @@ class App:
             files, size = side.index.db.execute(
                 "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM entries WHERE kind = 'file' AND deleted = 0" + where,
                 args).fetchone()
-        return {"root": root, "chosen": root != "/" and not given, "files": files, "bytes": size}
+            gone, gone_size = side.index.db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM entries WHERE kind = 'file' AND deleted = 1" + where,
+                args).fetchone()
+        # the deleted entries a diff with `deleted` also reads, apart: their sizes are what the entries say, and a
+        # deleted file's contents are often not all there to read
+        return {"root": root, "chosen": root != "/" and not given, "files": files, "bytes": size,
+                "deleted_files": gone, "deleted_bytes": gone_size}
 
     def unread_under(self, name, label, under) -> str | None:
         """find's note when `under` is a directory the index build could not list, or under one: an empty or short
         result there is the index's gap, not the volume's (the cdexp MCP server's round r1109: /usr/php, which the
         build could not read, found nothing and looked empty)."""
-        if not under:
-            return None
         state = self.volume(name, label)
         with state.index_lock:
-            return cli.unread_note(state.require_index(), under)
+            index = state.require_index()
+            above = cli.unread_note(index, under) if under else None
+            if above:
+                return above
+            # Unread folders below `under` (anywhere, with none given) could hold matches too: a find for a name
+            # that matches nothing is then not an absence (asked by the MCP server, 2026-11-12: its offers were
+            # decided by finds with no `under`, which said nothing of the index's gaps)
+            total = int(index.meta().get("unreadable_dirs") or 0)
+            if not total:
+                return None
+            root = "/" + under.strip("/") if under and under.strip("/") else "/"
+            known = list(index.unreadable())
+            low = root.lower()      # any case: a folder flagged that need not be is the safe mistake
+            inside = [p for p in known if root == "/" or p.lower() == low or p.lower().startswith(low + "/")]
+            unnamed = max(0, total - len(known))        # counted, not named: they could be anywhere
+            if not inside and not unnamed:
+                return None
+            where = "the volume" if root == "/" else root
+            shown = ", ".join(inside[:3]) + (f" and {len(inside) - 3} more" if len(inside) > 3 else "")
+            return (f"{len(inside) + unnamed if root == '/' else len(inside)} folder(s) under {where} could not be "
+                    f"read when the index was built" + (f" ({shown})" if shown else "") +
+                    (f"; {unnamed} more on the volume are not named and may be under it" if unnamed and root != "/"
+                     else "") +
+                    ": what they hold is missing from the index, so a match there is not found and no match is not "
+                    "an absence; index the volume again to try them again")
 
     # -- time zone and registry -----------------------------------------------------------------
 

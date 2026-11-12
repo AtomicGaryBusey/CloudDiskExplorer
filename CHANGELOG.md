@@ -85,6 +85,12 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Changed:** the API's `find` flags (`X-Cdexp-Unread: 1`, with a note naming them) the folders the index build
+  could not read that lie below `under`, or anywhere on the volume with no `under`: a search that matched nothing
+  there is not an absence. It had flagged only an `under` at or below such a folder (feature
+  `find-unread-anywhere`; asked by the MCP server, whose offers were decided by such finds).
+- **Added:** `diff-root`'s `deleted_files` and `deleted_bytes`, for a diff that includes deleted entries (feature
+  `diff-root-deleted`).
 - **Added:** `diff-root` also gives `files` and `bytes`: the live files under the root in the index and the sum of
   their logical sizes, for sizing a side before a job (feature `diff-root-bytes`; asked by the MCP server, whose
   sizing by `find` stopped at find's limit). Not the bytes on disk: the index does not hold those.
@@ -102,7 +108,7 @@ program a hook runs is always shown, only its arguments withheld.
   built; a `404` under such a folder has `unread: true` (feature `unread-flag`). An ext folder's `ls` carries
   `X-Cdexp-Indexed`, `X-Cdexp-Slack-Names` and `X-Cdexp-Slack-State` (`read`, `capped`, `not-read`) (feature
   `ls-slack-counts`).
-- **Fixed (tests), from a full run of the suite on 2026-11-12** (3,210 passed, 24 skipped, in four parts; part 4
+- **Fixed (tests), from a full run of the suite on 2026-11-12** (3,212 passed, 26 skipped, in four parts; part 4
   rerun file by file after its disk watcher stopped it):
   - `test_registry.py`'s route test failed since a9865a5 for the same reason as the two below; `fs_locked` now asks
     for the disk's name only when it has to wait, so a stand-in volume without one works.

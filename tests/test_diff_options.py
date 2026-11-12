@@ -644,16 +644,18 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     from cdexp.gui import server as gui_server
     from cdexp.gui.state import ApiError
 
+    NONE_GONE = {"deleted_files": 0, "deleted_bytes": 0}
+
     def ask(index, **query):
         state = types.SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index)
         app = types.SimpleNamespace(volume=lambda name, label: state)
         return gui_server.App.diff_root(app, "d", "0", query)
 
-    assert ask(a) == {"root": "/2026-01-01-000000.backup", "chosen": True, "files": 1, "bytes": 1}
-    assert ask(b) == {"root": "/", "chosen": False, "files": 1, "bytes": 1}
+    assert ask(a) == {"root": "/2026-01-01-000000.backup", "chosen": True, "files": 1, "bytes": 1, **NONE_GONE}
+    assert ask(b) == {"root": "/", "chosen": False, "files": 1, "bytes": 1, **NONE_GONE}
     assert ask(a, root="/2026-01-01-000000.backup/") == {"root": "/2026-01-01-000000.backup", "chosen": False,
-                                                         "files": 1, "bytes": 1}
-    assert ask(a, root="/") == {"root": "/", "chosen": False, "files": 1, "bytes": 1}
+                                                         "files": 1, "bytes": 1, **NONE_GONE}
+    assert ask(a, root="/") == {"root": "/", "chosen": False, "files": 1, "bytes": 1, **NONE_GONE}
     # the live files under the folder alone: not a folder beside it whose name begins the same, not a deleted file
     sized = _index(tmp_path / "sized", [("/d", "dir", 0, 5, None, None, 0), ("/d/a", "file", 100, 6, SEC, SEC, 0),
                                         ("/d/sub", "dir", 0, 7, None, None, 0),
@@ -661,8 +663,11 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
                                         ("/d/gone", "file", 1000, 9, SEC, SEC, 1),
                                         ("/d2", "dir", 0, 10, None, None, 0), ("/d2/c", "file", 5000, 11, SEC, SEC, 0),
                                         ("/d.txt", "file", 7, 12, SEC, SEC, 0)])
-    assert ask(sized, root="/d") == {"root": "/d", "chosen": False, "files": 2, "bytes": 123}
-    assert ask(sized) == {"root": "/", "chosen": False, "files": 4, "bytes": 5130}
+    assert ask(sized, root="/d") == {"root": "/d", "chosen": False, "files": 2, "bytes": 123,
+                                     "deleted_files": 1, "deleted_bytes": 1000}
+    assert ask(sized) == {"root": "/", "chosen": False, "files": 4, "bytes": 5130,
+                          "deleted_files": 1, "deleted_bytes": 1000}
+    assert ask(sized, root="/d2")["deleted_files"] == 0 and "diff-root-deleted" in gui_server.FEATURES
     assert ask(sized, root="/d/sub")["bytes"] == 23 and "diff-root-bytes" in gui_server.FEATURES
     with pytest.raises(ApiError, match="not a folder on 0"):
         ask(a, root="/2026-01-01-000000.backup/x.txt")

@@ -124,8 +124,16 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     assert json.loads(raw) == [] and "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(
         " ", "%20")
     assert response.getheader("X-Cdexp-Unread") == "1"
-    response, _ = server.request("GET", vol_url("t", label, "find", pattern="*", under="/"))
+    # a find from above the unread folder, or with no `under`, could have matched inside it: flagged too (asked by
+    # the MCP server, 2026-11-12: its offers were decided by finds with no `under`, which said nothing of the gap)
+    for query in ({"under": "/"}, {}, {"under": f"/{windows}"}, {"under": f"/{windows.swapcase()}"}):
+        response, _ = server.request("GET", vol_url("t", label, "find", pattern="hello.txt", **query))
+        note = (response.getheader("X-Cdexp-Note") or "").replace("%20", " ")
+        assert response.getheader("X-Cdexp-Unread") == "1", query
+        assert "1 folder(s) under" in note and "no match is not an absence" in note and "System32" in note, query
+    response, _ = server.request("GET", vol_url("t", label, "find", pattern="*", under="/elsewhere"))   # none under it
     assert response.getheader("X-Cdexp-Note") is None and response.getheader("X-Cdexp-Unread") == "0"
+    assert "find-unread-anywhere" in server.json("GET", "/api/info")["features"]
     # the same as a flag that names no text (the MCP server's security review, 2026-11-12: the note begins with a
     # folder's path, which is evidence, so a client telling "not read" by the note's words could be fooled)
     response, _ = server.request("GET", vol_url("t", label, "ls", path=f"/{windows}/System32"))
