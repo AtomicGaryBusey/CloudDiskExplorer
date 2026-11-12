@@ -557,3 +557,51 @@ def test_a_replacement_is_seen_though_the_other_files_records_are_filtered_out(m
     (life,) = list(ops.run_journal(session, opts, lambda m: None).rows)
     assert life["file"] == "32433-9" and life["name_taken_by"].startswith("40-1, 0 s after this was deleted")
     assert life["deleted_as"].startswith("replaced: its name was taken by 40-1")
+
+
+def test_a_file_restored_from_the_bin_is_not_recycled(monkeypatch):
+    """The adversarial review of 2026-11-12: a file moved to the bin, restored ten seconds later and deleted an hour
+    after read "recycled ... deleted from it"; one restored and never deleted read "recycled" though it is live."""
+    from cdexp import ops
+
+    where = {(5, 5): "/Users/alice/Documents", (9, 9): "/$Recycle.Bin/S-1-5-21-1-2-3-1001"}
+
+    class Paths:
+        def __init__(self, fs, live):
+            pass
+
+        def learn_ahead(self, record):
+            pass
+
+        learn = learn_ahead
+
+        def path(self, record):
+            return f"{where[record.parent]}/{record.name}"
+
+        def file_now(self, ref):
+            return "on the volume" if ref == (50, 1) else None
+
+    def rec(usn, reason, ref, parent, name, second):
+        return journal.Record(usn, 1_793_000_000_000_000_000 + second * 10 ** 9, reason, ref, parent, name, 0, 0, 0, 2)
+    records = []
+    for ref, name, deleted in (((40, 1), "secret.docx", True), ((50, 1), "kept.txt", False)):
+        records += [rec(len(records) + 1, 0x100, ref, (5, 5), name, 0),
+                    rec(len(records) + 2, 0x1000, ref, (5, 5), name, 20),
+                    rec(len(records) + 3, 0x2000 | 0x80000000, ref, (9, 9), "$RAB12CD", 20),        # into the bin
+                    rec(len(records) + 4, 0x1000, ref, (9, 9), "$RAB12CD", 30),
+                    rec(len(records) + 5, 0x2000 | 0x80000000, ref, (5, 5), name, 30)]              # and out again
+        if deleted:
+            records.append(rec(len(records) + 1, 0x200 | 0x80000000, ref, (5, 5), name, 3630))
+    monkeypatch.setattr(journal, "Paths", Paths)
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
+        mft=types.SimpleNamespace(get=lambda path: None))), disk=None,
+        index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *a: [])))
+    opts = types.SimpleNamespace(rules=None, ref=None, name=None, reason=None, since=None, until=None,
+                                 summary=False, lifecycles=True)
+    result = ops.run_journal(session, opts, lambda m: None)
+    lives = {r["file"]: r for r in result.rows}
+    said = lives["40-1"]["deleted_as"]
+    assert said.startswith("deleted: not from the Recycle Bin; it had been in the bin as /$Recycle.Bin/")
+    assert "moved out of it to /Users/alice/Documents/secret.docx" in said
+    assert lives["50-1"]["deleted_as"] is None and result.summary["deleted_as"] == {"deleted": 1}

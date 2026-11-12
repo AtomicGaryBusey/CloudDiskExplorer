@@ -30,6 +30,19 @@ Three independent reviewers attacked the round's commits, each defect proved by 
 - **Linux `accounts`:** a name on two lines of `/etc/passwd` made a false "line moved" and compared the last
   line's fields: the first line is the one the system uses, the others say they are duplicates, and a note names
   them.
+- **Journal:** a file restored from the Recycle Bin read "recycled", and one deleted after its restore "deleted
+  from the bin": a move out of the bin ends it, and a delete counts only when it is in a bin.
+- **`clock-changes`:** records left by a fast clock that a logged change set back were taken for a slow clock; the
+  boot named could come before the records it was inferred from; a record with no record number aborted the
+  analysis (and `timeline --clock-corrected` with it); and each change read its whole log (8,000 changes: 4 s, now
+  0.06 s).
+- **`diff`:** an inner disk that is a container (a VMDK in an E01) found no acquisition, as the walk followed the
+  container's differencing parent; and an inner disk's time, a bound, was compared as exact: it orders the sides
+  only when its image was acquired before the other side's exact time (`images_older` otherwise).
+- **Remote reads:** `source_waiting` stayed set after a read was given up, for the rest of the job; a cancel during
+  a wait was followed by one more round of attempts.
+- **GUI jobs:** a log line that quotes an evidence file's name could set a job's progress (to 950): it is read
+  from the line's start only, and never past 1.
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400

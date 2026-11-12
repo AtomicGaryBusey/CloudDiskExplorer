@@ -498,6 +498,12 @@ class RemoteDisk(io.RawIOBase):
         waits = (PATIENT_WAITS if mine is not None and mine.get("patient") and not getattr(_probing, "on", False)
                  else ())
         began = time.monotonic()
+        told = False            # whether a wait was announced: it is taken back however the read ends
+
+        def clear():
+            if told and mine.get("waiting"):
+                mine["waiting"](None)
+
         for round_ in range(len(waits) + 1):
             final = round_ == len(waits)
             try:
@@ -510,20 +516,27 @@ class RemoteDisk(io.RawIOBase):
                 if final or not exc.retry or late or (stop is not None and stop.is_set()):
                     if not final and exc.retry:        # cancelled, or out of time, during an outage: given up
                         FAILED_REQUESTS.add(where(url or self.url), byte_range)
-                    raise
+                    clear()         # a read given up is not waiting any more (the adversarial review of 2026-11-12:
+                    raise           # source_waiting stayed set for the rest of the job)
                 if mine.get("waiting"):
                     mine["waiting"](f"the disk's source did not answer ({exc}); waiting {wait} s before trying "
                                     f"again ({round_ + 1} of {len(waits)})")
+                    told = True
                 if stop is not None:
-                    stop.wait(wait)
+                    if stop.wait(wait):     # cancelled during the wait: given up now, not after one more round
+                        FAILED_REQUESTS.add(where(url or self.url), byte_range)
+                        clear()
+                        raise
                 else:
                     time.sleep(wait)
                 continue
+            except BaseException:
+                clear()
+                raise
             if round_:
                 with FAILED_REQUESTS.lock:
                     mine["recovered"] += 1
-                if mine.get("waiting"):
-                    mine["waiting"](None)
+            clear()
             return response
         raise AssertionError("unreachable")
 

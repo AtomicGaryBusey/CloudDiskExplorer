@@ -1479,10 +1479,11 @@ def carved_ext_entry(volume, ref: int) -> dict | None:
         return None
     from . import extdeleted
 
-    first = getattr(volume.fs.sb, "s_first_ino", 11) or 11
-    if ref != 2 and ref < first:
-        # the file system's own (the journal, the resize inode ...), not a file: never shown as deleted or orphaned
-        raise ValueError(f"inode {ref} is one of the file system's own reserved inodes (below {first}), not a file")
+    # ext's own inodes are 1 to 10 (the journal is 8, the resize inode 7), by the format: not the superblock's
+    # s_first_ino, which is the evidence's to set, and raising it must hide nothing (the commit security review of
+    # a059f62). They are not files: never shown as deleted or orphaned
+    if ref != 2 and ref < 11:
+        raise ValueError(f"inode {ref} is one of the file system's own reserved inodes (1 to 10), not a file")
     inode = extdeleted.Layout(volume.fs).read_inode(ref)
     if inode is None:
         raise ValueError(f"inode {ref} is past the volume's inode tables")
@@ -1552,13 +1553,15 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             for found in extdeleted.dir_entries(layout.read_block(block), layout.inodes_count, layout.filetype) or ():
                 if found["state"] == "live":
                     live.setdefault(found["inode"], found["name"])
-                elif len(slack) <= MAX_EXT_SLACK_NAMES:
-                    slack.append((block, found))
+                    continue
+                key = (found["inode"], found["name"])
+                if key in seen or found["name"] in (b".", b".."):
+                    continue    # "." and ".." name no file and would read as a step of the path (the review)
+                # every distinct name of the blocks read is kept here (the blocks are the bound): a cap on this
+                # list let repeats of one name crowd the others out unsaid (the commit security review of a059f62)
+                seen.add(key)
+                slack.append((block, found))
     for block, found in slack:
-        key = (found["inode"], found["name"])
-        if key in seen or found["name"] in (b".", b".."):
-            continue        # "." and ".." name no file and would read as a step of the path (the review)
-        seen.add(key)
         if live.get(found["inode"]) == found["name"]:
             continue        # a stale copy of an entry that is live under the same name: nothing was deleted
         if len(out) >= MAX_EXT_SLACK_NAMES:

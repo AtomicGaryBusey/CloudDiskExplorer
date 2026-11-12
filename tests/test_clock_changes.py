@@ -201,3 +201,48 @@ def test_a_forward_jump_over_times_already_written_was_a_slow_clock_set_right(mo
     assert jump["stamped_early"] == 2 and jump["wrong_since"] is None
     assert rows[8]["already_past_old"] == 0 and rows[8]["slow_since"] is None
     assert any("already_past_old, for a clock set forward" in n for n in result.notes)
+
+
+def test_slow_clock_claims_only_what_the_log_shows(monkeypatch):
+    """The adversarial review of 2026-11-12. A fast clock a logged change set back leaves records past a later
+    forward jump's old time: they are before that logged change, and say nothing of a slow clock. A boot that came
+    before the past-old records is not when the clock went slow. A record with no record number aborted the
+    analysis. And each change looked at every record of its log."""
+    import time
+
+    def at(day, hour, minute=0):
+        return datetime.datetime(2021, 4, day, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)
+
+    def run(records):
+        logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
+        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+        result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+        return {r["record"]: r for r in result.rows}
+
+    change = "Microsoft-Windows-Kernel-General"
+    fast = [event(1, "EventLog", 6005, at(30, 10)), event(2, "Service Control Manager", 7036, at(30, 10, 5)),
+            event(3, "Service Control Manager", 7036, at(30, 10, 8)),
+            _rec(4, change, 1, {"OldTime": at(30, 10, 10), "NewTime": at(29, 10, 10)}),      # set back, logged
+            event(5, "EventLog", 6005, at(29, 10, 15)), event(6, "Service Control Manager", 7036, at(29, 10, 30)),
+            _rec(8, change, 1, {"OldTime": at(29, 11), "NewTime": at(29, 13)})]              # a resume, 2 h forward
+    rows = run(fast)
+    assert rows[4]["wrong_since"] and rows[8]["already_past_old"] == 0 and rows[8]["slow_since"] is None
+    early_boot = [event(1, "EventLog", 6005, at(29, 12)), event(2, "Service Control Manager", 7036, at(30, 0, 17)),
+                  event(3, "Service Control Manager", 7036, at(30, 0, 46)),
+                  event(4, "Service Control Manager", 7036, at(29, 19, 56)),
+                  _rec(5, change, 1, {"OldTime": at(29, 19, 58), "NewTime": at(30, 0, 58)})]
+    rows = run(early_boot)
+    assert rows[5]["already_past_old"] == 2 and rows[5]["slow_since"] is None and rows[5]["stamped_early"] is None
+    nameless = [event(None, "EventLog", 6005, at(29, 9)), event(1, "EventLog", 6005, at(29, 10)),
+                event(None, "Service Control Manager", 7036, at(29, 12)),
+                _rec(2, change, 1, {"OldTime": at(29, 11), "NewTime": at(29, 13)})]
+    assert run(nameless)[2]["large"]                                # no TypeError: the nameless records are passed by
+    many = [_rec(n, change, 1, {"OldTime": at(1, 1), "NewTime": at(1, 3)}) for n in range(1, 20_001)]
+    began = time.monotonic()
+    assert len(run(many)) == 20_000 and time.monotonic() - began < 20

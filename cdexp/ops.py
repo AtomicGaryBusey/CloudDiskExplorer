@@ -234,13 +234,24 @@ def run_journal(session, opts, log) -> Result:
                     renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
                         else pending_renames.get(tuple(record.ref))
                     into = paths.path(record) or ""
-                    if RECYCLE_BIN.match(into) and not (renamed_from and RECYCLE_BIN.match(renamed_from)) and \
-                            len(recycled) < MAX_LIFECYCLES:
-                        recycled.setdefault(show(record.ref), [into, cli._time_full(record.time)
-                                                               if record.time is not None else "an unknown time", None])
+                    when = cli._time_full(record.time) if record.time is not None else "an unknown time"
+                    from_bin = bool(renamed_from and RECYCLE_BIN.match(renamed_from))
+                    if RECYCLE_BIN.match(into) and not from_bin and \
+                            (len(recycled) < MAX_LIFECYCLES or show(record.ref) in recycled):
+                        # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
+                        # file recycled again after a restore starts afresh
+                        recycled[show(record.ref)] = [into, when, None, None, None]
+                    elif from_bin and not RECYCLE_BIN.match(into):
+                        # moved out of the bin (restored, or dragged out): it is not in it any more, and a delete
+                        # of it later, wherever it is, is not one from the bin (the adversarial review of
+                        # 2026-11-12: a restored file, and one deleted an hour after its restore, read "recycled")
+                        back = recycled.get(show(record.ref))
+                        if back is not None and back[2] is None:
+                            back[3], back[4] = into, when
                 if record.reason & 0x200 and recycled:      # FILE_DELETE: one of those deleted from the bin after
                     gone = recycled.get(show(record.ref))
-                    if gone is not None and gone[2] is None:
+                    if gone is not None and gone[2] is None and gone[3] is None and \
+                            RECYCLE_BIN.match(paths.path(record) or ""):
                         gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
                 if not wanted.match(record) and not (
                         unnamed is not None and unnamed.match(record) and (
@@ -488,14 +499,18 @@ def _lifecycles(records, result, recycled=None):
 
 def _deleted_as(life, recycled=None) -> str | None:
     """What a deleted file's lifecycle says its deletion was (see _lifecycles' note), None when it was not deleted.
-    `recycled`: [the path in a Recycle Bin it was renamed to, when, when it was deleted from there or None], when it
-    was; seen before any filter, so an exclude of the bin does not hide it."""
-    if recycled:
-        into, when, emptied = recycled
+    `recycled`: [the path in a Recycle Bin it was renamed to, when, when it was deleted from there or None, where it
+    was moved out of the bin to or None, when], when it was; seen before any filter, so an exclude of the bin does
+    not hide it."""
+    if recycled and recycled[3] is None:
+        into, when, emptied = recycled[:3]
         if emptied:
             return (f"recycled: moved into the Recycle Bin as {into} at {when}, then deleted from it at {emptied} (the "
                     f"bin emptied, or the item deleted there)")
         return f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
+    if recycled and life["deleted"]:        # moved out of the bin again, then deleted where it was
+        return (f"deleted: not from the Recycle Bin; it had been in the bin as {recycled[0]} from {recycled[1]}, and "
+                f"was moved out of it to {recycled[3]} at {recycled[4]} (restored) before this deletion")
     if not life["deleted"]:
         if str(life.get("file_now") or "").startswith("deleted"):
             # gone from the volume, with no FILE_DELETE among the records listed (the MCP server's round r1110b,
@@ -6097,15 +6112,29 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
                                  "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
                                 old, new))
-        events.sort()
+        # A record with no record number or no time (a crafted or damaged one) takes no part in any order below: it
+        # was sorted and compared, and aborted the analysis (the adversarial review of 2026-11-12)
+        events = [e for e in events if e[0] is not None]
+        events.sort(key=lambda e: e[0])
         times = [e[0] for e in events]
-        boots = [at for at, what, *_ in events if what in STARTS and at is not None]
+        boots = [at for at, what, *_ in events if what in STARTS]
         boot_records: dict = {}          # log path: [(record number, UTC ns)] of its boots, in record order
         for at, what, _, path, record in events:
-            if what in STARTS and at is not None:
+            if what in STARTS and record is not None:
                 boot_records.setdefault(path, []).append((record, at))
         for found_boots in boot_records.values():
             found_boots.sort()
+        ordered = {path: sorted((record, at) for record, at in found if record is not None and at is not None)
+                   for path, found in written.items()}             # each log's records, in record order
+        numbers = {path: [record for record, _ in found] for path, found in ordered.items()}
+        # each log's large changes, in record order: the stretch between two of them is one clock
+        large_records: dict = {}
+        for change, old, new in changes:
+            if change["large"] and change["record"] is not None:
+                large_records.setdefault(change["log"], []).append(change["record"])
+        for found_records in large_records.values():
+            found_records.sort()
+        budget = [5_000_000]            # records looked at for logged_again, in all: past it the count is not made
         # When a clock a large change set back had gone fast: the last boot logged before the change (set wrong at
         # boot from the hardware clock), or the last large change before it, whichever is later. A clock set forward
         # is most often one that stopped while the machine slept or a VM was paused, which nothing logs: its start
@@ -6115,32 +6144,47 @@ def run_clock_changes(session, opts, log) -> Result:
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None and new < old:
                 since = [at for at in boots if at <= old] + [at for at in corrected_to if at <= old and at != new]
-                if since:
-                    start = max(since)
-                    change["wrong_since"] = _ns_text(start)
-                    change["logged_again"] = sum(1 for record, at in written.get(change["log"], ())
-                                                 if record > change["record"] and at is not None and start <= at <= old)
+                if since and change["record"] is not None:
+                    start_at = max(since)
+                    change["wrong_since"] = _ns_text(start_at)
+                    mine = ordered.get(change["log"], ())
+                    first = bisect.bisect_right(numbers.get(change["log"], ()), change["record"])
+                    budget[0] -= len(mine) - first
+                    # many set-backs over a long log would look at every later record for each (the review: 8,000
+                    # changes took seconds, 10^5 hours): past the budget the count is not made, which timeline
+                    # --clock-corrected reads as "may have run again", and corrects nothing on
+                    change["logged_again"] = None if budget[0] < 0 else sum(
+                        1 for _, at in mine[first:] if start_at <= at <= old)
         # A clock set forward over times the same log had already written, on records before the change: the clock
         # had been set back with no change logged, most often at boot from a hardware clock kept in another zone
         # (local time read as UTC, or the reverse), and this change set it right (the MCP server's round r1110, item
-        # 10: on the Windows 10 desktop, a jump from 19:58 to 00:58 after records of 00:17 and 00:46). Then the boot
-        # before the change, in the log's own order, is when it went slow (slow_since), and the records written from
-        # it to the change are stamped about jump_seconds early
+        # 10: on the Windows 10 desktop, a jump from 19:58 to 00:58 after records of 00:17 and 00:46). Only the
+        # records since the log's last large change before this one are looked at: before it the clock was another
+        # (a fast clock a logged change set back leaves such records too, and they say nothing of this one). The
+        # boot after those records and before the change is when it went slow (slow_since), and the records
+        # written from it to the change with times up to the old time are stamped about jump_seconds early. Each
+        # stretch between two large changes is read once, so the whole is linear in the log
         for change, old, new in changes:
-            if not (change["large"] and old is not None and new is not None and new > old):
+            if not (change["large"] and old is not None and new is not None and new > old) or \
+                    change["record"] is None:
                 continue
-            mine = written.get(change["log"], ())
-            past = sum(1 for record, at in mine if record < change["record"] and at is not None and at > old)
-            change["already_past_old"] = past
-            if past:
-                boot = [(record, at) for record, at in boot_records.get(change["log"], ())
-                        if record < change["record"] and at <= old]
-                if boot:
-                    record, at = boot[-1]
-                    # not wrong_since, which timeline --clock-corrected acts on: a slow clock's times can be the
-                    # earlier session's too, on the right clock, so none is corrected
-                    change["slow_since"] = _ns_text(at)
-                    change["stamped_early"] = sum(1 for r, _ in mine if record <= r < change["record"])
+            mine, mine_numbers = ordered.get(change["log"], ()), numbers.get(change["log"], ())
+            before = large_records.get(change["log"], ())
+            at_change = bisect.bisect_left(before, change["record"])
+            last_change = before[at_change - 1] if at_change else -1
+            lo, hi = bisect.bisect_right(mine_numbers, last_change), bisect.bisect_left(mine_numbers, change["record"])
+            stretch = mine[lo:hi]
+            past = [record for record, at in stretch if at > old]
+            change["already_past_old"] = len(past)
+            if not past:
+                continue
+            # the boot that came after the last of those records: the slow session's start
+            after = [(record, at) for record, at in boot_records.get(change["log"], ())
+                     if past[-1] < record < change["record"] and at <= old]
+            if after:
+                record, at = after[0]
+                change["slow_since"] = _ns_text(at)
+                change["stamped_early"] = sum(1 for r, when in stretch if r >= record and when <= old)
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:
@@ -6176,14 +6220,19 @@ def run_clock_changes(session, opts, log) -> Result:
                                 "it was written on the fast clock (`timeline --clock-corrected` corrects those). A "
                                 "clock set forward had most often stopped (sleep, a paused VM) at a moment nothing "
                                 "logs: no wrong_since. already_past_old, for a clock set forward: the records the same "
-                                "log wrote before the change with times after its old time; when there are any, the "
-                                "clock had been set back with no change logged, most often at boot from a hardware "
+                                "log wrote before the change, since its last large change, with times after its old "
+                                "time; when there are any, the clock had most likely been set back with no change "
+                                "logged, most often at boot from a hardware "
                                 "clock kept in another zone, and this change set it right: slow_since is then the "
-                                "last boot the log wrote before it (its time on the slow clock), and stamped_early "
-                                "counts the records it wrote from that boot to the change, each stamped about "
-                                "jump_seconds early, while the records before that boot, with times past old_time, "
-                                "are on the right clock (an inference; `timeline --clock-corrected` does not "
-                                "correct these, as the earlier session can have written the same times rightly)")
+                                "first boot the log wrote after those records and before the change (its time on "
+                                "the slow clock; empty when there is none), and stamped_early counts the records "
+                                "from that boot to the change with times up to old_time, each stamped about "
+                                "jump_seconds early, while the records counted in already_past_old are on the "
+                                "right clock. Only records since the log's last large change before this one are "
+                                "looked at: before it the clock was another one (an inference; `timeline "
+                                "--clock-corrected` does not correct these, as the earlier session can have "
+                                "written the same times rightly). logged_again is empty when it was not counted "
+                                "(more records to look at than the analysis reads for it)")
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")
@@ -8935,8 +8984,10 @@ def _acquired(session, outer: bool = False):
     computer's local time), or None. With `outer`: (that, how many images out it was found: 0 the disk's own, 1 the
     image holding an inner disk, ...), so an inner disk (a VMDK in an E01) takes the acquisition of the image it was
     in (the MCP server's round r1110b, item 2: two VMDKs in E01s with acquisition dates had sides_order "not known")."""
-    disk = getattr(session, "disk", None)
-    for depth in range(8):
+    from .inner import InnerDisk
+
+    disk, depth = getattr(session, "disk", None), 0
+    for _ in range(32):
         here = getattr(disk, "disk", disk)          # the GUI's DiskView wraps the disk
         evidence = getattr(here, "evidence", None)
         value = (getattr(evidence, "details", None) or {}).get("acquired")
@@ -8944,7 +8995,15 @@ def _acquired(session, outer: bool = False):
             return (value, depth) if outer else value
         if not outer:
             return None
-        disk = getattr(here, "parent", None)        # an inner disk's: the image it is a file of
+        if isinstance(here, InnerDisk):             # a file of an opened volume: out to the image holding it
+            disk, depth = here.parent, depth + 1
+        elif isinstance(getattr(here, "fh", None), InnerDisk):
+            # a container (VMDK, VHD, VHDX, QCOW, VDI) opened from such a file: the file is its fh. Its `parent` is
+            # the disk it is a difference of, not the image it is in (the adversarial review of 2026-11-12: a VMDK
+            # in an E01, the very case, found nothing)
+            disk = here.fh
+        else:
+            break
         if disk is None:
             break
     return (None, 0) if outer else None
@@ -9019,26 +9078,28 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
     return rows
 
 
-def _side_time(session) -> tuple[int | None, str | None]:
-    """(UTC ns, what it rests on) of the moment a diff side shows: a shadow copy's creation, or an EnCase image's
-    acquisition in UTC; (None, None) when neither is known."""
+def _side_time(session) -> tuple[int | None, str | None, bool]:
+    """(UTC ns, what it rests on, whether it is only a bound) of the moment a diff side shows: a shadow copy's
+    creation, or an EnCase image's acquisition in UTC; (None, None, False) when neither is known. An inner disk's
+    time is the acquisition of the image it is a file in: its contents are no later than that, and can be much
+    earlier (a virtual machine not started for a year), so it is a bound, not the moment."""
     import datetime
 
     volume = getattr(session, "volume", None)
     created = getattr(volume, "created_ns", None)
     if created:
-        return created, f"shadow copy {getattr(volume, 'label', '?')} made {cli._time(created)}"
+        return created, f"shadow copy {getattr(volume, 'label', '?')} made {cli._time(created)}", False
     acquired, depth = _acquired(session, outer=True)
     if acquired and acquired.endswith(" UTC"):
         try:
             when = datetime.datetime.strptime(acquired, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)
         except ValueError:
-            return None, None
+            return None, None, False
         where = "its EnCase header" if not depth else (
             "the EnCase header of the image it is a file in" + (f", {depth} images out" if depth > 1 else "")
             + ": the parent's acquisition, which the inner disk's contents are no later than")
-        return int(when.timestamp()) * 1_000_000_000, f"acquired {acquired} ({where})"
-    return None, None
+        return int(when.timestamp()) * 1_000_000_000, f"acquired {acquired} ({where})", bool(depth)
+    return None, None, False
 
 
 def diff_order(a, b) -> dict:
@@ -9046,14 +9107,26 @@ def diff_order(a, b) -> dict:
     than the volume it is a copy of (the same source, its base label) even when no acquisition time is known; else
     the shadow copies' creation and the images' acquisition times are compared (the cdexp MCP server's round r1109:
     a live-first diff of a shadow copy read history backwards)."""
-    (ta, why_a), (tb, why_b) = _side_time(a), _side_time(b)
+    (ta, why_a, bound_a), (tb, why_b, bound_b) = _side_time(a), _side_time(b)
     labels = [getattr(getattr(s, "volume", None), "label", "") or "" for s in (a, b)]
     same_source = getattr(a, "source", None) is not None and getattr(a, "source", None) == getattr(b, "source", None)
     for older, (copy, base) in (("A", labels), ("B", labels[::-1])):
         if same_source and "@vss" in copy and copy.partition("@vss")[0] == base:
             return {"older": older, "basis": f"{copy} is a shadow copy of volume {base}"}
     if ta is not None and tb is not None and ta != tb:
-        return {"older": "A" if ta < tb else "B", "basis": f"A: {why_a}; B: {why_b}"}
+        first = "A" if ta < tb else "B"
+        # A bound is not a moment: an inner disk's contents are no later than its image's acquisition. The side
+        # whose bound is before the other side's exact moment is the earlier one; any other pairing with a bound
+        # is not ordered, and `images_older` says which image was acquired first (the adversarial review of
+        # 2026-11-12: two inner disks, and an inner disk against a later exact time, were ordered as if exact)
+        certain = (not bound_a and not bound_b) or (first == "A" and bound_a and not bound_b) or \
+            (first == "B" and bound_b and not bound_a)
+        if certain:
+            return {"older": first, "basis": f"A: {why_a}; B: {why_b}"}
+        return {"older": None, "images_older": first,
+                "basis": f"not known for certain: A: {why_a}; B: {why_b}. An inner disk shows a moment no later than "
+                         f"its image's acquisition, and possibly much earlier, so these times do not order the "
+                         f"sides; side {first}'s image was acquired first"}
     return {"older": None, "basis": "not known: neither side is a shadow copy of the other, and their times are not "
                                     "both known" if ta is None or tb is None else "both show the same moment"}
 

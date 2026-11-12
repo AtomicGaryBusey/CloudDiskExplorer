@@ -748,3 +748,43 @@ def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_
         httpd.server_close()
         app.analyses.close()
         app.library.close()
+
+
+def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypatch):
+    """The adversarial review of 2026-11-12: source_waiting was cleared only when a read recovered, so after a read
+    given up it stayed set for the rest of the job, and the disk's status kept taking its waiting branch. And a
+    cancel that came during a wait was followed by one more round of attempts."""
+    import threading
+
+    import pytest
+
+    from cdexp import blob
+
+    monkeypatch.setattr(blob.time, "sleep", lambda s: None)
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(256 * 1024))
+    server, url, gets = _faulty_server(image, lambda n, r: 502)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=64 * 1024)
+        said = []
+        with blob.FAILED_REQUESTS.counted(patient=True, waiting=said.append):
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert len(said) == len(blob.PATIENT_WAITS) + 1 and said[-1] is None and all(said[:-1])
+        # a cancel that comes while it waits: no further round
+        gets.clear()
+        stop = threading.Event()
+        said = []
+
+        def waiting(text):
+            said.append(text)
+            if text:
+                stop.set()              # cancelled during the first wait
+        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop, waiting=waiting) as mine:
+            disk.seek(128 * 1024)
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert len(gets) == blob.RETRIES and said[-1] is None and mine["count"] == 1
+    finally:
+        server.shutdown()

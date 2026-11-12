@@ -157,6 +157,14 @@ class GuiSession(cli.Session):
         return self._index
 
 
+def progress_of(message: str) -> float | None:
+    """A job's progress (0 to 1) from a log line that begins "checked N of M" or "read N of M"; None for any other.
+    At the line's start only, and never past 1: a line can quote evidence (diff's "opening the image PATH"), and a
+    file named "read 950 of 1 x.vmdk" set the progress to 950 (the adversarial review of 2026-11-12)."""
+    found = re.match(r"(?:checked|read) (\d{1,18}) of (\d{1,18})\b", message.strip())
+    return min(1.0, int(found[1]) / max(1, int(found[2]))) if found else None
+
+
 def results_dir() -> Path:
     path = cli.CONFIG / "gui" / "results"
     private.mkdir(path)
@@ -864,8 +872,7 @@ class Analyses:
             def log(message: str) -> None:
                 # "N of M ..." lines (fat-orphans, udf-history, free-search) give the job its progress; the line is
                 # kept before a cancel is taken, so a cancelled job says how far it got
-                found = re.search(r"\b(?:checked|read) (\d+) of (\d+)\b", message)
-                job.update(message.strip(), int(found[1]) / max(1, int(found[2])) if found else None)
+                job.update(message.strip(), progress_of(message))
                 job.check_cancelled()
 
             stored = None

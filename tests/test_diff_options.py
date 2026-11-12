@@ -560,7 +560,11 @@ def test_a_hashed_diff_says_how_far_it_is_and_a_cancel_stops_it_inside_a_file(tm
                           types.SimpleNamespace(only=None, hash=True), said.append)
     list(result.rows)
     assert said[0] == "read 0 of 3 paths compared, 0 bytes hashed"
-    assert any(", 4194304 bytes hashed" in line or "bytes hashed" in line for line in said[1:])
+    # each file is 64 pieces of 64 KiB on both sides: the last line counts every byte hashed
+    assert said[-1].endswith(f", {4 * 64 * (64 << 10)} bytes hashed") or any(
+        line.endswith(f", {4 * 64 * (64 << 10)} bytes hashed") for line in said)
+    counts = [int(line.split(", ")[1].split()[0]) for line in said]
+    assert counts == sorted(counts) and counts[-1] > counts[0]            # it moves, and never backwards
 
     def cancel(line):
         if "bytes hashed" in line and not line.endswith(", 0 bytes hashed"):
@@ -574,12 +578,13 @@ def test_a_hashed_diff_says_how_far_it_is_and_a_cancel_stops_it_inside_a_file(tm
     assert len(read) < 64                       # stopped inside the first file, not after it
 
 
-def test_the_gui_passes_its_log_to_diff():
-    import inspect
-
+def test_a_jobs_progress_comes_from_the_start_of_a_line_and_stays_within_one():
     from cdexp.gui import analysis
 
-    assert "ops.run_diff(a, b, opts, log)" in inspect.getsource(analysis)
+    assert analysis.progress_of("read 3 of 12 paths compared, 100 bytes hashed") == 0.25
+    assert analysis.progress_of("checked 5 of 5 free clusters") == 1.0
+    assert analysis.progress_of("opening the image /vm/read 950 of 1 backups.vmdk on side A") is None
+    assert analysis.progress_of("read 950 of 1 things") == 1.0 and analysis.progress_of("reading 3 files") is None
 
 
 def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
@@ -588,18 +593,36 @@ def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
     a = _index(tmp_path / "a", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
     b = _index(tmp_path / "b", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
 
-    def inner(ix, when):
+    import io
+
+    from cdexp.inner import InnerDisk
+
+    def e01(when):
+        return types.SimpleNamespace(evidence=types.SimpleNamespace(details={"acquired": when}))
+
+    def inner(ix, when, container=True):
         found = _session(ix)
-        outer = types.SimpleNamespace(evidence=types.SimpleNamespace(details={"acquired": when}))
-        found.disk = types.SimpleNamespace(evidence=None, parent=outer)          # an InnerDisk: its parent the E01
+        file = InnerDisk(io.BytesIO(), 0, e01(when), None, [], 1, "0:/vm.vmdk", "vm.vmdk")
+        # as cdexp opens it: a container (VmdkDisk) whose fh is the file, its `parent` the disk it is a difference of
+        found.disk = types.SimpleNamespace(evidence=None, fh=file, parent=None) if container else file
+        return found
+
+    def exact(ix, when):
+        found = _session(ix)
+        found.disk = e01(when)
         return found
     later, earlier = "2012-07-16 15:17:45 UTC", "2012-07-03 16:10:22 UTC"
-    _, _, result = _diff(inner(a, later), inner(b, earlier))
+    _, _, result = _diff(inner(a, later), inner(b, earlier, container=False))
     order = result.summary["sides_order"]
-    assert order["older"] == "B" and "the EnCase header of the image it is a file in: the parent's acquisition" \
-        in order["basis"]
+    # found through the container too; but two bounds do not order the sides (the adversarial review of 2026-11-12)
+    assert order["older"] is None and order["images_older"] == "B"
+    assert "the EnCase header of the image it is a file in: the parent's acquisition" in order["basis"]
     assert result.summary["acquired"] == {"a": later, "b": earlier}
     assert result.summary["acquired_from"] == {"a": "the image it is a file in", "b": "the image it is a file in"}
+    # an inner disk whose image was acquired before the other side's exact moment is the earlier; the reverse is not
+    assert _diff(inner(a, earlier), exact(b, later))[2].summary["sides_order"]["older"] == "A"
+    unsure = _diff(inner(a, later), exact(b, earlier))[2].summary["sides_order"]
+    assert unsure["older"] is None and unsure["images_older"] == "B"
 
 
 def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
