@@ -57,3 +57,9 @@ def test_event_logs_decode_alike_in_many_threads():
             for data, expect in zip(logs, alone):
                 assert decode(data) == expect
     assert _threads(work) == []
+
+
+def test_the_api_says_the_fix_is_in_place():
+    from cdexp.gui import server
+
+    assert cstructfix._patched and "parse-thread-safe" in server.FEATURES

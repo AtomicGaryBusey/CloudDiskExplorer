@@ -103,6 +103,7 @@ program a hook runs is always shown, only its arguments withheld.
   imported). Every dissect parser shares the fault, so other analyses run at the same time can have been affected
   in the same way; the command line, which parses in one thread, was not. An analysis that reported "a record
   could not be decoded" on a log whose checksums were good should be run again. Not reported upstream yet.
+  `GET /api/info` has the feature `parse-thread-safe` when the fix is in place, so a client can tell.
 - **Changed:** `clock-changes` names the log each of the event-log reader's notes is about, and the note for a
   record that cannot be decoded says the rest of that one chunk is not read, and the log's other chunks are.
 - **The MCP server's round r1112:** Linux `persistence`'s summary gives `kinds`, each kind as the rows spell it
