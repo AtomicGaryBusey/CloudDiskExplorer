@@ -116,7 +116,9 @@ program a hook runs is always shown, only its arguments withheld.
   two chunks of a Security log, their checksums good. Here, eight threads decoding two small logs lost records in
   77 of 96 decodes, and in none with the fix (`cdexp/cstructfix.py`, a lock per expression, applied when cdexp is
   imported). Every dissect parser shares the fault, so other analyses run at the same time can have been affected
-  in the same way; the command line, which parses in one thread, was not. An analysis that reported "a record
+  in the same way (measured since: eight threads walking an ext volume raised in 14 of 24 walks without the fix,
+  and an NTFS volume's records came out different in 22 of 24; none with it), and so can a route's read or an index
+  build that ran beside a job; the command line, which parses in one thread, was not. An analysis that reported "a record
   could not be decoded" on a log whose checksums were good should be run again. Not reported upstream yet.
   `GET /api/info` has the feature `parse-thread-safe` when the fix is in place, so a client can tell.
 - **Changed:** `clock-changes` names the log each of the event-log reader's notes is about, and the note for a

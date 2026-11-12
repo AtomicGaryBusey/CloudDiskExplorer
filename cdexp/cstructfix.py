@@ -12,6 +12,11 @@ runs of one build on the same images, one lost the records of two chunks of a Se
 decoded (MalformedElfChnkException)", the chunks' checksums good. Eight threads decoding two small logs here lost
 records in 81 of 96 decodes, one of them with no note at all.
 
+It is not only event logs: the evaluator runs for every ext inode read and every NTFS $FILE_NAME. Without the fix,
+eight threads walking a small ext volume raised in 14 of 24 walks, and walking an NTFS volume's MFT records came out
+different from one thread's walk in 22 of 24 (7 raised); with it, all 48 are right. So on a cdexp without the fix a
+route's read, or an index build, that parsed while a job parsed can have failed or read a wrong value too.
+
 `patch()` gives each Expression object a lock for its evaluation. Reported upstream when the owner decides
 (docs/upstream/issue-drafts/dissect.cstruct-expression-not-thread-safe.md).
 """

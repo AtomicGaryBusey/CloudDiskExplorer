@@ -21,6 +21,17 @@ when each thread has its own file and its own parser objects. With dissect.event
 decode their own copy of a small `.evtx` lose records in most runs: `ElfChnk.read` turns the error into
 `MalformedElfChnkException` and the chunk's remaining records are dropped.
 
+It is not only event logs. Eight threads that each walk their own copy of a small volume, compared with one
+thread's walk (a 10 µs switch interval, to make it frequent):
+
+| Reader | Raised | Different, no exception reached the caller | Right |
+|---|---|---|---|
+| dissect.extfs 3.x, every directory | 14 of 24 | 0 | 10 |
+| dissect.ntfs, every MFT record (per-record errors caught) | 7 of 24 | 15 | 2 |
+
+The expression is evaluated at read time in `ext4_inode._read`, in NTFS's `_FILE_NAME._read`, and in the event
+log's records.
+
 ## Reproduction
 
 ```python
