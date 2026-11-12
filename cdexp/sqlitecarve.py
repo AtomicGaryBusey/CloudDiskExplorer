@@ -23,6 +23,7 @@ MAX_SCHEMA_BYTES for the schema, MAX_TREE_STEPS pointers walked.
 from __future__ import annotations
 
 import re
+from collections import Counter
 import struct
 from dataclasses import dataclass, field
 
@@ -152,6 +153,11 @@ def parse_create(sql: str) -> Table | None:
     declared_types, key = {}, None
     for part in parts:
         words = part.strip().split()
+        # the first word up to a parenthesis: UNIQUE(x) and CHECK(x > 0) are constraints, not columns named so
+        lead = re.match(r"\w+", part.strip())
+        if lead and lead[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT") and \
+                part.strip()[len(lead[0]):][:1] in ("", " ", "\t", "\n", "\r", "("):
+            words = [lead[0].upper()] + words
         if words and words[0].upper() == "PRIMARY":
             single = re.match(r"(?i)^\s*PRIMARY\s+KEY\s*\(\s*[\"'`\[]?([^\s,)\"'`\]]+)[\"'`\]]?\s*(?:ASC|DESC)?\s*\)", part)
             key = single[1] if single else None
@@ -354,6 +360,42 @@ def wal_frames(wal: bytes):
         frame += 1
 
 
+def _why_no_tables(data: bytes | None, versions: list, name: str) -> str:
+    """Why no table was found, from what is there (the MCP server's round r1110b, item 3: a 28 KB FileZilla
+    queue.sqlite3 gave "tables none found" and nothing else, so an empty database and one not parsed read alike)."""
+    if not data:
+        return f"{name}: no table found: the file is empty, or its contents are not on the volume"
+    said = [f"{len(data)} bytes"]
+    if data.startswith(HEADER) and len(data) >= 100:
+        size = struct.unpack(">H", data[16:18])[0]
+        size = 65536 if size == 1 else size
+        counted = struct.unpack(">I", data[28:32])[0]
+        said.append(f"page size {size}, {counted} page(s) by its header, {len(data) // size if size else 0} in "
+                    f"the file")
+    pages = [page for _, _, page in versions]
+    zeros = sum(1 for page in pages if not page.strip(b"\0"))
+    if pages:
+        said.append(f"{zeros} of {len(pages)} page(s) all zeros")
+    kinds: Counter = Counter()
+    texts = []
+    budget = [MAX_SCHEMA_BYTES]
+    for _, number, page in versions:
+        for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
+                                                  budget=budget):
+            kind = str(values.get("type") or "?")
+            kinds[kind + (" (SQLite's own)" if str(values.get("name") or "").startswith("sqlite_") else "")] += 1
+            sql = str(values.get("sql") or "")
+            if kind == "table" and sql and parse_create(sql) is None and len(texts) < 2:
+                texts.append(sql[:120])
+    said.append("schema records: " + (", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) or "none"))
+    if texts:
+        said.append("CREATE TABLE statements not read here (WITHOUT ROWID, or a form this reader does not parse): "
+                    + "; ".join(repr(t) for t in texts))
+    elif not kinds:
+        said.append("no schema at all: a database with no table made yet, or one written over")
+    return f"{name}: no table found: " + "; ".join(said)
+
+
 def database_pages(data: bytes):
     """(page number, page) of a database file's pages."""
     if not data.startswith(HEADER) or len(data) < 100:
@@ -471,6 +513,8 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     if schema_budget[0] <= 0 or steps[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
+    if not tables:
+        notes.append(_why_no_tables(data, versions, name))
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
     if len(ordered) > MAX_TABLES:
         notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")

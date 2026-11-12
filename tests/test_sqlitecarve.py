@@ -267,3 +267,37 @@ def test_the_api_and_cli_take_sqlite():
     assert "sqlite" in server.FEATURES
     args = cli.build_parser().parse_args(["sqlite", "d", "/x.db", "--state", "older copy"])
     assert args.func is cli.cmd_sqlite and args.state == ["older copy"]
+
+
+def test_table_constraints_are_not_columns():
+    """UNIQUE(x) and CHECK(x > 0) as constraints, written without a space, were read as columns, so a table's
+    records matched with one column too many; a column whose name begins like one (unique_id) is still a column."""
+    table = sqlitecarve.parse_create("CREATE TABLE t(id INTEGER PRIMARY KEY, x BLOB, unique_id TEXT, check_n INT, "
+                                     "UNIQUE(x), CHECK(check_n>0), CONSTRAINT c FOREIGN KEY(x) REFERENCES u(y))")
+    assert table.columns == ["id", "x", "unique_id", "check_n"]
+
+
+def test_no_table_found_says_why(tmp_path):
+    """The MCP server's round r1110b, item 3: a 28 KB FileZilla queue.sqlite3 gave "tables none found" and nothing
+    more, so an empty database and one this reader did not parse read alike. The note gives the pages, how many are
+    zeros, the schema records found, and a CREATE TABLE it did not read."""
+    import sqlite3
+
+    empty = tmp_path / "empty.sqlite3"
+    sqlite3.connect(empty).execute("PRAGMA user_version = 1").connection.commit()
+    notes = []
+    tables, _ = sqlitecarve.read(empty.read_bytes(), None, "empty.sqlite3", notes)
+    assert not tables and any("no table found" in n and "page(s) by its header" in n and "schema records: none" in n
+                              and "no schema at all" in n for n in notes)
+    odd = tmp_path / "odd.sqlite3"
+    con = sqlite3.connect(odd)
+    con.execute("CREATE VIEW v AS SELECT 1")
+    con.commit()
+    con.close()
+    notes = []
+    tables, _ = sqlitecarve.read(odd.read_bytes(), None, "odd.sqlite3", notes)
+    said = next(n for n in notes if "no table found" in n)
+    assert "schema records: 1 view" in said and "0 of 1 page(s) all zeros" in said
+    notes = []
+    sqlitecarve.read(b"", None, "gone.sqlite3", notes)
+    assert any("the file is empty" in n for n in notes)

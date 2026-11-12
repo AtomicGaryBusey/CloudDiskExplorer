@@ -155,7 +155,7 @@ case), and the messages and docs on private files say what each platform does (p
   r1110b (2026-11-10, 18 runs, cdexp 68df846; r1110's fixes held, and its open asks came up again unchanged), new:
   1. (done 2026-11-11: the GUI never passed diff its job's log; progress every 2 s, inside a file too) diff with hash and into_images (two 8 GB VMDKs in remote E01s) gives no progress for 23 minutes, and its cancel
   does not stop it: bytes or files hashed of a total, and a size before hashing starts. 2. (done 2026-11-11: inner disks take their outer image's acquisition, labelled) inner disks' sides_order
-  "not known" though the outer E01s give acquisition dates: inherit them, labelled the parent's. 3. sqlite's "tables
+  "not known" though the outer E01s give acquisition dates: inherit them, labelled the parent's. 3. (done 2026-11-11: the pages, zeros and schema records said; UNIQUE(x) no longer a column) sqlite's "tables
   none found" with no reason: page count, a valid header, a schema found. 4. text-logs: syslog's "message repeated N
   times" not counted (auth.log's 450 Failed password lines against btmp's 1,298): a `repeated` column. 5. journal
   lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. fat-orphans and

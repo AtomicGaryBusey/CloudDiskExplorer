@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `sqlite`'s "tables none found" said nothing more, so an empty database and one the reader did not parse
+  read alike (a 28 KB FileZilla `queue.sqlite3`). A note now gives the file's size, its page size and count by the
+  header and in the file, how many pages are all zeros, the schema records found by type, and a `CREATE TABLE` it
+  did not read. And a table constraint written without a space (`UNIQUE(x)`, `CHECK(n>0)`) is no longer read as a
+  column, which had given that table's records one column too many to match.
 - **Fixed:** `diff` of two inner disks (VMDKs in E01s with acquisition dates) gave `sides_order` "not known". An
   inner disk now takes the acquisition of the image it is a file in, labelled as that image's in `basis`, and the
   summary's `acquired_from` says whose each side's time is.
