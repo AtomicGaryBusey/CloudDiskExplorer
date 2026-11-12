@@ -8,6 +8,7 @@ byte for byte (docs/research-log.md)."""
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -240,3 +241,11 @@ def test_at_refs_are_refused_where_entries_are_not_found_by_their_byte(env, tmp_
     fixturecopy.unpack(FIXTURES / "linux-ext4.img.gz", image)
     with pytest.raises(SystemExit, match="on UDF, FAT and exFAT; this volume is ext"):
         cli.main(["cat", str(image), "@at:4096"])
+
+
+def test_the_files_found_are_read_with_progress(env, disc, capsys):
+    """The MCP server's round r1110b, item 6: the job showed its scan's last line ("1 file entries") for minutes while
+    the files found were typed and hashed. That second phase says how far it is, in the form the GUI job reads."""
+    cli.main(["udf-history", "--format", "json", str(disc)])
+    said = capsys.readouterr().err
+    assert re.search(r"read 0 of \d+ file entries found, 0 bytes", said)

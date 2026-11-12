@@ -474,3 +474,9 @@ def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, win
     assert server.json("GET", vol_url("c", "0", "entry", path=f"@at:{at}"))["name"] == "secret notes.txt"
     listed = server.json("GET", vol_url("c", "0", "ls", path=f"@{at}"))
     assert [e["name"] for e in listed] == ["secret notes.txt"]
+
+
+def test_orphans_entries_are_read_with_progress(env, windows, capsysbinary):
+    """The MCP server's round r1110b, item 6: after the scan, the entries found are typed and hashed with progress."""
+    cli.main(["fat-orphans", "--format", "json", str(windows / "winorph.vhd")])
+    assert b"read 0 of 1 entries of the directories found, 0 bytes" in capsysbinary.readouterr().err

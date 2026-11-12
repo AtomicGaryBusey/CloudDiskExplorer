@@ -158,7 +158,7 @@ case), and the messages and docs on private files say what each platform does (p
   "not known" though the outer E01s give acquisition dates: inherit them, labelled the parent's. 3. (done 2026-11-11: the pages, zeros and schema records said; UNIQUE(x) no longer a column) sqlite's "tables
   none found" with no reason: page count, a valid header, a schema found. 4. (done 2026-11-11: `repeated`; auth.log 1,301 against btmp's 1,298) text-logs: syslog's "message repeated N
   times" not counted (auth.log's 450 Failed password lines against btmp's 1,298): a `repeated` column. 5. (done 2026-11-11: deleted_as "no delete record") journal
-  lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. fat-orphans and
+  lifecycles: `deleted` null for a wiped file whose file_now says deleted: a note on why. 6. (done 2026-11-11: the files found are read with progress) fat-orphans and
   udf-history: progress stuck at "1 file entries" for minutes: a figure that moves (clusters or bytes of the total).
   r1110c (2026-11-10, 18 runs, cdexp dfb932c; 0 leaks, 0 hallucinations, lnk-coverage's note in 10 runs), new:
   1. accounts `since_backup` misses a moved passwd line (the Linux web server's php at line 12, at line 29 in

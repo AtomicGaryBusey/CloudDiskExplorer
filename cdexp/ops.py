@@ -592,6 +592,22 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
                   "entry_offset"]
 
 
+def _reading_progress(log, total: int, what: str):
+    """tick(done, bytes read) for a job's second phase, reading what a scan found: a line at most every 2 s, "read N of
+    M WHAT, B bytes", which is the GUI job's progress and where its cancel is taken (the MCP server's round r1110b,
+    item 6: fat-orphans and udf-history showed their scan's last line, "1 file entries", for minutes while the files
+    found were typed and hashed)."""
+    state = {"said": 0.0, "bytes": 0}
+
+    def tick(done: int, more: int = 0, force: bool = False) -> None:
+        state["bytes"] += more
+        now = time.monotonic()
+        if force or now - state["said"] >= 2:
+            state["said"] = now
+            log(f"read {done} of {total} {what}, {state['bytes']} bytes")
+    return tick
+
+
 def run_fat_orphans(session, opts, log) -> Result:
     """FAT: deleted directories no directory names any more, found by the "." entry at the start of a free cluster
     (fatdeleted.orphan_scan), with what each still lists. Reads the first 64 bytes of every free cluster."""
@@ -653,6 +669,9 @@ def run_fat_orphans(session, opts, log) -> Result:
         return f"orphan@{cluster}" if cluster in orphans else f"cluster {cluster} (no directory found there)"
 
     def rows():
+        tick = _reading_progress(log, sum(len(entries) for _, _, entries in found), "entries of the directories found")
+        done = 0
+        tick(0, force=True)
         for cluster, parent, entries in found:
             here = folder_path(cluster)
             named = named_in.get(cluster)
@@ -669,6 +688,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "created": None, "modified": None, "accessed": None,
                        "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
             for entry, offset in entries:
+                done += 1
+                tick(done)
                 recovery = entry.recovery()
                 start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
                 runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
@@ -680,6 +701,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                         sha = hashlib.sha256()
                         for data in pieces():
                             sha.update(data)
+                            tick(done, len(data))
                         digest = sha.hexdigest()
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
                        "path": f"{here}/{entry.name}",
@@ -6939,7 +6961,10 @@ def run_udf_history(session, opts, log) -> Result:
                 f"path starts with {item.path.rstrip('/')}/")
 
     def rows():
-        for item in found:
+        tick = _reading_progress(log, len(found), "file entries found")
+        tick(0, force=True)
+        for done, item in enumerate(found, 1):
+            tick(done)
             version = item.version
             digest = target = None
             kind = {"file_type": None, "type_mismatch": None}
@@ -6963,6 +6988,7 @@ def run_udf_history(session, opts, log) -> Result:
                 try:
                     for data in udfhistory.chunks(fs, version):
                         sha.update(data)
+                        tick(done, len(data))
                         if out is not None:
                             out.write(data)
                 finally:
