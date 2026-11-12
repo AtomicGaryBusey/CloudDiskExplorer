@@ -2544,6 +2544,16 @@ stretch: 0 means the clock did not run it again while the log was kept, so a tim
 were set back (Windows Time and Parallels Tools, by an hour to 12 days, about a minute after a boot), none run again;
 the 882 forward ones were resumes.
 
+A clock set forward over times the same log had already written is another case. `already_past_old` counts the
+records the log wrote before the change with times after its old time. When there are any, the clock had been set
+back with no change logged, most often at boot from a hardware clock kept in another zone (local time read as UTC, or
+the reverse), and this change set it right. `slow_since` is then the last boot the log wrote before the change (its
+time on the slow clock), and `stamped_early` counts the records the log wrote from that boot to the change, each
+stamped about `jump_seconds` early; the records before that boot, the ones past `old_time`, are on the right clock.
+This is an inference too, and `timeline --clock-corrected` does not correct these times: the earlier session can
+have written the same times rightly. On the Windows 10 desktop the MCP server examined, a jump from 19:58 to 00:58
+came after records of 00:17 and 00:46.
+
 ### packages
 
 List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.

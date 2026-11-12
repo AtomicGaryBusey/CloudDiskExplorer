@@ -168,3 +168,36 @@ def test_an_unknown_count_corrects_nothing(monkeypatch):
         monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l, c=change(again): types.SimpleNamespace(rows=[c]))
         (window,) = ops.clock_windows(types.SimpleNamespace())
         assert (window["both"] == (1, 0)) == corrected, again
+
+
+def test_a_forward_jump_over_times_already_written_was_a_slow_clock_set_right(monkeypatch):
+    """The MCP server's round r1110, item 10: on the Windows 10 desktop a jump from 19:58 to 00:58 came after records
+    stamped 00:17 and 00:46. The clock had been set 5 h back at boot, with no change logged (a hardware clock read in
+    the wrong zone), and the jump set it right. already_past_old counts those records; slow_since is the boot before
+    the change in the log's order, and stamped_early what the log wrote from it to the change. Not wrong_since:
+    timeline --clock-corrected leaves a slow clock's times alone. A forward jump over no such records has none."""
+    def at(day, hour, minute=0):
+        return datetime.datetime(2021, 4, day, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)
+    system = [event(1, "EventLog", 6005, at(29, 12)),                           # an earlier boot, on the right clock
+              event(2, "Service Control Manager", 7036, at(30, 0, 17)),
+              event(3, "Service Control Manager", 7036, at(30, 0, 46)),
+              event(4, "EventLog", 6006, at(30, 0, 47)),
+              event(5, "Microsoft-Windows-Kernel-General", 12, at(29, 19, 55)),   # booted 5 h slow
+              event(6, "Service Control Manager", 7036, at(29, 19, 56)),
+              _rec(7, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(29, 19, 58), "NewTime": at(30, 0, 58)}),
+              _rec(8, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(30, 3), "NewTime": at(30, 4)})]
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = {r["record"]: r for r in result.rows}
+    jump = rows[7]
+    assert jump["already_past_old"] == 3 and jump["slow_since"].startswith("2021-04-29T19:55:00")
+    assert jump["stamped_early"] == 2 and jump["wrong_since"] is None
+    assert rows[8]["already_past_old"] == 0 and rows[8]["slow_since"] is None
+    assert any("already_past_old, for a clock set forward" in n for n in result.notes)

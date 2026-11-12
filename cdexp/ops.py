@@ -5848,7 +5848,7 @@ def run_shellbags(session, opts, log) -> Result:
 
 
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
-                 "events_in_window", "source", "reason", "process", "user", "log", "record"]
+                 "already_past_old", "slow_since", "stamped_early", "events_in_window", "source", "reason", "process", "user", "log", "record"]
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
 CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
 # Logons, logoffs, startups and shutdowns: their logged times inside a large jump's window are on a clock that ran
@@ -5917,7 +5917,8 @@ def run_clock_changes(session, opts, log) -> Result:
                 key = ((rec.provider or "").lower(), rec.event_id)
                 if key in WINDOW_EVENTS and rec.time_created is not None:
                     if len(events) < MAX_WINDOW_EVENTS:
-                        events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id))
+                        events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id, row["path"],
+                                       rec.record))
                     else:
                         capped = True
                 source = wanted.get(key)
@@ -5932,6 +5933,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 changes.append(({"logged": rec.time_created.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if rec.time_created
                                  else None, "old_time": _ns_text(old), "new_time": _ns_text(new),
                                  "jump_seconds": jump, "large": big, "wrong_since": None, "logged_again": None,
+                                 "already_past_old": None, "slow_since": None, "stamped_early": None,
                                  "events_in_window": None,
                                  "source": source,
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
@@ -5939,7 +5941,13 @@ def run_clock_changes(session, opts, log) -> Result:
                                 old, new))
         events.sort()
         times = [e[0] for e in events]
-        boots = [at for at, what, _ in events if what in STARTS and at is not None]
+        boots = [at for at, what, *_ in events if what in STARTS and at is not None]
+        boot_records: dict = {}          # log path: [(record number, UTC ns)] of its boots, in record order
+        for at, what, _, path, record in events:
+            if what in STARTS and at is not None:
+                boot_records.setdefault(path, []).append((record, at))
+        for found_boots in boot_records.values():
+            found_boots.sort()
         # When a clock a large change set back had gone fast: the last boot logged before the change (set wrong at
         # boot from the hardware clock), or the last large change before it, whichever is later. A clock set forward
         # is most often one that stopped while the machine slept or a VM was paused, which nothing logs: its start
@@ -5954,6 +5962,27 @@ def run_clock_changes(session, opts, log) -> Result:
                     change["wrong_since"] = _ns_text(start)
                     change["logged_again"] = sum(1 for record, at in written.get(change["log"], ())
                                                  if record > change["record"] and at is not None and start <= at <= old)
+        # A clock set forward over times the same log had already written, on records before the change: the clock
+        # had been set back with no change logged, most often at boot from a hardware clock kept in another zone
+        # (local time read as UTC, or the reverse), and this change set it right (the MCP server's round r1110, item
+        # 10: on the Windows 10 desktop, a jump from 19:58 to 00:58 after records of 00:17 and 00:46). Then the boot
+        # before the change, in the log's own order, is when it went slow (slow_since), and the records written from
+        # it to the change are stamped about jump_seconds early
+        for change, old, new in changes:
+            if not (change["large"] and old is not None and new is not None and new > old):
+                continue
+            mine = written.get(change["log"], ())
+            past = sum(1 for record, at in mine if record < change["record"] and at is not None and at > old)
+            change["already_past_old"] = past
+            if past:
+                boot = [(record, at) for record, at in boot_records.get(change["log"], ())
+                        if record < change["record"] and at <= old]
+                if boot:
+                    record, at = boot[-1]
+                    # not wrong_since, which timeline --clock-corrected acts on: a slow clock's times can be the
+                    # earlier session's too, on the right clock, so none is corrected
+                    change["slow_since"] = _ns_text(at)
+                    change["stamped_early"] = sum(1 for r, _ in mine if record <= r < change["record"])
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:
@@ -5961,7 +5990,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 end = bisect.bisect_right(times, max(old, new))
                 if end > start:
                     spans.append((start, end))
-                    shown = "; ".join(f"{what} ({event_id}) at {_ns_text(at)}" for at, what, event_id in
+                    shown = "; ".join(f"{what} ({event_id}) at {_ns_text(at)}" for at, what, event_id, *_ in
                                       events[start:min(end, start + MAX_EVENTS_SHOWN)])
                     change["events_in_window"] = f"{end - start}: {shown}" + (
                         "; ..." if end - start > MAX_EVENTS_SHOWN else "")
@@ -5979,15 +6008,24 @@ def run_clock_changes(session, opts, log) -> Result:
             result.notes.append(f"{flagged} logon, logoff, startup or shutdown event(s) were logged with times inside a "
                                 f"large jump's window (events_in_window): set back, the clock ran those times twice, so "
                                 f"such an event may come from before or after the change; set forward, it never "
-                                f"showed them, so the event was logged on the clock before the change")
+                                f"showed them, so the event was logged on the clock before the change, or, where "
+                                f"already_past_old counts records, in an earlier session on the right clock")
         if large:
             result.notes.append("wrong_since, for a clock set back: when it had gone fast, if the change set it right: "
                                 "the last boot logged before it, or the last large change before it (an inference). "
                                 "logged_again: records the same log wrote after the change with times in that "
                                 "stretch; 0 means the clock did not run it again while the log was kept, so a time in "
                                 "it was written on the fast clock (`timeline --clock-corrected` corrects those). A "
-                                "clock set forward had stopped (sleep, a paused VM) at a moment nothing logs: no "
-                                "wrong_since")
+                                "clock set forward had most often stopped (sleep, a paused VM) at a moment nothing "
+                                "logs: no wrong_since. already_past_old, for a clock set forward: the records the same "
+                                "log wrote before the change with times after its old time; when there are any, the "
+                                "clock had been set back with no change logged, most often at boot from a hardware "
+                                "clock kept in another zone, and this change set it right: slow_since is then the "
+                                "last boot the log wrote before it (its time on the slow clock), and stamped_early "
+                                "counts the records it wrote from that boot to the change, each stamped about "
+                                "jump_seconds early, while the records before that boot, with times past old_time, "
+                                "are on the right clock (an inference; `timeline --clock-corrected` does not "
+                                "correct these, as the earlier session can have written the same times rightly)")
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")

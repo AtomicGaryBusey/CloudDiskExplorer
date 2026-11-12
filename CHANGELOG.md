@@ -6,6 +6,12 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `clock-changes` explains a forward jump over times the log had already written (on the Windows 10
+  desktop, 19:58 to 00:58 after records of 00:17 and 00:46): `already_past_old` counts those records, and when there
+  are any, the clock had been set back with no change logged, most often at boot from a hardware clock kept in
+  another zone. `slow_since` is the boot before the change, in the log's order, and `stamped_early` the records
+  written from it to the change, each about `jump_seconds` early. `timeline --clock-corrected` leaves these alone
+  (feature `clock-changes-slow`).
 - **Fixed:** the journal's lifecycles gave a file moved to the Recycle Bin no `deleted_as`, and with the bin excluded
   (`--exclude '/$Recycle.Bin/*'`) its deletion was lost: only the rename away from its folder was left. `deleted_as`
   is now `recycled: ...`, naming its path in the bin (`$Recycle.Bin`, `RECYCLER` or `RECYCLED`), when it was moved
