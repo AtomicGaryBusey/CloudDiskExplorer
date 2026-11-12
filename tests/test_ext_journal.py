@@ -949,3 +949,61 @@ def test_ls_pages_a_folders_slack_names_by_offset_and_limit(tmp_path, monkeypatc
         httpd.shutdown()
         httpd.server_close()
         app.library.close()
+
+
+def test_deleted_names_that_share_an_inode_number_say_so():
+    """The MCP server's round r1112: two deleted names of /tmp shown with one inode's size and times, as if each
+    were that file. The fields are the last holder's: each row says how many names give the number."""
+    from cdexp import cli
+
+    data, facts = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    bs = fs.block_size
+    folder_block = fs.get("/home/alice").dataruns()[0][0]
+    layout = extdeleted.Layout(fs)
+    gone = next(e for e in extdeleted.dir_entries(layout.read_block(folder_block), layout.inodes_count,
+                                                  layout.filetype) if e["name"] == b"notes.txt")
+    at = folder_block * bs + gone["offset"] + 20        # a second name left in the slack, for the same inode
+    struct.pack_into("<IHBB", data, at, facts["inode"], 16, 5, 1)
+    data[at + 8:at + 13] = b"other"
+    fs = _fs(data)
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    extras = {r["name"]: json.loads(r["ntfs"]) for r in slack}
+    assert {"notes.txt", "other"} <= set(extras)
+    for name in ("notes.txt", "other"):
+        assert extras[name]["inode"] == facts["inode"] and extras[name]["inode_names"] == 2
+        assert f"2 deleted names of this folder give inode {facts['inode']}" in extras[name]["carved"]
+    alone = [e for n, e in extras.items() if n not in ("notes.txt", "other")]
+    assert all(e["inode_names"] == 1 and "deleted names of this folder give" not in e["carved"] for e in alone)
+
+
+def test_a_deleted_inode_whose_size_was_cleared_has_no_size_not_zero():
+    """The MCP server's round r1112: ext3 and ext4 clear a deleted inode's size with its block map, and "size 0"
+    read as an empty file. The size is not known, and the row says so."""
+    from cdexp import cli
+
+    data, facts = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    bs = fs.block_size
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x04, 0)            # i_size_lo
+    struct.pack_into("<I", data, slot + 0x6C, 0)            # i_size_high
+    data[slot + 0x28:slot + 0x28 + 60] = bytes(60)          # i_block: no extents, no block map
+    fs = _fs(data)
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    row = next(r for r in slack if r["name"] == "notes.txt")
+    extra = json.loads(row["ntfs"])
+    assert row["size"] is None and extra["size_cleared"] is True and row["ref"] == facts["inode"]
+    assert "its size is not known: the inode's is 0, cleared with its blocks" in extra["carved"]
+    # and ext-deleted, with no journal copy to give the size: none, said in recovery (it showed 0)
+    (found,) = [r for r in _run(bytes(data), "ext-deleted")[0] if r["inode"] == facts["inode"]]
+    assert found["size"] is None and "its size is not known: the inode's is 0" in found["recovery"]
+    # with the journal's copy of the inode, the size is the copy's
+    (kept,) = [r for r in _run(_deleted_image()[0], "ext-deleted")[0] if r["inode"] == facts["inode"]]
+    assert "size is not known" not in (kept["recovery"] or "")

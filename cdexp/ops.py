@@ -7843,6 +7843,12 @@ def run_ext_deleted(session, opts, log) -> Result:
             else:
                 recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
             size = then["size"] if then is not None and not current else now["size"]
+            if size == 0 and not data and not current and then is None and statmod.S_ISREG(now["mode"]):
+                # ext3 and ext4 clear a deleted inode's size with its block map: 0 here is not "an empty file" (the
+                # MCP server's round r1112: 37292.c read as empty). Unknown, and said
+                size = None
+                recovery += "; its size is not known: the inode's is 0, cleared with its blocks when it was " \
+                            "deleted (a file that was empty reads the same)"
             target = extdeleted.name_text(data) if data and now["kind"] == "symlink" else None
             if runs and not data and size > budget["bytes"]:
                 recovery += f"; not hashed or typed: the scan's {MAX_TOTAL_HASHED >> 30} GiB for that is used up"
@@ -7859,7 +7865,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                         sha.update(chunk)
                     digest = sha.hexdigest()
             yield {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
-                   "gid": now["gid"], "size": now["size"], "links": now["links"],
+                   "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
                    # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime
                    "deleted": f"on the orphan list (deleted while open): next orphan inode {now['dtime']}"
                    if now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"]

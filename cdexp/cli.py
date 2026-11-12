@@ -1461,9 +1461,18 @@ def _ext_row(number: int | None, inode: dict, path: str, name: str, extra: dict,
         data = extdeleted.inline_data(inode)
         link = data.decode("utf-8", "surrogateescape") if data else None
     shown = kind or inode["kind"]
+    size = inode["size"]
+    if size == 0 and number is not None and shown not in ("dir", "directory", "symlink") and "i_block" in inode \
+            and not extdeleted.extents(inode) and not extdeleted.inline_data(inode):
+        # a deleted inode's size is cleared with its block map (ext3, ext4): 0 is not "an empty file"
+        size = None
+        extra = {**extra, "size_cleared": True}
+        if extra.get("carved"):
+            extra["carved"] += ("; its size is not known: the inode's is 0, cleared with its blocks when it was "
+                                "deleted (a file that was empty reads the same)")
     return {"id": None, "path": path, "parent_path": path.rsplit("/", 1)[0] or "/", "name": name,
             "kind": "dir" if shown in ("dir", "directory") else "symlink" if shown == "symlink" else "file",
-            "size": inode["size"], "ref": number, "deleted": 1, "btime": inode["crtime"], "mtime": inode["mtime"],
+            "size": size, "ref": number, "deleted": 1, "btime": inode["crtime"], "mtime": inode["mtime"],
             "ctime": inode["ctime"], "atime": inode["atime"], "fn_btime": None, "fn_mtime": None, "link": link,
             "streams": None, "attributes": None, "reparse_tag": None,
             "ntfs": json.dumps({**extra, "uid": inode["uid"], "gid": inode["gid"], "mode": inode["mode_octal"],
@@ -1564,6 +1573,13 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 # list let repeats of one name crowd the others out unsaid (the commit security review of a059f62)
                 seen.add(key)
                 slack.append((block, found))
+    # How many deleted names of this folder give each inode number: an inode's fields are its last holder's, so of
+    # several names with one number at most one is the file they describe (the MCP server's round r1112: two names
+    # of /tmp shown with one inode's times and size, as if both were that file)
+    sharing: dict = {}
+    for _block, found in slack:
+        if live.get(found["inode"]) != found["name"]:
+            sharing[found["inode"]] = sharing.get(found["inode"], 0) + 1
     for block, found in slack:
         if live.get(found["inode"]) == found["name"]:
             continue        # a stale copy of an entry that is live under the same name: nothing was deleted
@@ -1577,6 +1593,9 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         if held is not None and extdeleted.is_deleted(held):
             why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
                    f"number left them (most often this name's; ext-deleted weighs the names)")
+            if sharing.get(number, 0) > 1:
+                why += (f". {sharing[number]} deleted names of this folder give inode {number}: the fields are of "
+                        f"one file, the last to hold it, so they describe at most one of those names")
         else:
             ref = None          # another file's now, or none: nothing is read by it for this name
             if number in live:
@@ -1597,6 +1616,7 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                     "links": None, "dtime": None, "mode": 0}
         path = f"{folder['path'].rstrip('/')}/{name}"
         out.append(_ext_row(ref, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
+                                                       "inode_names": sharing.get(number, 1),
                                                        "block": block, "offset_in_block": found["offset"]},
                             found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "

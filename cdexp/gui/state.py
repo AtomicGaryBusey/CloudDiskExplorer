@@ -297,7 +297,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         if extra.get("carved"):
             found["carved"] = extra["carved"]
             found["ext_recovery"] = {k: extra.get(k) for k in ("inode", "uid", "gid", "mode", "links", "dtime",
-                                                               "block", "offset_in_block")}
+                                                               "block", "offset_in_block", "inode_names")}
     if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
         from ..cli import _ntfs_extra
 

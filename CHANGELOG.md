@@ -94,6 +94,12 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** ext: a deleted file whose inode has size 0 and no blocks left is shown with no size, not 0, in
+  `ext-deleted`, `ls` and `entry`, and the row says the size is not known: ext3 and ext4 clear it with the block
+  map at deletion, and 0 read as an empty file (the MCP server's round r1112). A file that was empty reads the same.
+- **Changed:** ext: deleted names of one folder that give the same inode number were each shown with that inode's
+  size, times and owner, as if each were the file. The fields are the last holder's, so at most one name's: each
+  such row says so, and `ext_recovery.inode_names` counts the names (the MCP server's round r1112).
 - **Changed:** a `browser-history` search row whose URL keeps the search in its fragment (Google Instant:
   `search?q=EARLIER...#q=THIS`) says so in `state`: the URL begins with the earlier search's terms, and a client
   that showed it cut read the row as a wrong pairing (the MCP server's round r1112; the pairing was right).
