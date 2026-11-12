@@ -85,6 +85,11 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** a `503 source_waiting`, and a disk's description while a read of it waits, carry `retry_after`: the
+  whole seconds until the waiting read tries the disk's source again, so a client can say "try again in about N s"
+  (feature `source-waiting-retry-after`; asked by the MCP server). It is when the answer can next change, not when
+  the source is back: that read may fail again and wait longer. A running job's own status does not carry it.
+  Tested with made-up waits, not a real outage.
 - **Added:** `evtx --ranges` (API `ranges`: true, feature `evtx-ranges`): one row per event log with its oldest and
   newest record's number and written time, read from the log's headers with no record decoded (536 bytes a 64 KiB
   chunk; an `.evt` is read whole). For telling whether a live log still holds a shadow copy's oldest record without

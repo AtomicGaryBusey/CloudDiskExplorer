@@ -10,6 +10,7 @@ continue while a long download holds the parser.
 from __future__ import annotations
 
 import io
+import math
 import json
 import os
 import re
@@ -108,12 +109,19 @@ class Waits:
     def __init__(self, on_change=None):
         self.lock = threading.Lock()
         self.by_thread: dict[int, str] = {}
+        self.until: dict[int, float] = {}       # by thread: when its wait ends (time.monotonic())
         self.on_change = on_change
+
+    def ends_in(self, seconds: float) -> None:
+        """The wait this thread is about to announce ends in `seconds` (blob's _request says so before the text)."""
+        with self.lock:
+            self.until[threading.get_ident()] = time.monotonic() + seconds
 
     def __call__(self, text: str | None) -> None:
         with self.lock:
             if text is None:
                 self.by_thread.pop(threading.get_ident(), None)
+                self.until.pop(threading.get_ident(), None)
             else:
                 self.by_thread[threading.get_ident()] = scrub(text)
         if self.on_change is not None:
@@ -122,6 +130,13 @@ class Waits:
     def text(self) -> str | None:
         with self.lock:
             return next(reversed(self.by_thread.values()), None)
+
+    def left(self) -> int | None:
+        """Whole seconds until the wait `text` names ends (at least 1), or None when no end was given for it."""
+        with self.lock:
+            thread = next(reversed(self.by_thread), None)
+            until = self.until.get(thread)
+        return None if until is None else max(1, math.ceil(until - time.monotonic()))
 
 
 _WAITS_LOCK = threading.Lock()
@@ -162,7 +177,7 @@ def fs_locked(state):
         if waiting:
             raise ApiError(503, f"another read of {name} holds volume {state.label} while it waits out an outage "
                                 f"of the disk's source: {waiting}. Try again when it has ended",
-                           "source_waiting", retry=True, source_waiting=waiting)
+                           "source_waiting", retry=True, source_waiting=waiting, **retry_after(name))
     try:
         yield
     finally:
@@ -176,6 +191,20 @@ def source_waiting(name: str) -> str | None:
         found = list(_WAITS.get(name, []))
     texts = [t for t in (w.text() for w in found) if t]
     return texts[-1] if texts else None
+
+
+def retry_after(name: str) -> dict:
+    """{"retry_after": N} for a 503 source_waiting: the seconds until the waiting read of disk `name` tries the
+    source again (asked by the MCP server, 2026-11-12: the answer said to retry, not when). That read may fail again
+    and wait longer, or be given up: N is when the answer can next change, not when the source is back. {} when no
+    read is waiting, or its wait gave no end."""
+    with _WAITS_LOCK:
+        found = list(_WAITS.get(name, []))
+    for waits in reversed(found):
+        if waits.text():
+            left = waits.left()
+            return {} if left is None else {"retry_after": left}
+    return {}
 
 
 def held_secrets() -> list[str]:

@@ -178,6 +178,7 @@ def test_a_volumes_lock_is_held_for_a_piece_not_a_download_and_a_waiting_holder_
 
     def waiter():
         with state.fs_lock, waiting_on("k") as waiting:
+            waiting.ends_in(60)
             waiting("the disk's source did not answer (HTTP 503); waiting 60 s before trying again (2 of 4)")
             holding.set()
             release.wait(20)
@@ -195,6 +196,8 @@ def test_a_volumes_lock_is_held_for_a_piece_not_a_download_and_a_waiting_holder_
     assert response.status == 503 and refused["code"] == "source_waiting" and refused["retry"] is True
     assert "waiting 60 s" in refused["source_waiting"] and time.monotonic() - began < 15
     assert other.status == 503 and json.loads(body)["code"] == "source_waiting"
+    # and when to try again: the seconds until the waiting read tries its source again (asked by the MCP server)
+    assert 40 <= refused["retry_after"] <= 60 and 40 <= json.loads(body)["retry_after"] <= 60
     got = server.json("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")        # and after: as before
     assert got["read"] == 16
 
@@ -216,4 +219,8 @@ def test_a_volume_route_does_not_queue_on_an_unread_layout_during_a_wait(server,
             disk._layout = None                             # as before its first read
         response, raw = server.request("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")
         assert response.status == 503 and json.loads(raw)["code"] == "source_waiting"
+        assert "retry_after" not in json.loads(raw)         # a wait that gave no end: no time is made up
+        waiting.ends_in(0.2)                                # nearly over: never 0, so a client does not spin
+        response, raw = server.request("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")
+        assert json.loads(raw)["retry_after"] == 1
     assert server.json("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")["read"] == 4       # after

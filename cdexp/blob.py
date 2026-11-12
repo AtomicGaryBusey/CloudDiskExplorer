@@ -519,6 +519,9 @@ class RemoteDisk(io.RawIOBase):
                     clear()         # a read given up is not waiting any more (the adversarial review of 2026-11-12:
                     raise           # source_waiting stayed set for the rest of the job)
                 if mine.get("waiting"):
+                    ends = getattr(mine["waiting"], "ends_in", None)
+                    if ends is not None:        # when this wait ends: a refused request is told how long (retry_after)
+                        ends(wait)
                     mine["waiting"](f"the disk's source did not answer ({exc}); waiting {wait} s before trying "
                                     f"again ({round_ + 1} of {len(waits)})")
                     told = True

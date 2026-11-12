@@ -727,6 +727,9 @@ def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_
             waits("the disk's source did not answer (HTTP 503); waiting 15 s before trying again (1 of 4)")
             answer = gui.json("GET", "/api/disks/w")
             assert answer["source_waiting"].startswith("the disk's source did not answer")
+            assert "retry_after" not in answer
+            waits.ends_in(15)
+            assert 10 <= gui.json("GET", "/api/disks/w")["retry_after"] <= 15
             assert answer["volumes"] == first["volumes"]          # indexed from the local index files
             disk_state = app.library.opened("w")
             with disk_state.lock:                       # a layout being read: no queueing behind it
@@ -786,5 +789,17 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
             with pytest.raises(blob.RemoteError):
                 disk.read(4096)
         assert len(gets) == blob.RETRIES and said[-1] is None and mine["count"] == 1
+        # the wait's length is told to a callback that takes it (the GUI's Waits: retry_after), before its text
+        from cdexp.gui.state import Waits
+
+        stop, ends = threading.Event(), []
+        waits = Waits(lambda text: text and stop.set())
+        told = waits.ends_in
+        waits.ends_in = lambda seconds: (ends.append(seconds), told(seconds))
+        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop, waiting=waits):
+            disk.seek(192 * 1024)
+            with pytest.raises(blob.RemoteError):
+                disk.read(4096)
+        assert ends == [blob.PATIENT_WAITS[0]] and waits.text() is None and waits.left() is None
     finally:
         server.shutdown()
