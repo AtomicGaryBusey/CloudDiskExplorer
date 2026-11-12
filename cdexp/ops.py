@@ -1243,7 +1243,7 @@ def _carved_evtx(session, told: list, log):
 
 
 EVTX_RANGE_COLUMNS = ["file", "format", "oldest_record", "oldest_written", "newest_record", "newest_written",
-                      "chunks", "chunks_with_records", "next_record", "dirty", "read", "note"]
+                      "chunks", "chunks_with_records", "header_chunks", "next_record", "dirty", "read", "note"]
 
 
 def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Result:
@@ -1291,6 +1291,9 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
                         written = datetime.datetime.fromisoformat(rec.data["TimeWritten"])
                         row[key + "_record"] = rec.record
                         row[key + "_written"] = when(int(written.timestamp()) * 1_000_000_000)
+                if row["oldest_written"] and row["newest_written"] and row["oldest_written"] > row["newest_written"]:
+                    told.append("the oldest record by number was written after the newest: the records are not in "
+                                "time order, so these two times do not bound the log's times")
                 flags = struct.unpack_from("<I", data, 0x24)[0]
                 row["next_record"], row["dirty"] = struct.unpack_from("<I", data, 0x18)[0], bool(flags & evt.DIRTY)
             else:
@@ -1313,7 +1316,12 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
                         f"time each was written (UTC); read from the logs' headers, no record decoded (.evt logs "
                         f"are read whole). A record number is the log's own count: a cleared log starts again, so "
                         f"the same number in two copies of a log is the same record only when its time is the same "
-                        f"too. A log with no record has no numbers")
+                        f"too. A log with no record has no numbers. Oldest and newest are by record number, not "
+                        f"by time: where the clock was set back, a record between them can be the log's latest, "
+                        f"and the row's note says when the oldest was written after the newest")
+    backwards = sum(1 for r in rows if r["oldest_written"] and r["newest_written"]
+                    and r["oldest_written"] > r["newest_written"])
+    result.summary["written_out_of_order"] = backwards
     if default and found:
         missing = []
     result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

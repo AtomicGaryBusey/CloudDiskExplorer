@@ -187,12 +187,12 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
     wrapped keeps them in any order. Each number is the record header's own (EventRecordID); where a chunk header
     names another, that is said. Times are the record headers' written times, ns since 1970."""
     out = {"oldest_record": None, "oldest_written": None, "newest_record": None, "newest_written": None,
-           "chunks": max(0, (size - 4096) // CHUNK_SIZE), "chunks_with_records": 0, "next_record": None,
-           "dirty": None}
+           "chunks": max(0, (size - 4096) // CHUNK_SIZE), "chunks_with_records": 0, "header_chunks": None,
+           "next_record": None, "dirty": None}
     header = read_header(read_at(0, 128))
     problems.extend(header.problems)
     if not header.problems or header.problems != ["no EVTX file header (ElfFile) at the start"]:
-        out["next_record"], out["dirty"] = header.next_record, header.dirty
+        out["next_record"], out["dirty"], out["header_chunks"] = header.next_record, header.dirty, header.chunks
     oldest = newest = None      # (record number, written FILETIME); (last record number, chunk, its offset in it)
     unsound = differs = 0
     need = CHUNK_HEADER + 24
@@ -230,6 +230,17 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
             out["newest_record"] = last_id
             problems.append(f"chunk {number}: no record header where its header says its last record is: the newest "
                             f"record's number is the chunk header's, and its time is not known")
+    # what a reader of the row would take wrongly (the MCP server's check on the Data Leakage PC, 2026-11-12)
+    if out["newest_record"] is not None and out["next_record"] is not None \
+            and out["newest_record"] >= out["next_record"]:
+        problems.append(f"next_record ({out['next_record']}) is the file header's and is stale: the log holds "
+                        f"records up to {out['newest_record']}, which the header does not account for (written "
+                        f"after it was last flushed)")
+    if out["oldest_written"] is not None and out["newest_written"] is not None \
+            and out["oldest_written"] > out["newest_written"]:
+        problems.append("the oldest record by number was written after the newest: the records are not in time "
+                        "order (the clock was set back, or records were written late), so these two times do not "
+                        "bound the log's times")
     if differs:
         problems.append(f"{differs} chunk header(s) name a first or last record number other than the record's own "
                         f"header does: the record headers' numbers are given")

@@ -3021,7 +3021,13 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   a chunk is 64 KiB. Every chunk the file's size holds is looked at, not only those the file header counts, and in
   any order (a log that wrapped). A chunk whose header fails its checksum is not counted, and the row's `note` says
   how many. The numbers are the record headers' own; where a chunk header names another, the note says so.
-  `chunks`, `chunks_with_records`, `next_record` (the file header's, stale when `dirty`) and `dirty` are given too.
+  `chunks` is how many 64 KiB chunks the file's size holds, used or not; `chunks_with_records` those with a record;
+  `header_chunks` the file header's own count, which is lower on a log not closed cleanly. `next_record` is the file
+  header's too: on such a log it is stale, and the note says how many records past it the log holds. `dirty` says
+  the header is marked so.
+- Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
+  the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
+  bound the log's times. (The Data Leakage PC's MUI log: record 1 was written a day after record 14.)
 - An `.evt` is small, and its header is stale in a log not closed cleanly, so it is read whole (`read` is `whole
   file`): the range is of its live records, not the recovered ones.
 - A record number is the log's own count, and a cleared log starts again at 1. The same number in two copies is the
@@ -3029,9 +3035,11 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 - The written time is the record header's. It can differ from `time_created`, which is in the record's data (30
   seconds apart on the Hacking Case's first System record).
 
-Checked against a full read: the two `.evtx` test logs (one chunk each), and the Hacking Case's three `.evt` logs
-(records 1 to 41 and 1 to 141, and an empty Security log). Not checked on a real `.evtx` of more than one chunk: the
-wrapped and damaged cases are built ones.
+Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
+(records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data
+Leakage Case PC's volume and of its shadow copy (several chunks each, 24 of the copy's not closed cleanly): no
+mismatch in a number, and each time equal to the record header's. Not checked on a real log that wrapped: none of
+those does, and the wrapped and damaged cases are built ones.
 
 Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows wrote with `Write-EventLog`), and on
 copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the

@@ -94,7 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   newest record's number and written time, read from the log's headers with no record decoded (536 bytes a 64 KiB
   chunk; an `.evt` is read whole). For telling whether a live log still holds a shadow copy's oldest record without
   reading both (asked by the MCP server). The same as a full read on the two `.evtx` test logs and the Hacking
-  Case's three `.evt` logs; not checked on a real `.evtx` of more than one chunk.
+  Case's three `.evt` logs, and, checked by the MCP server, on seven multi-chunk logs of the Data Leakage PC and of
+  its shadow copy. From that check: the row's note says when `next_record` is the stale header's (a log not closed
+  cleanly) and when the oldest record was written after the newest (the clock set back: the two times do not bound
+  the log's); `header_chunks` is given beside `chunks`. Not checked on a real log that wrapped.
 - **Fixed:** the API's `ls` of an ext folder gave every deleted name from the folder's directory blocks on any page
   with no indexed entries after it, whatever its `offset` and `limit`: a client paging by `offset` plus the entries
   returned got them again on each later page, and a page could hold more than `limit`. The names take the offsets

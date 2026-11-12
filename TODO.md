@@ -180,8 +180,8 @@ case), and the messages and docs on private files say what each platform does (p
   on a running job's status (its `source_waiting` text names the wait's length, not what is left of it).
   Asked 2026-11-12 (its scorer leftovers, 3b9525c): (done 2026-11-12, `evtx-ranges`) each log's oldest and newest record
   number and written time from the headers alone, to hold back a shadow copy's clock-changes, burns and evtx offer
-  where the live log still holds the copy's oldest record. Unverified: a real .evtx of more than one chunk (the MCP
-  session has the Data Leakage PC image; asked to compare there).
+  where the live log still holds the copy's oldest record. Checked by the MCP session on the Data Leakage PC (7 logs on each of
+  volume 1 and 1@vss1: no mismatch); its three wording points done. Unverified: a real log that wrapped.
 - **An adversarial review of the r1110 work (2026-11-12).** Three reviewers, 38 defects each proved by a script, all
   fixed the same day (CHANGELOG). Suspected by them and not reproduced, so open and unverified: `allocated=1` may
   undercount on UDF, ISO, HFS and APFS (runs not aligned to 2048 bytes are dropped by open_entry), and counts a

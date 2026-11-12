@@ -564,7 +564,8 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     told = []
     got = evtx.record_range(lambda o, n: wrapped[o:o + n], len(wrapped), told)
     assert (got["oldest_record"], got["newest_record"], got["chunks"], got["chunks_with_records"]) == (1, 105, 4, 2)
-    assert told == ["1 chunk(s) whose header fails its checksum: not counted"]
+    assert told[0] == "1 chunk(s) whose header fails its checksum: not counted" and len(told) == 2
+    assert told[1].startswith("next_record (6) is the file header's and is stale: the log holds records up to 105")
     # a chunk header that names other numbers than its records' own headers: the records' are given, and it is said
     lying = bytearray(chunk)
     struct.pack_into("<Q", lying, 24, 7)
@@ -572,6 +573,17 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     told = []
     got = evtx.record_range(lambda o, n: (data[:4096] + bytes(lying))[o:o + n], len(data), told)
     assert got["oldest_record"] == 1 and "1 chunk header(s) name a first or last record number other" in told[0]
+    # what the MCP server's check on the Data Leakage PC found could mislead: a stale header's next_record, and a
+    # log whose oldest record by number was written after its newest (the clock set back)
+    stale = bytearray(data)
+    struct.pack_into("<Q", stale, 24, 3)
+    struct.pack_into("<I", stale, 124, zlib.crc32(bytes(stale[:120])))
+    struct.pack_into("<Q", stale, 4096 + 512 + 16, struct.unpack_from("<Q", stale, 4096 + 512 + 16)[0] + 10 ** 12)
+    told = []
+    got = evtx.record_range(lambda o, n: bytes(stale)[o:o + n], len(stale), told)
+    assert got["next_record"] == 3 and got["newest_record"] == 5 and got["header_chunks"] == 1 and got["chunks"] == 1
+    assert told[0].startswith("next_record (3) is the file header's and is stale: the log holds records up to 5, which")
+    assert told[1].startswith("the oldest record by number was written after the newest") and len(told) == 2
     # nothing readable: no numbers, said, never raised
     for junk in (b"", b"ElfFile\0" + bytes(200), data[:4096], data[:5000], bytes(70000)):
         got = evtx.record_range(lambda o, n: junk[o:o + n], len(junk), [])
