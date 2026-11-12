@@ -180,9 +180,15 @@ def test_live_says_how_much_of_a_run_is_in_live_files(env, fat_image, capsys, se
     (row,) = [json.loads(line) for line in out.out.splitlines()]
     size = 3 * 1024 * 1024 + 123
     assert size <= row["live_bytes"] <= row["length"] and row["live_bytes"] - size < 65536
+    # and where: the parts in no live file, which with the live bytes make up the run exactly
+    holes = [tuple(map(int, part.split("+"))) for part in row["not_live"].split(";") if part]
+    assert len(holes) == row["not_live_ranges"] and sum(n for _, n in holes) == row["length"] - row["live_bytes"]
+    assert all(row["offset"] <= o and o + n <= row["end"] and n > 0 for o, n in holes)
+    assert holes == sorted(holes) and all(a + n <= b for (a, n), (b, _) in zip(holes, holes[1:]))
     assert "are in no live file" in out.err
     cli.main(["nonzero-map", "--min-run", "65536", "--format", "json", str(fat_image)])
-    assert json.loads(capsys.readouterr().out.splitlines()[0])["live_bytes"] is None
+    plain = json.loads(capsys.readouterr().out.splitlines()[0])
+    assert plain["live_bytes"] is None and plain["not_live"] is None and plain["not_live_ranges"] is None
     import shutil
 
     fresh = tmp_path / "fresh.img"          # a copy the command above did not index

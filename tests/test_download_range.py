@@ -106,6 +106,7 @@ def test_a_download_says_what_the_entry_is(server, fat_image, tmp_path):
     response, raw = server.request("GET", vol_url("c", label, "download", path=path))
     assert response.status == 200 and response.getheader("X-Cdexp-Kind") == "symlink"
     assert unquote(response.getheader("X-Cdexp-Link")) == target
+    assert response.getheader("X-Cdexp-Link-Cut") == "0"
     plain = next(p for p, e in json.loads((Path(__file__).parent / "fixtures" / "flashfs.json").read_text(
         encoding="utf-8")).items() if e["kind"] == "file")
     response, _ = server.request("GET", vol_url("c", label, "download", path=plain))

@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `nonzero-map --live` also says where: `not_live`, each run's parts in no live file as OFFSET+LENGTH,
+  and `not_live_ranges`, their count (feature `nonzero-not-live-ranges`). The download route's `X-Cdexp-Link-Cut`
+  says whether a link target was cut at 4,000 characters (feature `download-link-cut`). Both asked by the MCP
+  server.
 - **Changed:** ext: a deleted file whose inode has size 0 and no blocks left is shown with no size, not 0, in
   `ext-deleted`, `ls` and `entry`, and the row says the size is not known: ext3 and ext4 clear it with the block
   map at deletion, and 0 read as an empty file (the MCP server's round r1112). A file that was empty reads the same.

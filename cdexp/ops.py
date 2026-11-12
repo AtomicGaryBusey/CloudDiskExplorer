@@ -6521,7 +6521,8 @@ def run_sqlite(session, opts, log) -> Result:
     return _simple_result("sqlite", SQLITE_COLUMNS, rows)
 
 
-NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "live_bytes"]
+NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "live_bytes", "not_live", "not_live_ranges"]
+MAX_NOT_LIVE_RANGES = 256       # a run's not-live ranges listed in its row (all are counted)
 
 
 def run_nonzero_map(session, opts, log) -> Result:
@@ -6563,7 +6564,7 @@ def run_nonzero_map(session, opts, log) -> Result:
     except ValueError as exc:
         raise SystemExit(f"nonzero-map: {exc}")
 
-    live_total = [0]
+    live_total, cut_ranges = [0], [0]
 
     def rows(result):
         item = head
@@ -6572,12 +6573,25 @@ def run_nonzero_map(session, opts, log) -> Result:
                 totals = item
                 break
             offset, length = item
-            in_live = None
+            in_live = gaps = gap_count = None
             if table is not None:
-                in_live = owner.live_bytes(session.index, table, offset, offset + length)
+                # where, not only how much: the parts of the run in no live file, as OFFSET+LENGTH of the volume
+                # (asked by the MCP server, 2026-11-12: with the total alone its "not recovered and not live" was
+                # a bound)
+                spans = owner.live_spans(session.index, table, offset, offset + length)
+                in_live = sum(end - begin for begin, end in spans)
                 live_total[0] += in_live
+                holes, at = [], offset
+                for begin, end in spans + [(offset + length, offset + length)]:
+                    if begin > at:
+                        holes.append((at, begin - at))
+                    at = max(at, end)
+                gap_count = len(holes)
+                cut_ranges[0] += max(0, gap_count - MAX_NOT_LIVE_RANGES)
+                gaps = ";".join(f"{o}+{n}" for o, n in holes[:MAX_NOT_LIVE_RANGES])
             yield {"offset": offset, "length": length, "end": offset + length,
-                   "disk_offset": place + offset if place is not None else None, "live_bytes": in_live}
+                   "disk_offset": place + offset if place is not None else None, "live_bytes": in_live,
+                   "not_live": gaps, "not_live_ranges": gap_count}
             item = next(found)
         result.summary.update(volume_size=volume.size, volume_disk_offset=place, scanned_from=start,
                               min_run=min_run, granularity=granularity, **totals)
@@ -6599,7 +6613,8 @@ def run_nonzero_map(session, opts, log) -> Result:
             finally:
                 db.close()
             result.summary.update(live=True, live_bytes=live_total[0],
-                                  not_live_bytes=totals["run_bytes"] - live_total[0], files_not_located=unknown)
+                                  not_live_bytes=totals["run_bytes"] - live_total[0], files_not_located=unknown,
+                                  not_live_ranges_not_listed=cut_ranges[0])
             result.notes.append(
                 f"live_bytes is how much of each run lies in the extents of live files and folders (not deleted, by "
                 f"the index): {live_total[0]} of the runs' {totals['run_bytes']} bytes, so "
@@ -6607,6 +6622,9 @@ def run_nonzero_map(session, opts, log) -> Result:
                 f"system's own structures that are not files (boot sectors, bitmaps, inode tables, journals), "
                 f"deleted files' data, slack after a file's end within its last block, and the zero gaps a run "
                 f"joins across are among them; and a run's live bytes include zeros a file holds"
+                + ". not_live lists each run's parts in no live file as OFFSET+LENGTH of the volume, joined by ;"
+                + (f" (the first {MAX_NOT_LIVE_RANGES} of a run: {cut_ranges[0]} more are counted in "
+                   f"not_live_ranges and not listed; a narrower scan lists them)" if cut_ranges[0] else "")
                 + (f". {unknown} file(s) of the index, deleted ones among them, could not be located (resident, "
                    f"compressed or damaged): a live one's bytes count as in no live file" if unknown else ""))
         if totals["truncated"]:

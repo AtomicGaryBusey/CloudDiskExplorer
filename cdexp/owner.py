@@ -295,9 +295,9 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
     return {"owners": found, "note": note}
 
 
-def live_bytes(index, path: Path, lo: int, hi: int) -> int:
-    """How many of the volume's bytes [lo, hi) are in the extents of live entries (files and folders not deleted, by
-    the index): the union of their extents there, so bytes two entries share count once. A deleted FAT or exFAT
+def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:
+    """The parts of the volume's bytes [lo, hi) that are in the extents of live entries (files and folders not
+    deleted, by the index), as (start, end) in order, joined where they touch or overlap. A deleted FAT or exFAT
     entry's claimed extent is not one."""
     spans = []
     db = sqlite3.connect(path)
@@ -311,21 +311,27 @@ def live_bytes(index, path: Path, lo: int, hi: int) -> int:
     finally:
         db.close()
     if not spans:
-        return 0
+        return []
     deleted = {}
     entries = sorted({entry for _, _, entry in spans})
     for at in range(0, len(entries), 500):
         part = entries[at:at + 500]
         deleted.update(index.db.execute(
             f"SELECT rowid, deleted FROM entries WHERE rowid IN ({','.join('?' * len(part))})", part).fetchall())
-    total, reached = 0, lo
+    joined: list = []
     for start, end, entry in sorted(spans):
         if deleted.get(entry, 1):       # deleted, or no longer in the index: not a live file's
             continue
-        if end > reached:
-            total += end - max(start, reached)
-            reached = end
-    return total
+        if joined and start <= joined[-1][1]:
+            joined[-1][1] = max(joined[-1][1], end)
+        else:
+            joined.append([start, end])
+    return [(start, end) for start, end in joined]
+
+
+def live_bytes(index, path: Path, lo: int, hi: int) -> int:
+    """How many of the volume's bytes [lo, hi) are in live entries' extents (live_spans), shared bytes once."""
+    return sum(end - start for start, end in live_spans(index, path, lo, hi))
 
 
 def overlapping(index, path: Path, lo: int, hi: int, limit: int = 20) -> tuple[list[dict], int]:
