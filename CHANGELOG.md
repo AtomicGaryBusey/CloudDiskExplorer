@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** a journal lifecycle whose file is gone from the volume (`file_now`) with no `FILE_DELETE` among the
+  records listed had an empty `deleted` and nothing to say why (a wiped file on the Data Leakage PC). `deleted_as` is
+  now `no delete record: ...`, naming the file's last record, which the deletion came after, and why the record can
+  be missing.
 - **Added:** `text-logs`' `repeated` column: N on rsyslog's "message repeated N times: [...]" lines, each of which
   stands for N more of the message inside, written once; a note and the summary's `repeated_lines` and
   `repeated_events` count them. On the OSDFCon 2019 web server's auth.log, 453 Failed password lines are 1,301

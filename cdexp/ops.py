@@ -472,7 +472,9 @@ def _lifecycles(records, result, recycled=None):
                         f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
                         f"writing a new file and swapping it in), \"recycled\" (renamed into a Recycle Bin, "
                         f"$Recycle.Bin, RECYCLER or RECYCLED, whether or not it was deleted from it after, and though "
-                        f"an exclude of the bin left that record out), or \"deleted\". The journal does not record who "
+                        f"an exclude of the bin left that record out), \"no delete record\" (gone from the volume "
+                        f"by file_now, with no FILE_DELETE among the records listed: deleted stays empty), or "
+                        f"\"deleted\". The journal does not record who "
                         f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first three "
                         f"rest on the file's name or folder, which any program can choose")
 
@@ -488,6 +490,14 @@ def _deleted_as(life, recycled=None) -> str | None:
                     f"bin emptied, or the item deleted there)")
         return f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
     if not life["deleted"]:
+        if str(life.get("file_now") or "").startswith("deleted"):
+            # gone from the volume, with no FILE_DELETE among the records listed (the MCP server's round r1110b,
+            # item 5: a wiped file's lifecycle had deleted null and nothing said why)
+            return (f"no delete record: the file is gone from the volume (file_now), but no FILE_DELETE of it is "
+                    f"among the records listed, so when it was deleted is not known from them; it was after "
+                    f"{life['last']}, its last record. The record may be left out by this listing's filters (a "
+                    f"time range, under, exclude, reasons), or was never written: the journal was off, deleted or "
+                    f"reset then, or the volume was changed outside Windows")
         return None
     name = (life["path"] or "").rsplit("/", 1)[-1].lower()
     for suffix, browser in DOWNLOAD_SUFFIXES.items():

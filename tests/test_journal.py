@@ -497,3 +497,23 @@ def test_the_api_resolves_segment_sequence_only_with_the_volume(env, image):
         assert raised.value.status == 400
     finally:
         session.close()
+
+
+def test_a_file_gone_with_no_delete_record_says_so():
+    """The MCP server's round r1110b, item 5: a wiped file's lifecycle had deleted null though file_now said it was
+    deleted, and nothing said why. deleted_as says no delete record is among those listed, and what it is after."""
+    from cdexp import ops
+
+    def row(file, reasons, name, second, now=None):
+        return {"file": file, "reasons": reasons, "name": name, "parent": "5-5", "path": f"/Downloads/{name}",
+                "time": f"2026-10-24T10:00:{second:02d}Z", "_seconds": 1_793_000_000 + second, "file_now": now}
+    gone = "deleted; its MFT record now holds another file (sequence 8)"
+    records = [row("74418-7", ["FILE_CREATE"], "ie11.exe", 0, gone), row("74418-7", ["DATA_OVERWRITE", "CLOSE"],
+                                                                         "ie11.exe", 5, gone),
+               row("9-1", ["FILE_CREATE"], "kept.txt", 6, "on the volume")]
+    result = types.SimpleNamespace(summary={}, notes=[])
+    lives = {r["file"]: r for r in ops._lifecycles(iter(records), result)}
+    said = lives["74418-7"]["deleted_as"]
+    assert lives["74418-7"]["deleted"] is None and said.startswith("no delete record: the file is gone")
+    assert "after 2026-10-24T10:00:05Z, its last record" in said
+    assert lives["9-1"]["deleted_as"] is None and result.summary["deleted_as"] == {"no delete record": 1}
