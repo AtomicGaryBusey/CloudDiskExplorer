@@ -1451,11 +1451,13 @@ MAX_EXT_SLACK_NAMES = 4096      # deleted names one listing gives from a folder'
 MAX_EXT_DIR_BLOCKS = 1024       # directory blocks read for them
 
 
-def _ext_row(number: int, inode: dict, path: str, name: str, extra: dict, kind: str | None = None) -> dict:
+def _ext_row(number: int | None, inode: dict, path: str, name: str, extra: dict, kind: str | None = None) -> dict:
+    """`number` None: a name whose inode another file holds now, or none: no ref, so nothing reads that file's contents
+    or fields as this name's (the commit security review of 26779b6)."""
     from . import extdeleted
 
     link = None
-    if inode["kind"] == "symlink":
+    if inode["kind"] == "symlink" and "i_block" in inode:
         data = extdeleted.inline_data(inode)
         link = data.decode("utf-8", "surrogateescape") if data else None
     shown = kind or inode["kind"]
@@ -1518,8 +1520,8 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 if found["state"] != "slack":
                     continue
                 key = (found["inode"], found["name"])
-                if key in seen:
-                    continue
+                if key in seen or found["name"] in (b".", b".."):
+                    continue        # "." and ".." name no file and would read as a step of the path (the review)
                 seen.add(key)
                 if len(out) >= MAX_EXT_SLACK_NAMES:
                     more = True
@@ -1527,17 +1529,19 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
                 number = found["inode"]
                 held = layout.read_inode(number)
+                ref = number
                 if held is not None and extdeleted.is_deleted(held):
                     why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
                            f"number left them (most often this name's; ext-deleted weighs the names)")
                 else:
+                    ref = None          # another file's now, or none: nothing is read by it for this name
                     why = (f"inode {number} is in use again, by another file, or free: its fields are not this "
                            f"name's file's, and are not given")
                     held = {"kind": found["type"] or "file", "size": None, "crtime": None, "mtime": None,
                             "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
                             "links": None, "dtime": None, "mode": 0}
                 path = f"{folder['path'].rstrip('/')}/{name}"
-                out.append(_ext_row(number, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
+                out.append(_ext_row(ref, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
                                                                "block": block, "offset_in_block": found["offset"]},
                                     found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "

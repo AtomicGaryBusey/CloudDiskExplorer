@@ -769,3 +769,39 @@ def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, serve
     found = server.json("GET", vol_url("x", label, "find", pattern="*", owner=1))
     found = found["entries"] if isinstance(found, dict) else found
     assert found and all(e["owner"] is not None for e in found if e["path"].startswith("/home"))
+
+
+def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_are_skipped():
+    """The commit security review of 26779b6: a deleted name whose inode another file holds now kept that inode as its
+    ref, so its download or type would read the other file as this name's; and "." or ".." left in slack would be a
+    path step. Such a name has no ref now, and the dot names are not listed."""
+    from cdexp import cli
+
+    data, facts = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    bs = fs.block_size
+    folder_block = fs.get("/home/alice").dataruns()[0][0]
+    layout = extdeleted.Layout(fs)
+    gone = next(e for e in extdeleted.dir_entries(layout.read_block(folder_block), layout.inodes_count,
+                                                  layout.filetype) if e["name"] == b"notes.txt")
+    # the deleted entry's inode given to a live file again: links back, no dtime
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<H", data, slot + 0x1A, 1)
+    struct.pack_into("<I", data, slot + 0x14, 0)
+    # and a ".." left in the slack right after the deleted entry
+    at = folder_block * bs + gone["offset"] + 20
+    struct.pack_into("<IHBB", data, at, 2, 12, 2, 2)
+    data[at + 8:at + 10] = b".."
+    fs = _fs(data)
+    layout = extdeleted.Layout(fs)
+    assert any(e["name"] == b".." and e["state"] == "slack" for e in extdeleted.dir_entries(
+        layout.read_block(folder_block), layout.inodes_count, layout.filetype))      # it is there to be skipped
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    names = {r["name"]: r for r in slack}
+    assert ".." not in names and "." not in names
+    reused = names["notes.txt"]
+    assert reused["ref"] is None and reused["size"] is None and "in use again" in json.loads(reused["ntfs"])["carved"]
+    assert json.loads(reused["ntfs"])["inode"] == facts["inode"]
