@@ -32,7 +32,12 @@ MAX_HOSTS = 500
 LEASE_FOLDERS = ("/var/lib/dhcp", "/var/lib/dhcp3", "/var/lib/dhclient", "/var/lib/NetworkManager")
 LEASE_NAME = re.compile(r"(?i)^(?:dhclient.*\.leases?|.*\.lease)$")
 LEASE_TIME = re.compile(r"^\d \d{4}/\d\d/\d\d \d\d:\d\d:\d\d$")
-UDEV_RULE = re.compile(r'ATTR\{address\}=="(?P<mac>[0-9A-Fa-f:]{17})".*?NAME="(?P<name>[^"]{1,32})"')
+UDEV_MAC = re.compile(r'ATTR\{address\}=="([0-9A-Fa-f:]{17})"')
+UDEV_NAME = re.compile(r'\bNAME="([^"]{1,32})"')
+MAX_LINE = 4096                 # a rule line longer than this is not one udev wrote
+# Option names that hold a key or a password (wpa-psk, wireless-key, WPA_PSK, KEY1, password ...): never kept
+SECRET_NAME = re.compile(r"(?i)(psk|pass(?:word|phrase)?|secret|private[-_]?key|wep|(?:^|[-_.])key\d*$|pin$|"
+                         r"identity|credential)")
 
 
 def _live(index, path: str):
@@ -59,15 +64,19 @@ def _text(volume, disk, row, notes: list, tail: bool = False) -> str | None:
         return None
     if row["kind"] != "file":
         return None
+    size = row["size"] or 0
     try:
-        data = b"".join(files.stream(volume, disk, row))
+        if size > MAX_FILE:
+            # only the part wanted is read, never the whole file (the commit security review of 4256777: a lease
+            # file of gigabytes was read whole before it was cut)
+            notes.append(f"{row['path']}: {size} bytes: only the {'last' if tail else 'first'} {MAX_FILE} read")
+            data = b"".join(files.stream(volume, disk, row, start=size - MAX_FILE if tail else 0, length=MAX_FILE))
+        else:
+            data = b"".join(files.stream(volume, disk, row))
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
         return None
-    if len(data) > MAX_FILE:
-        notes.append(f"{row['path']}: {len(data)} bytes: only the {'last' if tail else 'first'} {MAX_FILE} read")
-        data = data[-MAX_FILE:] if tail else data[:MAX_FILE]
-    return data.decode("utf-8", "replace")
+    return data[:MAX_FILE].decode("utf-8", "replace")
 
 
 def parse_interfaces(text: str, source: str) -> list[dict]:
@@ -92,7 +101,9 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
         elif words[0] in ("source", "source-directory", "mapping"):
             current = None
         elif current is not None and len(current["options"]) < 64:
-            current["options"][words[0]] = " ".join(words[1:])[:500]
+            # a Wi-Fi key in the file (wpa-psk, wireless-key) is never kept: only that the option is there
+            current["options"][words[0]] = "(not shown: a key or password)" if SECRET_NAME.search(words[0]) \
+                else " ".join(words[1:])[:500]
     for item in found:
         options = item["options"]
         item.update(address=options.get("address"), netmask=options.get("netmask"), gateway=options.get("gateway"),
@@ -108,7 +119,8 @@ def parse_ifcfg(text: str, source: str) -> dict | None:
         line = raw.split("#", 1)[0].strip()
         key, eq, value = line.partition("=")
         if eq and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) and len(values) < 128:
-            values[key.upper()] = value.strip().strip("\"'")[:500]
+            values[key.upper()] = "(not shown: a key or password)" if SECRET_NAME.search(key) \
+                else value.strip().strip("\"'")[:500]
     name = values.get("DEVICE") or values.get("NAME")
     if not name:
         return None
@@ -133,8 +145,7 @@ def parse_keyfile(text: str, source: str) -> dict | None:
             values[f"{section}.{key.strip().lower()}"] = value.strip()[:500]
     if not any(k.startswith("connection.") for k in values):
         return None
-    secret = re.compile(r"(?i)(psk|password|secret|private-key|wep-key|pin)")
-    kept = {k: v for k, v in values.items() if not secret.search(k.split(".", 1)[1])}
+    kept = {k: v for k, v in values.items() if not SECRET_NAME.search(k.split(".", 1)[1])}
     return {"name": values.get("connection.interface-name") or values.get("connection.id"), "family": "inet",
             "method": values.get("ipv4.method"), "source": source, "line": None,
             "address": values.get("ipv4.address1") or values.get("ipv4.addresses"), "netmask": None,
@@ -257,9 +268,12 @@ def find_network(volume, disk, index) -> list[dict]:
 
     names = []          # interface names udev tied to a MAC address
     text = _text(volume, disk, _live(index, "/etc/udev/rules.d/70-persistent-net.rules"), notes)
-    for match in UDEV_RULE.finditer(text or ""):
-        if len(names) < MAX_INTERFACES:
-            names.append({"name": match["name"], "mac": match["mac"].lower()})
+    for line in (text or "").splitlines():      # a line at a time, each pattern on its own: nothing to backtrack over
+        if len(line) > MAX_LINE or len(names) >= MAX_INTERFACES:
+            continue
+        mac, name = UDEV_MAC.search(line), UDEV_NAME.search(line)
+        if mac and name:
+            names.append({"name": name[1], "mac": mac[1].lower()})
 
     resolvers, search = [], None
     text = _text(volume, disk, _live(index, "/etc/resolv.conf"), notes)

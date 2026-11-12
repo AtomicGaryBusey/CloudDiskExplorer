@@ -68,3 +68,30 @@ def test_network_finds_a_linux_root(tmp_path, monkeypatch):
     # no Linux root: nothing, and a Windows-less volume stays empty
     empty = _index(tmp_path / "e", {"/data.bin": b"x"}) if (tmp_path / "e").mkdir() is None else None
     assert winsys.find_network(types.SimpleNamespace(fs_type="ext"), None, empty) == []
+
+
+def test_keys_are_never_kept_and_big_files_are_read_in_part(tmp_path, monkeypatch):
+    """The commit security review of 4256777: a Wi-Fi key in Debian's interfaces (wpa-psk, wireless-key) or Red Hat's
+    ifcfg (WPA_PSK, KEY1) was kept in `options`; a huge lease file was read whole before it was cut; and one pattern
+    spanned a udev file with `.*?`."""
+    (wifi,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  wpa-ssid Home\n  wpa-psk hunter2secret\n"
+                                        "  wireless-key s:hunter2secret\n", "x")
+    assert wifi["options"]["wpa-ssid"] == "Home" and "hunter2secret" not in json.dumps(wifi)
+    red = linuxnet.parse_ifcfg("DEVICE=wlan0\nESSID=Home\nKEY1=hunter2secret\nWPA_PSK=hunter2secret\n"
+                               "IPADDR=192.0.2.9\n", "y")
+    assert red["address"] == "192.0.2.9" and "hunter2secret" not in json.dumps(red)
+    asked = []
+    big = {"path": "/var/lib/dhcp/dhclient.leases", "kind": "file", "size": 5 << 30, "link": None}
+
+    def stream(volume, disk, row, start=0, length=None):
+        asked.append((start, length))
+        return iter([b"x" * 10])
+    monkeypatch.setattr(files, "stream", stream)
+    notes = []
+    linuxnet._text(None, None, big, notes, tail=True)
+    assert asked == [((5 << 30) - linuxnet.MAX_FILE, linuxnet.MAX_FILE)] and "only the last" in notes[0]
+    import time
+
+    began = time.monotonic()
+    hostile = 'ATTR{address}=="00:11:22:33:44:55"' * 20000            # no NAME: one long line, skipped
+    assert not linuxnet.UDEV_NAME.search(hostile) and time.monotonic() - began < 2
