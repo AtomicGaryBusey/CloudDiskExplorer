@@ -194,3 +194,17 @@ def test_a_line_that_is_not_a_cron_job_is_not_one():
     assert linuxpersist.CRON_LINE.match("17 *\t* * *\troot    cd / && run-parts /etc/cron.hourly")
     assert linuxpersist.CRON_LINE.match("@reboot root /bin/x") and linuxpersist.CRON_LINE.match("*/5 1-3 * jan mon x")
     assert not linuxpersist.CRON_LINE.match("this is just six words here")
+    assert linuxpersist.CRON_LINE.match("0~59 * * * * root /bin/x")                # cronie's random field
+
+
+def test_nothing_is_hidden_by_a_comment_or_an_unknown_form(tmp_path, monkeypatch):
+    """The commit security review of a7425e4: a comment line after a continued one swallowed the next setting; only
+    six Exec settings were shown; and a crontab line this reader did not know was left out silently."""
+    runs, _, _ = linuxpersist.unit_settings("[Service]\nEnvironment=A=1 \\\n# a comment\n  B=2\n"
+                                            "ExecCondition=/tmp/.cond\nExecStart=/opt/run\n; note\n")
+    assert runs == ["ExecCondition=/tmp/.cond", "/opt/run"]
+    monkeypatch.setitem(CONTENTS, "/etc/cron.d/odd", b"%hourly root /tmp/.x\n")
+    ix = _volume(tmp_path, monkeypatch)
+    rows, _, _ = linuxpersist.find(None, None, ix)
+    odd = next(r for r in rows if r["path"] == "/etc/cron.d/odd:1")
+    assert odd["program"] == "%hourly root /tmp/.x" and "not in a cron form this reader knows" in odd["note"]

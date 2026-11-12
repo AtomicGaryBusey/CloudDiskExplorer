@@ -803,7 +803,7 @@ def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_ar
     names = {r["name"]: r for r in slack}
     assert ".." not in names and "." not in names
     reused = names["notes.txt"]
-    assert reused["ref"] is None and reused["size"] is None and "in use again" in json.loads(reused["ntfs"])["carved"]
+    assert reused["ref"] is None and reused["size"] is None and "is not a deleted one now" in json.loads(reused["ntfs"])["carved"]
     assert json.loads(reused["ntfs"])["inode"] == facts["inode"]
 
 
@@ -838,3 +838,47 @@ def test_allocated_bytes_on_find_and_ls_rows(tmp_path, server, monkeypatch):
     assert all("allocated" not in e for e in plain)
     listed = server.json("GET", vol_url("p", label, "ls", path="/home/alice", allocated=1))
     assert any(e.get("allocated") for e in listed)
+
+
+def test_a_renamed_files_old_name_and_the_file_systems_own_inodes():
+    """The adversarial review of 2026-11-12: after `mv notes.txt renamed.txt` in place, the old name left in the
+    block's slack was said to be another file's inode; it is the same file, live in the folder under its new name.
+    And @7 or @8 (the resize inode, the journal) was shown as a deleted or orphaned file."""
+    from cdexp import cli
+
+    data = bytearray(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    fs = _fs(data)
+    bs = fs.block_size
+    number = fs.get("/home/alice/notes.txt").inum
+    folder_block = fs.get("/home/alice").dataruns()[0][0]
+    at = 0
+    while True:                                         # the entry of notes.txt, the last of its block
+        inode, rec_len, name_len = struct.unpack_from("<IHB", data, folder_block * bs + at)
+        if inode == number:
+            break
+        at += rec_len
+    base = folder_block * bs + at
+    # as ext4 leaves a rename in place: the old entry cut to its own length, a new one after it taking the rest
+    struct.pack_into("<H", data, base + 4, 20)
+    struct.pack_into("<IHBB", data, base + 20, number, rec_len - 20, 11, 1)
+    data[base + 28:base + 39] = b"renamed.txt"
+    # then the old entry dropped from the chain, as a later change to the block does: the one before takes its room
+    prev = 0
+    while True:
+        _, plen, _ = struct.unpack_from("<IHB", data, folder_block * bs + prev)
+        if prev + plen == at:
+            break
+        prev += plen
+    struct.pack_into("<H", data, folder_block * bs + prev + 4, plen + 20)
+    fs = _fs(data)
+    assert fs.get("/home/alice/renamed.txt").inum == number
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    (old,) = [r for r in slack if r["name"] == "notes.txt"]
+    said = json.loads(old["ntfs"])["carved"]
+    assert old["ref"] is None and f"inode {number} is live in this folder as renamed.txt" in said
+    assert "not a deleted file" in said
+    for reserved in (7, 8):
+        with pytest.raises(ValueError, match="reserved inodes"):
+            cli.carved_ext_entry(volume, reserved)

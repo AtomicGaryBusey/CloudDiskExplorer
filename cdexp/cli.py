@@ -1457,7 +1457,7 @@ def _ext_row(number: int | None, inode: dict, path: str, name: str, extra: dict,
     from . import extdeleted
 
     link = None
-    if inode["kind"] == "symlink" and "i_block" in inode:
+    if inode["kind"] == "symlink" and "i_block" in inode and (kind or "symlink") == "symlink":
         data = extdeleted.inline_data(inode)
         link = data.decode("utf-8", "surrogateescape") if data else None
     shown = kind or inode["kind"]
@@ -1479,6 +1479,10 @@ def carved_ext_entry(volume, ref: int) -> dict | None:
         return None
     from . import extdeleted
 
+    first = getattr(volume.fs.sb, "s_first_ino", 11) or 11
+    if ref != 2 and ref < first:
+        # the file system's own (the journal, the resize inode ...), not a file: never shown as deleted or orphaned
+        raise ValueError(f"inode {ref} is one of the file system's own reserved inodes (below {first}), not a file")
     inode = extdeleted.Layout(volume.fs).read_inode(ref)
     if inode is None:
         raise ValueError(f"inode {ref} is past the volume's inode tables")
@@ -1487,8 +1491,10 @@ def carved_ext_entry(volume, ref: int) -> dict | None:
     state = "deleted" if extdeleted.is_deleted(inode) else ("in use, though the index has no name for it (an orphan, "
                                                              "or made after the index was built)")
     name = f"(inode {ref})"
-    return _ext_row(ref, inode, f"/{name}", name, {"carved": EXT_CARVED_NOTE.replace("deleted.", f"{state}.", 1),
-                                                   "inode": ref})
+    row = _ext_row(ref, inode, f"/{name}", name, {"carved": EXT_CARVED_NOTE.replace("deleted.", f"{state}.", 1),
+                                                  "inode": ref})
+    row["deleted"] = 1 if extdeleted.is_deleted(inode) else 0       # an inode in use is not a deleted entry
+    return row
 
 
 def fat_label_note(volume, folder: dict) -> str | None:
@@ -1535,6 +1541,8 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         return [], f"its directory blocks were not read for deleted names: {str(exc)[:200]}"
     out, blocks, more = [], 0, False
     seen = set()
+    slack: list = []            # (block, entry) of the names left in slack
+    live: dict = {}             # inode -> the name a live entry of this folder gives it
     for _logical, physical, length, _uninit in runs:
         for block in range(physical, physical + length):
             if blocks >= MAX_EXT_DIR_BLOCKS:
@@ -1542,33 +1550,47 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 break
             blocks += 1
             for found in extdeleted.dir_entries(layout.read_block(block), layout.inodes_count, layout.filetype) or ():
-                if found["state"] != "slack":
-                    continue
-                key = (found["inode"], found["name"])
-                if key in seen or found["name"] in (b".", b".."):
-                    continue        # "." and ".." name no file and would read as a step of the path (the review)
-                seen.add(key)
-                if len(out) >= MAX_EXT_SLACK_NAMES:
-                    more = True
-                    break
-                name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
-                number = found["inode"]
-                held = layout.read_inode(number)
-                ref = number
-                if held is not None and extdeleted.is_deleted(held):
-                    why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
-                           f"number left them (most often this name's; ext-deleted weighs the names)")
-                else:
-                    ref = None          # another file's now, or none: nothing is read by it for this name
-                    why = (f"inode {number} is in use again, by another file, or free: its fields are not this "
-                           f"name's file's, and are not given")
-                    held = {"kind": found["type"] or "file", "size": None, "crtime": None, "mtime": None,
-                            "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
-                            "links": None, "dtime": None, "mode": 0}
-                path = f"{folder['path'].rstrip('/')}/{name}"
-                out.append(_ext_row(ref, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
-                                                               "block": block, "offset_in_block": found["offset"]},
-                                    found["type"]))
+                if found["state"] == "live":
+                    live.setdefault(found["inode"], found["name"])
+                elif len(slack) <= MAX_EXT_SLACK_NAMES:
+                    slack.append((block, found))
+    for block, found in slack:
+        key = (found["inode"], found["name"])
+        if key in seen or found["name"] in (b".", b".."):
+            continue        # "." and ".." name no file and would read as a step of the path (the review)
+        seen.add(key)
+        if live.get(found["inode"]) == found["name"]:
+            continue        # a stale copy of an entry that is live under the same name: nothing was deleted
+        if len(out) >= MAX_EXT_SLACK_NAMES:
+            more = True
+            break
+        name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
+        number = found["inode"]
+        held = layout.read_inode(number)
+        ref = number
+        if held is not None and extdeleted.is_deleted(held):
+            why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
+                   f"number left them (most often this name's; ext-deleted weighs the names)")
+        else:
+            ref = None          # another file's now, or none: nothing is read by it for this name
+            if number in live:
+                # the same inode, live in this folder under another name: a rename leaves the old name here, and
+                # a directory block's split leaves a copy (the adversarial review of 2026-11-12: such a name was
+                # said to be another file's)
+                now = escape_component(escape_lone_surrogates(live[number].decode("utf-8", "surrogateescape")))
+                why = (f"inode {number} is live in this folder as {now}: this is that file's earlier name here (it "
+                       f"was renamed), not a deleted file; its fields are the live entry's and are not given here")
+            else:
+                why = (f"inode {number} is not a deleted one now: in use (by another file, or by this one under a "
+                       f"name in another folder, if it was moved) or free; which is not checked, and its fields "
+                       f"are not given")
+            held = {"kind": found["type"] or "file", "size": None, "crtime": None, "mtime": None,
+                    "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
+                    "links": None, "dtime": None, "mode": 0}
+        path = f"{folder['path'].rstrip('/')}/{name}"
+        out.append(_ext_row(ref, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
+                                                       "block": block, "offset_in_block": found["offset"]},
+                            found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "
             f"rest are not listed") if more else None
     return out, note
@@ -2111,7 +2133,9 @@ def cmd_ls(args):
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"])
-                                                        if entry["kind"] == "dir" else None) or slack_note
+                                                        if entry["kind"] == "dir" else None)
+    if slack_note:          # said beside any other note, never in place of it
+        log(f"note: {_shown(entry['path'], path=True)}: {_printable(slack_note)}")
     label_note = fat_label_note(session.volume, entry)
     if label_note:
         log(f"note: {_shown(entry['path'], path=True)}: {_printable(label_note)}")

@@ -34,14 +34,13 @@ MAX_FOLDER = 2000               # files of one folder looked at
 MAX_ROWS = 20_000
 CRON_PERIODS = ("hourly", "daily", "weekly", "monthly")
 # a cron time field: a number or * to begin with (then lists, ranges, steps), or a month's or weekday's 3-letter name
-CRON_FIELD = r"(?:[0-9*?][0-9A-Za-z*/,\-?LW#]*|[A-Za-z]{3}(?:[-,/][0-9A-Za-z]{1,3})*)"
+CRON_FIELD = r"(?:[0-9*?~][0-9A-Za-z*/,\-?LW#~]*|[A-Za-z]{3}(?:[-,/][0-9A-Za-z]{1,3})*)"   # (~: cronie's random)
 CRON_LINE = re.compile(rf"^(?P<when>@\w+|{CRON_FIELD}(?:[ \t]+{CRON_FIELD}){{4}})[ \t]+(?P<rest>.+)$")
 # Debian's cron runs a file of /etc/cron.d only when its name is letters, digits, _ and -; cronie (Red Hat) runs any
 # but one starting with a dot or #, or ending in ~, .rpmsave, .rpmorig or .rpmnew (from their manual pages; not
 # checked against their source here). The image does not say which cron reads it, so every file is read.
 CRON_D_DEBIAN = re.compile(r"^[A-Za-z0-9_-]+$")
 CRON_D_CRONIE_SKIPS = (".rpmsave", ".rpmorig", ".rpmnew", "~")
-EXEC_KEYS = ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload")
 MAX_LINE = 8192
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
@@ -118,6 +117,11 @@ def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = 
             continue                    # a comment, or an environment setting (SHELL=, PATH=, MAILTO=)
         found = CRON_LINE.match(line)
         if not found:
+            # never left out silently: a form this reader does not know may still be one some cron runs (the
+            # commit security review of a7425e4)
+            reader.add(row, "cron job", scope=scope, user=user, program=line[:1000], line=number,
+                       note="not in a cron form this reader knows (five time fields or @word, then the command): "
+                            "the line as written")
             continue
         rest, who = found["rest"], user
         if user is None:
@@ -143,15 +147,17 @@ def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
     their name (ExecStop=...)."""
     runs, runs_as, wanted, held = [], None, [], ""
     for raw in text.splitlines():
+        if raw.lstrip().startswith(("#", ";")):
+            continue        # a comment, inside a continued line too (systemd.syntax): it never begins or ends one
         if raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
             held += raw.rstrip()[:-1] + " "
             continue
         line, held = (held + raw).strip(), ""
         key, eq, value = line.partition("=")
         key, value = key.strip(), " ".join(value.split())
-        if not eq or line.startswith(("#", ";")):
+        if not eq:
             continue
-        if key in EXEC_KEYS and value and len(runs) < 16:
+        if key.startswith("Exec") and value and len(runs) < 16:     # every Exec setting (ExecCondition, ...)
             runs.append(value[:600] if key == "ExecStart" else f"{key}={value[:600]}")
         elif key == "User":
             runs_as = value[:64]

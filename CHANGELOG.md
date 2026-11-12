@@ -21,6 +21,15 @@ Three independent reviewers attacked the round's commits, each defect proved by 
   account's authorized keys and an upstart `pre-start exec` were not listed; with `--all` a package's unit enabled
   from `/etc` was said not to be; a line of six words was a "cron job". One place's failure is now a note, and the
   other places are still read. An empty `ifcfg` value (`GATEWAY=`) lost the whole Linux `network` finding.
+  A further commit review: a comment after a continued unit line swallowed the next setting, only six `Exec`
+  settings were shown (every one is now), and a crontab line in a form not known was left out (it is a row now).
+- **ext deleted entries:** a renamed file's old name, left in its folder's block, was said to be another file's
+  inode: it now says the inode is live in that folder under its new name. `@N` on one of the file system's own
+  inodes (the journal, the resize inode) was shown as a deleted or orphaned file: it is refused. A slack note no
+  longer replaces another note on the listing.
+- **Linux `accounts`:** a name on two lines of `/etc/passwd` made a false "line moved" and compared the last
+  line's fields: the first line is the one the system uses, the others say they are duplicates, and a note names
+  them.
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400

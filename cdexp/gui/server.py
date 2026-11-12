@@ -756,7 +756,7 @@ class App:
             with state.fs_lock:
                 slack, slack_note = cli.ext_slack_entries(state.open_volume(), entry)
             rows = list(rows) + slack
-            note = note or slack_note or (f"{len(slack)} deleted name(s) from this folder's directory blocks' slack, "
+            note = "; ".join(filter(None, [note, slack_note])) or (f"{len(slack)} deleted name(s) from this folder's directory blocks' slack, "
                                           f"after its indexed entries; each names an inode (@N reads it)"
                                           if slack else None)
         if entry["kind"] == "dir" and fs_type == "fat" and entry["path"] == "/" and not note and not offset:

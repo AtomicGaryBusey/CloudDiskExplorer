@@ -537,3 +537,18 @@ def test_an_account_moved_up_the_file_since_the_backup_is_said(tmp_path, monkeyp
     before = {n: {"line": i} for i, n in enumerate(names)}
     now = {n: {"line": i} for i, n in enumerate(reversed(names))}
     assert len(linuxusers.moved_lines(before, now)) == 19999
+
+
+def test_a_name_on_two_lines_is_said_and_makes_no_false_move(tmp_path, monkeypatch):
+    """The adversarial review of 2026-11-12: a second bob line (uid 0) put at the top shifted the real one by a
+    line, which was called a move, and the last line's fields were the ones compared. The first line of a name is
+    the one the system uses; a name on more than one line is said."""
+    doubled = "bob:x:0:0::/root:/bin/bash\n" + PASSWD
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd-": PASSWD.encode(), "/etc/passwd": doubled.encode()})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert finding["backup"]["moved"] == 1                      # bob's first line is now line 1: that is the move
+    moved = [u for u in finding["users"] if u.get("line_moved")]
+    assert [(u["name"], u["line_moved"]["line"]) for u in moved] == [("bob", 1)]
+    assert any("/etc/passwd: bob is on 2 lines (1, 5)" in n for n in finding["notes"])
+    second = next(u for u in finding["users"] if u["name"] == "bob" and u.get("line") == 5)
+    assert second["since_backup"] == ["duplicate name: line 5; the system uses line 1"]

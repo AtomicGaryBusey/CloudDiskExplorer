@@ -416,8 +416,23 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
     if text is None:
         notes.extend(own or ["/etc/passwd-: not read"])
         return None
-    before = {u["name"]: u for u in parse_passwd(text, own)}
-    as_read = {u["name"]: u for u in parse_passwd(passwd, [])}     # passwd's own fields (users' password is shadow's)
+    def first_of(parsed, where):
+        """{name: its first line}: the one the system resolves a name by. A name on more than one line is said:
+        a second line of a name, with another uid, is a way to give an account two identities (the adversarial
+        review of 2026-11-12: the last line's fields were compared, and a duplicate above made a false move)."""
+        found, repeats = {}, {}
+        for u in parsed:
+            if u["name"] in found:
+                repeats.setdefault(u["name"], [found[u["name"]].get("line")]).append(u.get("line"))
+            else:
+                found[u["name"]] = u
+        for name, lines in list(repeats.items())[:20]:
+            notes.append(f"{where}: {name} is on {len(lines)} lines ({', '.join(map(str, lines[:8]))}): the system "
+                         f"uses the first; the others are compared with nothing")
+        return found
+
+    before = first_of(parse_passwd(text, own), backup_row["path"])
+    as_read = first_of(parse_passwd(passwd, []), "/etc/passwd")    # passwd's own fields (users' password is shadow's)
     shadow_row = _row(index, "/etc/shadow-")
     old_shadow_text = _read_text(volume, disk, shadow_row, own)
     old_shadow = _shadow_fields(old_shadow_text) if old_shadow_text is not None else None
@@ -429,6 +444,10 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
             user["since_backup"] = "added"
             continue
         now = as_read.get(user["name"], user)
+        if user.get("line") is not None and now.get("line") is not None and user["line"] != now["line"]:
+            # a later line of a name already given: the system never reads it, and it is compared with nothing
+            user["since_backup"] = [f"duplicate name: line {user['line']}; the system uses line {now['line']}"]
+            continue
         changed = [label for label, key in PASSWD_FIELDS if now.get(key) != was.get(key)]
         if user["name"] in moved:
             then_line, now_line = moved[user["name"]]

@@ -220,7 +220,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["fat_recovery"] = {"short_name": extra.get("fat_short"), **extra["fat_deleted"]}
         if extra.get("carved"):     # not in the index: the directory entry at its ref, decoded where it is
             found["carved"] = extra["carved"]
-    if fs_type == "ext" and row["deleted"] and row["id"] is None:
+    if fs_type == "ext" and row["id"] is None:
         # a deleted inode read where it is (@N), or a deleted name from a folder's directory blocks (ls)
         from ..cli import _ntfs_extra
 
