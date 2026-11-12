@@ -59,7 +59,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -248,8 +248,13 @@ class App:
                 size = state.open_volume().size
             yield size
             position, end = offset, min(offset + length, size)
+            first = True
             while position < end:
-                with fs_locked(state):
+                # Only the first piece is refused when a waiting read holds the volume: by the next, the 200 and
+                # part of the body are sent, and a 503 there cut the download with a reset connection (the
+                # adversarial review of 2026-11-12). Later pieces queue, as the download's own patience allows
+                with (fs_locked(state) if first else state.fs_lock):
+                    first = False
                     fh = state.open_volume().fh         # the volume as it is open now: it can be opened again
                     fh.seek(position)
                     data = fh.read(min(rawread.CHUNK, end - position))
@@ -911,6 +916,9 @@ class App:
         if row["kind"] == "file":
             try:
                 self._add_types(state, [row], [result])
+            except ApiError as exc:
+                if exc.code == "source_waiting":   # never an answer with its details silently missing
+                    raise
             except Exception:
                 pass
         try:
@@ -919,6 +927,9 @@ class App:
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
             if found:
                 result["on"] = f"{found[0]}, inode {found[1]}"
+        except ApiError as exc:
+            if exc.code == "source_waiting":   # never an answer with its details silently missing
+                raise
         except Exception:
             pass  # details only
         result["valid_data_length"] = None
@@ -935,6 +946,9 @@ class App:
                                        "recalled_ranges": count}
             except files.ContentsUnavailable as exc:
                 result["dedup"] = {"error": scrub(str(exc))}
+            except ApiError as exc:
+                if exc.code == "source_waiting":   # never an answer with its details silently missing
+                    raise
             except Exception:
                 pass  # details only
         if row["kind"] == "file" and row["ref"] is not None and row["size"]:
@@ -945,6 +959,9 @@ class App:
                         valid = files.valid_data_length(volume.fs.mft.get(row["ref"]))
                         if valid is not None and valid < row["size"]:
                             result["valid_data_length"] = valid
+            except ApiError as exc:
+                if exc.code == "source_waiting":   # never an answer with its details silently missing
+                    raise
             except Exception:
                 pass  # details only; the entry itself is still shown
         try:
@@ -969,6 +986,9 @@ class App:
                     from ..archive import details_for
 
                     result["archive"] = details_for(volume.fs, row)
+        except ApiError as exc:
+            if exc.code == "source_waiting":   # never an answer with its details silently missing
+                raise
         except Exception:
             pass
         result["owner"] = None
@@ -983,6 +1003,9 @@ class App:
                     if owner and owner["dtime"]:
                         owner["dtime"] = iso_time(owner["dtime"] * 1_000_000_000)
                     result["owner"] = owner
+        except ApiError as exc:
+            if exc.code == "source_waiting":   # never an answer with its details silently missing
+                raise
         except Exception:
             pass  # details only
         return result

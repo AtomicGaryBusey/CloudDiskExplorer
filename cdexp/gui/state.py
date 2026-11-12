@@ -108,6 +108,7 @@ class Waits:
 
     def __init__(self, on_change=None):
         self.lock = threading.Lock()
+        self.telling = threading.Lock()
         self.by_thread: dict[int, str] = {}
         self.until: dict[int, float] = {}       # by thread: when its wait ends (time.monotonic())
         self.on_change = on_change
@@ -132,7 +133,8 @@ class Waits:
                 if self.since is None:
                     self.since = time.monotonic()
         if self.on_change is not None:
-            self.on_change(self.text())
+            with self.telling:      # one at a time, each with the text as it is now: two threads' calls could
+                self.on_change(self.text())     # arrive in the other order and leave a wait shown that was over
 
     def text(self) -> str | None:
         with self.lock:
@@ -146,11 +148,16 @@ class Waits:
             return self.spent + (time.monotonic() - self.since if self.since is not None else 0.0)
 
     def left(self) -> int | None:
-        """Whole seconds until the wait `text` names ends (at least 1), or None when no end was given for it."""
+        """Whole seconds until the soonest of the waits now on ends (at least 1), or None when none gave an end. A
+        wait that is over while its read tries the source again (that takes up to its timeouts) gives 5: the
+        answer can change at any moment, and 1 made a client ask every second (the adversarial review of
+        2026-11-12, which also found the last wait announced was given, not the soonest)."""
         with self.lock:
-            thread = next(reversed(self.by_thread), None)
-            until = self.until.get(thread)
-        return None if until is None else max(1, math.ceil(until - time.monotonic()))
+            ends = [self.until[thread] for thread in self.by_thread if thread in self.until]
+        if not ends:
+            return None
+        left = min(ends) - time.monotonic()
+        return 5 if left <= 0 else max(1, math.ceil(left))
 
 
 _WAITS_LOCK = threading.Lock()
@@ -189,8 +196,10 @@ def fs_locked(state):
         name = state.disk_state.name
         waiting = source_waiting(name)
         if waiting:
-            raise ApiError(503, f"another read of {name} holds volume {state.label} while it waits out an outage "
-                                f"of the disk's source: {waiting}. Try again when it has ended",
+            # (the holder is not known to be the read that waits: one may hold the volume for its own work while
+            # another read of the disk waits. Either way this request would not be answered soon)
+            raise ApiError(503, f"volume {state.label} of {name} is in use and a read of the disk is waiting out "
+                                f"an outage of its source: {waiting}. Try again when it has ended",
                            "source_waiting", retry=True, source_waiting=waiting, **retry_after(name))
     try:
         yield
@@ -214,11 +223,8 @@ def retry_after(name: str) -> dict:
     read is waiting, or its wait gave no end."""
     with _WAITS_LOCK:
         found = list(_WAITS.get(name, []))
-    for waits in reversed(found):
-        if waits.text():
-            left = waits.left()
-            return {} if left is None else {"retry_after": left}
-    return {}
+    lefts = [left for left in (waits.left() for waits in found if waits.text()) if left is not None]
+    return {"retry_after": min(lefts)} if lefts else {}
 
 
 def held_secrets() -> list[str]:
@@ -601,7 +607,7 @@ class VolumeState:
             offset = int(ref)           # the path and ref such an entry was given as (a download ticket keeps both)
         else:
             return None
-        with self.fs_lock:
+        with fs_locked(self):       # (503 source_waiting, not a queue behind a read that waits out an outage)
             volume = self.open_volume()
             try:
                 if volume.fs_type == "udf" and (at or udf):
@@ -628,7 +634,7 @@ class VolumeState:
         """This volume's own system zone finding (cached in its index), or None; under its locks."""
         from .. import zoneofrecord
 
-        with self.fs_lock, self.index_lock:
+        with fs_locked(self), self.index_lock:      # (503 source_waiting behind a read that waits out an outage)
             index = self.get_index()
             if index is None:
                 return None
@@ -648,6 +654,8 @@ class VolumeState:
         if found is None:
             try:
                 finding = self._system_finding()
+            except ApiError:
+                raise           # the volume is held by a waiting read: not "no zone", and not kept as one
             except Exception:
                 finding = None
             if finding:
@@ -663,6 +671,8 @@ class VolumeState:
                     continue
                 try:
                     finding = other._system_finding()
+                except ApiError:
+                    raise
                 except Exception:
                     finding = None
                 if finding:

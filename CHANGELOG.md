@@ -94,6 +94,15 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed (the same review), reads during an outage:** `entry` answered 200 with its details (`ntfs`, `file_type`,
+  `owner`, ...) silently missing while a waiting read held the volume: it answers `503 source_waiting` now. `ls`,
+  `entry`, `find` and `zone` still queued on a volume whose zone was not resolved, and an `@N` path queued always:
+  they answer 503 within about a second. A `raw` download under way was cut with a reset connection about a second
+  after another read began to wait: only the first piece is refused now, later ones queue. `retry_after` gave the
+  last wait announced, not the soonest, and 1 for the whole of a retry round: the soonest, and 5 then. A job's
+  `source_waiting` could stay set after its last read recovered (two notifications out of order). A file range
+  from an offset of 2^63 or more was a 502: empty, as any offset past the end. The 503's text no longer says the
+  read that holds the volume is the one that waits, which it need not be (feature `source-waiting-all-routes`).
 - **Fixed (the same review), unread folders, each a false absence before:** a path in another case than the
   volume's (`/WINDOWS/SYSTEM32/drivers` under an unread `/Windows/System32`, a hive path in XP's case, `/STRASSE`
   for `/Straße`) was said to be read: unread folders are matched with case folded everywhere (feature

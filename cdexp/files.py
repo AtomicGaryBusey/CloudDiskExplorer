@@ -717,7 +717,12 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
     if hasattr(fh, "prefetch_size"):    # WOF: the runs describe the compressed stream, read all of it once
         disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
         runs = []
-    fh.seek(start)
+    try:
+        fh.seek(start)
+    except (OverflowError, ValueError):     # an offset no handle can hold (2^63 and up): past any end
+        if start < need:
+            raise
+        return
     offset = prefetched_to = start
     while stop is None or offset < stop:
         if runs and offset >= prefetched_to and offset < need:
