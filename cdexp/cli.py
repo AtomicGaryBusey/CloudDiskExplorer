@@ -5766,6 +5766,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="a record file anywhere ($I or INFO2, or one renamed: read as $I, then INFO2), or a folder "
                         "for every INFO2 and $I file under it (default: every one in the volume's Recycle Bin "
                         "folders, and those only in its shadow copies)")
+    p.add_argument("--contents-info", action="store_true",
+                   help="read each item's contents, on the volume or else in a shadow copy, for its file type (and "
+                        "whether the original name's extension fits it) and SHA-256")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

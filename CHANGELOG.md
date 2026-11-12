@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `recycle-bin --contents-info` (`contents_info: true`) types and hashes each item's contents, a live file
+  on the volume or else the first shadow copy that holds them: `contents_type`, `contents_type_mismatch` (the
+  original name's extension against the bytes), `contents_sha256` and `contents_read_from`. The Data Leakage PC's
+  items only in 1@vss1 had been named but typed and hashed by hand (feature `recycle-bin-contents-info`).
 - **Added:** `clock-changes` explains a forward jump over times the log had already written (on the Windows 10
   desktop, 19:58 to 00:58 after records of 00:17 and 00:46): `already_past_old` counts those records, and when there
   are any, the clock had been set back with no change logged, most often at boot from a hardware clock kept in

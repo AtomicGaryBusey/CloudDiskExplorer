@@ -305,3 +305,58 @@ def test_loose_records_named_by_path(tmp_path, monkeypatch):
     assert next(r for r in found if r["format"] == "$I v1")["contents"] is None    # no $R name to look for
     assert any("f003.bin: neither a $I file" in n for n in result.notes)
     assert any(n == "not found: /nowhere" for n in result.notes)
+
+
+def test_contents_info_types_and_hashes_contents_on_the_volume_and_in_a_shadow_copy(tmp_path, monkeypatch):
+    """The MCP server's round r1110, carried over: the Data Leakage PC's items only in 1@vss1 were named, and their
+    types and hashes taken by hand. --contents-info reads each item's contents, on the volume or else in the first
+    shadow copy that has them: its type, whether the original name's extension fits, and SHA-256."""
+    import hashlib
+    import io
+
+    from cdexp import disk as disk_mod
+
+    session, sid = _shadow_session(tmp_path, monkeypatch)
+    jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + bytes(200)
+    shadow = disk_mod.get_volume(None, "1@vss1", {})
+    plain = shadow.fs.mft.get
+
+    def get(path):
+        if path == f"$Recycle.Bin/{sid}/$RT12FO0":
+            return types.SimpleNamespace(is_dir=lambda: False, open=lambda: io.BytesIO(jpeg))
+        return plain(path)
+    shadow.fs.mft.get = get
+    plain_opts = types.SimpleNamespace()
+    assert all(r["contents_sha256"] is None for r in ops.run_recycle_bin(session, plain_opts, lambda m: None).rows)
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(contents_info=True), lambda m: None)
+    rows = {r["record_file"].rsplit("/", 1)[-1]: r for r in result.rows}
+    shadowed = rows["$IT12FO0"]
+    assert shadowed["contents_read_from"] == "1@vss1" and shadowed["contents_type"].startswith("JPEG")
+    assert shadowed["contents_sha256"] == hashlib.sha256(jpeg).hexdigest()
+    assert shadowed["contents_type_mismatch"]          # NGDCblank.doc's contents are a JPEG
+    assert rows["$I8FAFWF.doc"]["contents_sha256"] is None      # its $R is in neither
+    assert result.summary["contents_read"] == 1 and any("1 from a shadow copy" in n for n in result.notes)
+
+
+def test_contents_info_reads_live_contents_from_the_volume(tmp_path, monkeypatch):
+    import hashlib
+    import io
+
+    sid = "S-1-5-21-1-2-3-1001"
+    info2 = (BIN / "hacking-case-INFO2").read_bytes()
+    exe = b"MZ" + bytes(300)
+    rows = [("/", None, "", "dir", 0, 5, 0), (f"/RECYCLER/{sid}/INFO2", f"/RECYCLER/{sid}", "INFO2", "file",
+                                              len(info2), 10, 0),
+            (f"/RECYCLER/{sid}/Dc1.exe", f"/RECYCLER/{sid}", "Dc1.exe", "file", len(exe), 90, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([info2]))
+    monkeypatch.setattr(files, "open_entry", lambda volume, row, *a, **k: (io.BytesIO(exe), [], 1))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0@vss1"))
+    found = list(ops.run_recycle_bin(session, types.SimpleNamespace(contents_info=True), lambda m: None).rows)
+    first = next(r for r in found if r["record"] == 1)
+    assert first["contents_read_from"] == "the volume" and first["contents_sha256"] == hashlib.sha256(exe).hexdigest()
+    assert first["contents_type"] and first["contents_type_mismatch"] is None       # an .exe that is one

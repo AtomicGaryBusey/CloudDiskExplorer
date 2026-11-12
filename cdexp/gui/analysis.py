@@ -54,7 +54,7 @@ KINDS = {
                                "format": "csv", "output": None}),
     "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
-    "recycle-bin": (None, {"path": None, "format": "csv", "output": None}),
+    "recycle-bin": (None, {"path": None, "contents_info": False, "format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
@@ -412,6 +412,10 @@ class Analyses:
                 opts["all"] = body.get("all") is True
                 if opts["all"] and opts["path"]:
                     raise ApiError(400, "give path or all, not both", "bad_request")
+            if kind == "recycle-bin":
+                if not isinstance(body.get("contents_info", False), bool):
+                    raise ApiError(400, "contents_info must be true or false", "bad_request")
+                opts["contents_info"] = body.get("contents_info") is True
             if kind == "mail":
                 if not isinstance(body.get("bodies", False), bool):
                     raise ApiError(400, "bodies must be true or false", "bad_request")

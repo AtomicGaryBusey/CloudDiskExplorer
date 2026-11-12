@@ -765,7 +765,8 @@ def run_fat_orphans(session, opts, log) -> Result:
 # -- recycle-bin -----------------------------------------------------------------------------------------
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
-                   "removed_how", "contents", "contents_kind", "record_file", "record_file_deleted", "note"]
+                   "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
+                   "contents_sha256", "contents_read_from", "record_file", "record_file_deleted", "note"]
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
 MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle Bins
@@ -905,6 +906,69 @@ def run_recycle_bin(session, opts, log) -> Result:
                           + ("still on the volume" if live else "not on the volume as a live file (emptied, "
                                                                  "restored, or deleted since)"))
 
+    with_info = bool(getattr(opts, "contents_info", False))
+    info_counts = {"read": 0, "from_shadow": 0, "unread": 0}
+
+    def contents_info(contents, original_path) -> dict:
+        """--contents-info: the contents' file type, whether the original name's extension fits it, and SHA-256,
+        read from the volume, or else from the first shadow copy that has them (the MCP server's round r1110, carried
+        over: the Data Leakage PC's items only in 1@vss1 were named, and typed and hashed by hand)."""
+        import hashlib
+
+        from . import filetype
+
+        none = dict.fromkeys(("contents_type", "contents_type_mismatch", "contents_sha256", "contents_read_from"))
+        if not with_info or not contents:
+            return none
+        name = (original_path or contents).replace("\\", "/").rsplit("/", 1)[-1]
+        fh = size = where = None
+        live = [r for r in index.lookup_all(contents, case_insensitive=session.case_insensitive) if not r["deleted"]]
+        if live and live[0]["kind"] == "dir":
+            return dict(none, contents_type="folder", contents_read_from="the volume")
+        if live and live[0]["kind"] == "file":
+            try:
+                fh, _, _ = files.open_entry(session.volume, live[0])
+                size, where = live[0]["size"] or 0, "the volume"
+            except Exception:
+                fh = None
+        if fh is None:
+            for label, volume in shadow_volumes():
+                try:
+                    record = volume.fs.mft.get(contents.lstrip("/"))
+                except Exception:
+                    continue
+                if record.is_dir():
+                    return dict(none, contents_type="folder", contents_read_from=label)
+                try:
+                    fh = record.open()
+                    size = fh.seek(0, 2)
+                    fh.seek(0)
+                    where = label
+                    info_counts["from_shadow"] += 1
+                    break
+                except Exception:
+                    fh = None
+        if fh is None:
+            info_counts["unread"] += 1
+            return none
+
+        def read(offset, length):
+            fh.seek(offset)
+            return fh.read(length)
+        try:
+            typed = filetype.describe(name, read, size)
+            digest = hashlib.sha256()
+            fh.seek(0)
+            while chunk := fh.read(4 << 20):
+                digest.update(chunk)
+        except Exception as exc:
+            problems.append(f"{where}:{cli._printable(contents)}: contents not read: {cli._printable(str(exc))[:200]}")
+            info_counts["unread"] += 1
+            return none
+        info_counts["read"] += 1
+        return {"contents_type": typed["file_type"], "contents_type_mismatch": typed["type_mismatch"],
+                "contents_sha256": digest.hexdigest(), "contents_read_from": where}
+
     def kind_of(contents) -> str:
         here = present(contents) if contents else None
         if here:
@@ -1002,7 +1066,8 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "drive": item.drive, "purged": purged,
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
-                       "contents_kind": kind, "record_file": f"{labels[0]}:{path}",
+                       "contents_kind": kind, **contents_info(contents, item.original_path),
+                       "record_file": f"{labels[0]}:{path}",
                        "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note, how]))}
 
     def live_rows():
@@ -1033,7 +1098,8 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "drive": item.drive, "purged": purged,
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
-                       "contents_kind": kind, "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
+                       "contents_kind": kind, **contents_info(contents, item.original_path),
+                       "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
                        "note": "; ".join(filter(None, [loose, item.note, how])) or None}
 
     def all_rows():
@@ -1047,6 +1113,13 @@ def run_recycle_bin(session, opts, log) -> Result:
                             f"are gone left the bin, from the change journal while it still holds the record "
                             f"(NTFS): removed_how says whether it was purged (its contents' FILE_DELETE) or renamed "
                             f"out (restored, or moved), and where to; empty when the journal no longer holds it")
+        if with_info:
+            result.summary["contents_read"] = info_counts["read"]
+            result.notes.append(f"--contents-info: {info_counts['read']} item(s)' contents typed and hashed "
+                                f"({info_counts['from_shadow']} from a shadow copy, contents_read_from naming it), "
+                                f"{info_counts['unread']} not found or not readable; a folder's contents_type is "
+                                f"\"folder\", not hashed; contents_type_mismatch says when the original name's "
+                                f"extension does not fit what the contents are")
         result.notes.extend(f"not read: {p}" for p in problems)
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(journal_notes)
