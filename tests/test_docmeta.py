@@ -437,3 +437,16 @@ def test_a_missing_text_preview_always_has_a_reason():
     blank: dict = {}
     docmeta._word_preview(b"not a compound file", blank)
     assert blank["text_note"].startswith("no text preview: its streams could not be read")
+
+
+def test_a_document_too_large_for_a_preview_says_so(monkeypatch):
+    """The MCP server's round r1112: a 35 MB document gave "no text preview" with no reason (its body was larger than
+    the parts read for a preview, and the row said it had no text)."""
+    docx = _package({"word/document.xml": f'<w:document {W}><w:body><w:p><w:r><w:t>words</w:t></w:r></w:p>'
+                                          f'</w:body></w:document>'})
+    assert docmeta.read(docx)["text_preview"] == "words"
+    monkeypatch.setattr(docmeta, "MAX_BODY_XML", 16)
+    found = docmeta.read(docx)
+    assert "text_preview" not in found
+    assert found["text_note"].startswith("no text preview: its text was not read (word/document.xml is ")
+    assert "read the file itself" in found["text_note"]

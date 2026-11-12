@@ -124,3 +124,23 @@ def test_control_characters_in_a_cell_are_not_text():
     though a presentation's text drops it."""
     stream = BOF8 + rec(0x00FC, struct.pack("<II", 1, 1) + xstr("ok\x1b[2J\x1b[31mFAKE\x07\x00x")) + rec(0x000A)
     assert officetext.xls_text(stream) == "ok[2J[31mFAKEx"
+
+
+def test_a_masters_placeholder_text_is_not_the_presentations():
+    """The MCP server's round r1112: previews began "Click to edit Master title style ...". The main master's text,
+    and the master's text list in the document (a SlideListWithText of instance 1), are the placeholders' prompts."""
+    def instanced(kind, instance, inner):
+        return struct.pack("<HHI", 0x000F | instance << 4, kind, len(inner)) + inner
+
+    prompt = atom(0x0FA0, "Click to edit Master title style".encode("utf-16-le"))
+    title = atom(0x0FA0, "Winter storm".encode("utf-16-le"))
+    notes = atom(0x0FA8, b"speaker notes")
+    document = container(0x03E8, instanced(0x0FF0, 1, prompt) + instanced(0x0FF0, 0, title)
+                         + instanced(0x0FF0, 2, notes))
+    master = container(0x03F8, container(0x040C, container(0xF00D, prompt + atom(0x0FA8, b"Second level"))))
+    slide = container(0x03EE, atom(0x0FA8, b"The body of slide 1"))
+    assert officetext.ppt_text(document + master + slide) == "Winter storm\nspeaker notes\nThe body of slide 1"
+    assert officetext.ppt_text(master + slide + master) == "The body of slide 1"      # what follows a master is read
+    assert officetext.ppt_text(master) is None
+    # a master whose length runs past the stream's end hides nothing after the stream (and does not raise)
+    assert officetext.ppt_text(struct.pack("<HHI", 0x000F, 0x03F8, 0xFFFFFFF0) + prompt) is None

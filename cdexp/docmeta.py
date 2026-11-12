@@ -289,10 +289,13 @@ def from_ooxml(data: bytes) -> dict:
     if isinstance(found.get("editing_time"), str) and found["editing_time"].isdigit():
         found["editing_time"] = f"{found['editing_time']} min"
     why = None
+    skipped: list = []
     try:
-        text = ooxml_text(data)
+        text = ooxml_text(data, skipped)
     except Exception as exc:   # a damaged or crafted part: the properties are still given
         text, why = None, f"no text preview: its text part could not be read ({type(exc).__name__})"
+    if not text and not why and skipped:
+        why = "no text preview: its text was not read (" + "; ".join(skipped) + "): read the file itself"
     if text:
         from .mailstore import PREVIEW, preview
 
@@ -307,7 +310,7 @@ def from_ooxml(data: bytes) -> dict:
 _TEXT_PARTS = ("word/document.xml", "xl/sharedStrings.xml")
 
 
-def ooxml_text(data: bytes) -> str | None:
+def ooxml_text(data: bytes, skipped: list | None = None) -> str | None:
     """The text of an OOXML document, in its order: a Word document's body, a workbook's shared strings (its cells'
     text), a presentation's slides in their numbered order. Paragraphs become line breaks. None when it has none.
     For a document recovered from a range, whose words are otherwise not shown (the cdexp MCP server's round 14).
@@ -327,12 +330,19 @@ def ooxml_text(data: bytes) -> str | None:
         for name in [n for n in _TEXT_PARTS if n in names] + slides:
             info = package.getinfo(name)
             if read + info.file_size > MAX_BODY_XML:
+                # said, not silent: a large document's body was left unread and the row said it had no text (the
+                # MCP server's round r1112: a 35 MB document, "no text preview" and no reason)
+                if skipped is not None:
+                    skipped.append(f"{name} is {info.file_size} bytes unpacked, and {MAX_BODY_XML >> 20} MiB of "
+                                   f"text parts are read for a preview")
                 break
             read += info.file_size
             depth, words = 0, []                      # inside how many paragraphs; the innermost's text so far
             for event, element in iterparse(io.BytesIO(package.read(name)), events=("start", "end")):
                 elements += 1
                 if elements > MAX_TEXT_ELEMENTS:
+                    if skipped is not None:
+                        skipped.append(f"more than {MAX_TEXT_ELEMENTS} XML elements: the rest is not read")
                     return "\n".join(lines) or None
                 tag = element.tag.rsplit("}", 1)[-1]
                 if event == "start":

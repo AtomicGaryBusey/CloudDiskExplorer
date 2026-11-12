@@ -16,7 +16,9 @@ the cells, not the table, and are not read. BIFF5 and earlier (Excel 95) keep te
 **.ppt.** The "PowerPoint Document" stream is a tree of records: an 8-byte header (a 16-bit version and instance,
 a 16-bit type, a 32-bit length), and a container (version 0xF) holds records in its data. Text is in TextCharsAtom
 (0x0FA0, UTF-16LE) and TextBytesAtom (0x0FA8, one byte a character). CString records (0x0FBA: comments' authors and text, header and
-footer text, names) are not body text and are not read. 0x0D ends a paragraph and 0x0B is a line break. The
+footer text, names) are not body text and are not read. Nor is a master's text (the MainMasterContainer, 0x03F8, and
+the master's SlideListWithTextContainer, 0x0FF0 with instance 1): it is the placeholders' prompt text ("Click to
+edit Master title style"), which no slide shows. 0x0D ends a paragraph and 0x0B is a line break. The
 stream keeps earlier versions of edited slides after the first save (each save appends), so text removed from the
 presentation can still be there: it is given too, in the stream's order.
 
@@ -32,6 +34,7 @@ MAX_CHARS = 64 * 1024           # characters given at most: far more than a prev
 MAX_RECORDS = 2_000_000         # records of a stream looked at
 SST, CONTINUE, FILEPASS, BOF = 0x00FC, 0x003C, 0x002F, 0x0809
 TEXT_CHARS, TEXT_BYTES = 0x0FA0, 0x0FA8
+MAIN_MASTER, SLIDE_LIST_WITH_TEXT = 0x03F8, 0x0FF0
 
 
 class OfficeTextError(ValueError):
@@ -161,15 +164,24 @@ def xls_text(stream: bytes) -> str | None:
 def ppt_text(stream: bytes) -> str | None:
     """A presentation's text atoms, in the stream's order; None when it has none."""
     at, count, out, total = 0, 0, [], 0
+    masters: list[int] = []         # where the master containers the walk is inside end (innermost last)
     while at + 8 <= len(stream) and count < MAX_RECORDS and total < MAX_CHARS:
         version, kind, size = struct.unpack_from("<HHI", stream, at)
         count += 1
+        while masters and at >= masters[-1]:
+            masters.pop()
         if version & 0xF == 0xF:            # a container: its records follow its header
+            # A master's text is its placeholders' ("Click to edit Master title style"), which no slide shows: the
+            # main master (MainMasterContainer), and the master's list of text in the document (a
+            # SlideListWithTextContainer of instance 1; 0 is the slides', 2 the notes'). [MS-PPT] 2.5.3, 2.4.14.3.
+            # (The MCP server's round r1112: previews began with that text.)
+            if kind == MAIN_MASTER or (kind == SLIDE_LIST_WITH_TEXT and version >> 4 == 1) or masters:
+                masters.append(min(len(stream), at + 8 + size))
             at += 8
             continue
         if at + 8 + size > len(stream):
             break
-        if kind in (TEXT_CHARS, TEXT_BYTES) and size:
+        if kind in (TEXT_CHARS, TEXT_BYTES) and size and not masters:
             data = stream[at + 8:at + 8 + min(size, 4 * MAX_CHARS)]
             text = data.decode("utf-16-le", "replace") if kind == TEXT_CHARS else data.decode("latin-1")
             for line in text.replace("\x0b", "\r").split("\r"):
