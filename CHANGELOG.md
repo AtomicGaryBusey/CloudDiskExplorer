@@ -94,6 +94,8 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `check-archive`'s JSON summary gives `folders`, the members that are folders and have no row: an
+  archive said to have 9 members beside 6 rows read as rows missing (the MCP server's round r1112).
 - **Changed:** a volume's description gives an MBR partition's type byte in hex with its usual meaning
   (`type=0x83 (MBR: Linux)`, where it said `type=131`), in `info` and the API (the MCP server's round r1112). The
   meaning is the table's word, not what was found: `fs_type` says that.

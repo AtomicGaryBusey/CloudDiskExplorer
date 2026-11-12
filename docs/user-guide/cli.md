@@ -3910,7 +3910,8 @@ report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`).
 `--path` can also name a folder: every file under it that opens as an archive (each file is tried by its first
 bytes, so a renamed archive is found too; files that are not archives are passed over) is checked, up to 10,000 files
 tried and 200 archives, with a note when either is reached. Each row's `archive` names the archive its member is in,
-text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts.
+text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts, and `folders`: how many of its members are folders,
+which have no row (an archive's description counts every member).
 
 | Format | Checked against | When it cannot be checked |
 |---|---|---|

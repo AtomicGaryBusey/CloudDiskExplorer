@@ -8517,7 +8517,7 @@ def run_check_archive(session, opts, log) -> Result:
                          "or on an archive file inside a volume named with --path")
     else:
         fs, where = session.volume.fs, ""
-    summary = {"archive": where + fs.describe(), "counts": {}}
+    summary = {"archive": where + fs.describe(), "counts": {}, **_archive_folders(fs)}
     show_all = bool(getattr(opts, "all", False))
 
     def rows():
@@ -8537,11 +8537,22 @@ def run_check_archive(session, opts, log) -> Result:
                 yield f"[{r['status']}] {cli._printable(r['path'])}" + (f": {cli._printable(r['detail'])}" if r["detail"] else "") + "\n"
 
     def as_json(rows, summary):
-        yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"]},
+        yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"],
+                          **({"folders": summary["folders"]} if "folders" in summary else {})},
                          indent=2) + "\n"
 
     return Result("check-archive", ARCHIVE_COLUMNS, rows(), {"txt": as_text, "json": as_json, "csv": _archive_csv},
                   summary)
+
+
+def _archive_folders(fs) -> dict:
+    """{"folders": N}: the archive's members that are folders, which have no contents to check and so no row. The
+    archive's own description counts every member ("zip archive, 9 members"), and 9 beside 6 rows read as rows
+    missing (the cdexp MCP server's round r1112)."""
+    try:
+        return {"folders": sum(1 for member in fs.members() if member.kind == "dir")}
+    except Exception:
+        return {}
 
 
 def _check_archive_folder(session, folder, opts, log, check) -> Result:
@@ -8579,7 +8590,8 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
                 counts[found["status"]] = counts.get(found["status"], 0) + 1
                 own[found["status"]] = own.get(found["status"], 0) + 1
                 yield {"archive": row["path"], **found}
-            summary["archives"].append({"path": row["path"], "archive": fs.describe(), "counts": own})
+            summary["archives"].append({"path": row["path"], "archive": fs.describe(), "counts": own,
+                                        **_archive_folders(fs)})
         summary["files_tried"] = tried
 
     def as_text(rows, summary):

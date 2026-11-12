@@ -1122,6 +1122,7 @@ def test_check_archive_on_an_archive_file_inside_a_volume(env, tmp_path, capsys)
     volume of an archive opened as the disk: a zip inside a zip), read where it lies; a damaged member is found."""
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("sub/", "")                              # a folder: a member with no row of its own
         z.writestr("a.txt", "hello\n" * 100)
         z.writestr("b.bin", bytes(range(256)) * 40)
     good = inner.getvalue()
@@ -1136,6 +1137,8 @@ def test_check_archive_on_an_archive_file_inside_a_volume(env, tmp_path, capsys)
     cli.main(["check-archive", str(outer), "--path", "/docs/good.zip", "--json"])
     report = json.loads(capsys.readouterr().out)
     assert report["counts"] == {"ok": 2} and report["archive"].startswith("/docs/good.zip in volume 0: zip archive")
+    # the description counts every member (3), the rows the files (2): folders says why (the MCP server's r1112)
+    assert report["folders"] == 1 and len(report["members"]) == 2
     with pytest.raises(SystemExit, match="1 member"):
         cli.main(["check-archive", str(outer), "--path", "/docs/bad.zip"])
     assert "[bad] /b.bin" in capsys.readouterr().out
@@ -1150,6 +1153,7 @@ def test_check_archive_on_an_archive_file_inside_a_volume(env, tmp_path, capsys)
     report = json.loads(capsys.readouterr().out)
     assert report["counts"] == {"ok": 3, "bad": 1} and report["archive"] == "folder /docs in volume 0"
     assert sorted(a["path"] for a in report["archives"]) == ["/docs/bad.zip", "/docs/good.zip"]
+    assert [a["folders"] for a in report["archives"]] == [1, 1]
     assert {(m["archive"], m["path"], m["status"]) for m in report["members"]} == {
         ("/docs/good.zip", "/a.txt", "ok"), ("/docs/good.zip", "/b.bin", "ok"), ("/docs/bad.zip", "/a.txt", "ok"),
         ("/docs/bad.zip", "/b.bin", "bad")}
