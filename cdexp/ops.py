@@ -4836,8 +4836,9 @@ def run_logins(session, opts, log) -> Result:
 
 # -- prefetch --------------------------------------------------------------------------------------------
 
-PREFETCH_COLUMNS = ["executable", "prefetch_hash", "version", "run_count", "last_run", "run_times", "volumes", "files",
-                    "files_total", "file", "compressed", "note"]
+PREFETCH_COLUMNS = ["executable", "executable_path", "prefetch_hash", "version", "run_count", "last_run", "run_times",
+                    "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
+PREFETCH_ONLY_HERE = 20     # files of loaded_only_here given at most
 PREFETCH_DEFAULT = "/Windows/Prefetch"
 
 
@@ -4882,6 +4883,47 @@ def run_prefetch(session, opts, log) -> Result:
 
     with_files = bool(getattr(opts, "files", False))
     def rows():
+        # Every file is parsed before the first row is given: loaded_only_here compares each with the others of its
+        # executable. A cancel still gives the rows parsed so far (feature analysis-partial).
+        parsed = []
+        try:
+            for item in parsed_files():
+                parsed.append(item)
+        except BaseException as exc:
+            if isinstance(exc, GeneratorExit):
+                raise
+            yield from made(parsed)
+            raise
+        yield from made(parsed)
+        summary_and_notes()
+
+    def made(parsed):
+        # What a run loaded that no other prefetch file of the same executable loaded: one program that hosts others
+        # (rundll32.exe, one prefetch file per command line) is told apart by the DLL or applet it ran (the MCP
+        # server's round r1110, item 6: 15 RUNDLL32.EXE rows on the Hacking Case, one path among them)
+        groups = {}
+        for _, pf, _, _ in parsed:
+            groups.setdefault((pf.executable or "").upper(), []).append(pf)     # by name: a path can be missing
+        seen = {key: collections.Counter(f.upper() for pf in members for f in set(pf.files))
+                for key, members in groups.items() if len(members) > 1}
+        for path, pf, exe_path, exe_note in parsed:
+            counts = seen.get((pf.executable or "").upper())
+            only = None
+            if counts is not None:
+                only = list(dict.fromkeys(f for f in pf.files if counts[f.upper()] == 1))[:PREFETCH_ONLY_HERE]
+            times = [cli._time_full(ns) for ns in pf.run_times_ns]
+            yield {"executable": pf.executable, "executable_path": exe_path, "prefetch_hash": pf.prefetch_hash,
+                   "version": pf.version,
+                   "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
+                   "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)
+                                if v.created_ns is not None else None, "device_path": v.device_path}
+                               for v in pf.volumes],
+                   "loaded_only_here": only,
+                   "files": pf.files if with_files else None, "files_total": pf.files_total, "file": path,
+                   "compressed": pf.compressed,
+                   "note": "; ".join(pf.notes + ([exe_note] if exe_note else [])) or None}
+
+    def parsed_files():
         for done, (path, row) in enumerate(sorted(found.items())):
             if done:            # every file: over HTTPS each is slow, and a GUI job's cancel takes effect here
                 log(f"read {done} of {len(found)} prefetch files")
@@ -4893,19 +4935,19 @@ def run_prefetch(session, opts, log) -> Result:
             except Exception as exc:     # PrefetchError, or the file's contents unavailable
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
-            times = [cli._time_full(ns) for ns in pf.run_times_ns]
-            yield {"executable": pf.executable, "prefetch_hash": pf.prefetch_hash, "version": pf.version,
-                   "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
-                   "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)
-                                if v.created_ns is not None else None, "device_path": v.device_path}
-                               for v in pf.volumes],
-                   "files": pf.files if with_files else None, "files_total": pf.files_total, "file": path,
-                   "compressed": pf.compressed,
-                   "note": "; ".join(pf.notes) or None}
+            # The full path, from the files it loaded: the header has only the name
+            yield (path, pf, *prefetch.executable_path(pf))
+
+    def summary_and_notes():
         result.summary.update(files=len(found), unreadable=len(problems))
         result.notes.append(f"{len(found)} prefetch file(s); times are UTC; run_times holds up to 8 (Windows 8 on), "
                             f"most recent first; executable is as the file holds it, at most 29 characters (the "
-                            f"format's limit, so a longer name is cut short there too); "
+                            f"format's limit, so a longer name is cut short there too), executable_path its full "
+                            f"path as recorded among the files it loaded; rows of one executable differ by "
+                            f"prefetch_hash and file (Windows keeps one prefetch file per path, and for programs that "
+                            f"host others, such as rundll32.exe, per command line), and loaded_only_here gives up to "
+                            f"{PREFETCH_ONLY_HERE} files a run loaded that no other prefetch file of the same executable name "
+                            f"read here did (null when it has no other): for rundll32.exe, the DLL or applet it ran; "
                             + (f"files lists at most {prefetch.MAX_FILES} per prefetch file" if with_files else
                                "files_total counts the files each run loaded (--files lists them)"))
         if wanted:

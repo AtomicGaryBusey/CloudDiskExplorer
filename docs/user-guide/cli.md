@@ -3427,13 +3427,22 @@ default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only execu
 the files' own names (`NAME.EXE-HASH.pf`) before any is read: on a volume of 232 Prefetch files read over HTTPS,
 `--name 'eraser*'` reads one. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
 (Windows 10, both layouts of its header) and 31 (Windows 11), and the files Windows 10 and later compress (`MAM`,
-XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `prefetch_hash` (as in
-the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
+XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `executable_path`
+(its full path as recorded among the files it loaded, `\DEVICE\HARDDISKVOLUME1\...` or `\VOLUME{...}\...`; null,
+with a note, when it is not among them), `prefetch_hash` (as in the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
 Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
-`device_path`), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;
+`device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same
+executable name read here did; null when there is no other), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;
 empty otherwise, as the lists make rows long) and `files_total` (how many),
 `file` (the `.pf` file), `compressed`, and `note` (what could not be read). In CSV, the lists are compact JSON. A file
 that cannot be read is named in the notes.
+
+Rows of one executable differ by `prefetch_hash` and `file`: Windows keeps one prefetch file per path, and for
+programs that host others, such as `rundll32.exe`, one per command line. `loaded_only_here` then names what each
+run was for. On the Hacking Case its 15 RUNDLL32.EXE files share one path, and `loaded_only_here` gives `DESK.CPL`,
+`NCPA.CPL`, `NEWDEV.DLL`, Windows Media Player's files, and `APPWIZ.CPL` with `123WASP.EXE` and `ANONYMIZER
+WEBSITE.LNK`. Every file is read before the first row is given, to compare them; a cancelled GUI job keeps the rows
+read so far.
 
 The parser is ported from dissect.target's (Fox-IT, AGPL-3.0) and checked against libscca's documentation of the
 format, which corrects it in places: version 17's run count and last run time are read from where Windows writes

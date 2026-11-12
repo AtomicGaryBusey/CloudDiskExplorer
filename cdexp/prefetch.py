@@ -66,6 +66,31 @@ class Prefetch:
     notes: list[str] = field(default_factory=list)
 
 
+NAME_CHARS = 29                 # the executable name's room in the header: a longer one is cut to this
+
+
+def executable_path(pf: Prefetch) -> tuple[str | None, str | None]:
+    """(the executable's own path among the files it loaded, as recorded: \\DEVICE\\HARDDISKVOLUME1\\... or
+    \\VOLUME{...}\\..., or None; a note when that is uncertain). The header holds only the name, cut at 29
+    characters; the loaded files hold the full path. A cut name matches the start of a file's name; when several paths
+    match, the first is given and the note names how many."""
+    want = (pf.executable or "").upper()
+    if not want:
+        return None, None
+    found = []
+    for path in pf.files:
+        leaf = path.rsplit("\\", 1)[-1].upper()
+        if leaf == want or (len(want) >= NAME_CHARS and leaf.startswith(want)):
+            if path not in found:
+                found.append(path)
+    if not found:
+        listed = "" if len(pf.files) >= pf.files_total else f" (only the first {len(pf.files)} of {pf.files_total} read)"
+        return None, f"the executable's own path is not among the files it loaded{listed}"
+    if len(found) > 1:
+        return found[0], f"{len(found)} loaded files have the executable's name: executable_path is the first"
+    return found[0], None
+
+
 def _ns(filetime: int) -> int | None:
     if not filetime or filetime < FILETIME_EPOCH // 2 or filetime >= 0x7FFFFFFFFFFFFFFF:
         return None

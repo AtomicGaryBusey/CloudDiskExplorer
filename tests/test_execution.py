@@ -297,6 +297,43 @@ def test_prefetch_counts_its_files_unless_asked_to_list_them(tmp_path, monkeypat
     assert row["files"] and len(row["files"]) == row["files_total"]
 
 
+def test_prefetch_gives_the_executable_path_and_what_one_run_alone_loaded(tmp_path, monkeypatch):
+    """The MCP server's round r1110, item 6: 15 RUNDLL32.EXE rows on the Hacking Case, one path among them, could not
+    be told apart. executable_path is the program's own path among the files it loaded (the header has only its name,
+    cut at 29 characters); loaded_only_here what a run loaded that no other prefetch file of that name did, for
+    rundll32.exe the DLL or applet it ran (there: desk.cpl, ncpa.cpl, appwiz.cpl)."""
+    exe, common = "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\RUNDLL32.EXE", "\\DEVICE\\HARDDISKVOLUME1\\NTDLL.DLL"
+    desk, ncpa = "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\DESK.CPL", "\\DEVICE\\HARDDISKVOLUME1\\NCPA.CPL"
+    long_name = "A_VERY_LONG_INSTALLER_NAME_01.EXE"           # 33 characters: the header keeps 29
+    contents = {"/Windows/Prefetch/RUNDLL32.EXE-00000001.pf": _scca(17, "RUNDLL32.EXE", names=(common, exe, desk),
+                                                                   pf_hash=1),
+                "/Windows/Prefetch/RUNDLL32.EXE-00000002.pf": _scca(17, "RUNDLL32.EXE", names=(exe, common, ncpa, ncpa),
+                                                                   pf_hash=2),
+                "/Windows/Prefetch/INSTALLER.EXE-00000003.pf": _scca(17, long_name[:29],
+                                                                    names=("\\X\\" + long_name,), pf_hash=3),
+                "/Windows/Prefetch/LSASS.EXE-00000004.pf": _scca(17, "LSASS.EXE", names=(common,), pf_hash=4)}
+    rows = {r["prefetch_hash"]: r for r in ops.run_prefetch(_session(tmp_path, monkeypatch, contents),
+                                                            types.SimpleNamespace(path=None), lambda m: None).rows}
+    assert rows["00000001"]["executable_path"] == rows["00000002"]["executable_path"] == exe
+    assert rows["00000001"]["loaded_only_here"] == [desk] and rows["00000002"]["loaded_only_here"] == [ncpa]
+    assert rows["00000003"]["executable_path"] == "\\X\\" + long_name and rows["00000003"]["loaded_only_here"] is None
+    lsass = rows["00000004"]
+    assert lsass["executable_path"] is None and "not among the files it loaded" in lsass["note"]
+
+    # Every file is read before the first row, to compare them; a cancel still gives the rows read before it
+    from cdexp.gui.jobs import Cancelled
+
+    def log(message):
+        if message.startswith("read 2 of"):
+            raise Cancelled()
+    kept, rows = [], ops.run_prefetch(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None),
+                                      log).rows
+    with pytest.raises(Cancelled):
+        for row in rows:
+            kept.append(row)
+    assert len(kept) == 2
+
+
 # -- UserAssist ------------------------------------------------------------------------------------------
 
 UA7 = "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}"

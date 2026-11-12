@@ -6,6 +6,12 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `prefetch`'s `executable_path`, the program's full path from the files it loaded (the header holds only
+  its name, cut at 29 characters), and `loaded_only_here`, up to 20 files a run loaded that no other prefetch file of
+  the same executable name did. Windows keeps one prefetch file per command line for programs that host others, so
+  the Hacking Case's 15 RUNDLL32.EXE rows, all of one path, could not be told apart; now they read as DESK.CPL,
+  NCPA.CPL, NEWDEV.DLL, Windows Media Player, and APPWIZ.CPL with 123WASP.EXE and ANONYMIZER WEBSITE.LNK (feature
+  `prefetch-only-here`).
 - **Fixed:** `zipscan` marked nothing in the end records random bytes hold by chance: a Zip64 locator of disk 7 of 0
   disks, or one whose EOCD offset puts the archive's start before the disk's byte 0, read like a real one. The new
   `implausible` column says why such a record cannot be what its signature says, and the summary counts them
