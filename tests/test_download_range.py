@@ -84,3 +84,30 @@ def test_a_range_ends_where_the_whole_read_ends():
         with pytest.raises(files.ShortRead):
             ranged(start, length, body=data[:9_500])
     assert ranged(0, 9_000, body=data[:9_500]) == data[:9_000]      # the range itself was all there
+
+
+def test_a_download_says_what_the_entry_is(server, fat_image, tmp_path):
+    """Asked by the MCP server (2026-11-12): a symbolic link's download is its target's text, and nothing in the
+    answer told it from a file's contents."""
+    import json
+    import lzma
+    from pathlib import Path
+    from urllib.parse import unquote
+
+    image = tmp_path / "cramfs.img"
+    image.write_bytes(lzma.open(Path(__file__).parent / "fixtures" / "cramfs.img.xz").read())
+    links = {p: e["link"] for p, e in json.loads((Path(__file__).parent / "fixtures" / "flashfs.json").read_text(
+        encoding="utf-8")).items() if e["kind"] == "symlink"}
+    path, target = next(iter(links.items()))
+    server.json("POST", "/api/disks", {"name": "c", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/c")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("c", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    response, raw = server.request("GET", vol_url("c", label, "download", path=path))
+    assert response.status == 200 and response.getheader("X-Cdexp-Kind") == "symlink"
+    assert unquote(response.getheader("X-Cdexp-Link")) == target
+    plain = next(p for p, e in json.loads((Path(__file__).parent / "fixtures" / "flashfs.json").read_text(
+        encoding="utf-8")).items() if e["kind"] == "file")
+    response, _ = server.request("GET", vol_url("c", label, "download", path=plain))
+    assert response.getheader("X-Cdexp-Kind") == "file" and response.getheader("X-Cdexp-Link") is None
+    assert "download-kind-header" in server.json("GET", "/api/info")["features"]
