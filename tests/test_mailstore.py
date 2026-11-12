@@ -384,3 +384,15 @@ def test_attachments_recorded_and_not_opened_are_said():
     assert row["attachments"] == [] and row["note"].startswith("2 of the 2 attachment(s) the message records could")
     empty = mailstore._message(Message("x", "spy", attachments=(("link", 0),)), "Inbox")
     assert empty["attachments"] == [{"name": "link", "size": 0, "sha256": None}]
+
+
+def test_the_attachment_note_takes_here_are_those_documents():
+    """The MCP server's round r1112: a sent message with no attachment that says "Here are those documents..." had
+    no note."""
+    from cdexp.mailstore import attachment_note
+
+    for text in ("Here are those documents you asked for", "here is the file", "Here are 3 copies", "see attached"):
+        assert attachment_note(text, 0), text
+    for text in ("Here is my answer to you", "The report is late. Here we are again", "Here you go"):
+        assert attachment_note(text, 0) is None, text
+    assert attachment_note("Here are those documents", 2) is None

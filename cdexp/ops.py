@@ -4291,7 +4291,9 @@ def run_persistence(session, opts, log) -> Result:
                     kinds[row["kind"]] += 1
                     yield {**{c: None for c in PERSISTENCE_COLUMNS},
                            **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
-                result.summary.update(system="linux", rows=len(found),
+                # `kinds` has each kind as the rows spell it ("cron job"): the summary's own keys are names
+                # (cron_job), and a client that filtered rows by a key matched none (the MCP server's round r1112)
+                result.summary.update(system="linux", rows=len(found), kinds=dict(sorted(kinds.items())),
                                       **{k.replace(" ", "_").replace(".", "_"): v for k, v in sorted(kinds.items())})
                 result.notes.append(
                     "a Linux root: what it starts by itself and who may log in without a password. One row per cron "

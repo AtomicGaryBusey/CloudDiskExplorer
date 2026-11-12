@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **The MCP server's round r1112:** Linux `persistence`'s summary gives `kinds`, each kind as the rows spell it
+  ("cron job") with its count: its own keys are names (`cron_job`), and a filter of rows by one matched none.
+  `mail`'s note on a message that speaks of an attachment and has none also takes "Here are those documents..."
+  (here is or are, then a document, file, photo, report and the like within a few words).
 - **Fixed:** an encrypted RAR 5 file that continues into another volume was read wrong, or refused as "wrong
   password, or damaged": each volume's piece was decrypted from its own header, and RAR writes one cipher stream
   over the pieces, which end where the volumes do. With `-p` (names not encrypted) a file in three volumes or more

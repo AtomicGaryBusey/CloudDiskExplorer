@@ -114,6 +114,9 @@ def test_persistence_on_a_linux_volume_and_not_on_another(tmp_path, monkeypatch)
     rows = list(result.rows)
     assert set(rows[0]) == set(ops.PERSISTENCE_COLUMNS) and result.summary["system"] == "linux"
     assert result.summary["authorized_key"] == 4 and result.summary["ld_so_preload"] == 1
+    # the kinds as the rows spell them, to filter rows by: the summary's own keys are names (authorized_key)
+    kinds = result.summary["kinds"]
+    assert kinds["authorized key"] == 4 and kinds["ld.so.preload"] == 1 and set(kinds) == {r["kind"] for r in rows}
     assert any("a Linux root" in n for n in result.notes) and any("not read here" in n for n in result.notes)
     (tmp_path / "e").mkdir()
     empty = Index(tmp_path / "e" / "i")

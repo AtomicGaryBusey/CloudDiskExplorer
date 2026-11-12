@@ -36,7 +36,11 @@ MAX_ATTACHMENTS = 200          # listed per message
 MAX_ATTACHMENT_HASHED = 256 << 20   # bytes of one attachment hashed at most; a larger one's sha256 is not given
 # A body that speaks of an attachment (the MCP server's round r1110, carried over: a Sent copy with attachment_count 0
 # whose text said documents were attached)
-ATTACH_WORDS = re.compile(r"\b(?:attach(?:ed|ment|ments|ing)?|enclosed|see the files?)\b", re.IGNORECASE)
+# (also "Here are those documents...", which names no attachment by that word: the MCP server's round r1112, a sent
+# message with none, missed. A thing sent is named within a few words of "here is/are"; "here is my answer" is not.)
+SENT_THINGS = r"(?:documents?|docs?|files?|pdfs?|photos?|pictures?|images?|spreadsheets?|reports?|scans?|copies|copy)"
+ATTACH_WORDS = re.compile(r"\b(?:attach(?:ed|ment|ments|ing)?|enclosed|see the files?|here (?:is|are)\b[^.!?\n]{0,40}?\b"
+                          + SENT_THINGS + r")\b", re.IGNORECASE)
 
 
 def attachment_note(body: str | None, count: int) -> str | None:
