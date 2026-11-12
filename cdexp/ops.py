@@ -2219,7 +2219,10 @@ def run_doc_meta(session, opts, log) -> Result:
             note = "; ".join(filter(None, [note, f"created {(made - saved) // 1_000_000_000} s after its last save: "
                                                  f"the document's own times disagree (a clock changed, the "
                                                  f"properties edited, or a tool that set one and not the other)"]))
-        note = "; ".join(filter(None, [note, meta.get("text_note")]))  # a .doc's text that could not be read
+        why = meta.get("text_note")     # why there is no text_preview: always said (the MCP server's round r1110c)
+        if not why and not meta.get("text_preview") and meta.get("format"):      # a document that was read
+            why = f"no text preview: the text of this {meta['format']} document is not read here"
+        note = "; ".join(filter(None, [note, why]))
         return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},

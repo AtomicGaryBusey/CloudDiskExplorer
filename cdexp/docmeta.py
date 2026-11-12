@@ -176,15 +176,23 @@ def _word_preview(data: bytes, found: dict) -> None:
     round r1109: the Data Leakage removable media's .doc files had no preview, OOXML's had)."""
     from . import wordtext
 
-    wanted = ("WordDocument", "0Table", "1Table")
+    # Why a document has no text_preview is always said (the MCP server's round r1110c, item 4: two blank .doc files
+    # had text_preview null, words 0, and nothing to tell "no text" from "not read")
+    wanted = ("WordDocument", "0Table", "1Table", "Workbook", "Book", "PowerPoint Document")
     try:
         streams = _dissect_streams(data, wanted, MAX_WORD_STREAM)
     except Exception:
         try:
             streams = cfb_streams(data, wanted, MAX_WORD_STREAM)
-        except ValueError:
+        except ValueError as exc:
+            found["text_note"] = f"no text preview: its streams could not be read ({str(exc)[:120]})"
             return
     if "WordDocument" not in streams:
+        other = "an Excel 97-2003 workbook" if "Workbook" in streams or "Book" in streams else \
+            "a PowerPoint 97-2003 presentation" if "PowerPoint Document" in streams else None
+        found["text_note"] = (f"no text preview: {other}, whose text is not read here (only Word's is)" if other else
+                              "no text preview: not a Word document (no WordDocument stream), and no other "
+                              "compound file's text is read here")
         return
     try:
         text = wordtext.text(streams["WordDocument"], streams)
@@ -195,6 +203,9 @@ def _word_preview(data: bytes, found: dict) -> None:
         from .mailstore import PREVIEW, preview
 
         found["text_preview"] = preview(text, PREVIEW)
+    else:
+        found["text_note"] = ("no text preview: the document's main text is empty (read, and no characters in it; "
+                              "pictures, text boxes, headers and footers are not its main text and are not read)")
 
 
 def _xml_values(raw: bytes, names: dict, prefixed: bool) -> dict:
@@ -248,14 +259,19 @@ def from_ooxml(data: bytes) -> dict:
                 pass
     if isinstance(found.get("editing_time"), str) and found["editing_time"].isdigit():
         found["editing_time"] = f"{found['editing_time']} min"
+    why = None
     try:
         text = ooxml_text(data)
-    except Exception:          # a damaged or crafted part: the properties are still given
-        text = None
+    except Exception as exc:   # a damaged or crafted part: the properties are still given
+        text, why = None, f"no text preview: its text part could not be read ({type(exc).__name__})"
     if text:
         from .mailstore import PREVIEW, preview
 
         found["text_preview"] = preview(text, PREVIEW)
+    else:
+        found["text_note"] = why or ("no text preview: read, and no text in its body (a Word document's body, a "
+                                     "workbook's shared strings, a presentation's slides; pictures, numbers in "
+                                     "cells, headers and footers are not read)")
     return found
 
 

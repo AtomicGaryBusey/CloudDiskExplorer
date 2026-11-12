@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `doc-meta` gave an empty `text_preview` with no reason (two blank `.doc` files on the USB images,
+  words 0), so an empty document and one not read looked alike. A row with no preview now always says why in its
+  note: the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file whose text is not read, a
+  part or stream that could not be read, or a format whose text is not read here.
 - **Added:** `persistence` on a Linux root (it was macOS only, and listed nothing there): cron jobs, anacron jobs,
   cron scripts, systemd units with whether each is enabled or masked, init scripts with their runlevels, upstart
   jobs, `rc.local` commands, `ld.so.preload` libraries, and SSH authorized keys with their fingerprints and options,

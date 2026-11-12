@@ -167,9 +167,13 @@ case), and the messages and docs on private files say what each platform does (p
   file of the same path created within a second): deleted_as "replaced", or a note; c908395 covered only the
   .crdownload rename. 3. (done 2026-11-11, `network-linux` and `persistence-linux`; netplan and systemd-networkd files named, not parsed; shell start files, PAM and udev not read) `network` reads only Windows hives (empty `found` on Linux, no note) and `persistence` is
   macOS-only: Linux interfaces, DHCP leases and startup locations (cron, systemd, init.d, rc.local, ld.so.preload,
-  authorized_keys), or at least a note naming the platform read. 4. doc-meta's text_preview null with no reason on
+  authorized_keys), or at least a note naming the platform read. 4. (done 2026-11-11: a row with no preview always says why) doc-meta's text_preview null with no reason on
   the USB images' $R8FAFWF.doc and NGDC_blank.doc (words 0): a reason. 5. (low) a FAT root's `ls` leaves out the
   volume-label entry: list it, or say so.
+  Asked 2026-11-11 (the MCP server's review of its 30f9016, low): find rows' allocated (on-disk) bytes beside the
+  logical size, feature-declared, for its hashed-diff cost estimate (a sparse or compressed file's size is more than
+  it takes); and the diff summary to say which root each side was compared from (a Time Machine side picks its
+  backup folder by itself), so an absolute-path exclude is known not to match.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that

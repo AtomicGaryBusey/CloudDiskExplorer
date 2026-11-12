@@ -114,7 +114,9 @@ def test_a_document_created_after_its_last_save_is_flagged(monkeypatch):
     result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
     found = {r["file"]: r for r in result.rows}
     assert found["/a/late.doc"]["note"].startswith("created 3600 s after its last save")
-    assert found["/a/fine.doc"]["note"] is None and result.summary["created_after_last_save"] == 1
+    # (its only note: why it has no text preview, which a row always says)
+    assert found["/a/fine.doc"]["note"] == "no text preview: the text of this OLE document is not read here"
+    assert result.summary["created_after_last_save"] == 1
 
 
 FREE, END, FATSECT, DIFSECT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFC
@@ -417,3 +419,21 @@ def test_ooxml_text_is_one_pass_within_one_budget(monkeypatch):
     monkeypatch.setattr(docmeta, "MAX_BODY_XML", 8 << 20)
     monkeypatch.setattr(docmeta, "MAX_TEXT_ELEMENTS", 150)                   # the elements of about one slide
     assert docmeta.ooxml_text(slides) == "s1"
+
+
+def test_a_missing_text_preview_always_has_a_reason():
+    """The MCP server's round r1110c, item 4: two blank .doc files had text_preview null with words 0 and nothing to
+    tell an empty document from one not read. An OOXML document with an empty body says so."""
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+                                        '2006/main"><w:body><w:p/></w:body></w:document>')
+    found = docmeta.from_ooxml(out.getvalue())
+    assert found.get("text_preview") is None and found["text_note"].startswith("no text preview: read, and no text")
+    blank: dict = {}
+    docmeta._word_preview(b"not a compound file", blank)
+    assert blank["text_note"].startswith("no text preview: its streams could not be read")
