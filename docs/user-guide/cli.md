@@ -1567,7 +1567,8 @@ every later line, moves none. There, `php` went from line 29 up to line 12, amon
 
 ### network
 
-The computer's name, network adapters and remembered networks of each Windows installation on a volume.
+The computer's name, network adapters and remembered networks of each Windows installation on a volume, and a Linux
+root's host name, configured interfaces and DHCP leases.
 
 ```
 cdexp network [-v LABEL] [--json] DISK
@@ -1593,6 +1594,21 @@ XP keeps no connection times or gateway MAC addresses there. The key (WEP key, p
 An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never recorded a lease: on NIST's Hacking
 Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
 `irunin.ini`, not from the registry.
+
+**Linux.** A volume with a Linux root gives a finding of its own, from its files: the host name (`/etc/hostname`,
+or `HOSTNAME=` in `/etc/sysconfig/network`, or `/etc/HOSTNAME`); the interfaces as configured, each with the file and
+line it comes from: Debian's `/etc/network/interfaces` and `interfaces.d` (method, address, netmask, gateway, DNS,
+and whether `auto` or `allow-hotplug` brings it up), Red Hat's `/etc/sysconfig/network-scripts/ifcfg-*`, and
+NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi network's SSID; its key and other
+secrets are never kept); interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
+from `/etc/resolv.conf`; and `/etc/hosts`. netplan's YAML and systemd-networkd's files are named in a note, not
+parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
+client's leases: dhclient's lease files in `/var/lib/dhcp`, `/var/lib/dhclient` and `/var/lib/NetworkManager`, one
+row per lease with its interface, address, mask, router, DNS, DHCP server, and renew, rebind and expire times (UTC,
+as dhclient writes them); `start` is the expiry less the lease time, as the start itself is not written. A
+`resolv.conf` that is a symbolic link into `/run` is said, not followed: `/run` is made at boot and is not in a disk
+image. On the OSDFCon 2019 web server: host name `VulnOSv2`, `eth0` on DHCP, and ten leases, one of 192.168.56.104 in
+2016 and nine of 192.168.210.135 from 09:41 to 11:54 UTC on 2019-10-05, the day of the attack.
 
 ### usb
 

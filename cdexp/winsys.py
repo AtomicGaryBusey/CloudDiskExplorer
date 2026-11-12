@@ -678,7 +678,8 @@ def find_accounts(volume, disk, index) -> list[dict]:
 
 
 def find_network(volume, disk, index) -> list[dict]:
-    """The network settings from every SYSTEM hive on the volume, with the SOFTWARE hive beside it."""
+    """The network settings from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, and of a Linux
+    root's own files (linuxnet.py)."""
     found = []
     rows, more = _each_installation(index, "system")
     for row, where in rows:
@@ -702,6 +703,13 @@ def find_network(volume, disk, index) -> list[dict]:
         found.append({"artifact": None, "location": "elsewhere",
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SYSTEM; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    from . import linuxnet
+
+    try:   # a Linux root on the same volume: its host name, interfaces, DHCP leases, resolvers (linuxnet.py)
+        found += linuxnet.find_network(volume, disk, index)
+    except Exception as exc:   # crafted text can fail anywhere in the parser
+        found.append({"system": "linux", "artifact": "/etc", "location": None,
+                      "error": f"/etc: {type(exc).__name__}: {str(exc)[:200]}"})
     return found
 
 

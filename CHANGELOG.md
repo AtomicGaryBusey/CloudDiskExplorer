@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `network` reads a Linux root too (it read only Windows' hives, and said nothing on a Linux volume):
+  the host name, the interfaces as configured (Debian's `interfaces`, Red Hat's `ifcfg-*`, NetworkManager's
+  keyfiles, never a key), udev's names by MAC, resolvers, `/etc/hosts`, and dhclient's DHCP leases, which say what
+  addresses the machine had and when. On the OSDFCon 2019 web server: `VulnOSv2`, `eth0` on DHCP, and nine leases of
+  192.168.210.135 on the day of the attack (feature `network-linux`).
 - **Fixed:** a journal lifecycle listed with a filter (`--reason FILE_DELETE`) called a replaced file "deleted":
   the other file's rename onto its name was not among the records listed, so the lifecycle did not see it. On the
   Windows 10 desktop, Chrome's placeholders for `download.jpg`, `QCSetup.exe` and `SDelete.zip` read so. Lifecycles

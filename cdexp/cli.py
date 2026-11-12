@@ -2980,8 +2980,51 @@ def _adapter_lines(adapter: dict, indent: str) -> list[str]:
     return lines
 
 
+def linux_network_lines(finding: dict) -> list[str]:
+    """A Linux `network` finding (linuxnet.py) as text lines."""
+    lines = [f"Linux network settings: {finding.get('artifact') or '/etc'}"]
+    if finding.get("error"):
+        return lines + [f"  error: {finding['error']}"]
+    lines.append(f"host name:       {finding['host_name'] or '-'}"
+                 + (f"  ({finding['host_name_from']})" if finding.get("host_name_from") else ""))
+    lines.append(f"interfaces:      {len(finding['interfaces'])} configured")
+    for item in finding["interfaces"]:
+        parts = [item.get("method") or "?", item.get("family") or ""]
+        for key in ("address", "netmask", "gateway", "dns", "mac", "ssid"):
+            if item.get(key):
+                parts.append(f"{key} {item[key]}")
+        lines.append(f"  {item['name']}: {' '.join(filter(None, parts))}"
+                     + ("" if item.get("at_boot") else "  (not brought up at boot)")
+                     + f"  [{item['source']}" + (f":{item['line']}]" if item.get("line") else "]"))
+    for item in finding["interface_names"]:
+        lines.append(f"  {item['name']} is {item['mac']} (udev's persistent net rules)")
+    lines.append(f"DHCP leases:     {len(finding['leases'])}"
+                 + (f"; addresses held: {', '.join(finding['lease_addresses'][:20])}" if finding["leases"] else ""))
+    for lease in finding["leases"][-50:]:
+        lines.append(f"  {lease['interface'] or '?'}: {lease['address']}"
+                     + (f"/{lease['netmask']}" if lease["netmask"] else "")
+                     + (f" from server {lease['server']}" if lease["server"] else "")
+                     + (f", router {lease['routers']}" if lease["routers"] else "")
+                     + (f", DNS {lease['dns']}" if lease["dns"] else "")
+                     + (f", {lease['start']} to {lease['expire']}" if lease["start"] and lease["expire"] else
+                        f", expires {lease['expire']}" if lease["expire"] else "")
+                     + f"  [{lease['source']}]")
+    if len(finding["leases"]) > 50:
+        lines.append(f"  ({len(finding['leases']) - 50} earlier leases not shown: --json has them all)")
+    if finding["resolvers"] or finding["search"]:
+        lines.append(f"resolvers:       {', '.join(finding['resolvers']) or '-'}"
+                     + (f"  (search {finding['search']})" if finding["search"] else ""))
+    for host in finding["hosts"][:50]:
+        lines.append(f"  hosts: {host['address']}  {' '.join(host['names'])}")
+    for note in finding["notes"]:
+        lines.append(f"note:            {note}")
+    return lines
+
+
 def network_lines(finding: dict) -> list[str]:
     """A `network` finding as text lines."""
+    if finding.get("system") == "linux":
+        return linux_network_lines(finding)
     lines = _hive_header(finding)
     if finding.get("error"):
         return lines
@@ -3110,7 +3153,8 @@ def cmd_network(args):
     """The computer name, network adapters and remembered networks of each Windows installation on a volume."""
     from . import winsys
 
-    _registry_view(args, winsys.find_network, network_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
+    _registry_view(args, winsys.find_network, network_lines,
+                   "SYSTEM hive (.../System32/config/SYSTEM) or Linux /etc")
 
 
 def cmd_system(args):
