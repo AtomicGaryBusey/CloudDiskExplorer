@@ -220,6 +220,15 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["fat_recovery"] = {"short_name": extra.get("fat_short"), **extra["fat_deleted"]}
         if extra.get("carved"):     # not in the index: the directory entry at its ref, decoded where it is
             found["carved"] = extra["carved"]
+    if fs_type == "ext" and row["deleted"] and row["id"] is None:
+        # a deleted inode read where it is (@N), or a deleted name from a folder's directory blocks (ls)
+        from ..cli import _ntfs_extra
+
+        extra = _ntfs_extra(row)
+        if extra.get("carved"):
+            found["carved"] = extra["carved"]
+            found["ext_recovery"] = {k: extra.get(k) for k in ("inode", "uid", "gid", "mode", "links", "dtime",
+                                                               "block", "offset_in_block")}
     if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
         from ..cli import _ntfs_extra
 
@@ -540,7 +549,8 @@ class VolumeState:
                     if volume.fs_type == "exfat":
                         return None             # in the index or nowhere (resolve_entry looked)
                     raise ValueError(f"@at:OFFSET is taken on UDF, FAT and exFAT; this volume is {volume.fs_type}")
-                return cli.carved_fat_entry(volume, offset)
+                return cli.carved_fat_entry(volume, offset) or (cli.carved_ext_entry(volume, offset)
+                                                                if not (at or udf) else None)
             except ValueError as exc:
                 raise ApiError(404, f"not found: {path}: {scrub(str(exc))}", "not_found") from None
 

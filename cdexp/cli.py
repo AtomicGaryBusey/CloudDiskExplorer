@@ -1231,7 +1231,8 @@ class Session:
             if row is None:
                 raise SystemExit(f"no entry with reference {path[1:]}")
             if row["id"] is None:
-                getattr(self, "note", log)(f"note: @{path[1:]}: {CARVED_NOTE}")
+                said = json.loads(row["ntfs"] or "{}").get("carved") or CARVED_NOTE
+                getattr(self, "note", log)(f"note: @{path[1:]}: {said}")
             return row
         at = AT_REF.fullmatch(path) or (UDF_CARVED_PATH.fullmatch(path) if self.volume is not None
                                         and self.volume.fs_type == "udf" else None)
@@ -1441,11 +1442,117 @@ def at_entry(volume, index, offset: int):
                      f"is {fs_type}: use @N")
 
 
+EXT_CARVED_NOTE = ("not in the index: the inode read where it is in its inode table, deleted. A deleted inode keeps no "
+                   "name (ext-deleted gives its likely one), and ext4 clears a deleted file's block map, so its "
+                   "contents are mostly not readable here; a fast symlink keeps its target (link)")
+EXT_SLACK_NOTE = ("a deleted name left in this folder's own directory blocks (in the slack of a live entry), with "
+                  "the inode number it named; ")
+MAX_EXT_SLACK_NAMES = 4096      # deleted names one listing gives from a folder's directory blocks
+MAX_EXT_DIR_BLOCKS = 1024       # directory blocks read for them
+
+
+def _ext_row(number: int, inode: dict, path: str, name: str, extra: dict, kind: str | None = None) -> dict:
+    from . import extdeleted
+
+    link = None
+    if inode["kind"] == "symlink":
+        data = extdeleted.inline_data(inode)
+        link = data.decode("utf-8", "surrogateescape") if data else None
+    shown = kind or inode["kind"]
+    return {"id": None, "path": path, "parent_path": path.rsplit("/", 1)[0] or "/", "name": name,
+            "kind": "dir" if shown in ("dir", "directory") else "symlink" if shown == "symlink" else "file",
+            "size": inode["size"], "ref": number, "deleted": 1, "btime": inode["crtime"], "mtime": inode["mtime"],
+            "ctime": inode["ctime"], "atime": inode["atime"], "fn_btime": None, "fn_mtime": None, "link": link,
+            "streams": None, "attributes": None, "reparse_tag": None,
+            "ntfs": json.dumps({**extra, "uid": inode["uid"], "gid": inode["gid"], "mode": inode["mode_octal"],
+                                "links": inode["links"], "dtime": inode["dtime"]}),
+            "fn_ctime": None, "fn_atime": None, "added": None}
+
+
+def carved_ext_entry(volume, ref: int) -> dict | None:
+    """ext: an index-row-shaped entry for inode `ref` when the index has none (a deleted inode, as ext-deleted lists
+    them), read where it is (the MCP server's round r1110, carried over: @1177370, a deleted root-owned symlink, was a
+    bare not_found). None on other file systems; ValueError when the inode is past the tables or free."""
+    if volume is None or volume.fs_type != "ext":
+        return None
+    from . import extdeleted
+
+    inode = extdeleted.Layout(volume.fs).read_inode(ref)
+    if inode is None:
+        raise ValueError(f"inode {ref} is past the volume's inode tables")
+    if inode["mode"] == 0:
+        raise ValueError(f"inode {ref} is free (never used, or cleared): no file's fields are left in it")
+    state = "deleted" if extdeleted.is_deleted(inode) else ("in use, though the index has no name for it (an orphan, "
+                                                             "or made after the index was built)")
+    name = f"(inode {ref})"
+    return _ext_row(ref, inode, f"/{name}", name, {"carved": EXT_CARVED_NOTE.replace("deleted.", f"{state}.", 1),
+                                                   "inode": ref})
+
+
+def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
+    """ext: the deleted names a folder's own directory blocks still hold (extdeleted.dir_entries' slack), as deleted
+    index-row-shaped entries under it, each with its inode's fields while that inode is still a deleted one (the MCP
+    server's round r1110, carried over: ls /tmp listed none of the dozens ext-deleted found there). ([], None) on
+    other file systems; a note when there were more than MAX_EXT_SLACK_NAMES or the blocks could not be read."""
+    if volume is None or volume.fs_type != "ext" or folder["kind"] != "dir" or folder["ref"] is None \
+            or folder["deleted"]:
+        return [], None
+    from . import extdeleted
+    from .names import escape_component, escape_lone_surrogates
+
+    try:
+        layout = extdeleted.Layout(volume.fs)
+        inode = layout.read_inode(folder["ref"])
+        runs = extdeleted.extents(inode, layout.read_block) if inode else []
+    except Exception as exc:
+        return [], f"its directory blocks were not read for deleted names: {str(exc)[:200]}"
+    out, blocks, more = [], 0, False
+    seen = set()
+    for _logical, physical, length, _uninit in runs:
+        for block in range(physical, physical + length):
+            if blocks >= MAX_EXT_DIR_BLOCKS:
+                more = True
+                break
+            blocks += 1
+            for found in extdeleted.dir_entries(layout.read_block(block), layout.inodes_count, layout.filetype) or ():
+                if found["state"] != "slack":
+                    continue
+                key = (found["inode"], found["name"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                if len(out) >= MAX_EXT_SLACK_NAMES:
+                    more = True
+                    break
+                name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
+                number = found["inode"]
+                held = layout.read_inode(number)
+                if held is not None and extdeleted.is_deleted(held):
+                    why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
+                           f"number left them (most often this name's; ext-deleted weighs the names)")
+                else:
+                    why = (f"inode {number} is in use again, by another file, or free: its fields are not this "
+                           f"name's file's, and are not given")
+                    held = {"kind": found["type"] or "file", "size": None, "crtime": None, "mtime": None,
+                            "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
+                            "links": None, "dtime": None, "mode": 0}
+                path = f"{folder['path'].rstrip('/')}/{name}"
+                out.append(_ext_row(number, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
+                                                               "block": block, "offset_in_block": found["offset"]},
+                                    found["type"]))
+    note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "
+            f"rest are not listed") if more else None
+    return out, note
+
+
 def ref_entry(volume, index, ref: int):
-    """The index's entry with ref N, or on FAT the directory entry at byte N decoded where it is (carved_fat_entry);
-    None when neither. ValueError says why nothing can be at that byte."""
+    """The index's entry with ref N, or on FAT the directory entry at byte N decoded where it is (carved_fat_entry),
+    or on ext a deleted inode read where it is (carved_ext_entry); None when none. ValueError says why nothing can be
+    there."""
     row = index.lookup_ref(ref)
-    return row if row is not None else carved_fat_entry(volume, ref)
+    if row is not None:
+        return row
+    return carved_fat_entry(volume, ref) or carved_ext_entry(volume, ref)
 
 
 def entry_with_sequence(volume, index, path: str):
@@ -1950,6 +2057,14 @@ def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
+    slack_note = None
+    if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type == "ext":
+        # deleted names the folder's own blocks still hold, which the index has not (ext keeps them only there)
+        slack, slack_note = ext_slack_entries(session.volume, entry)
+        rows = list(rows) + slack
+        if slack:
+            log(f"note: {_shown(entry['path'], path=True)}: {len(slack)} deleted name(s) from its directory blocks' "
+                f"slack, marked deleted; each names an inode (@N reads it)")
     mode = getattr(args, "times", "utc")
     zone = session.zone() if args.long else None
     fs_type = session.volume.fs_type
@@ -1967,7 +2082,7 @@ def cmd_ls(args):
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"])
-                                                        if entry["kind"] == "dir" else None)
+                                                        if entry["kind"] == "dir" else None) or slack_note
     if why:
         log(f"note: {_shown(entry['path'], path=True)}: {_printable(why)}")
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}

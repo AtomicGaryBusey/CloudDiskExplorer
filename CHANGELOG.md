@@ -6,6 +6,13 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** on ext, deleted files where they are. `ls` of a live folder lists the deleted names its own directory
+  blocks still hold (ext keeps them only there), marked deleted, with their inode's size, times and a fast symlink's
+  target while that inode is a deleted one; `@N` reads a deleted inode the index has no entry for (`/(inode N)`),
+  where it had been a bare not found; and the API's `owner=1` gives `ls` and `find` rows on ext their owner, which
+  only `entry` had. On the OSDFCon 2019 web server, `/tmp` now lists 33 deleted names, and `@1177370` is
+  `man-db.config.WSxDEf`'s root-owned symlink to `(overlay-whiteout)`, deleted at 11:05:47Z, beside the overlayfs
+  exploit's `ofs-lib.so` (feature `ext-deleted-entries`).
 - **Added:** `mail`'s `attachment_sha256`, each attachment's SHA-256 (PST, OST and mbox), so a saved file can be tied
   to the message it came in by hash, not by size. A message with no attachment whose text speaks of one gets a note
   saying so, and in Thunderbird's folders an attachment deleted (`text/x-moz-deleted`) or detached to a file

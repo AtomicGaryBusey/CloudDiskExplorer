@@ -834,7 +834,7 @@ filesystem.
 | Form | Example | Meaning |
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
-| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume, also one the index does not list, such as fat-orphans' `entry_offset`) is `N`. |
+| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume, also one the index does not list, such as fat-orphans' `entry_offset`) is `N`. On ext, an inode the index has no entry for (a deleted one, as ext-deleted and `ls` list them) is read where it is in its inode table: `/(inode N)`, deleted, with its owner, times and a fast symlink's target, and a note; a free inode is refused with why. |
 | `@at:OFFSET` | `@at:104861696` | The entry recorded at byte `OFFSET` of the volume. UDF: the (Extended) File Entry there, decoded where it is: an earlier directory version's file, as udf-history names it by `entry_offset` (its path `/(file entry at OFFSET)`, with a note; its name is in udf-history's row); extents not recorded read as zeros. An offset with no File Entry (not a block's start, outside the partitions, a bad checksum or CRC, one of the volume's own) is refused with the reason. FAT and exFAT: the same as `@N`. Other file systems refuse it. The API's `entry`, `ls`, `download-ticket` and `download` take it too |
 | `@N-S` | `@115912-3` | NTFS: the file of MFT segment N with sequence number S, as the change journal and `$LogFile` name files: only while its record still holds it. In use with sequence S, that file; free with S or S+1 (NTFS adds one when it frees a record), that file, deleted, with a note; otherwise refused (`MFT segment N now holds sequence ..., not S`), as the record holds another file now: `journal --ref N-S` lists what the journal kept of it. The API's `ls` and `entry` take it too (`404` when refused) |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+); HFS+ and APFS: its extended attribute (`setup.pkg:com.apple.quarantine`). `PATH` may also be `@N`. |
@@ -1339,6 +1339,14 @@ command.
 
 A directory's own alternate data streams are not among its children. When the listed directory has
 streams (the root directory too: `echo x > C:\:hidden.txt`), `ls` names them in a note on stderr.
+
+On ext, a deleted file's name is not in the index: ext keeps it only in the slack of its folder's directory blocks,
+where a live entry's record grew over it. `ls` of a live folder reads those blocks (up to 1,024) and lists the deleted
+names left there (up to 4,096), after the indexed entries, marked deleted, each with the inode number it named. While
+that inode is a deleted one, its size, times and a fast symlink's target are given, as the last file to hold that
+number left them (most often this name's); otherwise none are. A note on stderr counts them. `--no-deleted` leaves
+them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, a root-owned 18-byte
+symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
 
 ### tree
 

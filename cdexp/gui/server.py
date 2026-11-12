@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -748,10 +748,52 @@ class App:
                 more, rows = len(rows) > limit, rows[:limit]
                 # why a deleted directory lists nothing, or that the index could not read this one
                 note = cli.empty_listing_note(entry, rows, fs_type) or cli.unread_note(index, entry["path"])
+        if entry["kind"] == "dir" and include_deleted and fs_type == "ext" and not more:
+            # with the last page: the deleted names the folder's own blocks still hold, which the index has not
+            # (the MCP server's round r1110, carried over: ls /tmp listed none of those ext-deleted found)
+            with state.fs_lock:
+                slack, slack_note = cli.ext_slack_entries(state.open_volume(), entry)
+            rows = list(rows) + slack
+            note = note or slack_note or (f"{len(slack)} deleted name(s) from this folder's directory blocks' slack, "
+                                          f"after its indexed entries; each names an inode (@N reads it)"
+                                          if slack else None)
         listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)
+        if query.get("owner", "0") not in ("", "0"):
+            self._add_owners(state, rows, listed)
         return listed, more, note
+
+    @staticmethod
+    def _add_owners(state, rows, listed) -> None:
+        """ext: `owner` on each listed entry (uid, gid and their names, mode, permissions, links, dtime), as the entry
+        route gives it, its inode read for each; the passwd and group files read once (the MCP server's round r1110,
+        carried over: find's owner was null on ext, and each file's uid took a stat). Other file systems: none."""
+        from .. import linuxusers
+
+        with state.fs_lock, state.index_lock:
+            volume = state.open_volume()
+            if volume.fs_type != "ext":
+                return
+            try:
+                users, groups = linuxusers.names(volume, state.disk_state.disk, state.require_index())
+            except Exception:
+                users, groups = {}, {}
+            for row, item in zip(rows, listed):
+                if row["id"] is None:       # read where it is (a deleted inode or name): its fields were kept
+                    extra = cli._ntfs_extra(row)
+                    owner = {k: extra.get(k) for k in ("uid", "gid", "mode", "links", "dtime")} \
+                        if extra.get("uid") is not None else None
+                else:
+                    try:
+                        owner = linuxusers.ext_inode_owner(volume.fs.get_inode(row["ref"]).inode)
+                    except Exception:
+                        owner = None
+                if owner:
+                    owner["user"], owner["group"] = users.get(owner["uid"]), groups.get(owner["gid"])
+                    if owner.get("dtime"):
+                        owner["dtime"] = iso_time(owner["dtime"] * 1_000_000_000)
+                item["owner"] = owner
 
     @staticmethod
     def _add_types(state, rows, listed) -> None:
@@ -926,6 +968,8 @@ class App:
                    for _, stream, row in found[:FIND_LIMIT]]
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
+        if query.get("owner", "0") not in ("", "0"):
+            self._add_owners(state, [row for _, _, row in found[:FIND_LIMIT]], results)
         return results, len(found) > FIND_LIMIT
 
     def unread_under(self, name, label, under) -> str | None:

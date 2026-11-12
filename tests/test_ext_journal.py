@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, extdeleted, jbd2, ops
-from test_gui import env  # noqa: F401 (fixture)
+from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MAGIC = 0xC03B3998
@@ -704,3 +704,68 @@ def test_earlier_files_past_the_cap_are_counted(monkeypatch):
     rows, result = _run(data, "ext-deleted")
     assert len(rows) == 1 and result.summary["earlier_files_omitted"] == 1
     assert any(n.startswith("1 earlier file(s) not listed: more than 0") for n in result.notes)
+
+
+def test_a_deleted_inode_by_its_number_and_a_folders_deleted_names(tmp_path):
+    """The MCP server's round r1110, carried over: @1177370 (a deleted symlink) was a bare not_found, and ls /tmp
+    listed none of the deleted names ext-deleted found there. @N now reads a deleted inode where it is, and a folder's
+    listing adds the deleted names its own directory blocks still hold, each with its inode's fields while that inode
+    is a deleted one; a free inode is refused with why."""
+    from cdexp import cli
+    from cdexp.gui.state import entry_json
+
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    row = cli.carved_ext_entry(volume, facts["inode"])
+    assert row["path"] == f"/(inode {facts['inode']})" and row["deleted"] == 1 and row["kind"] == "file"
+    extra = json.loads(row["ntfs"])
+    assert extra["uid"] == 501 and extra["dtime"] == DTIME and "deleted. A deleted inode keeps no name" in extra["carved"]
+    assert cli.carved_ext_entry(types.SimpleNamespace(fs_type="ntfs"), 5) is None
+    free = next(n for n in range(fs.sb.s_inodes_count, 11, -1) if extdeleted.Layout(fs).read_inode(n)["mode"] == 0)
+    try:
+        cli.carved_ext_entry(volume, free)
+        raise AssertionError("a free inode was given")
+    except ValueError as exc:
+        assert "is free" in str(exc)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, note = cli.ext_slack_entries(volume, folder)
+    assert [(r["path"], r["ref"], r["deleted"]) for r in slack] == [("/home/alice/notes.txt", facts["inode"], 1)]
+    assert note is None and ("inode %d is deleted too: its fields are given, as the last file to hold that number "
+                             "left them" % facts["inode"]) in json.loads(slack[0]["ntfs"])["carved"]
+    shown = entry_json(slack[0], "ext")
+    assert shown["carved"].startswith("a deleted name left in this folder's own directory blocks")
+    assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] == 501
+    # an index that has no entry for the inode: ref_entry reads it where it is
+    from cdexp.index import Index
+
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 2, 0)])
+    ix._finish({})
+    assert cli.ref_entry(volume, ix, facts["inode"])["path"] == f"/(inode {facts['inode']})"
+
+
+def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, server):
+    """The same over the API: the listing's last page adds the folder's deleted names (with ext_recovery), entry
+    takes @N for a deleted inode, and owner=1 gives find's and the listing's rows their owner."""
+    from test_gui import vol_url
+
+    data, facts = _deleted_image(journal=False)
+    image = tmp_path / "deleted.img"
+    image.write_bytes(bytes(data))
+    server.json("POST", "/api/disks", {"name": "x", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("x", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    listed = server.json("GET", vol_url("x", label, "ls", path="/home/alice", owner=1))
+    gone = [e for e in listed if e["name"] == "notes.txt"]
+    assert gone and gone[0]["deleted"] and gone[0]["ext_recovery"]["inode"] == facts["inode"]
+    assert gone[0]["owner"]["uid"] == 501
+    assert all(e.get("owner") for e in listed)
+    assert all("owner" not in e for e in server.json("GET", vol_url("x", label, "ls", path="/home/alice")))
+    entry = server.json("GET", vol_url("x", label, "entry", path=f"@{facts['inode']}"))
+    assert entry["path"] == f"/(inode {facts['inode']})" and entry["carved"].startswith("not in the index: the inode")
+    found = server.json("GET", vol_url("x", label, "find", pattern="*", owner=1))
+    found = found["entries"] if isinstance(found, dict) else found
+    assert found and all(e["owner"] is not None for e in found if e["path"].startswith("/home"))

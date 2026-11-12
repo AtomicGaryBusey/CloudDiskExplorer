@@ -150,7 +150,7 @@ case), and the messages and docs on private files say what each platform does (p
   Explorer 8 / 9" by its AppID. 9. (done 2026-11-11, `journal-recycled`) journal: a rename into $Recycle.Bin has no deleted_as "recycled". 10. (done 2026-11-11, `clock-changes-slow`)
   clock-changes: a forward jump after records already stamped past it, unexplained (a note on a jump made at boot).
   Carried over: (done 2026-11-11, `recycle-bin --contents-info`) recycle-bin rows found only in a shadow copy neither typed nor hashed; (done 2026-11-11, `mail-attachment-hashes`) mail attachments unhashed, and
-  attachment_count 0 where the body says files are attached; on ext, `ls /tmp` shows no deleted entries ext-deleted
+  attachment_count 0 where the body says files are attached; (done 2026-11-11, `ext-deleted-entries`) on ext, `ls /tmp` shows no deleted entries ext-deleted
   lists, and find's owner is null; `@INODE` of a deleted inode a bare not_found.
   r1110b (2026-11-10, 18 runs, cdexp 68df846; r1110's fixes held, and its open asks came up again unchanged), new:
   1. diff with hash and into_images (two 8 GB VMDKs in remote E01s) gives no progress for 23 minutes, and its cancel
