@@ -2322,6 +2322,11 @@ may log in without a password, in the same columns:
   (`command="..."`, `from="..."`). The key is the first key type outside double quotes, as sshd reads the line: an
   option's value can hold another key's text.
 
+Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
+authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a
+pattern would hide some real ones and miss others; the owner's decision, 2026-11-12), unlike `network`, which never
+shows a Wi-Fi or link key. Handle the output as you would the image.
+
 `created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
 intrusion. Shell start files (`~/.bashrc`, `/etc/profile.d`), PAM modules, udev rules, kernel modules and setuid
 files are not read here, which a note says. On the OSDFCon 2019 web server: 161 rows (86 upstart jobs, 45 init

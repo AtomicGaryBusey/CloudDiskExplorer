@@ -85,6 +85,8 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Documented:** Linux `persistence` shows commands whole, so a password on a cron line, an `ExecStart` or an
+  authorized key's `command=` is in its output in clear, on purpose (the owner's decision): the guide now says so.
 - **Added:** `nonzero-map`'s summary gives `bytes_read`, what the scan read: when the run limit ends a map,
   `scanned_to` is where to go on from, not how far it read (feature `nonzero-bytes-read`). A finished analysis
   whose reads waited out an outage gives `outage_waited_seconds`, in its summary and its job: the seconds by the
