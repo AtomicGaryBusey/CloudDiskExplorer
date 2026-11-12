@@ -48,6 +48,10 @@ def test_the_run_limit_says_where_to_go_on():
     runs, totals = _scan(_image(), max_runs=1)
     assert runs == [(1 << 20, 2 << 20)] and totals["truncated"]
     assert totals["next_offset"] == (7 << 20) - K
+    # what was read is not where the map stops: the piece that held the cut run was read whole (asked by the MCP
+    # server, 2026-11-12, for its pace)
+    assert totals["scanned_to"] == (7 << 20) - K and totals["bytes_read"] == 8 << 20
+    assert _scan(_image())[1]["bytes_read"] == 8 << 20 and _scan(_image(), start=4 << 20)[1]["bytes_read"] == 4 << 20
     rest, after = _scan(_image(), start=totals["next_offset"])
     assert rest == [((7 << 20) - K, (1 << 20) + K)] and not after["truncated"]
     assert _scan(bytes(1 << 20))[0] == [] and _scan(b"")[1]["runs"] == 0
@@ -122,3 +126,47 @@ def test_counts_resume_exactly_and_a_short_read_is_said():
     found = list(nonzero.scan(Short(b"\x01" * (256 << 10)), 256 << 10, min_run=K))
     assert found[-1]["read_ended_early"] and found[-1]["scanned_to"] < 256 << 10
     assert _scan(bytes(K), max_runs=0)[1]["max_runs"] == 1 and _scan(bytes(K), max_runs=10 ** 9)[1]["max_runs"] == 100_000
+
+
+def test_a_job_says_how_long_its_reads_waited_out_an_outage(env, tmp_path, server, monkeypatch):  # noqa: F811
+    """outage_waited_seconds, in the result's summary and the job: the clock's time with a read waiting, two reads
+    of one outage counted once; absent from a job that never waited (asked by the MCP server, 2026-11-12)."""
+    import threading
+    import time
+
+    from cdexp import nonzero
+    from cdexp.gui import state as gui_state
+
+    waits = gui_state.Waits()
+    assert waits.waited() == 0
+    def wait(seconds):
+        waits("the disk's source did not answer")
+        time.sleep(seconds)
+        waits(None)
+    threads = [threading.Thread(target=wait, args=(0.3,)) for _ in range(2)]
+    [t.start() for t in threads], [t.join() for t in threads]
+    assert 0.3 <= waits.waited() < 0.55                      # not 0.6: the two waited together
+    waits("again")
+    time.sleep(0.1)
+    assert waits.waited() >= 0.4                              # a wait still going on counts
+
+    image = tmp_path / "blank.img"
+    image.write_bytes(_image())
+    server.json("POST", "/api/disks", {"name": "w", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("w", "at:0", "analysis/nonzero-map"), {}, expect=202)["job"]
+    assert "outage_waited_seconds" not in server.wait_job(job["id"])
+    real = nonzero.scan
+
+    def slow(*args, **kwargs):
+        mine = gui_state._WAITS["w"][-1]
+        mine("the disk's source did not answer")
+        time.sleep(0.25)
+        mine(None)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(nonzero, "scan", slow)
+    job = server.json("POST", vol_url("w", "at:0", "analysis/nonzero-map"), {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done" and 0.2 <= done["outage_waited_seconds"] < 2
+    assert "source_waiting" not in done
+    features = server.json("GET", "/api/info")["features"]
+    assert "outage-waited-seconds" in features and "nonzero-bytes-read" in features

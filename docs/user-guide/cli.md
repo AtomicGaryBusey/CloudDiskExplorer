@@ -4479,8 +4479,8 @@ boot sector), so a volume of mostly zeros gives a short map that says what it le
 (default 1000) are given; the scan stops there, and the summary's `next_offset` and a note give the `--start` to go
 on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
 
-The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes` and
-`nonzero_blocks`. A zero block says only that its bytes are zero: an unwritten block, a wiped one and a file's own
+The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`,
+`nonzero_blocks` and `bytes_read` (what was read: past `scanned_to` when the run limit ended the scan). A zero block says only that its bytes are zero: an unwritten block, a wiped one and a file's own
 zeros read alike.
 
 ### free-search

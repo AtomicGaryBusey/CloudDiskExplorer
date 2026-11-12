@@ -85,6 +85,12 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** `nonzero-map`'s summary gives `bytes_read`, what the scan read: when the run limit ends a map,
+  `scanned_to` is where to go on from, not how far it read (feature `nonzero-bytes-read`). A finished analysis
+  whose reads waited out an outage gives `outage_waited_seconds`, in its summary and its job: the seconds by the
+  clock in which a read of it was waiting, so a pace can be taken from such a job (feature
+  `outage-waited-seconds`; both asked by the MCP server). The wait time was tested with a stand-in wait, not on a
+  real outage.
 - **Fixed:** a range of a file (`cat --offset/--length`, the download route's `offset` and `length`) stopped at the
   file's recorded size, and the whole read goes on to the end of the data as read: for a file that gives more bytes
   than its recorded size, the ranges joined were not the whole file, and a hash resumed from a cut covered other

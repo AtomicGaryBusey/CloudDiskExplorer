@@ -890,6 +890,7 @@ class Analyses:
 
             stored = None
             failures = {"count": 0, "requests": [], "recovered": 0}
+            waits = None
 
             def show(text):
                 # While a read waits out an outage the job says so (its status's source_waiting), beside its progress
@@ -904,6 +905,7 @@ class Analyses:
                 # waits are registered against the disk too, for GET /api/disks/{disk}'s source_waiting
                 with waiting_on(name, show) as waiting, blob.FAILED_REQUESTS.counted(
                         patient=True, stop=job.cancel_requested, waiting=waiting) as failures:   # fill() too
+                    waits = waiting
                     result = build(job, log)
                     stored = StoredResult(job, result)
                     with self.lock:
@@ -933,6 +935,12 @@ class Analyses:
             # requests only (the cdexp MCP server's round r1109: the count was the process's, so another job's
             # failures showed here).
             failed = failures["count"]
+            waited = round(waits.waited(), 1) if waits is not None else 0
+            if waited:
+                # the job's time includes its waits, so a pace taken from it would be too slow (asked by the MCP
+                # server, 2026-11-12): the seconds in which a read of this job was waiting out an outage
+                result.summary["outage_waited_seconds"] = waited
+                job.meta["outage_waited_seconds"] = waited
             if failures.get("recovered"):
                 result.summary["reads_recovered"] = failures["recovered"]
                 job.meta["reads_recovered"] = failures["recovered"]

@@ -111,6 +111,8 @@ class Waits:
         self.by_thread: dict[int, str] = {}
         self.until: dict[int, float] = {}       # by thread: when its wait ends (time.monotonic())
         self.on_change = on_change
+        self.since: float | None = None         # when the first of the reads now waiting began to wait
+        self.spent = 0.0                        # seconds in which a read was waiting, of the waits now over
 
     def ends_in(self, seconds: float) -> None:
         """The wait this thread is about to announce ends in `seconds` (blob's _request says so before the text)."""
@@ -122,14 +124,26 @@ class Waits:
             if text is None:
                 self.by_thread.pop(threading.get_ident(), None)
                 self.until.pop(threading.get_ident(), None)
+                if not self.by_thread and self.since is not None:
+                    self.spent += time.monotonic() - self.since
+                    self.since = None
             else:
                 self.by_thread[threading.get_ident()] = scrub(text)
+                if self.since is None:
+                    self.since = time.monotonic()
         if self.on_change is not None:
             self.on_change(self.text())
 
     def text(self) -> str | None:
         with self.lock:
             return next(reversed(self.by_thread.values()), None)
+
+    def waited(self) -> float:
+        """Seconds so far in which at least one read was waiting: the time of the clock, so two reads that waited
+        through the same outage count once. The other work of a job can go on in that time (a prefetch thread
+        waits, the reader does not), so a job's time less this is at least its time with no read waiting."""
+        with self.lock:
+            return self.spent + (time.monotonic() - self.since if self.since is not None else 0.0)
 
     def left(self) -> int | None:
         """Whole seconds until the wait `text` names ends (at least 1), or None when no end was given for it."""

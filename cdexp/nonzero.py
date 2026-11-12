@@ -32,15 +32,16 @@ def check_options(start: int, min_run: int, granularity: int, size: int | None =
 def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int = 4096, max_runs: int = 1000,
          log=lambda message: None, prefetch=None):
     """Yield (offset, length) of the non-zero runs of `fh` from `start`, then one dict of totals: scanned_to, runs,
-    run_bytes, small_runs, small_bytes, nonzero_blocks, truncated and next_offset (where to scan from next, when the
-    run limit ended the scan). `prefetch([(offset, length)])` is asked for each piece before it is read."""
+    run_bytes, small_runs, small_bytes, nonzero_blocks, bytes_read (what was read: past scanned_to when the run limit
+    ended the scan inside a piece), truncated and next_offset (where to scan from next, when the run limit ended the
+    scan). `prefetch([(offset, length)])` is asked for each piece before it is read."""
     check_options(start, min_run, granularity, size)
     max_runs = max(1, min(max_runs, MAX_RUNS))
     zeros = bytes(granularity)
     piece = max(granularity, READ - READ % granularity)
     totals = {"scanned_to": start, "runs": 0, "run_bytes": 0, "small_runs": 0, "small_bytes": 0,
               "nonzero_blocks": 0, "truncated": False, "next_offset": None, "max_runs": max_runs,
-              "read_ended_early": False}
+              "read_ended_early": False, "bytes_read": 0}
     first = last = None             # the run being built: its first block's offset, the end of its last
     held = 0                        # non-zero blocks of the run being built: counted when the run is closed
     said = 0
@@ -78,6 +79,7 @@ def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int
         if not data:
             totals["read_ended_early"] = True        # said, never silent: the rest of the volume was not looked at
             break
+        totals["bytes_read"] += len(data)        # read, whether or not the map goes that far (a cut at max_runs)
         if data.count(0) != len(data):          # not all zeros: look at each block
             for offset in range(0, len(data), granularity):
                 block = data[offset:offset + granularity]
