@@ -49,7 +49,7 @@ from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import AT_LABEL
-from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
+from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
                     hold_secret, iso_time, release_secret, resolve_entry, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -222,32 +222,16 @@ class App:
                                   "the disk"), view.size
         state = self.volume(name, label)
 
-        def held():
-            """The volume's lock, taken; or 503 when a read of the disk's source holding it is waiting out an outage
-            (the lock is then held for minutes: this call says so at once, with what the other read waits for)."""
-            while not state.fs_lock.acquire(timeout=1):
-                waiting = source_waiting(name)
-                if waiting:
-                    raise ApiError(503, f"another read of {name} holds volume {label} while it waits out an outage "
-                                        f"of the disk's source: {waiting}. Try again when it has ended",
-                                   "source_waiting", retry=True, source_waiting=waiting)
-
         def locked():
-            held()
-            try:
+            with fs_locked(state):      # (503 source_waiting when a read waiting out an outage holds it)
                 size = state.open_volume().size
-            finally:
-                state.fs_lock.release()
             yield size
             position, end = offset, min(offset + length, size)
             while position < end:
-                held()
-                try:
+                with fs_locked(state):
                     fh = state.open_volume().fh         # the volume as it is open now: it can be opened again
                     fh.seek(position)
                     data = fh.read(min(rawread.CHUNK, end - position))
-                finally:
-                    state.fs_lock.release()
                 if not data:
                     return
                 yield data
@@ -518,6 +502,17 @@ class App:
 
     def _layout(self, name) -> dict:
         state = self.library.disk(name)
+        # The layout is behind the disk's lock, held while it is first read. While a read of this disk waits out an
+        # outage, a request does not queue there: the cached layout if it can be had at once, else 503
+        # source_waiting (asked by the MCP server, 2026-11-12: the volume routes waited on it unsaid)
+        waiting = source_waiting(name)
+        if waiting is not None:
+            known = state.layout(nowait=True)
+            if known is not None:
+                return known
+            raise ApiError(503, f"the volumes of {name} are not known yet, and a read of it is waiting out an outage "
+                                f"of its source: {waiting}. Try again when it has ended", "source_waiting",
+                           retry=True, source_waiting=waiting)
         try:
             return state.layout()
         except ApiError:
@@ -781,14 +776,14 @@ class App:
         if entry["kind"] == "dir" and include_deleted and fs_type == "ext" and not more:
             # with the last page: the deleted names the folder's own blocks still hold, which the index has not
             # (the MCP server's round r1110, carried over: ls /tmp listed none of those ext-deleted found)
-            with state.fs_lock:
+            with fs_locked(state):
                 slack, slack_note = cli.ext_slack_entries(state.open_volume(), entry)
             rows = list(rows) + slack
             note = "; ".join(filter(None, [note, slack_note])) or (f"{len(slack)} deleted name(s) from this folder's directory blocks' slack, "
                                           f"after its indexed entries; each names an inode (@N reads it)"
                                           if slack else None)
         if entry["kind"] == "dir" and fs_type == "fat" and entry["path"] == "/" and not note and not offset:
-            with state.fs_lock:         # the root's label entries, which are not files and are not listed
+            with fs_locked(state):         # the root's label entries, which are not files and are not listed
                 note = cli.fat_label_note(state.open_volume(), entry)
         listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
@@ -803,7 +798,7 @@ class App:
     def _add_allocated(state, rows, listed) -> None:
         """`allocated` on each listed file: the bytes its contents take on the volume (files.allocated_bytes), its
         runs read for each; null where not known."""
-        with state.fs_lock:
+        with fs_locked(state):
             volume = state.open_volume()
             for row, item in zip(rows, listed):
                 item["allocated"] = None if item.get("stream") or row["id"] is None else \
@@ -816,7 +811,7 @@ class App:
         carried over: find's owner was null on ext, and each file's uid took a stat). Other file systems: none."""
         from .. import linuxusers
 
-        with state.fs_lock, state.index_lock:
+        with fs_locked(state), state.index_lock:
             volume = state.open_volume()
             if volume.fs_type != "ext":
                 return
@@ -843,7 +838,7 @@ class App:
     @staticmethod
     def _add_types(state, rows, listed) -> None:
         """file_type and type_mismatch on each listed file (filetype.py), read under the volume's parser lock."""
-        with state.fs_lock:
+        with fs_locked(state):
             volume = state.open_volume()
             for row, item in zip(rows, listed):
                 if row["kind"] == "file" and not item.get("stream"):   # a stream result is not the file's contents
@@ -873,7 +868,7 @@ class App:
             except Exception:
                 pass
         try:
-            with state.fs_lock:
+            with fs_locked(state):
                 origin = getattr(state.open_volume().fs, "origin", None)
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
             if found:
@@ -886,7 +881,7 @@ class App:
                 ("reparse_tag" in row.keys() and row["reparse_tag"]) == files.DEDUP_TAG:
             # Where the contents are, and the ranges written since optimization (cdexp stat shows the same).
             try:
-                with state.fs_lock:
+                with fs_locked(state):
                     fh = files.open_entry(state.open_volume(), row)[0]
                     total, count = fh.recalled_summary()
                     result["dedup"] = {"store": fh.store.guid, "chunks": len(fh.chunks),
@@ -898,7 +893,7 @@ class App:
                 pass  # details only
         if row["kind"] == "file" and row["ref"] is not None and row["size"]:
             try:
-                with state.fs_lock:
+                with fs_locked(state):
                     volume = state.open_volume()
                     if volume.fs_type == "ntfs":
                         valid = files.valid_data_length(volume.fs.mft.get(row["ref"]))
@@ -907,7 +902,7 @@ class App:
             except Exception:
                 pass  # details only; the entry itself is still shown
         try:
-            with state.fs_lock:
+            with fs_locked(state):
                 volume = state.open_volume()
                 if volume.fs_type == "ntfs":
                     # Owner, 8.3 name, object and birth IDs, extended attributes, TxF (cdexp stat shows the same).
@@ -932,7 +927,7 @@ class App:
             pass
         result["owner"] = None
         try:
-            with state.fs_lock, state.index_lock:
+            with fs_locked(state), state.index_lock:
                 volume = state.open_volume()
                 if volume.fs_type == "ext":
                     # uid, gid and their names from /etc/passwd and /etc/group, mode, links (cdexp stat shows the same)
@@ -998,7 +993,7 @@ class App:
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
         if mismatch_only:
             kinds = []
-            with state.fs_lock:
+            with fs_locked(state):
                 volume = state.open_volume()
                 for item in found:
                     kind = files.file_type(volume, item[2])
@@ -1036,7 +1031,7 @@ class App:
         from .. import registry, timezone
 
         state = self.volume(name, label)
-        with state.fs_lock, state.index_lock:
+        with fs_locked(state), state.index_lock:
             volume = state.open_volume()
             index = state.require_index()
             try:
@@ -1081,7 +1076,7 @@ class App:
         from .. import volmeta
 
         state = self.volume(name, label)
-        with state.fs_lock:
+        with fs_locked(state):
             volume = state.open_volume()
             meta = volmeta.read(volume)
         meta["notes"] = [scrub(note) for note in meta["notes"]]
@@ -1096,7 +1091,7 @@ class App:
         find = {"accounts": winsys.find_accounts, "network": winsys.find_network, "system": winsys.find_system,
                 "usb": winsys.find_usb}[view]
         state = self.volume(name, label)
-        with state.fs_lock, state.index_lock:
+        with fs_locked(state), state.index_lock:
             volume = state.open_volume()
             index = state.require_index()
             found = find(volume, state.disk_state.disk, index)
@@ -1114,7 +1109,7 @@ class App:
         hive_path = str(query.get("hive", "")).strip()
         if not hive_path:
             raise ApiError(400, "hive (the path of a hive file) is required", "bad_request")
-        with state.fs_lock, state.index_lock:
+        with fs_locked(state), state.index_lock:
             index = state.require_index()
             row = resolve_entry(index, hive_path, None)
             if row is None and index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"):
@@ -1971,7 +1966,7 @@ class Handler(BaseHTTPRequestHandler):
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         size = entry_json(entry)["streams"][stream] if stream and variant != "ea" else None
         told = {}
-        with state.fs_lock:
+        with fs_locked(state):
             volume = state.open_volume()
             chunks = self._variant_chunks(volume, state, entry, size, stream, variant) if (start, length) == (0, None) \
                 else files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream, start=start,
@@ -2213,7 +2208,7 @@ def _sequence_ref(state, query) -> tuple[str, object]:
     own path and ref, so the route resolves it as any other (fs_lock before index_lock, as elsewhere)."""
     path, ref = query.get("path", "/"), query.get("ref")
     if ref is None and cli.REF_WITH_SEQUENCE.fullmatch(path or ""):
-        with state.fs_lock, state.index_lock:
+        with fs_locked(state), state.index_lock:
             row = resolve_entry(state.require_index(), path, None, state.open_volume())
         if row is None:
             raise ApiError(404, f"not found: {path}", "not_found")

@@ -188,9 +188,32 @@ def test_a_volumes_lock_is_held_for_a_piece_not_a_download_and_a_waiting_holder_
     began = time.monotonic()
     response, raw = server.request("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")
     refused = json.loads(raw)
+    # the volume's other routes answer the same way, and do not hang (its metadata reads the volume)
+    other, body = server.request("GET", vol_url("k", label, "metadata"))
     release.set()
     thread.join(5)
     assert response.status == 503 and refused["code"] == "source_waiting" and refused["retry"] is True
-    assert "waiting 60 s" in refused["source_waiting"] and time.monotonic() - began < 10
+    assert "waiting 60 s" in refused["source_waiting"] and time.monotonic() - began < 15
+    assert other.status == 503 and json.loads(body)["code"] == "source_waiting"
     got = server.json("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")        # and after: as before
     assert got["read"] == 16
+
+
+def test_a_volume_route_does_not_queue_on_an_unread_layout_during_a_wait(server, wiped):  # noqa: F811
+    """The same ask: every volume route first needs the disk's layout, behind the disk's lock. While a read of the
+    disk waits out an outage, a route uses the layout if it is known, and answers 503 source_waiting if it is not."""
+    from cdexp.gui.state import waiting_on
+
+    path, offset = wiped
+    server.json("POST", "/api/disks", {"name": "q", "url": str(path)}, expect=201)
+    label = f"at:{offset}"
+    assert server.json("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")["read"] == 4
+    disk = server.app.library.disk("q")
+    with waiting_on("q") as waiting:
+        waiting("the disk's source did not answer (HTTP 503); waiting 30 s before trying again (1 of 4)")
+        assert server.json("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")["read"] == 4   # known
+        with disk.lock:
+            disk._layout = None                             # as before its first read
+        response, raw = server.request("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")
+        assert response.status == 503 and json.loads(raw)["code"] == "source_waiting"
+    assert server.json("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")["read"] == 4       # after

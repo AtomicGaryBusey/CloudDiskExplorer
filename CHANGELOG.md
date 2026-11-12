@@ -81,6 +81,10 @@ program a hook runs is always shown, only its arguments withheld.
   byte to its last, so every other call on the volume waited behind it, for minutes when the download was waiting
   out an outage. The lock is taken for each piece read; and a volume's `bytes` or `raw` that finds it held by a read
   waiting out an outage answers `503 source_waiting` at once (feature `raw-lock-per-chunk`).
+- **Changed:** the volume routes (`ls`, `entry`, `find`, `metadata`, `download`, the registry and Windows views)
+  no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
+  volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
+  a second, with what that read waits for (feature `volume-source-waiting`).
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400

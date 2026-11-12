@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import contextlib
 import threading
 import time
 from collections import Counter
@@ -147,6 +148,25 @@ class waiting_on:
                     found.remove(self.waits)
                 if not found:
                     _WAITS.pop(self.name, None)
+
+
+@contextlib.contextmanager
+def fs_locked(state):
+    """A volume's parser lock, for a request: taken as `with state.fs_lock`, but a request does not queue behind a
+    read that holds it while it waits out an outage of the disk's source (minutes). It answers 503 source_waiting
+    within about a second, with what that read waits for (asked by the MCP server, 2026-11-12: the volume routes
+    hung behind such a read, and a client could only guess why)."""
+    name = state.disk_state.name
+    while not state.fs_lock.acquire(timeout=1):
+        waiting = source_waiting(name)
+        if waiting:
+            raise ApiError(503, f"another read of {name} holds volume {state.label} while it waits out an outage "
+                                f"of the disk's source: {waiting}. Try again when it has ended",
+                           "source_waiting", retry=True, source_waiting=waiting)
+    try:
+        yield
+    finally:
+        state.fs_lock.release()
 
 
 def source_waiting(name: str) -> str | None:
