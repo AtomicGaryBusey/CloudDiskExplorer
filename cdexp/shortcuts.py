@@ -74,7 +74,11 @@ APP_IDS = {
     "d00655d2aa12ff6d": "Microsoft PowerPoint 2016 (64-bit)",
     "5d696d521de238c3": "Google Chrome",
     "ccba5a5986c77e43": "Microsoft Edge (Chromium)",
-    "28c8b86deab549a1": "Internet Explorer 8 / 9",
+    # Not a path's: the CRC-64 of IE's AppUserModelID, Microsoft.InternetExplorer.Default, which IE 8 (the first on a
+    # Windows with jump lists, 7) to 11 all set, so the version is not in it (the MCP server's round r1110, item 8:
+    # Internet Explorer 11 on the Data Leakage PC was named "Internet Explorer 8 / 9")
+    "28c8b86deab549a1": "Internet Explorer 8 to 11 (its AppUserModelID, Microsoft.InternetExplorer.Default; the "
+                        "version is not in it)",
     "6824f4a902c78fbd": "Firefox 64",
     "9fda41b86ddcf1db": "VLC media player",
     "74d7f43c1561fc1e": "Windows Media Player 12",
@@ -121,7 +125,12 @@ SYSTEM32 = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"                             
 # the program it belongs to)
 NAMED_APP_IDS = {"Microsoft.Windows.StickyNotes": "Sticky Notes", "Microsoft.Windows.GettingStarted": "Getting Started",
                  f"{SYSTEM32}\\xpsrchvw.exe": "XPS Viewer",
-                 "{6D809377-6AF0-444B-8957-A3773F02200E}\\CCleaner\\CCleaner64.exe": "CCleaner (64-bit)"}
+                 "{6D809377-6AF0-444B-8957-A3773F02200E}\\CCleaner\\CCleaner64.exe": "CCleaner (64-bit)",
+                 # IE by its path, when it runs without its AppUserModelID; any version, as the path is the same
+                 "{6D809377-6AF0-444B-8957-A3773F02200E}\\Internet Explorer\\iexplore.exe":
+                     "Internet Explorer (64-bit, any version)",
+                 "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\\Internet Explorer\\iexplore.exe":
+                     "Internet Explorer (32-bit, any version)"}
 _APP_ID_TABLE: list[int] = []
 _COMPUTED: dict[str, str] = {}
 

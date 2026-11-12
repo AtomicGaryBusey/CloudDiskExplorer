@@ -524,6 +524,12 @@ def test_app_ids_are_computed_from_programs_paths():
     assert shortcuts.app_name("6d2bac8f1edf6668") == "Microsoft Outlook 2013 (computed from its AppUserModelID)"
     assert shortcuts.app_name("12dc1ea8e34b5a6") == "Microsoft Paint 6.1"
     assert shortcuts.app_name("0123456789abcdef") == "unknown AppID"
+    # The MCP server's round r1110, item 8: IE 11 was named "Internet Explorer 8 / 9". Its AppID is its
+    # AppUserModelID's, which IE 8 to 11 share, so no version is named
+    assert shortcuts.app_name("28c8b86deab549a1").startswith("Internet Explorer 8 to 11 (its AppUserModelID")
+    assert shortcuts.app_name("5cba76820e941dfe") == ("Internet Explorer (32-bit, any version) (computed from "
+                                                      "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\\Internet Explorer\\"
+                                                      "iexplore.exe)")
 
 
 def _mtp(signature: int, counts_at: int, strings: list[str], extra_counts: int = 0, times=(0, 0)) -> bytes:

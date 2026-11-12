@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `jumplists` named AppID `28c8b86deab549a1` "Internet Explorer 8 / 9", and so named Internet Explorer 11
+  on the Data Leakage PC. That AppID is the CRC-64 of IE's AppUserModelID, `Microsoft.InternetExplorer.Default`, which
+  IE 8 to 11 all set: it is now "Internet Explorer 8 to 11", the version not being in it. IE's own path in Program
+  Files, 64-bit or 32-bit, is now named too (computed from the path, any version).
 - **Fixed:** a Chromium search whose `keyword_search_terms` row names a URL row now holding another search (its id
   reused) was given that other search's times: on the Data Leakage PC, "how to leak a secret" and "cloud storage"
   were both timed by a results page for "information leakage cases". It now takes its URL, title and times from the
