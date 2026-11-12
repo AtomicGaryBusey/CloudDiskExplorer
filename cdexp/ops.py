@@ -401,6 +401,13 @@ def _lifecycles(records, result, recycled=None):
         life["last"] = row["time"]
         life["reasons"] |= reasons
         life["file_now"] = row.get("file_now") or life["file_now"]
+        # What the journal's first pass over every record found, before the listing's filters: a lifecycle of the
+        # records listed alone misses a replacement whose other file's records were filtered out (the MCP server's
+        # round r1110c, item 2: with only the delete records listed, Chrome's placeholders for download.jpg,
+        # QCSetup.exe and SDelete.zip read "deleted", though the downloads were renamed onto their names)
+        for which in ("took_name_of", "name_taken_by"):         # (`key` is this row's file, below)
+            if life[which] is None and row.get(which):
+                life[which] = row[which]
         if row["path"] and (not life["names"] or life["names"][-1] != row["path"]) and len(life["names"]) < 64:
             life["names"].append(row["path"])
             # when each name was first seen: a rename's time is its own record's, not the file's creation (agents

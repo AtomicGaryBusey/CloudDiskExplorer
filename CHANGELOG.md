@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** a journal lifecycle listed with a filter (`--reason FILE_DELETE`) called a replaced file "deleted":
+  the other file's rename onto its name was not among the records listed, so the lifecycle did not see it. On the
+  Windows 10 desktop, Chrome's placeholders for `download.jpg`, `QCSetup.exe` and `SDelete.zip` read so. Lifecycles
+  now use what the journal's pass over every record found, before the filters: `name_taken_by`, `took_name_of`, and
+  `deleted_as` "replaced".
 - **Added:** Linux `accounts` says when an account's `/etc/passwd` line was moved since the backup copy
   (`/etc/passwd-`): `line moved (line N in the backup, line M now)` in `since_backup`, and `line_moved`. The tools
   append new accounts and keep the file's order, so a moved line was moved by hand. On the OSDFCon 2019 web server,

@@ -517,3 +517,43 @@ def test_a_file_gone_with_no_delete_record_says_so():
     assert lives["74418-7"]["deleted"] is None and said.startswith("no delete record: the file is gone")
     assert "after 2026-10-24T10:00:05Z, its last record" in said
     assert lives["9-1"]["deleted_as"] is None and result.summary["deleted_as"] == {"no delete record": 1}
+
+
+def test_a_replacement_is_seen_though_the_other_files_records_are_filtered_out(monkeypatch):
+    """The MCP server's round r1110c, item 2: Chrome's zero-length placeholder download.jpg was "deleted" in a
+    listing of delete records only, though the download was renamed onto its name the same second: the rename's
+    record was not among those listed. The pass over every record, before the filters, knows; the lifecycle uses it."""
+    from cdexp import ops
+
+    class Paths:
+        def __init__(self, fs, live):
+            pass
+
+        def learn_ahead(self, record):
+            pass
+
+        learn = learn_ahead
+
+        def path(self, record):
+            return f"/Users/u/Downloads/{record.name}"
+
+        def file_now(self, ref):
+            return None
+
+    def rec(usn, reason, ref, name, second):
+        return journal.Record(usn, 1_793_000_000_000_000_000 + second * 10 ** 9, reason, ref, (5, 5), name, 0, 0, 0, 2)
+    records = [rec(1, 0x100, (32433, 9), "download.jpg", 0),                      # the placeholder
+               rec(2, 0x100, (40, 1), "Unconfirmed 1.crdownload", 0),
+               rec(3, 0x200 | 0x80000000, (32433, 9), "download.jpg", 1),         # deleted
+               rec(4, 0x1000, (40, 1), "Unconfirmed 1.crdownload", 1),
+               rec(5, 0x2000 | 0x80000000, (40, 1), "download.jpg", 1)]           # the download takes its name
+    monkeypatch.setattr(journal, "Paths", Paths)
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
+        mft=types.SimpleNamespace(get=lambda path: None))), disk=None,
+        index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *a: [])))
+    opts = types.SimpleNamespace(rules=None, ref=None, name=None, reason=["FILE_DELETE"], since=None, until=None,
+                                 summary=False, lifecycles=True)
+    (life,) = list(ops.run_journal(session, opts, lambda m: None).rows)
+    assert life["file"] == "32433-9" and life["name_taken_by"].startswith("40-1, 0 s after this was deleted")
+    assert life["deleted_as"].startswith("replaced: its name was taken by 40-1")
