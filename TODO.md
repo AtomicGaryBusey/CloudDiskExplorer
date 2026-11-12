@@ -181,6 +181,8 @@ case), and the messages and docs on private files say what each platform does (p
   Asked 2026-11-12: (done 2026-11-12, `diff-summary-roots`, `diff-root-route`) a feature flag for the diff summary's
   roots, and the root diff would choose, before a job.
   Asked 2026-11-12: (done 2026-11-12) `unread: true` on the other routes' 404s, and both notes kept on a listing.
+  Asked 2026-11-12: (done 2026-11-12, `diff-root-bytes`) a byte total under a diff root. Open: the on-disk
+  (allocated) total, which needs each file's runs read.
   Asked 2026-11-12: (done 2026-11-12) nonzero-map's option errors as a 400 at once, not a failed job.
   Asked 2026-11-12: (done 2026-11-12, `source-waiting-retry-after`) a time on `503 source_waiting`. Open: the same
   on a running job's status (its `source_waiting` text names the wait's length, not what is left of it).

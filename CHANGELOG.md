@@ -85,6 +85,9 @@ program a hook runs is always shown, only its arguments withheld.
   no longer queue behind a read that is waiting out an outage of the disk's source: where they would wait for the
   volume's parser lock that read holds, or for a layout not read yet, they answer `503 source_waiting` within about
   a second, with what that read waits for (feature `volume-source-waiting`).
+- **Added:** `diff-root` also gives `files` and `bytes`: the live files under the root in the index and the sum of
+  their logical sizes, for sizing a side before a job (feature `diff-root-bytes`; asked by the MCP server, whose
+  sizing by `find` stopped at find's limit). Not the bytes on disk: the index does not hold those.
 - **Changed:** a `404 not_found` for a path under a folder the index build could not read says why and has `unread:
   true` from `entry`, `download-ticket`, `download`, `open-inner` and the registry's `hive` too; only `ls` had said
   it, so a stat or a read of a file there looked absent from the volume (asked by the MCP server). And a listing
