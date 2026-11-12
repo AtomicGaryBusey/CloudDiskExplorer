@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Checked:** macOS's exFAT times. Created, modified and set access times are stored the same way on macOS 27.2.1
+  and in 2012 (NGDC's usb-0716, against its Spotlight store's UTC dates), so cdexp's UTC for them is right. Access
+  times that macOS wrote alone on usb-0716 are not settled (they fall at night, three before the files' creation):
+  the guide says so, and nothing in cdexp changed.
 - **Fixed (the same review), reads during an outage:** `entry` answered 200 with its details (`ntfs`, `file_type`,
   `owner`, ...) silently missing while a waiting read held the volume: it answers `503 source_waiting` now. `ls`,
   `entry`, `find` and `zone` still queued on a volume whose zone was not resolved, and an `@N` path queued always:

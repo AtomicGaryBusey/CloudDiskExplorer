@@ -1451,6 +1451,17 @@ it is inferred from the volume and its note gives the other reading (a writer ea
 entries, the other writer's, carry no macOS note. Otherwise a name is the only evidence used: macOS writes ordinary
 files as well, which nothing in the entry tells apart.
 
+What that rests on (2026-11-12). On macOS 27.2.1 at UTC-08:00, a file created at 20:31:54 UTC is stored as 04:31:54
+the next day with `+08:00`, and an access time set at 20:33:54 UTC as 04:33:54 `+08:00`: created, modified and
+accessed times alike. For 2012's OS X, NGDC's usb-0716 has its own witness, the volume's Spotlight store, whose
+dates are UTC: `VM.vmdk`, which the Mac made, is created 19:25:10 and modified 16:11:47 UTC there, and stored as
+23:25:10 and 20:11:48 with `+04:00`. So cdexp's UTC for the created and modified times macOS wrote is right on both.
+**Access times on that volume are not settled.** macOS does not keep access times on exFAT as files are read; an
+access time it wrote alone (no created or modified time in the same minute) falls at 01:40 to 06:15 Eastern as cdexp
+reads it, and three such are 4 hours 16 minutes before the files were created. Read 8 hours later they fall in
+working hours and after the creation, but no second source confirms that, so they are left as stored and flagged
+(`accessed before it was created`). Treat a Mac-written access time alone on an exFAT entry as weak evidence of when.
+
 **A time before NTFS existed.** On NTFS, any time before 1993-07-27 (Windows NT 3.1, the first NTFS) is flagged
 in `stat` (`! before NTFS existed ...`): such a time was cleared or forged, as a `$FILE_NAME` changed time of
 1601-01-01 is, never one Windows wrote.
