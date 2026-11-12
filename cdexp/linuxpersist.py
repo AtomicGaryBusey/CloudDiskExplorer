@@ -33,11 +33,21 @@ MAX_FILE = 1 << 20
 MAX_FOLDER = 2000               # files of one folder looked at
 MAX_ROWS = 20_000
 CRON_PERIODS = ("hourly", "daily", "weekly", "monthly")
-CRON_LINE = re.compile(r"^(?P<when>@\w+|\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(?P<rest>.+)$")
+# a cron time field: a number or * to begin with (then lists, ranges, steps), or a month's or weekday's 3-letter name
+CRON_FIELD = r"(?:[0-9*?][0-9A-Za-z*/,\-?LW#]*|[A-Za-z]{3}(?:[-,/][0-9A-Za-z]{1,3})*)"
+CRON_LINE = re.compile(rf"^(?P<when>@\w+|{CRON_FIELD}(?:[ \t]+{CRON_FIELD}){{4}})[ \t]+(?P<rest>.+)$")
+# Debian's cron runs a file of /etc/cron.d only when its name is letters, digits, _ and -; cronie (Red Hat) runs any
+# but one starting with a dot or #, or ending in ~, .rpmsave, .rpmorig or .rpmnew (from their manual pages; not
+# checked against their source here). The image does not say which cron reads it, so every file is read.
+CRON_D_DEBIAN = re.compile(r"^[A-Za-z0-9_-]+$")
+CRON_D_CRONIE_SKIPS = (".rpmsave", ".rpmorig", ".rpmnew", "~")
+EXEC_KEYS = ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload")
+MAX_LINE = 8192
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
 NOT_READ = ("not read here: shell start files (~/.bashrc, ~/.profile, /etc/profile.d), PAM modules, udev rules, "
-            "kernel modules (/etc/modules), setuid files and anything a package's own scripts start")
+            "kernel modules (/etc/modules), setuid files, systemd generators and timers' own schedules, and anything "
+            "a package's own scripts start")
 
 
 def _iso(ns) -> str | None:
@@ -98,25 +108,25 @@ class Reader:
                           "modified": _iso(row["mtime"]), "note": fields.pop("note", None)})
 
 
-def _cron(reader: Reader, row, user: str | None, scope: str) -> None:
-    """A crontab's jobs. With `user` None the lines carry a USER field (/etc/crontab, /etc/cron.d)."""
+def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = None) -> None:
+    """A crontab's jobs. With `user` None the lines carry a USER field (/etc/crontab, /etc/cron.d). Only a line
+    whose five time fields are cron's (or an @word) is a job: any other line is left out."""
     text = reader.text(row)
     for number, raw in enumerate((text or "").splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", line):
+        line = raw.strip()[:MAX_LINE]
+        if not line or line.startswith("#") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*[ \t]*=", line):
             continue                    # a comment, or an environment setting (SHELL=, PATH=, MAILTO=)
         found = CRON_LINE.match(line)
         if not found:
             continue
         rest, who = found["rest"], user
         if user is None:
-            who, _, rest = rest.partition(" ") if " " in rest or "\t" not in rest else rest.partition("\t")
-            who, rest = who.strip(), rest.strip()
-            if "\t" in who:             # USER<TAB>command
-                who, _, tail = who.partition("\t")
-                rest = (tail + " " + rest).strip()
+            parts = rest.split(None, 1)             # USER, then the command, split at the first space or tab
+            if len(parts) < 2:
+                continue
+            who, rest = parts[0], parts[1].strip()
         reader.add(row, "cron job", scope=scope, user=who[:64] or None, schedule=" ".join(found["when"].split()),
-                   program=rest[:1000], line=number)
+                   program=rest[:1000], line=number, note=note)
 
 
 def _anacron(reader: Reader, row) -> None:
@@ -127,64 +137,102 @@ def _anacron(reader: Reader, row) -> None:
                        schedule=f"every {words[0]} day(s), {words[1]} min after start", line=number)
 
 
-def _unit(reader: Reader, row, scope: str, user: str | None, enabled: dict) -> None:
-    text = reader.text(row)
-    if text is None:
-        return
-    starts, runs_as, wanted = [], None, []
+def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
+    """(the Exec lines, User, WantedBy and RequiredBy) of a unit file or a drop-in. A line ending in a backslash
+    goes on in the next (systemd.syntax); ExecStart's lines are given as they are, the other Exec settings with
+    their name (ExecStop=...)."""
+    runs, runs_as, wanted, held = [], None, [], ""
     for raw in text.splitlines():
-        key, eq, value = raw.strip().partition("=")
-        key, value = key.strip(), value.strip()
-        if not eq:
+        if raw.rstrip().endswith("\\") and len(held) < MAX_LINE:
+            held += raw.rstrip()[:-1] + " "
             continue
-        if key in ("ExecStart", "ExecStartPre", "ExecStartPost") and value and len(starts) < 8:
-            starts.append(value[:600])
+        line, held = (held + raw).strip(), ""
+        key, eq, value = line.partition("=")
+        key, value = key.strip(), " ".join(value.split())
+        if not eq or line.startswith(("#", ";")):
+            continue
+        if key in EXEC_KEYS and value and len(runs) < 16:
+            runs.append(value[:600] if key == "ExecStart" else f"{key}={value[:600]}")
         elif key == "User":
             runs_as = value[:64]
         elif key in ("WantedBy", "RequiredBy") and len(wanted) < 8:
             wanted.append(value[:200])
-    links = enabled.pop(row["name"], [])
-    reader.add(row, "systemd unit", scope=scope, user=user or runs_as, label=row["name"],
-               program=" ; ".join(starts) or None, schedule=", ".join(wanted) or None,
-               disabled="enabled (linked from " + ", ".join(links[:4]) + ")" if links else
-               "not enabled (no link in a .wants folder)" if row["name"].endswith((".service", ".timer", ".socket"))
-               else None)
+    return runs, runs_as, wanted
 
 
-def _systemd(reader: Reader, folder: str, scope: str, user: str | None) -> None:
-    entries = reader.children(folder)
+def _systemd(reader: Reader, folders: list[str], scope: str, user: str | None) -> None:
+    """The units of `folders`, the first being where an administrator's (and the enabling links) are. A unit is
+    enabled when any of the folders has a link to it in a .wants or .requires folder."""
+    listings = [(folder, reader.children(folder)) for folder in folders]
     enabled: dict = {}          # unit name -> the .wants/.requires folders linking to it
     links = []
-    for entry in entries:
-        if entry["kind"] == "dir" and entry["name"].endswith((".wants", ".requires")):
-            for link in reader.children(entry["path"]):
-                enabled.setdefault(link["name"], []).append(entry["name"])
-                links.append((link, entry["name"]))
-    for entry in entries:
-        if entry["kind"] == "file" and entry["name"].endswith((".service", ".timer", ".socket", ".path", ".mount")):
-            _unit(reader, entry, scope, user, enabled)
-        elif entry["kind"] == "symlink" and entry["name"].endswith((".service", ".timer", ".socket")):
-            masked = entry["link"] == "/dev/null"
-            reader.add(entry, "systemd unit", scope=scope, user=user, label=entry["name"],
-                       disabled="masked (a link to /dev/null)" if masked else None,
-                       note=None if masked else f"a link to {entry['link']}")
-            enabled.pop(entry["name"], None)
-    for link, where in links:   # enabled units whose file is elsewhere (a package's, in /lib/systemd/system)
-        if link["name"] in enabled:
-            enabled.pop(link["name"])
+    for _, entries in listings:
+        for entry in entries:
+            if entry["kind"] == "dir" and entry["name"].endswith((".wants", ".requires")):
+                for link in reader.children(entry["path"]):
+                    enabled.setdefault(link["name"], []).append(entry["name"])
+                    links.append((link, entry["name"]))
+    listed = set()
+
+    def state(name):
+        where = enabled.get(name)
+        if where:
+            return "enabled (linked from " + ", ".join(dict.fromkeys(where[:4])) + ")"
+        return "not enabled (no link in a .wants folder)" if name.endswith((".service", ".timer", ".socket")) else None
+
+    for n, (folder, entries) in enumerate(listings):
+        here = scope if n == 0 else "package"
+        for entry in entries:
+            name = entry["name"]
+            if entry["kind"] == "file" and name.endswith((".service", ".timer", ".socket", ".path", ".mount")):
+                text = reader.text(entry)
+                if text is None:
+                    continue
+                runs, runs_as, wanted = unit_settings(text)
+                listed.add(name)
+                reader.add(entry, "systemd unit", scope=here, user=user or runs_as, label=name,
+                           program=" ; ".join(runs) or None, schedule=", ".join(wanted) or None, disabled=state(name))
+            elif entry["kind"] == "symlink" and name.endswith((".service", ".timer", ".socket")):
+                masked = entry["link"] == "/dev/null"
+                listed.add(name)
+                reader.add(entry, "systemd unit", scope=here, user=user, label=name,
+                           disabled="masked (a link to /dev/null)" if masked else state(name),
+                           note=None if masked else f"a link to {entry['link']}: the unit file is there, not read")
+            elif entry["kind"] == "dir" and name.endswith(".d"):
+                # drop-ins: settings added to the unit of that name, a place to add a command to a package's unit
+                for part in reader.children(entry["path"]):
+                    if part["kind"] != "file" or not part["name"].endswith(".conf"):
+                        continue
+                    text = reader.text(part)
+                    if text is None:
+                        continue
+                    runs, runs_as, wanted = unit_settings(text)
+                    reader.add(part, "systemd drop-in", scope=here, user=user or runs_as, label=name[:-2],
+                               program=" ; ".join(runs) or None, schedule=", ".join(wanted) or None,
+                               note="settings added to the unit of that name" + (
+                                   "" if runs else "; no Exec line in it"))
+    for link, where in links:   # enabled units whose file is not among those listed (a package's, without --all)
+        if link["name"] not in listed:
+            listed.add(link["name"])
             reader.add(link, "systemd unit", scope=scope, user=user, label=link["name"],
-                       disabled=f"enabled (linked from {where})",
-                       note=f"the unit file is {link['link']}" if link["link"] else None)
+                       disabled=state(link["name"]),
+                       note=f"the unit file is {link['link']}, not read here" if link["link"] else None)
 
 
 def _init(reader: Reader) -> None:
     started: dict = {}          # script name -> the runlevels with an S link
+    direct = []                 # S entries of rcN.d that are not links to an init.d script
     for base in ("/etc", "/etc/rc.d"):
         for level in "S0123456":
             for link in reader.children(f"{base}/rc{level}.d"):
                 found = re.match(r"^S\d\d(.+)$", link["name"])
-                if found:
-                    started.setdefault(found[1], set()).add(level)
+                if not found:
+                    continue
+                target = link["link"] or ""
+                if link["kind"] == "symlink" and re.search(r"(?:^|/)init\.d/[^/]+$", target):
+                    started.setdefault(target.rsplit("/", 1)[-1], set()).add(level)
+                else:
+                    direct.append((link, level))
     for folder in ("/etc/init.d", "/etc/rc.d/init.d"):
         for row in reader.children(folder):
             if row["kind"] not in ("file", "symlink") or row["name"].startswith(".") or row["name"] in ("README",
@@ -197,26 +245,38 @@ def _init(reader: Reader) -> None:
                        note=f"a link to {row['link']}" if row["kind"] == "symlink" and row["link"] else None)
         if reader.children(folder):
             break
+    for row, level in direct:   # run at boot from rcN.d itself: a file put there, or a link to a script elsewhere
+        if row["kind"] not in ("file", "symlink"):
+            continue
+        reader.add(row, "init script", label=row["name"], program=row["link"] or row["path"],
+                   schedule=f"runlevel {level}",
+                   note=("a link to a script outside init.d" if row["kind"] == "symlink" else
+                         "a file in rcN.d itself, not a link to an init.d script") + ": run at boot all the same")
     for row in reader.children("/etc/init"):            # upstart
         if row["kind"] != "file" or not row["name"].endswith(".conf"):
             continue
         # a line at a time, each stripped and matched from its start: "^\s*" over a file of newlines tried every
         # line from every line (the commit security review of d0478a2)
-        run = on = None
+        runs, on = [], None
         script = manual = False
         for raw in (reader.text(row) or "").splitlines():
-            line = raw.strip()
-            if run is None and line.startswith(("exec ", "exec\t")):
-                run = line[5:].strip()[:600]
+            line = raw.strip()[:MAX_LINE]
+            words = line.split(None, 2)
+            if words[:1] == ["exec"] and len(words) > 1 and len(runs) < 8:
+                runs.append(line[4:].strip()[:600])
+            elif len(words) == 3 and words[0] in ("pre-start", "post-start", "pre-stop", "post-stop") and \
+                    words[1] == "exec" and len(runs) < 8:
+                runs.append(f"{words[0]}: {words[2][:600]}")
             elif on is None and line.startswith("start on "):
                 on = line[9:].strip()[:300]
-            elif line == "script":
+            elif line == "script" or line.endswith(" script"):
                 script = True
             elif line == "manual":
                 manual = True
         reader.add(row, "upstart job", label=row["name"][:-5],
-                   program=run or ("(a script block)" if script else None),
-                   schedule=("start on " + on) if on else None, disabled="manual" if manual else None)
+                   program=" ; ".join(runs) or ("(a script block)" if script else None),
+                   schedule=("start on " + on) if on else None, disabled="manual" if manual else None,
+                   note="it also has script blocks: read the file with cat" if script and runs else None)
 
 
 def _rc_local(reader: Reader) -> None:
@@ -224,7 +284,7 @@ def _rc_local(reader: Reader) -> None:
         row = reader.live(path)
         for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
             line = raw.strip()
-            if not line or line.startswith("#") or re.fullmatch(r"exit\s+0", line):
+            if not line or line.startswith("#") or re.fullmatch(r"exit[ \t]+0", line):
                 continue
             reader.add(row, "rc.local command", user="root", program=line[:1000], line=number)
 
@@ -247,6 +307,38 @@ def key_fingerprint(blob: str) -> str | None:
     return "SHA256:" + base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
 
 
+def key_line(line: str) -> tuple[str | None, str, str | None, str | None] | None:
+    """(options, key type, key body, comment) of an authorized_keys line, as sshd reads it: the key type is the
+    first word outside double quotes that is one (an option's value can hold a key type's name, and spaces, inside
+    quotes: command="ssh-rsa ..."), the options are what comes before it; None when no key type is found."""
+    words, word, quoted, at = [], "", False, 0
+    line = line[:MAX_LINE]
+    while at < len(line):
+        c = line[at]
+        if c == "\\" and quoted and at + 1 < len(line) and line[at + 1] == '"':
+            word += '\\"'
+            at += 2
+            continue
+        if c == '"':
+            quoted = not quoted
+            word += c
+        elif c in " \t" and not quoted:
+            if word:
+                words.append(word)
+            word = ""
+        else:
+            word += c
+        at += 1
+    if word:
+        words.append(word)
+    for n, w in enumerate(words[:2]):           # options are one word (commas join them): the type is first or second
+        if w in KEY_TYPES:
+            if n + 1 >= len(words):
+                return None
+            return " ".join(words[:n]) or None, w, words[n + 1], " ".join(words[n + 2:]) or None
+    return None
+
+
 def _keys(reader: Reader, home: str, user: str) -> None:
     for name in ("authorized_keys", "authorized_keys2"):
         row = reader.live(f"{home}/.ssh/{name}")
@@ -254,20 +346,33 @@ def _keys(reader: Reader, home: str, user: str) -> None:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            words = line.split()
-            at = next((i for i, w in enumerate(words) if w in KEY_TYPES), None)
-            if at is None or at + 1 >= len(words):
+            found = key_line(line)
+            if found is None:
                 reader.add(row, "authorized key", scope="user", user=user, line=number,
-                           note="not in a known form (no key type this reader knows)")
+                           note="not in a known form (no key type this reader knows where sshd looks for one)")
                 continue
-            print_ = key_fingerprint(words[at + 1])
-            options = " ".join(words[:at])[:500] or None
+            options, kind, blob, comment = found
             reader.add(row, "authorized key", scope="user", user=user, line=number,
-                       label=" ".join(words[at + 2:])[:200] or None,
-                       program=f"{words[at]} {print_ or '(key not base64)'}",
-                       schedule=options,          # the key's options: command="...", from="...", no-pty
+                       label=comment[:200] if comment else None,
+                       program=f"{kind} {key_fingerprint(blob) or '(key not base64)'}",
+                       schedule=options[:500] if options else None,   # command="...", from="...", no-pty
                        note="may log in as this user without its password" + (
                            "; restricted by its options" if options else ""))
+
+
+def _homes(reader: Reader) -> list[tuple[str, str]]:
+    """(home folder, user) of root, every /home folder, and every account of /etc/passwd whose home is elsewhere
+    (a service account's: /var/www, /var/lib/postgresql)."""
+    homes = {"/root": "root"}
+    for row in reader.children("/home"):
+        if row["kind"] == "dir":
+            homes.setdefault(row["path"], row["name"])
+    for raw in (reader.text(reader.live("/etc/passwd")) or "").splitlines()[:100_000]:
+        fields = raw.split(":")
+        if len(fields) >= 6 and fields[5].startswith("/") and fields[5] not in ("/", "/nonexistent") \
+                and len(homes) < 5000:
+            homes.setdefault(fields[5].rstrip("/") or "/", fields[0][:64])
+    return list(homes.items())
 
 
 def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str], bool]:
@@ -276,37 +381,54 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     if all(reader.live(p) is None for p in ("/etc/passwd", "/etc/crontab", "/etc/init.d", "/etc/systemd",
                                             "/etc/fstab")):
         return [], [], False
-    _cron(reader, reader.live("/etc/crontab"), None, "system")
-    for row in reader.children("/etc/cron.d"):
-        if row["kind"] == "file" and not row["name"].startswith(".") and "." not in row["name"].strip("."):
-            _cron(reader, row, None, "system")
-        elif row["kind"] == "file" and not row["name"].startswith("."):
-            reader.notes.append(f"{row['path']}: not run by cron (a name with a dot in it is skipped), not read")
-    for folder in ("/var/spool/cron/crontabs", "/var/spool/cron"):
-        for row in reader.children(folder):
-            if row["kind"] == "file":
-                _cron(reader, row, row["name"], "user")
-    _anacron(reader, reader.live("/etc/anacrontab"))
-    for period in CRON_PERIODS:
-        for row in reader.children(f"/etc/cron.{period}"):
-            if row["kind"] in ("file", "symlink") and not row["name"].startswith("."):
-                reader.add(row, "cron script", user="root", label=row["name"], program=row["path"], schedule=period)
-    for folder in ("/var/spool/cron/atjobs", "/var/spool/at"):
-        for row in reader.children(folder):
-            if row["kind"] == "file" and not row["name"].startswith("."):
-                reader.add(row, "at job", label=row["name"], note="a queued at job: read it with cat")
-    _systemd(reader, "/etc/systemd/system", "system", None)
-    if every:
-        for folder in ("/lib/systemd/system", "/usr/lib/systemd/system"):
-            _systemd(reader, folder, "package", None)
-    _init(reader)
-    _rc_local(reader)
-    _preload(reader)
-    homes = [("/root", "root")] + [(row["path"], row["name"]) for row in reader.children("/home")
-                                   if row["kind"] == "dir"]
-    for home, user in homes:
-        _keys(reader, home, user)
-        _systemd(reader, f"{home}/.config/systemd/user", "user", user)
+
+    def part(what, run):
+        try:
+            run()
+        except Exception as exc:     # a crafted file can fail anywhere: that place is a note, the others are read
+            reader.notes.append(f"{what}: not read: {type(exc).__name__}: {str(exc)[:200]}")
+
+    def cron():
+        _cron(reader, reader.live("/etc/crontab"), None, "system")
+        for row in reader.children("/etc/cron.d"):
+            name = row["name"]
+            if row["kind"] == "symlink":
+                reader.add(row, "cron job", label=name, note=f"a link to {row['link']}: the crontab is there, not read")
+            elif row["kind"] == "file" and not name.startswith((".", "#")):
+                # which cron reads this image is not known, so a file either would skip is read, and says so
+                debian, cronie = bool(CRON_D_DEBIAN.match(name)), not name.endswith(CRON_D_CRONIE_SKIPS)
+                note = None if debian and cronie else (
+                    "its name: " + ("Debian's cron does not run it (only letters, digits, _ and -)" if not debian else "")
+                    + ("; " if not debian and not cronie else "")
+                    + ("Red Hat's cronie does not run it (~, .rpmsave, .rpmorig, .rpmnew)" if not cronie else "")
+                    + ("; Red Hat's cronie does" if not debian and cronie else "")
+                    + ("; Debian's cron does" if debian and not cronie else ""))
+                _cron(reader, row, None, "system", note)
+        for folder in ("/var/spool/cron/crontabs", "/var/spool/cron"):
+            for row in reader.children(folder):
+                if row["kind"] == "file":
+                    _cron(reader, row, row["name"], "user")
+        _anacron(reader, reader.live("/etc/anacrontab"))
+        for period in CRON_PERIODS:
+            for row in reader.children(f"/etc/cron.{period}"):
+                if row["kind"] in ("file", "symlink") and not row["name"].startswith("."):
+                    reader.add(row, "cron script", user="root", label=row["name"], program=row["path"], schedule=period)
+        for folder in ("/var/spool/cron/atjobs", "/var/spool/at"):
+            for row in reader.children(folder):
+                if row["kind"] == "file" and not row["name"].startswith("."):
+                    reader.add(row, "at job", label=row["name"], note="a queued at job: read it with cat")
+
+    part("cron", cron)
+    part("systemd units", lambda: _systemd(
+        reader, ["/etc/systemd/system"] + (["/lib/systemd/system", "/usr/lib/systemd/system"] if every else []),
+        "system", None))
+    part("init scripts", lambda: _init(reader))
+    part("rc.local", lambda: _rc_local(reader))
+    part("ld.so.preload", lambda: _preload(reader))
+    for home, user in _homes(reader):
+        part(f"{home}/.ssh", lambda home=home, user=user: _keys(reader, home, user))
+        part(f"{home}/.config/systemd/user", lambda home=home, user=user: _systemd(
+            reader, [f"{home}/.config/systemd/user"], "user", user))
     rows = [row for row in reader.rows if row is not None]
     reader.notes.append(NOT_READ)
     return rows, reader.notes, True

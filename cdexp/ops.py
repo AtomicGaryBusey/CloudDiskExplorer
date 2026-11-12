@@ -4150,8 +4150,13 @@ def run_persistence(session, opts, log) -> Result:
     index = session.index
     every = bool(getattr(opts, "all", False))
     notes: list = []
-    mac_root = any(index.lookup(p) is not None for p in ("/Library/LaunchDaemons", "/System/Library",
-                                                         "/private/var/db"))
+    def live(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                     if not r["deleted"]), None)
+
+    # a live folder, never a deleted one: a deleted /System/Library on a Linux root switched its rows off (the
+    # adversarial review of 2026-11-12)
+    mac_root = any(live(p) is not None for p in ("/Library/LaunchDaemons", "/System/Library", "/private/var/db"))
     if not mac_root:
         # A Linux root: what it starts by itself, and who may log in without a password (linuxpersist.py; the MCP
         # server's round r1110c, item 3: persistence was macOS only, and said nothing on Linux)
@@ -4178,10 +4183,6 @@ def run_persistence(session, opts, log) -> Result:
                                         "/usr/lib/systemd/system"))
                 result.notes.extend(cli._printable(n) for n in linux_notes)
             return _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows)
-
-    def live(path):
-        return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
-                     if not r["deleted"]), None)
 
     def read(row, limit) -> bytes:
         if (row["size"] or 0) > limit:

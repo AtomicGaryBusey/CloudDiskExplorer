@@ -2291,22 +2291,31 @@ may log in without a password, in the same columns:
 
 - **cron job**: each line of `/etc/crontab` and `/etc/cron.d/*` (their USER field is `user`), of users' crontabs in
   `/var/spool/cron/crontabs` or `/var/spool/cron` (the file's name is the user); `schedule` is the five time fields
-  or `@reboot` and the like, `program` the command, `path` the file and line. A file in `cron.d` with a dot in its
-  name is not run by cron: a note says so. **anacron job** (`/etc/anacrontab`), **cron script** (each file of
+  or `@reboot` and the like, `program` the command, `path` the file and line. Only a line whose five time fields are
+  cron's is a job. Which cron reads the image is not known, so every file of `cron.d` is read: one Debian's cron
+  would not run (a name with anything but letters, digits, `_` and `-`), or Red Hat's cronie would not (ending in
+  `~`, `.rpmsave`, `.rpmorig`, `.rpmnew`), says so in its rows' note. **anacron job** (`/etc/anacrontab`), **cron script** (each file of
   `/etc/cron.hourly`, `.daily`, `.weekly`, `.monthly`) and **at job** (queued, named only).
 - **systemd unit**: the unit files of `/etc/systemd/system` and of users' `~/.config/systemd/user`: `program` is
-  its ExecStart lines, `user` its `User=`, `schedule` its WantedBy, and `disabled` whether a link in a `.wants` or
-  `.requires` folder enables it, or that it is masked (a link to `/dev/null`). An enabled unit whose file is a
+  its ExecStart lines (a line continued with a backslash joined) and its other Exec settings by name
+  (`ExecStop=...`), `user` its `User=`, `schedule` its WantedBy, and `disabled` whether a link in a `.wants` or
+  `.requires` folder enables it, or that it is masked (a link to `/dev/null`). A unit that is a link to a file
+  elsewhere is a row, its file not read. **systemd drop-in**: each `UNIT.d/*.conf`, which adds settings to the unit
+  of that name, a place to add a command to a package's unit. An enabled unit whose file is a
   package's (`/lib/systemd/system`) is a row too, its note naming the file. `--all` adds the packages' own units in
   `/lib/systemd/system` and `/usr/lib/systemd/system` (scope `package`).
 - **init script** (`/etc/init.d/*`: `schedule` the runlevels with an `S` link in `/etc/rcN.d`, `disabled` when
-  none) and **upstart job** (`/etc/init/*.conf`: its `exec` and `start on`).
+  none; and an `S` entry of `rcN.d` that is a file put there, or a link to a script outside `init.d`, which runs at
+  boot all the same) and **upstart job** (`/etc/init/*.conf`: its `exec` lines, `pre-start exec` and the like, and
+  `start on`).
 - **rc.local command**: each command line of `/etc/rc.local`, not comments or `exit 0`.
 - **ld.so preload**: each library in `/etc/ld.so.preload`, loaded into every program: seldom used at all, and a
   known place for a rootkit's library.
-- **authorized key**: each key of root's and every `/home` user's `~/.ssh/authorized_keys` and `authorized_keys2`:
-  `program` is its type and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its
-  options (`command="..."`, `from="..."`).
+- **authorized key**: each key of `~/.ssh/authorized_keys` and `authorized_keys2` of root, every `/home` folder,
+  and every `/etc/passwd` account whose home is elsewhere (a service account's `/var/www`): `program` is its type
+  and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its options
+  (`command="..."`, `from="..."`). The key is the first key type outside double quotes, as sshd reads the line: an
+  option's value can hold another key's text.
 
 `created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
 intrusion. Shell start files (`~/.bashrc`, `/etc/profile.d`), PAM modules, udev rules, kernel modules and setuid

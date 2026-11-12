@@ -149,3 +149,17 @@ def test_lease_forms_and_a_hostile_statement():
                                            "/var/lib/NetworkManager/internal-1234-eth0.lease")
     assert (own["address"], own["interface"], own["lease_seconds"], own["expire"]) == (
         "198.51.100.20", "eth0", 3600, None)
+
+
+def test_an_empty_value_and_a_file_that_fails_lose_nothing_else(tmp_path, monkeypatch):
+    """The commit security review of ca8e3a8: `GATEWAY=` (an empty value) raised IndexError, and the whole finding
+    was replaced by an error. An empty value is one; and a file whose parse fails is a note, the rest still read."""
+    red = linuxnet.parse_ifcfg("DEVICE=eth0\nGATEWAY=\nIPADDR='192.0.2.9' # quoted\nDNS1=\"\n", "y")
+    assert red["gateway"] == "" and red["address"] == "192.0.2.9"
+    contents = {"/etc/hostname": b"web01\n", "/etc/sysconfig/network-scripts/ifcfg-eth0": b"DEVICE=eth0\n"}
+    ix = _index(tmp_path, contents, dirs=("/etc", "/etc/sysconfig", "/etc/sysconfig/network-scripts"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    monkeypatch.setattr(linuxnet, "parse_ifcfg", lambda text, source: 1 / 0)
+    (finding,) = winsys.find_network(types.SimpleNamespace(fs_type="ext"), None, ix)
+    assert finding["host_name"] == "web01" and "error" not in finding
+    assert any("ifcfg-eth0: not parsed: ZeroDivisionError" in n for n in finding["notes"])

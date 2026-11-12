@@ -158,8 +158,8 @@ def parse_ifcfg(text: str, source: str) -> dict | None:
         key, eq, value = line.partition("=")
         if eq and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) and len(values) < 128:
             value = value.strip()
-            if value[:1] in "\"'" and value[1:].find(value[:1]) >= 0:          # a quoted value, then a comment
-                value = value[1:1 + value[1:].find(value[0])]
+            if value and value[0] in "\"'" and value.find(value[0], 1) > 0:    # a quoted value, then a comment
+                value = value[1:value.find(value[0], 1)]
             else:
                 value = re.split(r"\s#", value, maxsplit=1)[0].strip()
             values[key.upper()] = value[:500] if IFCFG_SHOWN.match(key.upper()) else NOT_SHOWN
@@ -295,23 +295,32 @@ def find_network(volume, disk, index) -> list[dict]:
         if match:
             host_name, host_from = match[1][:255], "/etc/sysconfig/network"
 
+    def parsed(parse, text, row):
+        """One file's parse: a failure is a note, and the other files are still read (the commit security review
+        of ca8e3a8: an empty value raised, and the whole finding was lost)."""
+        try:
+            return parse(text, row["path"])
+        except Exception as exc:
+            notes.append(f"{row['path']}: not parsed: {type(exc).__name__}: {str(exc)[:200]}")
+            return None
+
     interfaces: list = []
     sources = [_live(index, "/etc/network/interfaces")] + _children(index, "/etc/network/interfaces.d", notes)
     for row in sources:
         text = _text(volume, disk, row, notes) if row is not None and row["kind"] == "file" else None
         if text:
-            interfaces += parse_interfaces(text, row["path"])
+            interfaces += parsed(parse_interfaces, text, row) or []
     for row in _children(index, "/etc/sysconfig/network-scripts", notes):
         if row["kind"] == "file" and row["name"].startswith("ifcfg-") and not row["name"].endswith((".bak", ".orig",
                                                                                                     ".rpmsave", "~")):
             text = _text(volume, disk, row, notes)
-            found = parse_ifcfg(text, row["path"]) if text else None
+            found = parsed(parse_ifcfg, text, row) if text else None
             if found:
                 interfaces.append(found)
     for row in _children(index, "/etc/NetworkManager/system-connections", notes):
         if row["kind"] == "file":
             text = _text(volume, disk, row, notes)
-            found = parse_keyfile(text, row["path"]) if text else None
+            found = parsed(parse_keyfile, text, row) if text else None
             if found:
                 interfaces.append(found)
     not_parsed = [row["path"] for folder in ("/etc/netplan", "/etc/systemd/network")
@@ -327,7 +336,7 @@ def find_network(volume, disk, index) -> list[dict]:
             if row["kind"] == "file" and LEASE_NAME.match(row["name"]):
                 text = _text(volume, disk, row, notes, tail=True)
                 if text:
-                    got = parse_leases(text, row["path"]) or parse_internal_lease(text, row["path"])
+                    got = parsed(parse_leases, text, row) or parsed(parse_internal_lease, text, row) or []
                     if not got and text.strip():
                         notes.append(f"{row['path']}: no lease read from it (not dhclient's lease blocks, nor "
                                      f"NetworkManager's KEY=VALUE form)")

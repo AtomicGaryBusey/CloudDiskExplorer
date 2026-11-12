@@ -14,6 +14,13 @@ Three independent reviewers attacked the round's commits, each defect proved by 
   finding; NetworkManager's own lease files gave nothing; a folder of more than 64 files was cut with no note; a
   hook given twice kept only the last; an `ifcfg` with no `ONBOOT` was said not to come up at boot; and a `#` inside
   a value (an SSID) cut it.
+- **Linux `persistence`:** a deleted folder named like a macOS one (`/System/Library`) switched every Linux row
+  off; an authorized key was read from inside a quoted option (`command="... ssh-ed25519 ..."`), giving another
+  key's fingerprint; a `cron.d` file with a dot in its name was said not to run and was not read (true of Debian's
+  cron only); a script put straight into `rcN.d`, a unit's drop-ins, a continued `ExecStart`, `ExecStop`, a service
+  account's authorized keys and an upstart `pre-start exec` were not listed; with `--all` a package's unit enabled
+  from `/etc` was said not to be; a line of six words was a "cron job". One place's failure is now a note, and the
+  other places are still read. An empty `ifcfg` value (`GATEWAY=`) lost the whole Linux `network` finding.
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400
