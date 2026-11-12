@@ -362,10 +362,13 @@ def body_of(message) -> tuple[str | None, str]:
 
 def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -> dict:
     attachments = []
-    for i in range(min(_call(message, "number_of_attachments", 0) or 0, MAX_ATTACHMENTS)):
+    recorded = _call(message, "number_of_attachments", 0) or 0
+    unread = 0              # attachments the message records that could not be opened
+    for i in range(min(recorded, MAX_ATTACHMENTS)):
         try:
             item = message.get_attachment(i)
         except Exception:
+            unread += 1
             continue
         size = _call(item, "size")
         if size is None:
@@ -375,8 +378,8 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             return item.read_buffer(length)
         try:
             item.seek_offset(0)
-            digest = sha256_of(read, size)
-        except Exception:
+            digest = sha256_of(read, size) if size else None    # none for an empty one (an embedded message, a
+        except Exception:                                       # link): the hash of nothing is no file's
             digest = None
         attachments.append({"name": _text(_call(item, "name") or _call(item, "get_name"), 512),
                             "size": size, "sha256": digest})
@@ -401,7 +404,12 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "attachments": attachments, "body_format": form, "body_length": len(body),
             "body_preview": preview(body),
             "body": body[:MAX_BODY] if bodies else None,
-            "note": attachment_note(body, len(attachments))}
+            # attachments recorded and not opened are said, never "no attachment" (the adversarial review of
+            # 2026-11-12: the note claimed none was there)
+            "note": (f"{unread} of the {recorded} attachment(s) the message records could not be opened: not listed, "
+                     f"and not hashed") if unread else
+                    (f"{recorded} attachments recorded: the first {MAX_ATTACHMENTS} are listed"
+                     if recorded > MAX_ATTACHMENTS else attachment_note(body, len(attachments)))}
 
 
 def _walk(store, emit, bodies: bool = False) -> None:

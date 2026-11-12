@@ -301,3 +301,40 @@ def test_no_table_found_says_why(tmp_path):
     notes = []
     sqlitecarve.read(b"", None, "gone.sqlite3", notes)
     assert any("the file is empty" in n for n in notes)
+
+
+def test_commas_and_parentheses_in_comments_and_quotes_split_no_column():
+    """The adversarial review of 2026-11-12 (older than the round): a comment or a quoted text holding a comma made
+    columns named "--", "unique" or "please", and every carved row of such a table was misaligned. Each case is
+    what SQLite itself gives for the statement."""
+    import sqlite3
+
+    for sql in ("CREATE TABLE t (id INTEGER PRIMARY KEY, -- the row id, unique\n name TEXT, -- who, check spelling\n"
+                " note TEXT)",
+                "CREATE TABLE t (id INTEGER, state TEXT DEFAULT 'new, unique', note TEXT)",
+                "CREATE TABLE t (id INTEGER /* key, primary */, name TEXT)",
+                'CREATE TABLE t ("first name" TEXT, "check, please" TEXT, z INT)',
+                "CREATE TABLE t (a TEXT CHECK (a IN ('x,y', '(z)')), [b c] INT, `d` REAL)"):
+        con = sqlite3.connect(":memory:")
+        con.execute(sql)
+        want = [row[1] for row in con.execute("PRAGMA table_info(t)")]
+        assert sqlitecarve.parse_create(sql).columns == want, sql
+
+
+def test_the_no_table_note_is_not_sized_by_the_evidence(tmp_path):
+    """The same review: a schema record's type is the evidence's text, and 5,000 distinct long ones made a note of
+    megabytes. Types are cut, and only a few distinct ones are named."""
+    import sqlite3
+
+    path = tmp_path / "many.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA writable_schema = ON")
+    for n in range(300):
+        con.execute("INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES (?, ?, ?, 0, NULL)",
+                    (f"kind{n:04d}" + "x" * 900, f"n{n}", f"n{n}"))
+    con.commit()
+    con.close()
+    notes = []
+    tables, _ = sqlitecarve.read(path.read_bytes(), None, "many.db", notes)
+    said = next(n for n in notes if "no table found" in n)
+    assert not tables and len(said) < 2000 and "(other types)" in said

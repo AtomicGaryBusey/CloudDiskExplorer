@@ -34,27 +34,33 @@ def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int
     zeros = bytes(granularity)
     piece = max(granularity, READ - READ % granularity)
     totals = {"scanned_to": start, "runs": 0, "run_bytes": 0, "small_runs": 0, "small_bytes": 0,
-              "nonzero_blocks": 0, "truncated": False, "next_offset": None}
+              "nonzero_blocks": 0, "truncated": False, "next_offset": None, "max_runs": max_runs,
+              "read_ended_early": False}
     first = last = None             # the run being built: its first block's offset, the end of its last
+    held = 0                        # non-zero blocks of the run being built: counted when the run is closed
     said = 0
 
     def close():
         """The run built so far: listed when long enough, else counted. False when the run limit is reached."""
-        nonlocal first, last
+        nonlocal first, last, held
         length = last - first
         if length < min_run:
             totals["small_runs"] += 1
             totals["small_bytes"] += length
+            totals["nonzero_blocks"] += held
         else:
             if totals["runs"] >= max_runs:
+                # the run not given, and its blocks not counted: the next scan, from next_offset, counts them
+                # (the adversarial review of 2026-11-12: counted here too, the sum over resumed scans was too high)
                 totals["truncated"], totals["next_offset"] = True, first
                 return None
             totals["runs"] += 1
             totals["run_bytes"] += length
+            totals["nonzero_blocks"] += held
             found = (first, length)
-            first = last = None
+            first, last, held = None, None, 0
             return found
-        first = last = None
+        first, last, held = None, None, 0
         return ()
 
     at = start
@@ -65,13 +71,13 @@ def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int
         fh.seek(at)
         data = fh.read(want)
         if not data:
+            totals["read_ended_early"] = True        # said, never silent: the rest of the volume was not looked at
             break
         if data.count(0) != len(data):          # not all zeros: look at each block
             for offset in range(0, len(data), granularity):
                 block = data[offset:offset + granularity]
                 if block == zeros[:len(block)]:
                     continue
-                totals["nonzero_blocks"] += 1
                 here = at + offset
                 if first is not None and here - last >= min_run:
                     done = close()
@@ -84,12 +90,14 @@ def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int
                 if first is None:
                     first = here
                 last = here + len(block)
+                held += 1
         at += len(data)
         totals["scanned_to"] = at
         said += 1
         if said % 16 == 0 or at >= size:        # every 64 MiB
             log(f"read {at - start} of {size - start} bytes: {totals['runs']} runs")
         if len(data) < want:
+            totals["read_ended_early"] = True
             break
     if first is not None:
         done = close()

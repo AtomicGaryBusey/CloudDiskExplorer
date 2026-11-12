@@ -319,11 +319,20 @@ def zip64_ends(ends: list[End]) -> set[int]:
     return {z.offset + 12 + z.record_size for z in ends if z.record == "zip64-eocd" and z.record_size is not None}
 
 
-def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = frozenset()) -> str | None:
-    """Why an end record cannot be what its signature says, or None: random bytes hold PK 05 06 and PK 06 07 by chance
+def central_offsets(result: "Scan") -> list[int]:
+    """Where the central entries found begin, sorted: an end record with one just before it is an archive's."""
+    return sorted(m.central_offset for m in result.members if m.central_offset is not None)
+
+
+def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = frozenset(),
+                    centrals: list[int] | None = None) -> str | None:
+    """Why an end record is not confirmed to be one, or None: random bytes hold PK 05 06 and PK 06 07 by chance
     (once in every 4 GiB each), and their fields then name places no archive can have. `base` is where the scanned
-    bytes start in the file or disk, so an archive would begin before its byte 0. A locator a Zip64 EOCD ends at
-    (`confirmed`, from zip64_ends) is confirmed by it; one with none is only suspect when its numbers are impossible too."""
+    bytes start in the file or disk. A locator a Zip64 EOCD ends at (`confirmed`, from zip64_ends) is confirmed by
+    it; one with none is only suspect when its numbers are impossible too. An EOCD is confirmed by a central
+    directory entry where it says its directory is (`centrals`, from central_offsets), wherever the archive begins:
+    the tail of an archive whose start is not in the bytes scanned, and the last part of a split archive, are real
+    (the adversarial review of 2026-11-12: both were called "not an end record")."""
     if e.record == "zip64-locator" and e.cd_offset is not None:
         why = []
         if e.disks == 0 or (e.disks is not None and e.disk is not None and e.disk >= e.disks):
@@ -337,8 +346,18 @@ def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = fro
         if e.record == "eocd" and (e.cd_size == 0xFFFFFFFF or e.cd_offset == 0xFFFFFFFF):
             return None         # the real values are in the Zip64 EOCD
         if e.cd_size + e.cd_offset > base + e.offset:
-            return (f"not an end record: a central directory of {e.cd_size} bytes at {e.cd_offset} from the archive's "
-                    f"start puts that start before byte 0")
+            import bisect
+
+            # its directory, cd_size bytes ending at this record (or at the Zip64 records before it): a central
+            # entry found there confirms it
+            lo = e.offset - e.cd_size - 128
+            at = bisect.bisect_left(centrals or (), lo)
+            if e.cd_size and centrals and at < len(centrals) and centrals[at] < e.offset:
+                return None
+            return (f"not confirmed: its central directory ({e.cd_size} bytes at {e.cd_offset} from the archive's "
+                    f"start) would begin the archive before byte 0, and no central directory entry is found before "
+                    f"it: random bytes that hold the signature, or an archive whose directory is not in the bytes "
+                    f"scanned" + (f" (it says it is on disk {e.disk} of a split archive)" if e.disk else ""))
     return None
 
 
@@ -491,14 +510,14 @@ def rows(result: Scan, base: int = 0):
                "external_attributes": None if m.external_attributes is None else f"0x{m.external_attributes:08x}",
                "comment": m.comment, "mismatch": "; ".join(m.mismatch) or None, "implausible": None,
                "note": "; ".join(m.notes) or None}
-    confirmed = zip64_ends(result.ends)
+    confirmed, centrals = zip64_ends(result.ends), central_offsets(result)
     for e in result.ends:
         notes = list(e.notes)
         if e.entries is not None:
             notes.insert(0, f"{e.entries} entries, central directory {e.cd_size} bytes at {e.cd_offset} from the "
                             f"archive's start")
         yield {**{c: None for c in COLUMNS}, "offset": base + e.offset, "record": e.record, "comment": e.comment,
-               "implausible": end_implausible(e, base, confirmed), "note": "; ".join(notes) or None}
+               "implausible": end_implausible(e, base, confirmed, centrals), "note": "; ".join(notes) or None}
 
 
 def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, list[str]]:
@@ -507,7 +526,9 @@ def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, l
     end = size if length is None else min(size, offset + length)
     if end - offset > MAX_SCAN_BYTES:
         notes.append(f"only {MAX_SCAN_BYTES} bytes ({MAX_SCAN_BYTES >> 20} MiB) from {offset} are scanned, of "
-                     f"{end - offset}: the rest is not; scan it from offset {offset + MAX_SCAN_BYTES} next")
+                     f"{end - offset}: the rest is not; scan on from the summary's next_offset, which is a little "
+                     f"before the end of this scan so that a record lying across it is whole in the next (records "
+                     f"in that overlap are given by both)")
         end = offset + MAX_SCAN_BYTES
     if offset >= size:
         return b"", [f"offset {offset} is past the end ({size} bytes)"]

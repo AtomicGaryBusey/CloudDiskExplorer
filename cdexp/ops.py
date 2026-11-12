@@ -999,7 +999,6 @@ def run_recycle_bin(session, opts, log) -> Result:
                     size = fh.seek(0, 2)
                     fh.seek(0)
                     where = label
-                    info_counts["from_shadow"] += 1
                     break
                 except Exception:
                     fh = None
@@ -1021,6 +1020,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             info_counts["unread"] += 1
             return none
         info_counts["read"] += 1
+        info_counts["from_shadow"] += where != "the volume"         # counted once the read succeeded
         return {"contents_type": typed["file_type"], "contents_type_mismatch": typed["type_mismatch"],
                 "contents_sha256": digest.hexdigest(), "contents_read_from": where}
 
@@ -2083,6 +2083,9 @@ def run_exif(session, opts, log) -> Result:
 
 # -- zipscan ---------------------------------------------------------------------------------------------
 
+ZIPSCAN_OVERLAP = 136 << 10      # a record's most: a 46-byte header, a name and an extra field of 64 KiB each
+
+
 def run_zipscan(session, opts, log) -> Result:
     """ZIP records found by their signatures (zipscan.py) in a file of the volume or a byte range of it, or with
     disk_offset in a byte range of the disk: one row per member (local header, central entry or both, paired) and one
@@ -2132,13 +2135,16 @@ def run_zipscan(session, opts, log) -> Result:
          f"the most one scan reads" if capped else ""))
     data, read_notes = zipscan.read_range(fh, size, start, length)
     found = zipscan.scan(data)
-    confirmed = zipscan.zip64_ends(found.ends)
+    confirmed, centrals = zipscan.zip64_ends(found.ends), zipscan.central_offsets(found)
     counts = {"bytes": len(data), "members": len(found.members),
               "paired": sum(m.record == "both" for m in found.members),
               "mismatched": sum(bool(m.mismatch) for m in found.members), "end_records": len(found.ends),
-              "end_records_implausible": sum(zipscan.end_implausible(e, start, confirmed) is not None
+              "end_records_implausible": sum(zipscan.end_implausible(e, start, confirmed, centrals) is not None
                                              for e in found.ends),
-              "next_offset": start + len(data) if capped else None}
+              # back by the longest a record can be (its header, name and extra field), so one that straddles the
+              # cap is whole in the next scan; records in that overlap are then given by both (the adversarial
+              # review of 2026-11-12: such a record was in neither)
+              "next_offset": max(start, start + len(data) - ZIPSCAN_OVERLAP) if capped else None}
     result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))
 
     def rows():
@@ -2149,9 +2155,11 @@ def run_zipscan(session, opts, log) -> Result:
                             f"offsets are {'the disk' if not path else 'the file'}'s; dos_time is as written (local, "
                             f"no zone), mtime, atime and ctime from the extra fields are UTC")
         if counts["end_records_implausible"]:
-            result.notes.append(f"{counts['end_records_implausible']} end record(s) marked implausible: their "
-                                f"signature is there, but their fields name places no archive can have (random bytes "
-                                f"hold one by chance about once in 4 GiB)")
+            result.notes.append(f"{counts['end_records_implausible']} end record(s) are not confirmed (the "
+                                f"implausible column says why): their signature is there, but their fields put "
+                                f"the archive's start before byte 0 and no central directory entry is where they "
+                                f"say: random bytes hold the signature by chance about once in 4 GiB, and so does "
+                                f"an archive whose directory is not in the bytes scanned")
         result.notes.extend(read_notes + found.notes)
 
     def as_csv(rows, _summary):
@@ -6463,8 +6471,11 @@ def run_nonzero_map(session, opts, log) -> Result:
             + ". A zero block says only that its bytes are zero: unwritten, wiped, and a file's own zeros read "
               "alike")
         if totals["truncated"]:
-            result.notes.append(f"stopped at {max_runs} runs: scan on with start {totals['next_offset']} "
+            result.notes.append(f"stopped at {totals['max_runs']} runs: scan on with start {totals['next_offset']} "
                                 f"(--start, API start)")
+        if totals["read_ended_early"]:
+            result.notes.append(f"warning: the read ended early, at byte {totals['scanned_to']} of the volume's "
+                                f"{volume.size}: the rest was not looked at, and is not shown to be zero")
 
     return _simple_result("nonzero-map", NONZERO_COLUMNS, rows)
 

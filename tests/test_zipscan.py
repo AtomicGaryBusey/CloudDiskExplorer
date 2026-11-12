@@ -321,6 +321,7 @@ def test_end_records_in_random_bytes_are_marked_implausible():
 
 def test_the_scan_cap_is_said_before_the_read_and_names_the_next_offset(monkeypatch):
     monkeypatch.setattr(zipscan, "MAX_SCAN_BYTES", 1024)
+    monkeypatch.setattr(ops, "ZIPSCAN_OVERLAP", 64)
 
     class Disk(io.BytesIO):
         size = 4096
@@ -335,8 +336,9 @@ def test_the_scan_cap_is_said_before_the_read_and_names_the_next_offset(monkeypa
                              log)
     list(result.rows)
     assert "the first 1024" in seen[0][0] and seen[0][1] == 0           # said before a byte was read
-    assert result.summary["next_offset"] == 1536 and result.summary["bytes"] == 1024
-    assert any("scan it from offset 1536 next" in n for n in result.notes)
+    # a little before the scan's end, so a record lying across it is whole in the next scan
+    assert result.summary["next_offset"] == 1536 - 64 and result.summary["bytes"] == 1024
+    assert any("scan on from the summary's next_offset" in n for n in result.notes)
 
 
 def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
@@ -359,3 +361,37 @@ def test_many_locators_are_checked_in_linear_time():
     found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
     assert len(found) == 40_000 and all(r["implausible"] for r in found)
     assert time.monotonic() - began < 10
+
+
+def test_a_real_end_record_of_a_partial_archive_is_not_called_implausible():
+    """The adversarial review of 2026-11-12: the tail of a real archive (its first bytes not in the range scanned)
+    had its EOCD called "not an end record", as its start lies before byte 0. A central directory entry where the
+    record says its directory is confirms it; with none there, it is "not confirmed", and why is said both ways."""
+    archive = _zip([("a.txt", b"hello" * 100), ("b.txt", b"world" * 100)])
+    cut = archive.index(b"PK\x01\x02") - 10            # the members' data gone, the directory and the EOCD left
+    (tail,) = [r for r in _rows(archive[cut:]) if r["record"] == "eocd"]
+    assert tail["implausible"] is None
+    noise = b"\x11" * 64
+    lone = b"PK\x05\x06" + struct.pack("<HHHHIIH", 2, 1, 3, 3, 0x1000, 0x9000_0000, 0)
+    (alone,) = [r for r in _rows(noise + lone + noise) if r["record"] == "eocd"]
+    assert alone["implausible"].startswith("not confirmed") and "disk 2 of a split archive" in alone["implausible"]
+
+
+def test_a_record_lying_across_the_scan_cap_is_whole_in_the_next_scan(monkeypatch):
+    """The same review: a zip beginning 2 bytes before the cap was in neither scan. next_offset is back by a
+    record's most, so the next scan holds it whole."""
+    monkeypatch.setattr(zipscan, "MAX_SCAN_BYTES", 4096)
+    monkeypatch.setattr(ops, "ZIPSCAN_OVERLAP", 512)
+    archive = _zip([("across.txt", b"hello")])
+
+    class Disk(io.BytesIO):
+        size = 4096 + 4096
+
+    session = types.SimpleNamespace(disk=Disk(bytes(4094) + archive + bytes(4098 - len(archive))))
+    first = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=None, disk_offset="0"),
+                            lambda m: None)
+    assert not [r for r in first.rows if r["record"] == "both"]
+    again = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=None,
+                                                           disk_offset=str(first.summary["next_offset"])),
+                            lambda m: None)
+    assert [(r["offset"], r["name"]) for r in again.rows if r["record"] == "both"] == [(4094, "across.txt")]

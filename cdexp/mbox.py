@@ -87,6 +87,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     plain = html = None
     attachments = []
     altered = []            # Thunderbird's marks of an attachment deleted or detached from this copy
+    # A message longer than MAX_MESSAGE is parsed to there: an attachment in it may be cut, and one with damaged
+    # encoding decodes to other bytes than were sent. Neither gets a hash, which would match nothing and look like
+    # the file's (the adversarial review of 2026-11-12)
+    cut_short = (size if size is not None else len(raw)) > len(head) + 1 + MAX_MESSAGE
+    unhashed = []
     for count, part in enumerate(msg.walk()):
         if count >= MAX_PARTS:
             break
@@ -107,9 +112,15 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             except Exception:
                 payload, length = None, None
             digest = None
+            damaged = bool(getattr(part, "defects", None))
             if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":
-                import hashlib
-                digest = hashlib.sha256(payload).hexdigest()
+                if cut_short or damaged or not length:
+                    unhashed.append(f"{name or 'an attachment'} ({'the message is cut short' if cut_short else 'its encoding is damaged' if damaged else 'empty'})")
+                    if cut_short or damaged:
+                        length = None           # the size decoded is not the file's either
+                else:
+                    import hashlib
+                    digest = hashlib.sha256(payload).hexdigest()
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest})
         elif part.get_content_type() == "text/plain" and plain is None:
@@ -130,6 +141,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
     notes.extend(altered)
+    if unhashed:
+        notes.append("not hashed, as the bytes here are not the whole file: " + ", ".join(unhashed[:10]))
     if msg.get("X-Mozilla-Altered") and not altered:
         notes.append(f"X-Mozilla-Altered: {str(msg.get('X-Mozilla-Altered'))[:200]} (Thunderbird changed this copy)")
     if not altered:

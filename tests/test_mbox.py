@@ -116,3 +116,26 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
         "other.zip" in row["note"]
     assert "no attachment in this copy" not in row["note"]
     assert mbox.message(plain.replace(b"documents attached", b"documents"), "Sent", 3, 0)["note"] is None
+
+
+def test_an_attachment_cut_short_or_damaged_gets_no_hash(monkeypatch):
+    """The adversarial review of 2026-11-12: an attachment in a message longer than the part parsed, and one whose
+    base64 has bad characters, were given a size and a SHA-256 as if whole: a hash that matches nothing and reads
+    as the file's."""
+    import base64
+
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 2000)
+    body = base64.encodebytes(bytes(range(256)) * 20)
+    message = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: big\r\nContent-Type: multipart/mixed; "
+               b"boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/zip; name=\"docs.zip\"\r\n"
+               b"Content-Disposition: attachment; filename=\"docs.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+               + body + b"--b--\r\n")
+    row = mbox.message(message, "Inbox", 1, 0)
+    assert row["attachments"] == [{"name": "docs.zip", "size": None, "sha256": None}]
+    assert "not hashed, as the bytes here are not the whole file: docs.zip (the message is cut short)" in row["note"]
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 64 << 20)
+    whole = mbox.message(message, "Inbox", 1, 0)["attachments"][0]
+    assert whole["size"] == 5120 and whole["sha256"]
+    bad = message.replace(body, body[:400] + b"!!" + body[402:])
+    row = mbox.message(bad, "Inbox", 2, 0)
+    assert row["attachments"][0]["sha256"] is None and "its encoding is damaged" in row["note"]

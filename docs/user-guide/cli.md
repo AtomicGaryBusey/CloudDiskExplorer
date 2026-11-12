@@ -3486,7 +3486,8 @@ PATH is a file of the volume; `--offset` starts that many bytes into it and `--l
 hex with `0x`). Without PATH, `--disk-offset` scans the disk's own bytes from that offset (as `read` and `owner
 --disk-offset` address them), and `-v` is not needed. At most 256 MiB are scanned. When the range is longer, the first
 progress line says so before anything is read, and a note and the summary's `next_offset` give where to scan from
-next.
+next: 136 KiB before the scan's end, the most a record can be, so one lying across the end is whole in the next scan
+(records in that overlap are given by both).
 
 Python's `zipfile` needs the end of central directory record (EOCD), so it cannot list an archive whose end is
 missing, and a parser that sizes each member from its local header stops at the first streamed member. `zipscan`
@@ -3514,12 +3515,14 @@ encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as wri
 UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
 starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
 
-An end record's `implausible` says why it cannot be what its signature says, when its fields name places no archive
-can have: a Zip64 locator of disk N of 0 disks, or of a disk past the count, or one whose Zip64 EOCD offset, or an
-EOCD whose central directory, would put the archive's start before byte 0 of the file or disk. Random bytes hold
-`PK 05 06` or `PK 06 07` about once in 4 GiB each, so a scan of a disk finds such rows. A locator that a Zip64 EOCD
-ends at is taken as real whatever its numbers say. The summary counts them (`end_records_implausible`). `implausible`
-is empty for members.
+An end record's `implausible` says why it is not confirmed to be one: a Zip64 locator of disk N of 0 disks, or of a
+disk past the count, or one whose Zip64 EOCD offset would put the archive's start before byte 0 of the file or disk;
+or an EOCD whose central directory would, with no central directory entry found where it says its directory is.
+Random bytes hold `PK 05 06` or `PK 06 07` about once in 4 GiB each, so a scan of a disk finds such rows. A locator
+that a Zip64 EOCD ends at is taken as real whatever its numbers say, and so is an EOCD with a central directory
+entry before it: the tail of an archive whose start is not in the bytes scanned, and a split archive's last part,
+are real end records. One without is `not confirmed`, which is not a verdict that it is false. The summary counts
+them (`end_records_implausible`). `implausible` is empty for members.
 
 Nothing is trusted: the EOCD's entry count never drives a loop, every length is checked against the bytes there are,
 and at most 500,000 signatures and 100,000 records are looked at. A crafted or damaged archive gives notes, never an

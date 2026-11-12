@@ -459,7 +459,13 @@ def _chromium(db, notes, kinds):
                     decoded = search_terms(row.get("url"))
                     if decoded:
                         by_query.setdefault(decoded.casefold().strip(), []).append(uid)
-            return sorted({uid for t in said for uid in by_query.get(t, ())})
+            key = frozenset(said)
+            if key not in own_cache:
+                own_cache[key] = sorted({uid for t in said for uid in by_query.get(t, ())})
+            return own_cache[key]
+
+        own_cache: dict = {}
+        given: set = set()      # the terms whose own rows' visits were given already, by an earlier stale row
 
         terms = _rows(db, "keyword_search_terms", notes)
         keyed = {(t.get("url_id"), str(t.get(k) or "").casefold().strip()) for t in terms
@@ -480,9 +486,20 @@ def _chromium(db, notes, kinds):
                     # leakage cases"). The term's own results pages, by their query, give its times; with none, it
                     # has no time rather than that other search's
                     own = own_rows(said)
-                    listed = [uid for uid in own if any((uid, t) in keyed for t in said)]
+                    listed = {uid for uid in own if any((uid, t) in keyed for t in said)}
                     own = [uid for uid in own if uid not in listed]     # those give their visits under their own row
-                    if listed and not own:
+                    listed = sorted(listed)
+                    if own and frozenset(said) in given:
+                        # a second stale row of the same terms: its own rows' visits were given with the first, and
+                        # are not given again (the adversarial review of 2026-11-12: N such rows over N URL rows
+                        # made N x N events, 4 million from a 236 KiB file)
+                        seen = []
+                        state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}); this "
+                                 f"search's times are given with an earlier row of the same terms")
+                        yield Event("search", None, url=u.get("url"), title=u.get("title"),
+                                    search_terms=term.get("term"), state=state,
+                                    search_from="the browser's keyword_search_terms table: the terms as typed")
+                    elif listed and not own:
                         seen = []
                         state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}); the "
                                  f"URL row(s) whose own query is these terms ({', '.join(map(str, listed[:10]))}) "
@@ -491,6 +508,7 @@ def _chromium(db, notes, kinds):
                                     search_terms=term.get("term"), state=state,
                                     search_from="the browser's keyword_search_terms table: the terms as typed")
                     elif own:
+                        given.add(frozenset(said))
                         u = urls[own[0]]
                         seen = [v for uid in own for v in times.get(uid, ())] or [None]
                         state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}): the "

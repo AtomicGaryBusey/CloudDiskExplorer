@@ -371,3 +371,16 @@ def test_forte_agent_is_named_as_not_read(tmp_path, monkeypatch):
     what = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
     assert result.summary["clients_not_read"] == {what: 2}
     assert any(n == f"not read: {what}, 2 .DAT file(s), in {folder}: mail does not parse them" for n in result.notes)
+
+
+def test_attachments_recorded_and_not_opened_are_said():
+    """The adversarial review of 2026-11-12: a message recording two attachments that could not be opened was said
+    to have "no attachment in this copy", because its text spoke of one. And an empty attachment got the hash of
+    nothing."""
+    message = Message("Contract", "spy", attachments=(("a.doc", 10), ("b.doc", 10)))
+    message.plain_text_body = "The contract is attached."
+    message.get_attachment = lambda i: 1 / 0
+    row = mailstore._message(message, "Inbox")
+    assert row["attachments"] == [] and row["note"].startswith("2 of the 2 attachment(s) the message records could")
+    empty = mailstore._message(Message("x", "spy", attachments=(("link", 0),)), "Inbox")
+    assert empty["attachments"] == [{"name": "link", "size": 0, "sha256": None}]

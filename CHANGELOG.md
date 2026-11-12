@@ -43,6 +43,23 @@ Three independent reviewers attacked the round's commits, each defect proved by 
   a wait was followed by one more round of attempts.
 - **GUI jobs:** a log line that quotes an evidence file's name could set a job's progress (to 950): it is read
   from the line's start only, and never past 1.
+- **`browser-history`:** many keyword rows of one search, each on another search's URL row, each gave every visit
+  of the search's own rows: 4 million events and 2 GB of memory from a 236 KiB History file. The visits are given
+  once.
+- **`zipscan`:** the real end record of an archive whose start is not in the bytes scanned (a tail, a split
+  archive's last part) was called "not an end record": a central directory entry before it confirms it, and
+  without one it is "not confirmed". A record lying across the 256 MiB cap was in neither scan: `next_offset` is
+  back by a record's most.
+- **`mail`:** attachments a message records that could not be opened were said to be "no attachment in this copy";
+  an mbox attachment cut by the parse limit, or with damaged base64, was given a size and a SHA-256 as if whole; an
+  empty attachment got the hash of nothing.
+- **`sqlite`:** a comma or parenthesis in a comment or a quoted text split a table's columns (`-- the row id,
+  unique` gave columns named `--`), misaligning every carved row of the table (older than the round); the "no
+  table found" note could be megabytes long.
+- **`doc-meta`:** a workbook whose stream is named `WORKBOOK` was "not an Excel document"; the no-text note claimed
+  no text was typed into the cells, which is not checked; a control character in a cell came back as written.
+- **`nonzero-map`:** `nonzero_blocks` counted the run the limit stopped at, so a resumed scan counted it twice; a
+  read that ended early was not said; the note named the limit asked for, not the one applied.
 
 ### The MCP server's round r1110
 - **Changed:** the API's `bytes` and `raw` answer an offset at or past the end of the disk or volume with `400

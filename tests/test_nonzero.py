@@ -80,3 +80,32 @@ def test_the_command_and_the_job_on_a_volume(env, tmp_path, capsys, server):  # 
     done = server.wait_job(job["id"])
     assert done["status"] == "done"
     server.json("POST", vol_url("z", "at:0", "analysis/nonzero-map"), {"min_run": True}, expect=400)
+
+
+def test_counts_resume_exactly_and_a_short_read_is_said():
+    """The adversarial review of 2026-11-12: nonzero_blocks counted the blocks of the run the limit stopped at, so the
+    sum over resumed scans was too high; a read that ended early ended the scan with nothing said; and the note named
+    the limit asked for, not the one applied."""
+    import random
+
+    rng = random.Random(7)
+    for _ in range(40):
+        data = bytearray(64 * K)
+        for block in rng.sample(range(64), rng.randint(1, 20)):
+            data[block * K] = 1
+        whole = _scan(bytes(data), min_run=K)[1]
+        at, blocks, runs = 0, 0, 0
+        while True:
+            got, totals = _scan(bytes(data), min_run=K, max_runs=1, start=at)
+            blocks, runs = blocks + totals["nonzero_blocks"], runs + len(got)
+            if not totals["truncated"]:
+                break
+            at = totals["next_offset"]
+        assert (blocks, runs) == (whole["nonzero_blocks"], whole["runs"])
+
+    class Short(io.BytesIO):
+        def read(self, n=-1):
+            return super().read(max(0, min(n, 40 * 1024 - self.tell())))        # nothing past 40 KiB
+    found = list(nonzero.scan(Short(b"\x01" * (256 << 10)), 256 << 10, min_run=K))
+    assert found[-1]["read_ended_early"] and found[-1]["scanned_to"] < 256 << 10
+    assert _scan(bytes(K), max_runs=0)[1]["max_runs"] == 1 and _scan(bytes(K), max_runs=10 ** 9)[1]["max_runs"] == 100_000

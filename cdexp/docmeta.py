@@ -178,7 +178,10 @@ def _word_preview(data: bytes, found: dict) -> None:
 
     # Why a document has no text_preview is always said (the MCP server's round r1110c, item 4: two blank .doc files
     # had text_preview null, words 0, and nothing to tell "no text" from "not read")
-    wanted = ("WordDocument", "0Table", "1Table", "Workbook", "Book", "PowerPoint Document")
+    # an Excel stream's name is seen in other cases in real files ("WORKBOOK", "BOOK": compound file names compare
+    # without regard to case), so those are asked for too (the adversarial review of 2026-11-12)
+    wanted = ("WordDocument", "0Table", "1Table", "Workbook", "WORKBOOK", "workbook", "Book", "BOOK", "book",
+              "PowerPoint Document", "POWERPOINT DOCUMENT")
     try:
         streams = _dissect_streams(data, wanted, MAX_WORD_STREAM)
     except Exception:
@@ -187,6 +190,10 @@ def _word_preview(data: bytes, found: dict) -> None:
         except ValueError as exc:
             found["text_note"] = f"no text preview: its streams could not be read ({str(exc)[:120]})"
             return
+    for name, same in (("WORKBOOK", "Workbook"), ("workbook", "Workbook"), ("BOOK", "Book"), ("book", "Book"),
+                       ("POWERPOINT DOCUMENT", "PowerPoint Document")):
+        if name in streams:
+            streams.setdefault(same, streams[name])
     if "WordDocument" not in streams:
         # an Excel workbook's shared strings, a PowerPoint presentation's text atoms (officetext.py: the MCP
         # server's round r1109, carried over)
@@ -195,8 +202,9 @@ def _word_preview(data: bytes, found: dict) -> None:
 
         try:
             if "Workbook" in streams:
-                text, what = officetext.xls_text(streams["Workbook"]), "the workbook has no shared strings (no " \
-                    "text typed into its cells; numbers and formula results are not read)"
+                text, what = officetext.xls_text(streams["Workbook"]), "the workbook has no shared string table, " \
+                    "or an empty one; text kept elsewhere (label cells, comments, sheet names), numbers and " \
+                    "formula results are not read"
             elif "Book" in streams:
                 raise officetext.OfficeTextError("an Excel 95 or earlier workbook (a Book stream): its text is in "
                                                  "its cells and is not read")

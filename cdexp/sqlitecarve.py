@@ -119,17 +119,52 @@ def _affinity(declared: str) -> str:
     return ""
 
 
+def _sql_shape(sql: str) -> tuple[str, str]:
+    """(the statement with its comments turned to spaces, the same with every comma and parenthesis inside quotes
+    turned to a filler), both as long as `sql`: the second is where the statement's own commas and parentheses are.
+    SQL comments (-- to the line's end, /* */) and quoted text ('...', "...", `...`, [...]) can hold either (the
+    adversarial review of 2026-11-12: `id INTEGER, -- the row id, unique` gave columns named "--")."""
+    clean, shape = [], []
+    at, size = 0, len(sql)
+    closers = {"'": "'", '"': '"', "`": "`", "[": "]"}
+    while at < size:
+        c = sql[at]
+        if c == "-" and sql[at:at + 2] == "--":
+            end = sql.find("\n", at)
+            end = size if end < 0 else end
+            clean.append(" " * (end - at))
+            shape.append(" " * (end - at))
+            at = end
+        elif c == "/" and sql[at:at + 2] == "/*":
+            end = sql.find("*/", at + 2)
+            end = size if end < 0 else end + 2
+            clean.append(" " * (end - at))
+            shape.append(" " * (end - at))
+            at = end
+        elif c in closers:
+            end = sql.find(closers[c], at + 1)
+            end = size if end < 0 else end + 1
+            clean.append(sql[at:end])
+            shape.append("".join("\x00" if x in ",()" else x for x in sql[at:end]))
+            at = end
+        else:
+            clean.append(c)
+            shape.append(c)
+            at += 1
+    return "".join(clean), "".join(shape)
+
+
 def parse_create(sql: str) -> Table | None:
     """A CREATE TABLE statement's columns (not its constraints), or None for anything else."""
-    sql = (sql or "")[:MAX_SQL]
+    sql, shape = _sql_shape((sql or "")[:MAX_SQL])
     found = re.match(r"(?is)\s*CREATE\s+(?:TEMP\w*\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
                      r"(?:\"(?P<q1>[^\"]+)\"|\[(?P<q2>[^\]]+)\]|`(?P<q3>[^`]+)`|'(?P<q4>[^']+)'|(?P<bare>[^\s(]+))\s*\(",
                      sql)
     if not found:
         return None
     depth, end = 1, None                        # the column list: to its balanced closing parenthesis
-    for at in range(found.end(), len(sql)):
-        depth += (sql[at] == "(") - (sql[at] == ")")
+    for at in range(found.end(), len(shape)):
+        depth += (shape[at] == "(") - (shape[at] == ")")
         if depth == 0:
             end = at
             break
@@ -138,35 +173,43 @@ def parse_create(sql: str) -> Table | None:
     if end is None or not re.fullmatch(r"(?i)[\s,]*(?:(?:WITHOUT\s+ROWID|STRICT)[\s,]*)*", sql[end + 1:]) \
             or re.search(r"(?i)\bWITHOUT\s+ROWID\b", sql[end + 1:]):
         return None
-    body = sql[found.end():end]
     name = next(found[g] for g in ("q1", "q2", "q3", "q4", "bare") if found[g])
-    parts, depth, current = [], 0, ""
-    for char in body:
+    parts, depth, begin = [], 0, found.end()        # split at the statement's own commas, the text taken as written
+    for at in range(found.end(), end):
+        char = shape[at]
         depth += (char == "(") - (char == ")")
         if char == "," and depth == 0:
-            parts.append(current)
-            current = ""
-        else:
-            current += char
-    parts.append(current)
+            parts.append(sql[begin:at])
+            begin = at + 1
+    parts.append(sql[begin:end])
     table = Table(name, [], [])
     declared_types, key = {}, None
     for part in parts:
-        words = part.strip().split()
-        # the first word up to a parenthesis: UNIQUE(x) and CHECK(x > 0) are constraints, not columns named so
-        lead = re.match(r"\w+", part.strip())
-        if lead and lead[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT") and \
-                part.strip()[len(lead[0]):][:1] in ("", " ", "\t", "\n", "\r", "("):
-            words = [lead[0].upper()] + words
-        if words and words[0].upper() == "PRIMARY":
-            single = re.match(r"(?i)^\s*PRIMARY\s+KEY\s*\(\s*[\"'`\[]?([^\s,)\"'`\]]+)[\"'`\]]?\s*(?:ASC|DESC)?\s*\)", part)
-            key = single[1] if single else None
-        if not words or words[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT"):
-            continue
-        declared_types[words[0].strip("\"'`[]")] = words[1].upper() if len(words) > 1 else ""
-        name = words[0].strip("\"'`[]")
-        declared = " ".join(w for w in words[1:] if w.upper() not in ("NOT", "NULL", "PRIMARY", "KEY", "UNIQUE"))
-        if re.search(r"(?i)^\s*\S+\s+INTEGER\s+PRIMARY\s+KEY\b", part):
+        # the column's name: quoted (it can then hold spaces and commas, and is never a constraint's keyword), or
+        # the first word; then its declaration
+        named = re.match(r"(?s)\s*(?:\"([^\"]*)\"|\[([^\]]*)\]|`([^`]*)`|'([^']*)')\s*(.*)$", part)
+        if named:
+            name = next(g for g in named.groups()[:4] if g is not None)
+            rest = named[5].split()
+            if not name:
+                continue
+        else:
+            words = part.strip().split()
+            # the first word up to a parenthesis: UNIQUE(x) and CHECK(x > 0) are constraints, not columns named so
+            lead = re.match(r"\w+", part.strip())
+            if lead and lead[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT") and \
+                    part.strip()[len(lead[0]):][:1] in ("", " ", "\t", "\n", "\r", "("):
+                words = [lead[0].upper()] + words
+            if words and words[0].upper() == "PRIMARY":
+                single = re.match(r"(?i)^\s*PRIMARY\s+KEY\s*\(\s*[\"'`\[]?([^\s,)\"'`\]]+)[\"'`\]]?\s*(?:ASC|DESC)?\s*\)",
+                                  part)
+                key = single[1] if single else None
+            if not words or words[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT"):
+                continue
+            name, rest = words[0], words[1:]
+        declared_types[name] = rest[0].upper() if rest else ""
+        declared = " ".join(w for w in rest if w.upper() not in ("NOT", "NULL", "PRIMARY", "KEY", "UNIQUE"))
+        if rest[:3] and [w.upper() for w in rest[:3]] == ["INTEGER", "PRIMARY", "KEY"]:
             table.alias = len(table.columns)
         table.columns.append(name)
         table.kinds.append(_affinity(declared.split("(")[0]))
@@ -382,8 +425,14 @@ def _why_no_tables(data: bytes | None, versions: list, name: str) -> str:
     for _, number, page in versions:
         for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
                                                   budget=budget):
-            kind = str(values.get("type") or "?")
-            kinds[kind + (" (SQLite's own)" if str(values.get("name") or "").startswith("sqlite_") else "")] += 1
+            # the type is the evidence's: cut, and only a few distinct ones kept (the adversarial review of
+            # 2026-11-12: 5,000 records with a 905-character type made a note of 4.5 MB)
+            kind = str(values.get("type") or "?")[:24]
+            kind += " (SQLite's own)" if str(values.get("name") or "").startswith("sqlite_") else ""
+            if kind in kinds or len(kinds) < 12:
+                kinds[kind] += 1
+            else:
+                kinds["(other types)"] += 1
             sql = str(values.get("sql") or "")
             if kind == "table" and sql and parse_create(sql) is None and len(texts) < 2:
                 texts.append(sql[:120])

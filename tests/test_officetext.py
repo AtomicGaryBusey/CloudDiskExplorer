@@ -95,7 +95,12 @@ def test_doc_meta_previews_them(monkeypatch):
     monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"Workbook": BOF8 + rec(0x000A)})
     found = {}
     docmeta._word_preview(b"", found)
-    assert found["text_note"].startswith("no text preview: the workbook has no shared strings")
+    assert found["text_note"].startswith("no text preview: the workbook has no shared string table")
+    # a stream named in another case, as real files have it (the adversarial review of 2026-11-12)
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"WORKBOOK": workbook})
+    found = {}
+    docmeta._word_preview(b"", found)
+    assert found == {"text_preview": "Budget for the merger"}
 
 
 def test_hostile_streams_finish_fast_and_never_raise_anything_else():
@@ -112,3 +117,10 @@ def test_hostile_streams_finish_fast_and_never_raise_anything_else():
             except officetext.OfficeTextError:
                 pass
     assert time.monotonic() - began < 10
+
+
+def test_control_characters_in_a_cell_are_not_text():
+    """The adversarial review of 2026-11-12: an escape sequence typed into a cell came back whole from a workbook,
+    though a presentation's text drops it."""
+    stream = BOF8 + rec(0x00FC, struct.pack("<II", 1, 1) + xstr("ok\x1b[2J\x1b[31mFAKE\x07\x00x")) + rec(0x000A)
+    assert officetext.xls_text(stream) == "ok[2J[31mFAKEx"

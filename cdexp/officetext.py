@@ -15,8 +15,8 @@ the cells, not the table, and are not read. BIFF5 and earlier (Excel 95) keep te
 
 **.ppt.** The "PowerPoint Document" stream is a tree of records: an 8-byte header (a 16-bit version and instance,
 a 16-bit type, a 32-bit length), and a container (version 0xF) holds records in its data. Text is in TextCharsAtom
-(0x0FA0, UTF-16LE) and TextBytesAtom (0x0FA8, one byte a character) and, for text typed into a shape as a string,
-CString (0x0FBA, UTF-16LE) is not body text and is left out. 0x0D ends a paragraph and 0x0B is a line break. The
+(0x0FA0, UTF-16LE) and TextBytesAtom (0x0FA8, one byte a character). CString records (0x0FBA: comments' authors and text, header and
+footer text, names) are not body text and are not read. 0x0D ends a paragraph and 0x0B is a line break. The
 stream keeps earlier versions of edited slides after the first save (each save appends), so text removed from the
 presentation can still be there: it is given too, in the stream's order.
 
@@ -145,9 +145,11 @@ def xls_text(stream: bytes) -> str | None:
             left -= count
         if left < 0 or not skip(4 * runs) or not skip(ext):
             if pieces:
-                out.append("".join(pieces))
+                out.append(" ".join("".join(c for c in "".join(pieces) if c >= " " or c in "\t\n\r").split()))
             break
-        text = " ".join("".join(pieces).split())
+        # control characters are not text (an escape sequence in a cell would reach a terminal): dropped, as in
+        # a presentation's text (the adversarial review of 2026-11-12)
+        text = " ".join("".join(c for c in "".join(pieces) if c >= " " or c in "\t\n\r").split())
         if text:
             out.append(text)
             total += len(text)

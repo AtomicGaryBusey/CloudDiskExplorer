@@ -797,3 +797,30 @@ def test_a_weekly_copy_written_milliseconds_later_is_the_same_visit(tmp_path, mo
     marked = {r["database"].rsplit("/", 2)[-2]: r["same_as"] for r in rows if r["kind"] == "visit"}
     assert marked == {"History.IE5": None, "MSHist012024030120240302": f"{IE_HISTORY}/index.dat",
                       "MSHist012024030320240304": None}
+
+
+def test_many_stale_keyword_rows_of_one_search_give_its_visits_once(tmp_path):
+    """The adversarial review of 2026-11-12: N keyword rows of one term, each naming a URL row that holds another
+    search, each gave every visit of the term's N own URL rows: N x N events (4 million from a 236 KiB file, 2 GB of
+    memory). The visits are given once, with the first such row."""
+    import time
+
+    path = tmp_path / "History"
+    make_chrome(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO urls VALUES (50,'https://www.google.com/search?q=other','o',1,0,?,0)", (WEBKIT,))
+    for n in range(1500):
+        con.execute("INSERT INTO urls VALUES (?,?,'x',1,0,?,0)", (100 + n, f"https://www.google.com/search?q=x&n={n}",
+                                                                   WEBKIT))
+        con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (?,?,?,0,1)",
+                    (100 + n, 100 + n, WEBKIT + n))
+        con.execute("INSERT INTO keyword_search_terms VALUES (2,50,'x','x')")
+    con.commit()
+    con.close()
+    began = time.monotonic()
+    _, events, _ = _read(path, kinds={"search"})
+    mine = [e for e in events if e.search_terms == "x"]
+    assert time.monotonic() - began < 20
+    assert len([e for e in mine if e.visit_id is not None]) == 1500        # each visit once
+    assert len(mine) == 1500 + 1499 and any("given with an earlier row of the same terms" in (e.state or "")
+                                            for e in mine)
