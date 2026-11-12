@@ -174,6 +174,20 @@ case), and the messages and docs on private files say what each platform does (p
   logical size, feature-declared, for its hashed-diff cost estimate (a sparse or compressed file's size is more than
   it takes); and (done 2026-11-11: summary `roots`) the diff summary to say which root each side was compared from (a Time Machine side picks its
   backup folder by itself), so an absolute-path exclude is known not to match.
+- **An adversarial review of the r1110 work (2026-11-12).** Three reviewers, 38 defects each proved by a script, all
+  fixed the same day (CHANGELOG). Suspected by them and not reproduced, so open and unverified: `allocated=1` may
+  undercount on UDF, ISO, HFS and APFS (runs not aligned to 2048 bytes are dropped by open_entry), and counts a
+  deleted file's runs though another file may hold them now; clock-changes on an ordinary sleep and resume, whose
+  records may carry new-time stamps with lower record numbers than the change (a false slow_since: needs a real
+  System.evtx); a nested `diff --into-images` restarts its progress at 0; a raw download's wait can pass 240 s by a
+  round of Retry-After sleeps (up to 4 x 60 s) on top of its timeouts, and the budget is per request, not per body
+  read; files inside a folder that was recycled read "deleted" when the bin is emptied (only the folder is known
+  to be in the bin); sysklogd's "last message repeated N times" (rsyslog's "message repeated" is read); a
+  Chromium URL with different terms in its query and its fragment may be judged another search; dissect's OLE
+  reader swallows a damaged stream's error, which then reads as "none of their streams"; a .ppt's master
+  placeholder text ("Click to edit Master title style") and text of earlier edits appear in previews (needs a real
+  .ppt); recycle-bin `--contents-info` hashes a live file of any size; mail hashes up to 200 attachments of
+  256 MiB each per message; netplan and systemd-networkd are still not parsed.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that
