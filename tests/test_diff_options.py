@@ -580,3 +580,23 @@ def test_the_gui_passes_its_log_to_diff():
     from cdexp.gui import analysis
 
     assert "ops.run_diff(a, b, opts, log)" in inspect.getsource(analysis)
+
+
+def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
+    """The MCP server's round r1110b, item 2: two VMDKs inside E01s with acquisition dates had sides_order "not
+    known". An inner disk takes its outer image's acquisition, labelled as that image's."""
+    a = _index(tmp_path / "a", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
+
+    def inner(ix, when):
+        found = _session(ix)
+        outer = types.SimpleNamespace(evidence=types.SimpleNamespace(details={"acquired": when}))
+        found.disk = types.SimpleNamespace(evidence=None, parent=outer)          # an InnerDisk: its parent the E01
+        return found
+    later, earlier = "2012-07-16 15:17:45 UTC", "2012-07-03 16:10:22 UTC"
+    _, _, result = _diff(inner(a, later), inner(b, earlier))
+    order = result.summary["sides_order"]
+    assert order["older"] == "B" and "the EnCase header of the image it is a file in: the parent's acquisition" \
+        in order["basis"]
+    assert result.summary["acquired"] == {"a": later, "b": earlier}
+    assert result.summary["acquired_from"] == {"a": "the image it is a file in", "b": "the image it is a file in"}

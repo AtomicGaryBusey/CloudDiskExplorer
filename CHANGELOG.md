@@ -6,6 +6,9 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `diff` of two inner disks (VMDKs in E01s with acquisition dates) gave `sides_order` "not known". An
+  inner disk now takes the acquisition of the image it is a file in, labelled as that image's in `basis`, and the
+  summary's `acquired_from` says whose each side's time is.
 - **Fixed:** a GUI `diff` job had no progress and could not be cancelled: the job's log was never passed to it, and
   the log is where a job's progress is set and its cancel taken. A hashed diff of two 8 GB images in remote E01s said
   nothing for 23 minutes and ran on after its cancel. It now says how many paths of the total it has compared and how

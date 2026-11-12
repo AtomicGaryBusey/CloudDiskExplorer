@@ -8784,14 +8784,24 @@ STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
 INNER_IMAGES = (".vmdk", ".vhd", ".vhdx", ".e01", ".dd", ".img", ".raw", ".iso", ".dmg")
 
 
-def _acquired(session) -> str | None:
+def _acquired(session, outer: bool = False):
     """When the image under a session was acquired, as its EnCase (E01) header says ("... UTC", or the acquiring
-    computer's local time), or None."""
+    computer's local time), or None. With `outer`: (that, how many images out it was found: 0 the disk's own, 1 the
+    image holding an inner disk, ...), so an inner disk (a VMDK in an E01) takes the acquisition of the image it was
+    in (the MCP server's round r1110b, item 2: two VMDKs in E01s with acquisition dates had sides_order "not known")."""
     disk = getattr(session, "disk", None)
-    evidence = getattr(getattr(disk, "disk", disk), "evidence", None)
-    details = getattr(evidence, "details", None) or {}
-    value = details.get("acquired")
-    return value if isinstance(value, str) else None
+    for depth in range(8):
+        here = getattr(disk, "disk", disk)          # the GUI's DiskView wraps the disk
+        evidence = getattr(here, "evidence", None)
+        value = (getattr(evidence, "details", None) or {}).get("acquired")
+        if isinstance(value, str):
+            return (value, depth) if outer else value
+        if not outer:
+            return None
+        disk = getattr(here, "parent", None)        # an inner disk's: the image it is a file of
+        if disk is None:
+            break
+    return (None, 0) if outer else None
 
 
 # What an operating system changes on its own, whose changes rarely matter in a diff: macOS's Spotlight index, its
@@ -8872,13 +8882,16 @@ def _side_time(session) -> tuple[int | None, str | None]:
     created = getattr(volume, "created_ns", None)
     if created:
         return created, f"shadow copy {getattr(volume, 'label', '?')} made {cli._time(created)}"
-    acquired = _acquired(session)
+    acquired, depth = _acquired(session, outer=True)
     if acquired and acquired.endswith(" UTC"):
         try:
             when = datetime.datetime.strptime(acquired, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)
         except ValueError:
             return None, None
-        return int(when.timestamp()) * 1_000_000_000, f"acquired {acquired} (its EnCase header)"
+        where = "its EnCase header" if not depth else (
+            "the EnCase header of the image it is a file in" + (f", {depth} images out" if depth > 1 else "")
+            + ": the parent's acquisition, which the inner disk's contents are no later than")
+        return int(when.timestamp()) * 1_000_000_000, f"acquired {acquired} ({where})"
     return None, None
 
 
@@ -9306,9 +9319,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             f"under {cli._printable(opts.under)}" if getattr(opts, "under", None) else None,
             ("not matching " + ", ".join(cli._printable(x) for x in opts.exclude)) if getattr(opts, "exclude", None)
             else None])) + " (relative to the folders compared)")
-    acquired = [_acquired(session) for session in (a, b)]
-    if all(acquired):
-        result.summary["acquired"] = {"a": acquired[0], "b": acquired[1]}
+    found = [_acquired(session, outer=True) for session in (a, b)]
+    if all(value for value, _ in found):
+        result.summary["acquired"] = {"a": found[0][0], "b": found[1][0]}
+        if any(depth for _, depth in found):     # an inner disk's: the image it is a file in
+            result.summary["acquired_from"] = {side: "its own image" if not depth else
+                                               "the image it is a file in" if depth == 1 else f"{depth} images out"
+                                               for side, (_, depth) in zip("ab", found)}
     result.summary["sides_order"] = {**order, "swapped": swapped}
     if swapped:
         result.notes.append(f"--older-first: the sides were swapped, so A is the earlier ({order['basis']}): "

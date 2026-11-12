@@ -5046,7 +5046,9 @@ M /$MFT   (size 262144 -> 2621440)
 **Which side is earlier.** The JSON summary's `sides_order` says which side shows the earlier moment (`older`: `A`,
 `B` or null) and why (`basis`): a shadow copy is earlier than the volume it is a copy of; otherwise shadow copies'
 creation times and EnCase (E01) images' acquisition times in UTC are compared (the summary's `acquired` gives both
-images' as their headers say). When B is the earlier, a note says so: `added` then means in the earlier side only.
+images' as their headers say). An inner disk (`inner:DISK#PATH`, a VMDK in an E01) has no header of its own and
+takes the acquisition of the image it is a file in, which its contents are no later than: `basis` says so, and the
+summary's `acquired_from` names whose it is. When B is the earlier, a note says so: `added` then means in the earlier side only.
 `--older-first` swaps the sides in that case, with their roots and labels, so the changes read forward in time
 (`swapped` true, and a note).
 
