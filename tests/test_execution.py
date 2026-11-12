@@ -634,3 +634,22 @@ def test_cli_and_gui_registration():
     with pytest.raises(Exception):
         analysis.Analyses._options("execution", {"sources": ["bogus"]})
     assert analysis.Analyses._options("prefetch", {"path": "/x"}).path == ["/x"]
+
+
+def test_a_program_run_from_another_volume_is_said_not_given_a_path():
+    """The MCP server's round r1112 (the Hacking Case's two installers run from a CD): the prefetch file names one
+    volume, every file it lists is there, and the program's own is not among them. There is no CD path in the file
+    to give: the note says the program was likely started from another volume, as an inference."""
+    def parsed(names):
+        return prefetch.parse(_scca(17, name="CAIN25B45.EXE", names=names))
+
+    on_disk = ("\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\NTDLL.DLL",
+               "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\KERNEL32.DLL")
+    path, note = prefetch.executable_path(parsed(on_disk))
+    assert path is None and "likely started from another volume" in note and "\\DEVICE\\HARDDISKVOLUME1" in note
+    # a file on a volume the prefetch file does not name: nothing is inferred
+    path, note = prefetch.executable_path(parsed(on_disk + ("\\DEVICE\\CDROM0\\README.TXT",)))
+    assert path is None and note == "the executable's own path is not among the files it loaded"
+    # and the path, when it is there, wherever it is
+    path, note = prefetch.executable_path(parsed(on_disk + ("\\DEVICE\\CDROM0\\CAIN25B45.EXE",)))
+    assert path == "\\DEVICE\\CDROM0\\CAIN25B45.EXE" and note is None

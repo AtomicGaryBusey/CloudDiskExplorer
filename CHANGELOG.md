@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `prefetch`: when the executable's own path is not among the files it loaded, the note says the
+  program was likely started from another volume than those the file names, and where else to look. On the
+  Hacking Case the two installers run from the CD record no CD path at all, so there is none to give (the MCP
+  server's round r1112 asked for it from the loaded files).
 - **Added:** `nonzero-map --live` also says where: `not_live`, each run's parts in no live file as OFFSET+LENGTH,
   and `not_live_ranges`, their count (feature `nonzero-not-live-ranges`). The download route's `X-Cdexp-Link-Cut`
   says whether a link target was cut at 4,000 characters (feature `download-link-cut`). Both asked by the MCP

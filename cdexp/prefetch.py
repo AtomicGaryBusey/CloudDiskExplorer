@@ -85,7 +85,18 @@ def executable_path(pf: Prefetch) -> tuple[str | None, str | None]:
                 found.append(path)
     if not found:
         listed = "" if len(pf.files) >= pf.files_total else f" (only the first {len(pf.files)} of {pf.files_total} read)"
-        return None, f"the executable's own path is not among the files it loaded{listed}"
+        note = f"the executable's own path is not among the files it loaded{listed}"
+        devices = sorted({v.device_path.upper() for v in pf.volumes if v.device_path})
+        if not listed and devices and pf.files and all(
+                any(path.upper().startswith(device + "\\") for device in devices) for path in pf.files):
+            # Every file listed is on a volume the prefetch file names, and the program's own is not among them:
+            # it was most likely started from another volume, which the file does not record (the cdexp MCP
+            # server's round r1112: two installers run from a CD on the Hacking Case; their prefetch files name
+            # only \DEVICE\HARDDISKVOLUME1 and hold no CD path to take). An inference, and said as one
+            note += ("; every file listed is on " + ", ".join(devices[:4]) + ", so the program was "
+                     "likely started from another volume (a CD, a removable drive or a network share), which a "
+                     "prefetch file does not record: look for its path in UserAssist, a shortcut or a jump list")
+        return None, note
     if len(found) > 1:
         return found[0], f"{len(found)} loaded files have the executable's name: executable_path is the first"
     return found[0], None
