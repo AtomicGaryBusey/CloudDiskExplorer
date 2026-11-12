@@ -135,6 +135,21 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     assert missing["unread"] is True
     assert "unread" not in server.json("GET", vol_url("t", label, "ls", path="/nothing here"), expect=404)
     assert "unread-flag" in server.json("GET", "/api/info")["features"]
+    # and on the other routes that answer "not found" for a path: entry (stat), the downloads, open-inner and the
+    # registry's hive (the MCP server: a stat or a read of a file there looked absent, with nothing to say it may
+    # be the index's gap)
+    gone, there = f"/{windows}/System32/hello.txt", "/nothing here"
+    for method, url, body in (("GET", vol_url("t", label, "entry", path=gone), None),
+                              ("POST", vol_url("t", label, "download-ticket"), {"path": gone}),
+                              ("POST", vol_url("t", label, "open-inner"), {"path": gone}),
+                              ("GET", vol_url("t", label, "registry", hive=gone), None)):
+        refused = server.json(method, url, body, expect=404) if body else server.json(method, url, expect=404)
+        assert refused["unread"] is True and "could not be read when the index was built" in refused["error"], url
+    for method, url, body in (("GET", vol_url("t", label, "entry", path=there), None),
+                              ("POST", vol_url("t", label, "download-ticket"), {"path": there}),
+                              ("GET", vol_url("t", label, "entry", path="@999999999"), None)):
+        refused = server.json(method, url, body, expect=404) if body else server.json(method, url, expect=404)
+        assert "unread" not in refused, url
 
 
 class Unstat(Node):

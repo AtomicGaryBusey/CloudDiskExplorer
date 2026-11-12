@@ -657,7 +657,7 @@ directory blocks still hold follow its indexed entries, at the offsets after the
 are listed) or `not-read` (its directory blocks could not be read) (feature `ls-slack-counts`).
 `X-Cdexp-Unread` is `1` when this folder, or one above it, could not be read when the index was built, else `0`
 (feature `unread-flag`): use it, not the note's words, to tell that case, since the note names a folder's path, which
-is evidence. A `404 not_found` under such a folder has `"unread": true`. If `path` is a file, the array holds just
+is evidence. A `404 not_found` for a path under such a folder has `"unread": true` and says why, from `ls`, `entry`, `download-ticket`, `download`, `open-inner` and the registry's `hive` alike: the file is missing from the index, not known to be absent from the volume. When a folder has both that note and another (an exFAT deleted folder's), `X-Cdexp-Note` holds both, joined by `; `. If `path` is a file, the array holds just
 that entry. A deleted directory that lists nothing because its first cluster is in use again (exFAT) comes with
 `X-Cdexp-Note` (percent-encoded) saying so, and naming the live directory that starts there now when there is one (a
 move, or the Recycle Bin): the entry's `exfat_recovery` holds the same. A live exFAT directory that lists nothing gets a note naming the clusters read and the first one's volume offset, and one with clusters the allocation bitmap marks free gets a note on every page. A deleted UDF directory whose own file entry

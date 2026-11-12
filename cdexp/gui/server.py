@@ -138,6 +138,22 @@ class App:
 
     # -- download tickets --------------------------------------------------------------------
 
+    @staticmethod
+    def _not_found(state, path, index=None) -> ApiError:
+        """The 404 for a path the index has no entry at: with why, and `unread: true`, when it is under a directory
+        the index build could not read, so the absence is the index's gap and not known of the volume (ls said so;
+        entry, the downloads, open-inner and the registry's hive did not: asked by the MCP server, 2026-11-12).
+        `index` when the caller holds index_lock."""
+        gap = None
+        if path and not str(path).startswith("@"):
+            if index is not None:
+                gap = cli.unread_note(index, str(path))
+            else:
+                with state.index_lock:
+                    gap = cli.unread_note(state.require_index(), str(path))
+        return ApiError(404, f"not found: {path}" + (f" ({gap})" if gap else ""), "not_found",
+                        **({"unread": True} if gap else {}))
+
     def downloadable(self, name, label, path, ref=None, stream="", variant=""):
         """Resolve a file (and optional NTFS alternate data stream) for download; directories only for
         their MFT record slack (`cat DIR --record-slack`)."""
@@ -147,7 +163,7 @@ class App:
         if entry is None:
             entry = state.carved_entry(path, ref)       # FAT: a directory entry the index lacks, by its offset
         if entry is None:
-            raise ApiError(404, f"not found: {path}", "not_found")
+            raise self._not_found(state, path)
         if entry["kind"] == "dir" and variant not in ("record-slack", "dir-data", "ea"):
             raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
         stream = str(stream or "")
@@ -321,7 +337,7 @@ class App:
         with state.index_lock:
             row = resolve_entry(state.require_index(), path, None)
         if row is None:
-            raise ApiError(404, f"not found: {path}", "not_found")
+            raise self._not_found(state, path)
         if row["kind"] != "file":
             raise ApiError(400, f"{row['path']} is a {row['kind']}, not an image file", "bad_request")
         source = f"inner:{outer if outer is not None else name}#{label}:{row['path']}"
@@ -761,9 +777,7 @@ class App:
             index = state.require_index()
             entry = carved or found   # @N as the CLI takes it
             if entry is None:
-                gap = cli.unread_note(index, query.get("path") or "/")
-                raise ApiError(404, f"not found: {query.get('path')}" + (f" ({gap})" if gap else ""), "not_found",
-                               **({"unread": True} if gap else {}))
+                raise self._not_found(state, query.get("path") or "/", index)
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
             note, more, indexed = None, False, 0
@@ -781,7 +795,8 @@ class App:
                     # how many indexed entries the folder has: where its slack names start among the offsets
                     indexed = offset + len(rows) if rows or not offset else index.child_count(entry["path"])
                 # why a deleted directory lists nothing, or that the index could not read this one
-                note = cli.empty_listing_note(entry, rows, fs_type) or unread
+                # both, when both hold: the unread note had lost its place to the other (the MCP server)
+                note = "; ".join(filter(None, [cli.empty_listing_note(entry, rows, fs_type), unread])) or None
         if entry["kind"] == "dir" and include_deleted and fs_type == "ext" and not more:
             # after the indexed entries: the deleted names the folder's own blocks still hold, which the index has
             # not (the MCP server's round r1110, carried over: ls /tmp listed none of those ext-deleted found).
@@ -877,7 +892,7 @@ class App:
         if row is None:
             row = state.carved_entry(path, ref)         # FAT: a directory entry the index lacks, by its offset
         if row is None:
-            raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+            raise self._not_found(state, query.get("path"))
         result = entry_json(row, fs_type, zone, mac)
         if zone is not ...:
             result["zone"] = {"name": zone.name, "source": zone.source} if zone else None
@@ -1154,7 +1169,7 @@ class App:
                 rows = index.lookup_all(hive_path, case_insensitive=True)   # Windows paths ignore case
                 row = next((r for r in rows if not r["deleted"]), rows[0] if rows else None)
             if row is None:
-                raise ApiError(404, f"not found: {hive_path}", "not_found")
+                raise self._not_found(state, hive_path, index)
             if row["kind"] != "file":
                 raise ApiError(400, f"{row['path']} is a {row['kind']}, not a hive file", "bad_request")
             if row["size"] > MAX_HIVE:
