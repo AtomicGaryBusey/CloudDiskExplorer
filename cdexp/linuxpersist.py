@@ -200,14 +200,23 @@ def _init(reader: Reader) -> None:
     for row in reader.children("/etc/init"):            # upstart
         if row["kind"] != "file" or not row["name"].endswith(".conf"):
             continue
-        text = reader.text(row) or ""
-        run = re.search(r"(?m)^\s*exec\s+(.+)$", text)
-        on = re.search(r"(?m)^\s*start on\s+(.+)$", text)
+        # a line at a time, each stripped and matched from its start: "^\s*" over a file of newlines tried every
+        # line from every line (the commit security review of d0478a2)
+        run = on = None
+        script = manual = False
+        for raw in (reader.text(row) or "").splitlines():
+            line = raw.strip()
+            if run is None and line.startswith(("exec ", "exec\t")):
+                run = line[5:].strip()[:600]
+            elif on is None and line.startswith("start on "):
+                on = line[9:].strip()[:300]
+            elif line == "script":
+                script = True
+            elif line == "manual":
+                manual = True
         reader.add(row, "upstart job", label=row["name"][:-5],
-                   program=run[1].strip()[:600] if run else "(a script block)" if re.search(r"(?m)^\s*script\s*$",
-                                                                                            text) else None,
-                   schedule=("start on " + on[1].strip()[:300]) if on else None,
-                   disabled="manual" if re.search(r"(?m)^\s*manual\s*$", text) else None)
+                   program=run or ("(a script block)" if script else None),
+                   schedule=("start on " + on) if on else None, disabled="manual" if manual else None)
 
 
 def _rc_local(reader: Reader) -> None:

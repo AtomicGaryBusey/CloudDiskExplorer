@@ -118,3 +118,17 @@ def test_persistence_on_a_linux_volume_and_not_on_another(tmp_path, monkeypatch)
     empty._insert([("/", None, "", "dir", 0, 1, 0), ("/data.bin", "/", "data.bin", "file", 1, 2, 0)])
     empty._finish({})
     assert linuxpersist.find(None, None, empty) == ([], [], False)
+
+
+def test_a_file_of_newlines_is_read_in_linear_time(tmp_path, monkeypatch):
+    """The commit security review of d0478a2: "^\\s*" patterns over an upstart job of a megabyte of newlines tried
+    every line from every line."""
+    import time
+
+    ix = _volume(tmp_path, monkeypatch)
+    monkeypatch.setitem(CONTENTS, "/etc/init/cron.conf", b"\n" * ((1 << 20) - 64) + b"exec cron\n")
+    ix.db.execute("UPDATE entries SET size = ? WHERE path = '/etc/init/cron.conf'", ((1 << 20) - 1,))
+    began = time.monotonic()
+    rows, _, _ = linuxpersist.find(None, None, ix)
+    assert time.monotonic() - began < 5
+    assert next(r for r in rows if r["kind"] == "upstart job")["program"] == "cron"

@@ -234,7 +234,7 @@ def find_network(volume, disk, index) -> list[dict]:
             break
     if host_name is None:
         text = _text(volume, disk, _live(index, "/etc/sysconfig/network"), notes)
-        match = re.search(r"(?m)^\s*HOSTNAME\s*=\s*\"?([^\"\s#]+)", text or "")
+        match = re.search(r"(?m)^[ \t]*HOSTNAME[ \t]*=[ \t]*\"?([^\"\s#]+)", text or "")
         if match:
             host_name, host_from = match[1][:255], "/etc/sysconfig/network"
 
