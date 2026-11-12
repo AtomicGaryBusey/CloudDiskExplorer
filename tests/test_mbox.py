@@ -100,7 +100,7 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
     plain = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: things\r\n\r\n"
              b"Here are the documents attached.\r\n")
     row = mbox.message(plain, "Sent", 1, 0)
-    assert row["attachments"] == [] and "no attachment in this copy, though its text says 'attached'" in row["note"]
+    assert row["attachments"] == [] and "no attachment in this copy, though its text says 'Here are the documents'" in row["note"]
     deleted = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: x\r\nX-Mozilla-Altered: "
                b"AttachmentDeleted; date=\"Mon Jul 09 15:00:00 2012\"\r\nContent-Type: multipart/mixed; "
                b"boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee the zip attached.\r\n--b\r\n"
@@ -115,7 +115,9 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
     assert "other.zip detached by Thunderbird, saved outside the message at file:///C:/Users/coral/Desktop/" \
         "other.zip" in row["note"]
     assert "no attachment in this copy" not in row["note"]
-    assert mbox.message(plain.replace(b"documents attached", b"documents"), "Sent", 3, 0)["note"] is None
+    # ("Here are the documents" alone speaks of them too, since the MCP server's round r1112)
+    assert mbox.message(plain.replace(b"Here are the documents attached", b"See you on Monday"), "Sent", 3, 0)[
+        "note"] is None
 
 
 def test_an_attachment_cut_short_or_damaged_gets_no_hash(monkeypatch):

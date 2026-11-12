@@ -2130,9 +2130,10 @@ class Handler(BaseHTTPRequestHandler):
         # What the entry is, beside its bytes: a symbolic link's download is its target's text, which a client took
         # for a file's contents without a second request (asked by the MCP server, 2026-11-12)
         told = {"X-Cdexp-Kind": str(entry["kind"])}
-        if entry["link"]:
-            told["X-Cdexp-Link"] = quote(str(entry["link"])[:4000], safe="/")
-            told["X-Cdexp-Link-Cut"] = "1" if len(str(entry["link"])) > 4000 else "0"   # said, not guessed by length
+        link = entry["link"] if "link" in entry.keys() else None      # (an entry decoded where it is may have none)
+        if link:
+            told["X-Cdexp-Link"] = quote(str(link)[:4000], safe="/")
+            told["X-Cdexp-Link-Cut"] = "1" if len(str(link)) > 4000 else "0"     # said, not guessed by length
         with fs_locked(state):
             volume = state.open_volume()
             chunks = self._variant_chunks(volume, state, entry, size, stream, variant) if (start, length) == (0, None) \
