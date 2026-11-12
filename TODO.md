@@ -153,7 +153,7 @@ case), and the messages and docs on private files say what each platform does (p
   attachment_count 0 where the body says files are attached; (done 2026-11-11, `ext-deleted-entries`) on ext, `ls /tmp` shows no deleted entries ext-deleted
   lists, and find's owner is null; `@INODE` of a deleted inode a bare not_found.
   r1110b (2026-11-10, 18 runs, cdexp 68df846; r1110's fixes held, and its open asks came up again unchanged), new:
-  1. diff with hash and into_images (two 8 GB VMDKs in remote E01s) gives no progress for 23 minutes, and its cancel
+  1. (done 2026-11-11: the GUI never passed diff its job's log; progress every 2 s, inside a file too) diff with hash and into_images (two 8 GB VMDKs in remote E01s) gives no progress for 23 minutes, and its cancel
   does not stop it: bytes or files hashed of a total, and a size before hashing starts. 2. inner disks' sides_order
   "not known" though the outer E01s give acquisition dates: inherit them, labelled the parent's. 3. sqlite's "tables
   none found" with no reason: page count, a valid header, a schema found. 4. text-logs: syslog's "message repeated N

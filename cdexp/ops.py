@@ -19,6 +19,7 @@ import fnmatch
 import io
 import json
 import re
+import time
 import struct
 from collections import Counter
 from dataclasses import dataclass, field
@@ -8993,6 +8994,18 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     afters.remove(after)
         return pairs + [(before, None) for before in befores] + [(None, after) for after in afters]
 
+    progress = {"done": 0, "total": 0, "hashed": 0, "said": 0.0}
+
+    def tell(force: bool = False) -> None:
+        """A progress line at most every 2 s: paths compared of the total, and bytes hashed. It is the GUI job's
+        progress and where its cancel takes effect (the MCP server's round r1110b, item 1: a hashed diff of two 8 GB
+        images said nothing for 23 minutes, and its cancel did not stop it)."""
+        now = time.monotonic()
+        if force or now - progress["said"] >= 2:
+            progress["said"] = now
+            log(f"read {progress['done']} of {progress['total']} paths compared"
+                + (f", {progress['hashed']} bytes hashed" if hashing else ""))
+
     def digest(session, row) -> str | None:
         """SHA-256 of a file's contents (--hash), or None when they cannot be read."""
         import hashlib
@@ -9003,7 +9016,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         try:
             for data in files.stream(session.volume, session.disk, row):
                 found.update(data)
-        except Exception:
+                progress["hashed"] += len(data)
+                tell()          # inside a large file too: a cancel need not wait for its end
+        except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
             return None
         return found.hexdigest()
 
@@ -9066,7 +9081,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     offsets: Counter = Counter()    # B's modified time less A's, in whole minutes, for each matching file that differs
     in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
-    for key in sorted(set(old) | set(new)):
+    every = sorted(set(old) | set(new))
+    progress["total"] = len(every)
+    tell(True)
+    for key in every:
+        progress["done"] += 1
+        tell()
         shared = max(len(old.get(key, ())), len(new.get(key, ())))
         note = f"{shared} entries share this path" if shared > 1 else None
         for before, after in pair(old.get(key, []), new.get(key, [])):

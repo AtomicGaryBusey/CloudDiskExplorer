@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** a GUI `diff` job had no progress and could not be cancelled: the job's log was never passed to it, and
+  the log is where a job's progress is set and its cancel taken. A hashed diff of two 8 GB images in remote E01s said
+  nothing for 23 minutes and ran on after its cancel. It now says how many paths of the total it has compared and how
+  many bytes it has hashed, every 2 s, inside a large file too, and a cancel stops it there.
 - **Added:** on ext, deleted files where they are. `ls` of a live folder lists the deleted names its own directory
   blocks still hold (ext keeps them only there), marked deleted, with their inode's size, times and a fast symlink's
   target while that inode is a deleted one; `@N` reads a deleted inode the index has no entry for (`/(inode N)`),

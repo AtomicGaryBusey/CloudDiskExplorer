@@ -717,7 +717,7 @@ class Analyses:
             def work(job, log):
                 a, b = GuiSession(state), GuiSession(other)
                 job.sessions = [a, b]
-                return ops.run_mail_diff(a, b, opts, log) if kind == "mail-diff" else ops.run_diff(a, b, opts)
+                return ops.run_mail_diff(a, b, opts, log) if kind == "mail-diff" else ops.run_diff(a, b, opts, log)
             return self._run(title, kind, name, label, work)
         if kind == "collect" and not opts.dry_run:
             return self._collect(state, name, label, opts)

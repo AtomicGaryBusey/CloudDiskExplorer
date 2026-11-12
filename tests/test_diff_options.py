@@ -535,3 +535,48 @@ def test_diff_says_which_side_is_older_and_puts_it_first_when_asked(tmp_path):
     from cdexp import cli
 
     assert cli.build_parser().parse_args(["diff", "x", "y", "--older-first"]).older_first is True
+
+
+def test_a_hashed_diff_says_how_far_it_is_and_a_cancel_stops_it_inside_a_file(tmp_path, monkeypatch):
+    """The MCP server's round r1110b, item 1: a hashed diff of two large images said nothing for 23 minutes, and its
+    GUI job's cancel did not stop it (the job's log was never passed in, and the log is where a cancel is taken).
+    Progress lines give paths compared of the total and bytes hashed, inside a large file too, so a cancel raised
+    from the log stops the hash mid-file."""
+    from cdexp.gui.jobs import Cancelled
+
+    a = _index(tmp_path / "a", [("/big.img", "file", 4 << 20, 60, SEC, SEC, 0), ("/small.txt", "file", 3, 61, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/big.img", "file", 4 << 20, 60, SEC, SEC, 0), ("/small.txt", "file", 3, 61, SEC, SEC, 0)])
+    read = []
+
+    def stream(volume, disk, row):
+        for n in range(64):
+            read.append(n)
+            yield bytes(64 << 10)
+    monkeypatch.setattr(files, "stream", stream)
+    clock = iter(range(0, 10_000, 3))
+    monkeypatch.setattr(ops.time, "monotonic", lambda: next(clock))
+    said = []
+    result = ops.run_diff(_session(a, "ext", "a"), _session(b, "ext", "b"),
+                          types.SimpleNamespace(only=None, hash=True), said.append)
+    list(result.rows)
+    assert said[0] == "read 0 of 3 paths compared, 0 bytes hashed"
+    assert any(", 4194304 bytes hashed" in line or "bytes hashed" in line for line in said[1:])
+
+    def cancel(line):
+        if "bytes hashed" in line and not line.endswith(", 0 bytes hashed"):
+            raise Cancelled()
+    read.clear()
+    clock = iter(range(0, 10_000, 3))
+    monkeypatch.setattr(ops.time, "monotonic", lambda: next(clock))
+    with pytest.raises(Cancelled):
+        list(ops.run_diff(_session(a, "ext", "a"), _session(b, "ext", "b"),
+                          types.SimpleNamespace(only=None, hash=True), cancel).rows)
+    assert len(read) < 64                       # stopped inside the first file, not after it
+
+
+def test_the_gui_passes_its_log_to_diff():
+    import inspect
+
+    from cdexp.gui import analysis
+
+    assert "ops.run_diff(a, b, opts, log)" in inspect.getsource(analysis)
