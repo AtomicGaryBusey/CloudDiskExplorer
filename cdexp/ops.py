@@ -5272,7 +5272,7 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "message_id",
+                "attachment_count", "attachment_sha256", "body_format", "body_length", "body_preview", "identifier", "message_id",
                 "from_owner", "note", "body"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
@@ -5399,6 +5399,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "date": None, "recipients": None, "delivered": _ns_text(item["received"]),
             "submitted": _ns_text(item["sent"]), "created": None, "modified": None, "conversation_topic": None,
             "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
+            "attachment_sha256": None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
             "from_owner": None, "message_id": None,
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
@@ -5587,6 +5588,8 @@ def run_mail(session, opts, log) -> Result:
                        "conversation_topic": m.get("conversation_topic"),
                        "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
                        or None, "attachment_count": None if m.get("attachments_unknown") else len(attachments),
+                       # in the order of attachments; "-" for one not hashed (detached, deleted, or too large)
+                       "attachment_sha256": "; ".join(a.get("sha256") or "-" for a in attachments) or None,
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),

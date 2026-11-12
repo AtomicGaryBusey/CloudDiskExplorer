@@ -3118,7 +3118,12 @@ it; a freed record whose Message-ID no live record has is a message deleted or m
 Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table, the delivered, submitted, created and
-modified times (UTC), attachment names and sizes, and the body. Sent and draft mail has no transport headers:
+modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
+`attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
+message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
+or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In Thunderbird's mbox
+folders an attachment deleted from the copy (`text/x-moz-deleted`) or detached to a file
+(`X-Mozilla-External-Attachment-URL`, the note naming where) is said instead. Sent and draft mail has no transport headers:
 there `from` is the message's own sender (its name and address), and `to` and `cc` its recipient rows of each type,
 or Outlook's To and Cc lines when it has no rows. A recipient's address is its SMTP address where the store keeps
 one, not its Exchange DN (`/o=ExchangeLabs/...`); a sent message's sender, which Outlook keeps only as an Exchange DN,

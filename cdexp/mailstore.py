@@ -33,6 +33,43 @@ MAX_MESSAGES = 200_000
 MAX_FOLDERS = 20_000
 MAX_DEPTH = 64
 MAX_ATTACHMENTS = 200          # listed per message
+MAX_ATTACHMENT_HASHED = 256 << 20   # bytes of one attachment hashed at most; a larger one's sha256 is not given
+# A body that speaks of an attachment (the MCP server's round r1110, carried over: a Sent copy with attachment_count 0
+# whose text said documents were attached)
+ATTACH_WORDS = re.compile(r"\b(?:attach(?:ed|ment|ments|ing)?|enclosed|see the files?)\b", re.IGNORECASE)
+
+
+def attachment_note(body: str | None, count: int) -> str | None:
+    """A note when a message has no attachment and its text speaks of one: none was attached, or the parts were taken
+    out of this copy; nothing in a message says which."""
+    if count or not body:
+        return None
+    found = ATTACH_WORDS.search(body)
+    if not found:
+        return None
+    return (f"no attachment in this copy, though its text says {found.group(0)!r}: none was attached when it was "
+            f"written, or its parts were taken out of this copy (nothing here marks an attachment deleted or "
+            f"detached); a received or sent copy elsewhere may have them")
+
+
+def sha256_of(read, size: int | None) -> str | None:
+    """The SHA-256 of an attachment read by `read(length)` in pieces, or None when it is larger than
+    MAX_ATTACHMENT_HASHED or cannot be read."""
+    import hashlib
+
+    if size is None or size > MAX_ATTACHMENT_HASHED:
+        return None
+    digest, left = hashlib.sha256(), size
+    try:
+        while left > 0:
+            chunk = read(min(left, 4 << 20))
+            if not chunk:
+                return None
+            digest.update(chunk)
+            left -= len(chunk)
+    except Exception:
+        return None
+    return digest.hexdigest()
 MAX_RECIPIENTS = 200           # listed per message
 PREVIEW = 300                  # characters of the body's text shown (at most; cut at a word, then "…")
 MAX_BODY = 1 << 20             # characters of a body's text returned when the bodies are asked for
@@ -330,8 +367,19 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             item = message.get_attachment(i)
         except Exception:
             continue
+        size = _call(item, "size")
+        if size is None:
+            size = _call(item, "get_size")
+
+        def read(length, item=item):
+            return item.read_buffer(length)
+        try:
+            item.seek_offset(0)
+            digest = sha256_of(read, size)
+        except Exception:
+            digest = None
         attachments.append({"name": _text(_call(item, "name") or _call(item, "get_name"), 512),
-                            "size": _call(item, "size")})
+                            "size": size, "sha256": digest})
     form, body = body_of(message)
     props = _properties(message, SENDER_PROPERTIES)
     smtp = props.get("sender_smtp") or props.get("sent_representing_smtp")
@@ -352,7 +400,8 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "conversation_topic": _text(_call(message, "conversation_topic"), 2048),
             "attachments": attachments, "body_format": form, "body_length": len(body),
             "body_preview": preview(body),
-            "body": body[:MAX_BODY] if bodies else None}
+            "body": body[:MAX_BODY] if bodies else None,
+            "note": attachment_note(body, len(attachments))}
 
 
 def _walk(store, emit, bodies: bool = False) -> None:

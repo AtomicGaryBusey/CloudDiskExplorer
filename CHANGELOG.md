@@ -6,6 +6,11 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `mail`'s `attachment_sha256`, each attachment's SHA-256 (PST, OST and mbox), so a saved file can be tied
+  to the message it came in by hash, not by size. A message with no attachment whose text speaks of one gets a note
+  saying so, and in Thunderbird's folders an attachment deleted (`text/x-moz-deleted`) or detached to a file
+  (`X-Mozilla-External-Attachment-URL`) is said: a Sent copy with `attachment_count` 0 whose text said documents were
+  attached had nothing to explain it (feature `mail-attachment-hashes`).
 - **Added:** `recycle-bin --contents-info` (`contents_info: true`) types and hashes each item's contents, a live file
   on the volume or else the first shadow copy that holds them: `contents_type`, `contents_type_mismatch` (the
   original name's extension against the bytes), `contents_sha256` and `contents_read_from`. The Data Leakage PC's

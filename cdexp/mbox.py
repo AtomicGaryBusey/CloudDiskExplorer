@@ -86,19 +86,32 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     date_utc, date_ns = _date(msg.get("Date"))
     plain = html = None
     attachments = []
+    altered = []            # Thunderbird's marks of an attachment deleted or detached from this copy
     for count, part in enumerate(msg.walk()):
         if count >= MAX_PARTS:
             break
         if part.is_multipart():
             continue
         name = part.get_filename()
+        external = part.get("X-Mozilla-External-Attachment-URL")
+        if part.get_content_type() == "text/x-moz-deleted":
+            altered.append(f"{name or 'an attachment'} deleted in Thunderbird (text/x-moz-deleted: its name kept, "
+                           f"its contents gone)")
+        elif external:
+            altered.append(f"{name or 'an attachment'} detached by Thunderbird, saved outside the message at "
+                           f"{str(external)[:300]}")
         if name or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
             try:
-                length = len(part.get_payload(decode=True) or b"")
+                payload = part.get_payload(decode=True) or b""
+                length = len(payload)
             except Exception:
-                length = None
+                payload, length = None, None
+            digest = None
+            if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":
+                import hashlib
+                digest = hashlib.sha256(payload).hexdigest()
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
-                attachments.append({"name": name, "size": length})
+                attachments.append({"name": name, "size": length, "sha256": digest})
         elif part.get_content_type() == "text/plain" and plain is None:
             plain = _text(part)
         elif part.get_content_type() == "text/html" and html is None:
@@ -116,6 +129,13 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
+    notes.extend(altered)
+    if msg.get("X-Mozilla-Altered") and not altered:
+        notes.append(f"X-Mozilla-Altered: {str(msg.get('X-Mozilla-Altered'))[:200]} (Thunderbird changed this copy)")
+    if not altered:
+        said = mailstore.attachment_note(body, len(attachments))
+        if said:
+            notes.append(said)
     whole = size if size is not None else len(raw)
     if whole > len(head) + 1 + MAX_MESSAGE:
         notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")

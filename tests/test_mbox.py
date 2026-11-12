@@ -30,7 +30,8 @@ def test_messages_their_fields_and_thunderbirds_deleted_flag():
     assert first["body"] == "Call me.\n>From the office, not home." and not first["orphan"]
     assert second["orphan"] and second["note"].startswith("deleted (X-Mozilla-Status 0x0008)")
     assert second["body_format"] == "html" and second["body"] == "Perry,\n\nI think I found it."
-    assert second["attachments"] == [{"name": "Crazydave1.mp3", "size": 4}]
+    assert second["attachments"] == [{"name": "Crazydave1.mp3", "size": 4,
+                                      "sha256": __import__("hashlib").sha256(b"\0\1\2\3").hexdigest()}]
     assert [(r["address"], r["type"]) for r in second["recipients"]] == [("perrypatsum@yahoo.com", "to"),
                                                                          ("b@x.example", "to")]
     assert second["offset"] == len(PLAIN) and rows[0]["body"] is not None
@@ -89,3 +90,29 @@ def test_a_news_post_names_its_groups():
     assert row["newsgroups"] == "alt.2600.hackerz, alt.test"
     (mail,), _ = mbox.read(PLAIN, "Inbox", False)
     assert mail["newsgroups"] is None
+
+
+def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
+    """The MCP server's round r1110, carried over: a Sent copy with attachment_count 0 whose text said documents were
+    attached, and nothing said why. Thunderbird marks an attachment deleted (text/x-moz-deleted) or detached
+    (X-Mozilla-External-Attachment-URL) in the copy; with neither, a note says the text speaks of an attachment
+    this copy does not have."""
+    plain = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: things\r\n\r\n"
+             b"Here are the documents attached.\r\n")
+    row = mbox.message(plain, "Sent", 1, 0)
+    assert row["attachments"] == [] and "no attachment in this copy, though its text says 'attached'" in row["note"]
+    deleted = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: x\r\nX-Mozilla-Altered: "
+               b"AttachmentDeleted; date=\"Mon Jul 09 15:00:00 2012\"\r\nContent-Type: multipart/mixed; "
+               b"boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee the zip attached.\r\n--b\r\n"
+               b"Content-Type: text/x-moz-deleted; name=\"Deleted: docs.zip\"\r\nContent-Disposition: attachment; "
+               b"filename=\"Deleted: docs.zip\"\r\n\r\nYou deleted an attachment from this message.\r\n--b\r\n"
+               b"Content-Type: application/zip; name=\"other.zip\"\r\nX-Mozilla-External-Attachment-URL: "
+               b"file:///C:/Users/coral/Desktop/other.zip\r\nContent-Disposition: attachment; filename=\"other.zip\""
+               b"\r\n\r\nYou deleted an attachment from this message.\r\n--b--\r\n")
+    row = mbox.message(deleted, "Sent", 2, 0)
+    assert [a["sha256"] for a in row["attachments"]] == [None, None]
+    assert "Deleted: docs.zip deleted in Thunderbird (text/x-moz-deleted" in row["note"]
+    assert "other.zip detached by Thunderbird, saved outside the message at file:///C:/Users/coral/Desktop/" \
+        "other.zip" in row["note"]
+    assert "no attachment in this copy" not in row["note"]
+    assert mbox.message(plain.replace(b"documents attached", b"documents"), "Sent", 3, 0)["note"] is None

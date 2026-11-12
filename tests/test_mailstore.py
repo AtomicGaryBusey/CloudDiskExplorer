@@ -27,6 +27,22 @@ class Record:
         return self.entries[i]
 
 
+class _Attachment:
+    """pypff's attachment: its name, size, and its bytes by seek_offset and read_buffer."""
+
+    def __init__(self, name, size):
+        self.name, self.size, self.data, self.at = name, size, bytes(range(256)) * (size // 256 + 1), 0
+        self.data = self.data[:size]
+
+    def seek_offset(self, offset):
+        self.at = offset
+
+    def read_buffer(self, length):
+        chunk = self.data[self.at:self.at + length]
+        self.at += len(chunk)
+        return chunk
+
+
 class Message:
     def __init__(self, subject, sender, headers=None, recipients=(), attachments=()):
         self.subject, self.sender_name, self.transport_headers = subject, sender, headers
@@ -34,7 +50,7 @@ class Message:
                          Entry(mailstore.PR_RECIPIENT_TYPE, number=kind)]) for name, address, kind in recipients]
         self.recipients = types.SimpleNamespace(number_of_record_sets=len(table), get_record_set=table.__getitem__)
         self.number_of_attachments = len(attachments)
-        self._attachments = [types.SimpleNamespace(name=n, size=s) for n, s in attachments]
+        self._attachments = [_Attachment(n, s) for n, s in attachments]
         self.plain_text_body = "Hello,\n  the plan   is on.\n" * 20
         self.conversation_topic, self.identifier = subject, 42
 
@@ -82,7 +98,10 @@ def test_messages_folders_and_orphans():
         "2015-03-23T19:26:23Z"
     assert message["recipients"] == [{"name": "iaman", "address": "iaman.informant@nist.gov", "type": "to"}]
     assert message["delivered"] == (FT - mailstore.FILETIME_EPOCH) * 100 and message["submitted"] is None
-    assert message["attachments"] == [{"name": "plan.xlsx", "size": 9000}]
+    # each attachment hashed (the MCP server's round r1110, carried over: tie a saved file to the mail by hash)
+    plan = (bytes(range(256)) * 36)[:9000]
+    assert message["attachments"] == [{"name": "plan.xlsx", "size": 9000,
+                                       "sha256": __import__("hashlib").sha256(plan).hexdigest()}]
     assert message["body_preview"].startswith("Hello, the plan is on.") and len(message["body_preview"]) <= 301
     assert message["body_format"] == "plain" and message["body"] is None
     assert deleted["orphan"] and deleted["folder"] == "(orphan item)"          # the non-message orphan is skipped
