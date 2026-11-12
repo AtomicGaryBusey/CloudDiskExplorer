@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `mail-diff` says which kind of deleted a copy is: the message marked deleted in its folder (the mail
+  rows' `orphan`) or the store file itself deleted (their `deleted`). "(deleted)" alone read as disagreeing
+  with the mail rows (the MCP server's round r1112).
 - **Changed:** `check-archive`'s JSON summary gives `folders`, the members that are folders and have no row: an
   archive said to have 9 members beside 6 rows read as rows missing (the MCP server's round r1112).
 - **Changed:** a volume's description gives an MBR partition's type byte in hex with its usual meaning

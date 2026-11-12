@@ -5918,8 +5918,15 @@ def run_mail_diff(a, b, opts, log) -> Result:
                            f"missing from this comparison (the notes from {name} below say which and why)")
 
     def where(rows) -> str:
-        return "; ".join(sorted({f"{r['store']} :: {r.get('folder') or ''}" + (" (deleted)" if r.get("deleted")
-                                 or r.get("orphan") else "") for r in rows}))
+        # which "deleted": the mail analysis's `deleted` is the store file's, and a message deleted in its folder
+        # (or left outside every folder) is its `orphan`; one word for both read as a disagreement with the mail
+        # rows (the MCP server's round r1112: a Drafts copy "(deleted)" beside `deleted: false`)
+        def mark(r) -> str:
+            if r.get("orphan"):
+                return " (deleted: the message is marked deleted in its folder or is outside every folder; " \
+                       "`orphan` in the mail rows)"
+            return " (deleted: the store file is a deleted one)" if r.get("deleted") else ""
+        return "; ".join(sorted({f"{r['store']} :: {r.get('folder') or ''}" + mark(r) for r in rows}))
 
     def live(rows) -> bool:
         return any(not r.get("deleted") and not r.get("orphan") for r in rows)

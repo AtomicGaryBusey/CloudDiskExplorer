@@ -41,7 +41,7 @@ def test_messages_added_removed_moved_and_matched_without_an_id(env, capsys):
     rows = {(r["change"], r["subject"]): r for r in map(json.loads, captured.out.splitlines())}
     assert set(rows) == {("removed", "gone"), ("added", "new"), ("moved", "filed"), ("moved", "no id"),
                          ("deleted", "trashed")}
-    assert rows[("deleted", "trashed")]["in_b"].endswith("(deleted)")     # Thunderbird marked it expunged
+    assert "(deleted: the message is marked deleted in its folder" in rows[("deleted", "trashed")]["in_b"]     # Thunderbird marked it expunged
     assert rows[("moved", "filed")]["message_id"] == "3@x" and rows[("moved", "filed")]["matched_by"] == "Message-ID"
     assert rows[("moved", "filed")]["in_a"].endswith(":: Local Folders/Inbox") and rows[("moved", "filed")]["in_b"].endswith(":: Local Folders/Archive")
     assert rows[("moved", "no id")]["matched_by"].startswith("subject, sender and time")
