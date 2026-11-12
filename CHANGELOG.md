@@ -94,8 +94,12 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** a volume's description gives an MBR partition's type byte in hex with its usual meaning
+  (`type=0x83 (MBR: Linux)`, where it said `type=131`), in `info` and the API (the MCP server's round r1112). The
+  meaning is the table's word, not what was found: `fs_type` says that.
 - **Changed:** `doc-meta`: a PowerPoint 97-2003 preview no longer begins with the slide master's placeholder text
-  ("Click to edit Master title style"): the main master and the master's text list are skipped. By the
+  ("Click to edit Master title style"): the main master's text and the master's text list come after the slides'
+  text, marked, and are never left out (the commit security review: a file could call its slides a master). By the
   specification and hand-built streams only; not yet checked on a file PowerPoint wrote. An OOXML document whose
   body is larger than the 8 MiB read for a preview says so, where it said it had no text (both from the MCP
   server's round r1112).

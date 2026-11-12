@@ -579,6 +579,28 @@ def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
     return None
 
 
+# MBR partition types, the ones an examiner meets (the byte is shown in hex, as fdisk and every reference give it: it
+# was in decimal with no scheme, and 131 was not recognized as Linux's 0x83; the cdexp MCP server's round r1112)
+MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: "FAT16", 0x07: "NTFS, exFAT or HPFS",
+             0x0B: "FAT32", 0x0C: "FAT32 (LBA)", 0x0E: "FAT16 (LBA)", 0x0F: "extended (LBA)", 0x11: "hidden FAT12",
+             0x12: "OEM recovery or diagnostics", 0x14: "hidden FAT16 under 32 MiB", 0x16: "hidden FAT16",
+             0x17: "hidden NTFS", 0x1B: "hidden FAT32", 0x1C: "hidden FAT32 (LBA)", 0x1E: "hidden FAT16 (LBA)",
+             0x27: "Windows recovery environment", 0x42: "Windows dynamic disk (LDM)", 0x82: "Linux swap",
+             0x83: "Linux", 0x85: "Linux extended", 0x8E: "Linux LVM", 0xA5: "FreeBSD", 0xA6: "OpenBSD",
+             0xA8: "Mac OS X (UFS)", 0xA9: "NetBSD", 0xAB: "Mac OS X boot", 0xAF: "Mac OS X HFS+",
+             0xBE: "Solaris boot", 0xBF: "Solaris", 0xDE: "Dell utility", 0xEE: "GPT protective",
+             0xEF: "EFI system", 0xFB: "VMware VMFS", 0xFC: "VMware swap", 0xFD: "Linux RAID"}
+
+
+def _type_text(kind) -> str:
+    """A partition's type as the volume list shows it: an MBR type byte in hex with its usual meaning (the meaning
+    is the table's word for what should be there, not what is: fs_type says what was found); any other (a GPT type
+    GUID or name, an Apple partition map's) as it is."""
+    if isinstance(kind, int) and not isinstance(kind, bool) and 0 <= kind <= 0xFF:
+        return f"0x{kind:02x} (MBR: {MBR_TYPES.get(kind, 'a type with no usual meaning here')})"
+    return str(kind)
+
+
 def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
@@ -691,7 +713,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.extend(_apfs_volumes(result[-1]))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
-        desc = f"type={part.type}{name}"
+        desc = f"type={_type_text(part.type)}{name}"
         note = getattr(disk, "cdexp_partition_note", None)
         if note and i == 0:   # how the table was read, said once
             desc += f" ({note})"

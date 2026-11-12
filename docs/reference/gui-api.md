@@ -448,10 +448,10 @@ Response `200`:
   "written_bytes": 15247757312,
   "page_ranges": 5021,
   "volumes": [
-    {"label": "0", "size": 524288000, "fs_type": "ntfs", "description": "type=7",
+    {"label": "0", "size": 524288000, "fs_type": "ntfs", "description": "type=0x07 (MBR: NTFS, exFAT or HPFS)",
      "offset": 1048576, "encryption": null, "key_saved": false, "locked": false, "indexed": true},
     {"label": "1", "size": 135840923648, "fs_type": "ntfs",
-     "description": "Bitlocker (unlocked with saved key) · type=7",
+     "description": "Bitlocker (unlocked with saved key) · type=0x07 (MBR: NTFS, exFAT or HPFS)",
      "offset": 525336576, "encryption": "bitlocker", "key_saved": true, "locked": false, "indexed": false}
   ]
 }

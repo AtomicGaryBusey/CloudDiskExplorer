@@ -16,9 +16,10 @@ the cells, not the table, and are not read. BIFF5 and earlier (Excel 95) keep te
 **.ppt.** The "PowerPoint Document" stream is a tree of records: an 8-byte header (a 16-bit version and instance,
 a 16-bit type, a 32-bit length), and a container (version 0xF) holds records in its data. Text is in TextCharsAtom
 (0x0FA0, UTF-16LE) and TextBytesAtom (0x0FA8, one byte a character). CString records (0x0FBA: comments' authors and text, header and
-footer text, names) are not body text and are not read. Nor is a master's text (the MainMasterContainer, 0x03F8, and
-the master's SlideListWithTextContainer, 0x0FF0 with instance 1): it is the placeholders' prompt text ("Click to
-edit Master title style"), which no slide shows. 0x0D ends a paragraph and 0x0B is a line break. The
+footer text, names) are not body text and are not read. A master's text (the MainMasterContainer, 0x03F8, and the
+master's SlideListWithTextContainer, 0x0FF0 with instance 1) is the placeholders' prompt text ("Click to edit
+Master title style"), which no slide shows: it is given after the rest, marked, never left out, since the
+container a record sits in is the file's own word. 0x0D ends a paragraph and 0x0B is a line break. The
 stream keeps earlier versions of edited slides after the first save (each save appends), so text removed from the
 presentation can still be there: it is given too, in the stream's order.
 
@@ -35,6 +36,7 @@ MAX_RECORDS = 2_000_000         # records of a stream looked at
 SST, CONTINUE, FILEPASS, BOF = 0x00FC, 0x003C, 0x002F, 0x0809
 TEXT_CHARS, TEXT_BYTES = 0x0FA0, 0x0FA8
 MAIN_MASTER, SLIDE_LIST_WITH_TEXT = 0x03F8, 0x0FF0
+MASTER_MARK = "[text in a master, which slides do not show:]"
 
 
 class OfficeTextError(ValueError):
@@ -164,6 +166,7 @@ def xls_text(stream: bytes) -> str | None:
 def ppt_text(stream: bytes) -> str | None:
     """A presentation's text atoms, in the stream's order; None when it has none."""
     at, count, out, total = 0, 0, [], 0
+    held: list[str] = []            # the text found inside master containers: given last, marked
     masters: list[int] = []         # where the master containers the walk is inside end (innermost last)
     while at + 8 <= len(stream) and count < MAX_RECORDS and total < MAX_CHARS:
         version, kind, size = struct.unpack_from("<HHI", stream, at)
@@ -174,22 +177,27 @@ def ppt_text(stream: bytes) -> str | None:
             # A master's text is its placeholders' ("Click to edit Master title style"), which no slide shows: the
             # main master (MainMasterContainer), and the master's list of text in the document (a
             # SlideListWithTextContainer of instance 1; 0 is the slides', 2 the notes'). [MS-PPT] 2.5.3, 2.4.14.3.
-            # (The MCP server's round r1112: previews began with that text.)
+            # It goes after the slides' text, not before (the MCP server's round r1112: previews began with it).
             if kind == MAIN_MASTER or (kind == SLIDE_LIST_WITH_TEXT and version >> 4 == 1) or masters:
                 masters.append(min(len(stream), at + 8 + size))
             at += 8
             continue
         if at + 8 + size > len(stream):
             break
-        if kind in (TEXT_CHARS, TEXT_BYTES) and size and not masters:
+        if kind in (TEXT_CHARS, TEXT_BYTES) and size:
             data = stream[at + 8:at + 8 + min(size, 4 * MAX_CHARS)]
             text = data.decode("utf-16-le", "replace") if kind == TEXT_CHARS else data.decode("latin-1")
             for line in text.replace("\x0b", "\r").split("\r"):
                 line = " ".join("".join(c for c in line if c >= " " or c == "\t").split())
                 if line:
-                    out.append(line)
+                    # A master's text is kept, after the rest and marked: which container a record is in is the
+                    # file's own word, and text left out on it could be hidden by a file that calls its slides a
+                    # master (the commit security review of 2ff1dda)
+                    (held if masters else out).append(line)
                     total += len(line)
         at += 8 + size
     if not count:
         raise OfficeTextError("the presentation's document stream is empty or cut short")
+    if held:
+        out.append(MASTER_MARK + " " + " / ".join(held))
     return "\n".join(out)[:MAX_CHARS] or None

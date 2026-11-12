@@ -139,8 +139,15 @@ def test_a_masters_placeholder_text_is_not_the_presentations():
                          + instanced(0x0FF0, 2, notes))
     master = container(0x03F8, container(0x040C, container(0xF00D, prompt + atom(0x0FA8, b"Second level"))))
     slide = container(0x03EE, atom(0x0FA8, b"The body of slide 1"))
-    assert officetext.ppt_text(document + master + slide) == "Winter storm\nspeaker notes\nThe body of slide 1"
-    assert officetext.ppt_text(master + slide + master) == "The body of slide 1"      # what follows a master is read
-    assert officetext.ppt_text(master) is None
-    # a master whose length runs past the stream's end hides nothing after the stream (and does not raise)
-    assert officetext.ppt_text(struct.pack("<HHI", 0x000F, 0x03F8, 0xFFFFFFF0) + prompt) is None
+    mark = officetext.MASTER_MARK
+    # the slides' and the notes' text first; the masters' after it and marked, never left out (the commit security
+    # review: text dropped on a container's type could be hidden by a file that calls its slides a master)
+    assert officetext.ppt_text(document + master + slide) == (
+        "Winter storm\nspeaker notes\nThe body of slide 1\n" + mark +
+        " Click to edit Master title style / Click to edit Master title style / Second level")
+    assert officetext.ppt_text(master + slide + master).startswith("The body of slide 1\n" + mark)
+    hidden = container(0x03F8, atom(0x0FA8, b"the real text, in a container called a master"))
+    assert officetext.ppt_text(hidden) == mark + " the real text, in a container called a master"
+    # a master whose length runs past the stream's end: what is there is still read, and nothing raises
+    assert officetext.ppt_text(struct.pack("<HHI", 0x000F, 0x03F8, 0xFFFFFFF0) + prompt) == \
+        mark + " Click to edit Master title style"

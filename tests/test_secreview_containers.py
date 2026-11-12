@@ -378,7 +378,7 @@ def _fat_disk(tmp_path, name, extra_entries=(), sectors=None) -> list:
 
 def test_a_readable_mbr_is_listed_as_before(tmp_path):
     vols = _fat_disk(tmp_path, "baseline")
-    assert [(v.label, v.description, v.fs_type) for v in vols] == [("0", "type=1", "fat")]
+    assert [(v.label, v.description, v.fs_type) for v in vols] == [("0", "type=0x01 (MBR: FAT12)", "fat")]
 
 
 @pytest.mark.parametrize("name,extra,sectors", [
@@ -402,7 +402,7 @@ def test_an_ebr_chain_ended_by_an_empty_link_is_read_whole(tmp_path):
     vols = _fat_disk(tmp_path, "htc", [lambda t: _entry(0x05, t, 64)],
                      lambda t: {t: _mbr([_entry(0x83, 1, 8), _entry(0x05, 16, 16)]),
                                 t + 16: _mbr([_entry(0x83, 1, 8), _entry(0x05, 0, 0)])})
-    assert [v.description for v in vols][1:] == ["type=131", "type=131"]
+    assert [v.description for v in vols][1:] == ["type=0x83 (MBR: Linux)", "type=0x83 (MBR: Linux)"]
     assert not any("not fully readable" in v.description for v in vols)
 
 

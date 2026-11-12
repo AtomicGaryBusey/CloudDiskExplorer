@@ -1152,8 +1152,8 @@ vhd:      fixed VHD, 127.00 GiB
 written:  14.20 GiB (11.2%) in 5021 page ranges
 cache:    /home/me/.cache/clouddiskexplorer/3f9c2b7e1d0a4c5b6e7f8a9b
 volumes:
-  [0]   500.0M ntfs   type=7 @1048576
-  [1]   126.5G bitlocker (locked) type=7 @525336576
+  [0]   500.0M ntfs   type=0x07 (MBR: NTFS, exFAT or HPFS) @1048576
+  [1]   126.5G bitlocker (locked) type=0x07 (MBR: NTFS, exFAT or HPFS) @525336576
 ```
 
 | Line | Meaning |
