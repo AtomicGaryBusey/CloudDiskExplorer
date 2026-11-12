@@ -148,7 +148,7 @@ def _program(rest: str) -> dict:
 
 # The remote address and the user a login line names, by its exact form (OpenSSH's sshd, PAM, sudo); a line in no
 # known form leaves them empty. "Server listening on ADDRESS" is the machine's own address, not a remote one.
-REPEATED = re.compile(r"^message repeated \d+ times: \[ ?(?P<inner>.*)\]$")
+REPEATED = re.compile(r"^message repeated (?P<times>\d{1,9}) times: \[ ?(?P<inner>.*)\]$")
 SSHD = [re.compile(p) for p in (
     r"^(?:Accepted|Failed) \S+ for (?:invalid user |illegal user )?(?P<user>.+?) from (?P<addr>\S+) port \d+",
     r"^error: maximum authentication attempts exceeded for (?:invalid user )?(?P<user>.+?) from (?P<addr>\S+) "
@@ -184,10 +184,12 @@ def _address(text: str | None) -> str | None:
 def message_fields(program: str, message: str) -> dict:
     """{"address": the remote host, "user": the account} where a login line names them, else {}."""
     found = REPEATED.match(message)
-    if found:
-        message = found["inner"]
-    name = program.lower()
     out: dict = {}
+    if found:
+        # rsyslog's "message repeated N times: [MSG]": N more of MSG after the line before it, written once (the MCP
+        # server's round r1110b, item 4: auth.log's 450 Failed password lines against btmp's 1,298)
+        message, out["repeated"] = found["inner"], int(found["times"])
+    name = program.lower()
     if name.startswith("sshd"):
         for pattern in SSHD:
             match = pattern.search(message)

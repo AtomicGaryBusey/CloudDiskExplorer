@@ -2802,7 +2802,9 @@ writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid
 times: [ ... ]" around any of them), PAM's `rhost=` and `user=` (from any program), PAM's "session opened for user",
 and sudo's own lines (`user` only). A line in no known form leaves them empty, and so does sshd's "Server listening
 on ADDRESS", which is the machine's own address. On the OSDFCon 2019 webserver's auth.log, 1,178 of 2,353 lines name
-a remote host, 1,145 of them 192.168.210.131.
+a remote host, 1,145 of them 192.168.210.131. `repeated` is N on a "message repeated N times: [...]" line: rsyslog writes it once for N more
+of the message inside, with no time of their own, so to count events count such a line as N and any other as 1. There,
+453 Failed password lines are 1,301 failures counted so, against btmp's 1,298 failed logins.
 
 A classic syslog line (`Oct  5 11:05:47 host sshd[3156]: ...`) has no year and no zone. The zone is the volume's, as
 [`timezone`](#timezone) finds it (`/etc/localtime`, `/etc/timezone`). The year is worked out, and `year_from` says

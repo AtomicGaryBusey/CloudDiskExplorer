@@ -4549,7 +4549,7 @@ def run_srum(session, opts, log) -> Result:
 
 
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "year_from", "kind", "host", "program", "pid", "address",
-                    "user", "request", "status", "size", "referrer", "agent", "message", "note"]
+                    "user", "request", "status", "size", "referrer", "agent", "message", "repeated", "note"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"
                                           r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
                                           r"error_log)(?:[.-]\d+(?:\.gz)?|\.gz|-\d{8}(?:\.gz)?)?$")
@@ -4667,6 +4667,9 @@ def run_text_logs(session, opts, log) -> Result:
                     continue
                 counts["shown"] += 1
                 f = ln.fields
+                if f.get("repeated"):
+                    counts["repeated_lines"] = counts.get("repeated_lines", 0) + 1
+                    counts["repeated_events"] = counts.get("repeated_events", 0) + f["repeated"]
                 yield {"file": path, "line": ln.number,
                        "time": cli._time_full(ln.time_ns) if ln.time_ns is not None else None,
                        "time_local": ln.time_local,
@@ -4680,6 +4683,7 @@ def run_text_logs(session, opts, log) -> Result:
                        "agent": f.get("agent"),
                        "message": f.get("message") if ln.kind not in (None, "apache-access", "continuation") else
                        (ln.text if ln.kind in (None, "continuation") else None),
+                       "repeated": f.get("repeated"),
                        # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
                        "note": "; ".join(filter(None, [
                            f"time of the previous line (line {ln.continued_from}): this line has none of its own"
@@ -4688,6 +4692,12 @@ def run_text_logs(session, opts, log) -> Result:
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
                             f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")
+        if counts.get("repeated_lines"):
+            result.notes.append(f"{counts['repeated_lines']} line(s) shown are syslog's \"message repeated N times: "
+                                f"[...]\", which stand for {counts['repeated_events']} more of the message inside, "
+                                f"written once and not each with its time: repeated gives each one's N, and address "
+                                f"and user are the repeated message's. To count events, count such a line as its "
+                                f"repeated, and every other line as 1")
         result.notes.extend(sorted(notes_set))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)

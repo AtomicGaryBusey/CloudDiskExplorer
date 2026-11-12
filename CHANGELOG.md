@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `text-logs`' `repeated` column: N on rsyslog's "message repeated N times: [...]" lines, each of which
+  stands for N more of the message inside, written once; a note and the summary's `repeated_lines` and
+  `repeated_events` count them. On the OSDFCon 2019 web server's auth.log, 453 Failed password lines are 1,301
+  failures counted that way, against btmp's 1,298, where the lines alone had given about 450.
 - **Fixed:** `sqlite`'s "tables none found" said nothing more, so an empty database and one the reader did not parse
   read alike (a 28 KB FileZilla `queue.sqlite3`). A note now gives the file's size, its page size and count by the
   header and in the file, how many pages are all zeros, the schema records found by type, and a `CREATE TABLE` it

@@ -211,3 +211,15 @@ def test_with_no_zone_the_year_rests_on_the_last_write_time_in_utc(tmp_path, mon
     assert row["time_local"] == "2019-10-05T13:06:38" and row["time"] is None
     assert row["year_from"] == "the file's last-write time in UTC (the volume's zone is not known)"
     assert any("can be a year off" in n for n in result.notes)
+
+
+def test_message_repeated_lines_say_how_many_they_stand_for():
+    """The MCP server's round r1110b, item 4: auth.log's 450 "Failed password" lines against btmp's 1,298 failed
+    logins. rsyslog writes "message repeated N times: [MSG]" once for N more of MSG: repeated gives N."""
+    lines = textlogs.parse("Oct  5 11:05:47 web sshd[1521]: Failed password for root from 192.0.2.7 port 1 ssh2\n"
+                           "Oct  5 11:05:50 web sshd[1521]: message repeated 5 times: [ Failed password for root from "
+                           "192.0.2.7 port 1 ssh2]\n")
+    assert [ln.fields.get("repeated") for ln in lines] == [None, 5]
+    assert lines[1].fields["address"] == "192.0.2.7"
+    assert textlogs.parse("Oct  5 11:05:50 web sshd[1]: message repeated 9999999999 times: [ x]\n")[0].fields.get(
+        "repeated") is None                         # more digits than any count: not read as one
