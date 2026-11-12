@@ -2986,7 +2986,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIME] [--before TIME] [--search-once] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -2998,7 +2998,12 @@ like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Librar
 Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
 `--kind` can be given more than once; `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
-unless they say otherwise.
+unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
+within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and `last_time` (the
+latest of their times), in place of one per page load of the results, which lists the address bar's search and the
+results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
+`times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
+`index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out.
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
@@ -3022,7 +3027,9 @@ listed from each (its time to within a second: XP writes each copy's time apart,
   URL's fragment is read before its query string: Google Instant keeps the search actually run there
   (`search?q=earlier...#q=latest`), so a Chromium search row's URL can show an earlier search in its query string
   and still be its own. A Chromium search whose URL row is gone, or is a search engine's page for other terms (its
-  id reused), says so in `state`.
+  id reused), says so in `state`. Then that row's times are another search's, so the search takes its URL, title and
+  times from the URL rows whose own query is its terms; when those have keyword rows of their own, which list their
+  visits, it gives one row with no time that names them; with none, it has no time.
 - **download**: Chromium's `downloads` with the last URL of its `downloads_url_chains` (older History files keep
   the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
   `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.

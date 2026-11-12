@@ -266,8 +266,8 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
-def _opts(path=None, kinds=None, after=None, before=None):
-    return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before)
+def _opts(path=None, kinds=None, after=None, before=None, search_once=False):
+    return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before, search_once=search_once)
 
 
 CHROME = "/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History"
@@ -676,6 +676,65 @@ def test_a_keyword_whose_url_row_is_another_search_is_flagged(tmp_path):
     assert "is gone" in found["gone"].state and found["gone"].url is None
 
 
+def test_a_keyword_on_another_searchs_url_row_takes_its_own_rows_times_or_none(tmp_path):
+    """The MCP server's round r1110, item 7: on the Data Leakage PC, "how to leak a secret" and "cloud storage" were
+    both timed by the visits of a results page for "information leakage cases", the row their url_id names now. A
+    search takes its times from the URL rows whose own query is its terms; with none, it has no time; when those rows
+    have keyword rows of their own, this one points at them instead of listing their visits again."""
+    path = tmp_path / "History"
+    make_chrome(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO urls VALUES (3,'https://www.google.com/search?q=information+leakage+cases','x',1,0,?,0)",
+                (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (10,3,?,0,1)", (WEBKIT + 5,))
+    con.execute("INSERT INTO urls VALUES (4,'https://www.google.com/search?q=how+to+leak+a+secret&oq=how','y',1,0,?,0)",
+                (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (11,4,?,0,1)", (WEBKIT + 7_000_000,))
+    con.execute("INSERT INTO urls VALUES (5,'https://www.google.com/search?q=listed','z',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (12,5,?,0,1)", (WEBKIT + 9_000_000,))
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,5,'listed','listed')")
+    for term in ("how to leak a secret", "cloud storage", "listed"):
+        con.execute("INSERT INTO keyword_search_terms VALUES (2,3,?,?)", (term, term))
+    con.commit()
+    con.close()
+    _, events, _ = _read(path, kinds={"search"})
+    by = {}
+    for e in events:
+        by.setdefault(e.search_terms, []).append(e)
+    (leak,) = by["how to leak a secret"]
+    assert leak.visit_id == 11 and leak.time_ns == browsers.webkit_ns(WEBKIT + 7_000_000) and "q=how+to+leak" in leak.url
+    assert "whose own query is these terms (4)" in leak.state
+    (cloud,) = by["cloud storage"]
+    assert cloud.time_ns is None and "no URL row's query is these terms" in cloud.state
+    assert sorted((e.visit_id or 0, e.time_ns is None) for e in by["listed"]) == [(0, True), (12, False)]
+    assert any("listed with their own keyword rows" in (e.state or "") for e in by["listed"])
+
+
+def test_search_once_gives_one_row_per_terms(tmp_path, monkeypatch):
+    """The MCP server's round r1110, item 7: one search row per page load of the results (the omnibox's and the
+    results page's, each reload) came as near-duplicates. search_once keeps the first, with times_seen and
+    last_time."""
+    path = tmp_path / "History"
+    make_chrome(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO urls VALUES (3,'https://www.google.com/search?q=cdexp+forensics&oq=c','r',1,0,?,0)",
+                (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (10,3,?,0,1)",
+                (WEBKIT + 31_000_000,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (11,2,?,0,1)",
+                (WEBKIT + 400_000_000,))
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,3,'CDEXP forensics','cdexp forensics')")
+    con.commit()
+    con.close()
+    session = _session(tmp_path, monkeypatch, {CHROME: path.read_bytes()})
+    every = [r for r in ops.run_browser_history(session, _opts(kinds=["search"]), lambda m: None).rows]
+    assert len(every) == 3 and all(r["times_seen"] is None for r in every)
+    result = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)
+    (row,) = list(result.rows)
+    assert row["times_seen"] == 3 and row["time"] < row["last_time"] and row["visit_id"] == 2
+    assert result.summary["searches_merged"] == 2 and any("3 search row(s) read as 1" in n for n in result.notes)
+
+
 def test_a_google_instant_url_gives_the_search_in_its_fragment():
     """Google Instant keeps the search actually run in the fragment and the one before in the query string: the
     fragment's is the search (the Data Leakage PC's keyword rows read as stale before)."""
@@ -710,6 +769,10 @@ def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, 
     assert result.summary["same_as"] == {"visit": 1, "search": 1}
     assert any(n.startswith("2 Internet Explorer event(s) are the same visit") for n in result.notes)
     assert set(rows[0]) == set(ops.BROWSER_COLUMNS)
+    # search_once leaves the copy of the search out (the Hacking Case's 8 search rows are its 4 searches)
+    once = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)
+    assert [(r["database"], r["times_seen"]) for r in once.rows] == [(f"{IE_HISTORY}/index.dat", 1)]
+    assert once.summary["searches_merged"] == 1 and any("1 more left out as copies" in n for n in once.notes)
 
 
 def test_a_chromium_search_says_it_is_from_the_browsers_own_table(tmp_path):

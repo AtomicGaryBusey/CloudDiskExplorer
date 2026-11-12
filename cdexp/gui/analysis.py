@@ -61,7 +61,8 @@ KINDS = {
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
                     "free": False, "format": "csv", "output": None}),
-    "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
+    "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
+                               "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "format": "csv", "output": None}),
@@ -394,8 +395,10 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
+            if not isinstance(body.get("search_once", False), bool):
+                raise ApiError(400, "search_once must be true or false", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
-                        after=text("after"), before=text("before"))
+                        after=text("after"), before=text("before"), search_once=body.get("search_once") is True)
         elif kind in ("lnk", "jumplists", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")

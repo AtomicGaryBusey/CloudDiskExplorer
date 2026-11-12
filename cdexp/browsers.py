@@ -119,6 +119,8 @@ class Event:
     mime_type: str | None = None
     user: str | None = None         # the account the record names (WebCache's Visited: USER@), when it names one
     search_from: str | None = None  # a search's terms: the browser's own search table, or decoded from its URL
+    times_seen: int | None = None   # with searches_once: how many search rows of these terms were merged into this one
+    last_ns: int | None = None      # and the latest of their times
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -311,6 +313,31 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
         return kind, []
 
 
+def searches_once(events: list[Event]) -> list[Event]:
+    """One search row per terms (compared casefolded): the first, with times_seen and last_ns, in place of one per page
+    load of the results (the MCP server's round r1110, item 7: the omnibox's and the results page's rows, and each
+    reload, came as near-duplicates). The other kinds are left as they are. `events` are in time order, untimed last,
+    so the first kept has the earliest time."""
+    kept, out = {}, []
+    for e in events:
+        if e.kind != "search":
+            out.append(e)
+            continue
+        key = (e.search_terms or "").casefold().strip()
+        first = kept.get(key)
+        if first is None:
+            e.times_seen, e.last_ns = 1, e.time_ns
+            kept[key] = e
+            out.append(e)
+            continue
+        first.times_seen += 1
+        if e.time_ns is not None and (first.last_ns is None or e.time_ns > first.last_ns):
+            first.last_ns = e.time_ns
+        if e.state and e.state not in (first.state or ""):
+            first.state = "; ".join(filter(None, [first.state, e.state]))[:2000]
+    return out
+
+
 def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event]:
     """The events cleaned, with a search for each visit to a search engine's results (when searches are wanted and
     the history has no search table of its own), only the kinds wanted, sorted by time."""
@@ -422,20 +449,63 @@ def _chromium(db, notes, kinds):
         times = {}
         for v in visits:
             times.setdefault(v.get("url"), []).append(v)
-        for term in _rows(db, "keyword_search_terms", notes):
+        by_query = None         # the URL rows whose own query decodes to each term, worked out when first needed
+
+        def own_rows(said):
+            nonlocal by_query
+            if by_query is None:
+                by_query = {}
+                for uid, row in urls.items():
+                    decoded = search_terms(row.get("url"))
+                    if decoded:
+                        by_query.setdefault(decoded.casefold().strip(), []).append(uid)
+            return sorted({uid for t in said for uid in by_query.get(t, ())})
+
+        terms = _rows(db, "keyword_search_terms", notes)
+        keyed = {(t.get("url_id"), str(t.get(k) or "").casefold().strip()) for t in terms
+                 for k in ("term", "normalized_term")}
+        for term in terms:
             u = urls.get(term.get("url_id"), {})
             # The URL row the term names may not be its own (the cdexp MCP server's round 32): gone, or, its id
             # reused since (Chrome before AUTOINCREMENT on urls), another search whose own terms differ
-            state = None
+            state, seen = None, None
             if not u:
                 state = f"its URL row ({term.get('url_id')}) is gone: the search's URL and visits are not kept"
             else:
                 decoded = search_terms(u.get("url"))
                 said = {str(term.get(k) or "").casefold().strip() for k in ("term", "normalized_term")} - {""}
                 if decoded and decoded.casefold().strip() not in said:
-                    state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}): the "
-                             f"URL, title and times given are that row's, not this search's")
-            seen = times.get(term.get("url_id")) or [None]     # one row per visit of the search's URL
+                    # Its times are another search's (the MCP server's round r1110, item 7: on the Data Leakage PC,
+                    # "how to leak a secret" and "cloud storage" both timed by a results page for "information
+                    # leakage cases"). The term's own results pages, by their query, give its times; with none, it
+                    # has no time rather than that other search's
+                    own = own_rows(said)
+                    listed = [uid for uid in own if any((uid, t) in keyed for t in said)]
+                    own = [uid for uid in own if uid not in listed]     # those give their visits under their own row
+                    if listed and not own:
+                        seen = []
+                        state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}); the "
+                                 f"URL row(s) whose own query is these terms ({', '.join(map(str, listed[:10]))}) "
+                                 f"are listed with their own keyword rows, which give this search's times")
+                        yield Event("search", None, url=u.get("url"), title=u.get("title"),
+                                    search_terms=term.get("term"), state=state,
+                                    search_from="the browser's keyword_search_terms table: the terms as typed")
+                    elif own:
+                        u = urls[own[0]]
+                        seen = [v for uid in own for v in times.get(uid, ())] or [None]
+                        state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}): the "
+                                 f"URL, title and times given are those of the URL row(s) whose own query is these "
+                                 f"terms ({', '.join(map(str, own[:10]))})")
+                    else:
+                        seen = []
+                        state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}), and "
+                                 f"no URL row's query is these terms: the URL and title given are that other "
+                                 f"search's, and the search has no time")
+                        yield Event("search", None, url=u.get("url"), title=u.get("title"),
+                                    search_terms=term.get("term"), state=state,
+                                    search_from="the browser's keyword_search_terms table: the terms as typed")
+            if seen is None:
+                seen = times.get(term.get("url_id")) or [None]     # one row per visit of the search's URL
             for v in seen:
                 yield Event("search", webkit_ns(v.get("visit_time") if v else u.get("last_visit_time")),
                             url=u.get("url"), title=u.get("title"), search_terms=term.get("term"),

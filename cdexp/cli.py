@@ -6123,6 +6123,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
+    p.add_argument("--search-once", action="store_true", help="one search row per terms in each database, at the "
+                                                              "first time, with times_seen and last_time, instead of "
+                                                              "one per page load of the results")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

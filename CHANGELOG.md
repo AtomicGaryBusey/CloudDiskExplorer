@@ -6,6 +6,13 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** a Chromium search whose `keyword_search_terms` row names a URL row now holding another search (its id
+  reused) was given that other search's times: on the Data Leakage PC, "how to leak a secret" and "cloud storage"
+  were both timed by a results page for "information leakage cases". It now takes its URL, title and times from the
+  URL rows whose own query is its terms, or has no time, and `state` says which.
+- **Added:** `browser-history --search-once` (`search_once: true`): one search row per terms in each database, the
+  first, with `times_seen` and `last_time`, in place of one per page load of the results, which came as
+  near-duplicate pairs from the address bar and the results page (feature `browser-search-once`).
 - **Added:** `prefetch`'s `executable_path`, the program's full path from the files it loaded (the header holds only
   its name, cut at 29 characters), and `loaded_only_here`, up to 20 files a run loaded that no other prefetch file of
   the same executable name did. Windows keeps one prefetch file per command line for programs that host others, so

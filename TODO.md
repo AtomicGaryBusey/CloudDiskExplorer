@@ -145,7 +145,7 @@ case), and the messages and docs on private files say what each platform does (p
   search_bytes over a whole disk cut off ("ReadError", read_failed) with no resume point. 4. (done 2026-11-10, `volume-metadata-residue`: ext's label and last mount point, and XFS's label, end at the NUL; the rest is `KEY_residue`) volume_info's `last_mounted_on` read to the field's end, not its
   NUL ("/\u0000arget"). 5. (done 2026-11-11, `zipscan-implausible`) zipscan: the "not both" error when neither path nor disk_offset is given; its 256 MiB cap
   said only afterwards; zip64 locator rows with absurd EOCD offsets in random data, unmarked. 6. (done 2026-11-11, `prefetch-only-here`: they had `file` and `prefetch_hash`, not asked for; now `executable_path` and `loaded_only_here`) prefetch rows with no
-  .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. browser-history: Chrome rows sharing one cut URL
+  .pf name or hash (12 to 15 RUNDLL32.EXE rows not told apart). 7. (done 2026-11-11, `browser-search-once`) browser-history: Chrome rows sharing one cut URL
   with different search_terms; omnibox and results-page near-duplicate pairs. 8. jumplists name IE 11 "Internet
   Explorer 8 / 9" by its AppID. 9. journal: a rename into $Recycle.Bin has no deleted_as "recycled". 10.
   clock-changes: a forward jump after records already stamped past it, unexplained (a note on a jump made at boot).

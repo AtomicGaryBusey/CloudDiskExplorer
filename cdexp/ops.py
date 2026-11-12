@@ -1576,7 +1576,7 @@ def run_pcap(session, opts, log) -> Result:
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
                    "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
-                   "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as"]
+                   "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time"]
 
 
 def run_browser_history(session, opts, log) -> Result:
@@ -1660,6 +1660,8 @@ def run_browser_history(session, opts, log) -> Result:
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
+    once = bool(getattr(opts, "search_once", False))
+    merged = {"searches": 0, "kept": 0, "copies": 0}
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
@@ -1691,11 +1693,15 @@ def run_browser_history(session, opts, log) -> Result:
             folder = path.rsplit("/", 1)[0]
             if any(e.time_ns is None and e.local_ns is not None for e in events):
                 localised(events)
+            counts["events"] += len(events)
+            events = [e for e in events if not (after is not None and (e.time_ns is None or e.time_ns < after) or
+                                                before is not None and (e.time_ns is None or e.time_ns >= before))]
+            if once:
+                before_once = sum(e.kind == "search" for e in events)
+                events = browsers.searches_once(events)
+                merged["searches"] += before_once
+                merged["kept"] += sum(e.kind == "search" for e in events)
             for e in events:
-                counts["events"] += 1
-                if after is not None and (e.time_ns is None or e.time_ns < after) or \
-                        before is not None and (e.time_ns is None or e.time_ns >= before):
-                    continue
                 counts["shown"] += 1
                 same_as = None
                 if kind == "index.dat" and e.time_ns is not None:
@@ -1713,6 +1719,10 @@ def run_browser_history(session, opts, log) -> Result:
                         bucket = ie_seen.setdefault((*who, second), [])
                         if len(bucket) < 64:
                             bucket.append((e.time_ns, path))
+                if once and same_as and e.kind == "search":
+                    counts["shown"] -= 1        # the same visit as a row given already, from another index.dat
+                    merged["copies"] += 1
+                    continue
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
@@ -1722,12 +1732,22 @@ def run_browser_history(session, opts, log) -> Result:
                        "from_visit": e.from_visit, "download_path": e.download_path,
                        "received_bytes": e.received_bytes, "total_bytes": e.total_bytes, "state": e.state,
                        "end_time": cli._time_full(e.end_ns, nine=True)[:-4] + "Z" if e.end_ns is not None else None,
-                       "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as}
+                       "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as,
+                       "times_seen": e.times_seen,
+                       "last_time": cli._time_full(e.last_ns, nine=True)[:-4] + "Z" if e.last_ns is not None else None}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
+        if once:
+            result.summary["searches_merged"] = merged["searches"] - merged["kept"] + merged["copies"]
+            result.notes.append(f"search_once: {merged['searches']} search row(s) read as {merged['kept']}, one per "
+                                f"terms in each history database (compared casefolded), at the first time, with "
+                                f"times_seen and last_time; a search made again later is merged too, so last_time "
+                                f"and times_seen are where to look for it"
+                                + (f"; {merged['copies']} more left out as copies of a search another index.dat "
+                                   f"gave (same_as)" if merged["copies"] else ""))
         if local_only["converted"]:
             result.summary["local_offsets"] = dict(offsets)
             result.notes.append(f"{local_only['converted']} event(s) from weekly MSHist files, which record only the "
