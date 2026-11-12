@@ -4147,6 +4147,34 @@ def run_persistence(session, opts, log) -> Result:
     index = session.index
     every = bool(getattr(opts, "all", False))
     notes: list = []
+    mac_root = any(index.lookup(p) is not None for p in ("/Library/LaunchDaemons", "/System/Library",
+                                                         "/private/var/db"))
+    if not mac_root:
+        # A Linux root: what it starts by itself, and who may log in without a password (linuxpersist.py; the MCP
+        # server's round r1110c, item 3: persistence was macOS only, and said nothing on Linux)
+        from . import linuxpersist
+
+        found, linux_notes, is_linux = linuxpersist.find(session.volume, session.disk, index, every)
+        if is_linux:
+            def linux_rows(result):
+                kinds: Counter = Counter()
+                for row in found:
+                    kinds[row["kind"]] += 1
+                    yield {**{c: None for c in PERSISTENCE_COLUMNS},
+                           **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
+                result.summary.update(system="linux", rows=len(found),
+                                      **{k.replace(" ", "_").replace(".", "_"): v for k, v in sorted(kinds.items())})
+                result.notes.append(
+                    "a Linux root: what it starts by itself and who may log in without a password. One row per cron "
+                    "job, cron script, systemd unit, init script, upstart job, rc.local command, ld.so.preload "
+                    "library and SSH authorized key; schedule is a cron job's time fields, a unit's WantedBy, a "
+                    "script's runlevels, or an authorized key's options; disabled says whether a unit or script "
+                    "is enabled; created and modified are the file's own times (UTC): look first at entries "
+                    "written at the time of an intrusion"
+                    + ("" if every else "; --all adds the packages' units in /lib/systemd/system and "
+                                        "/usr/lib/systemd/system"))
+                result.notes.extend(cli._printable(n) for n in linux_notes)
+            return _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows)
 
     def live(path):
         return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)

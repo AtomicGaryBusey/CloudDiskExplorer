@@ -165,7 +165,7 @@ case), and the messages and docs on private files say what each platform does (p
   /etc/passwd-; moving an account up is a hiding step): a `line_moved` with both lines. 2. (done 2026-11-11: the listing was filtered to FILE_DELETE; lifecycles use the unfiltered pass's pairs) journal lifecycles call a
   replaced Chrome placeholder "deleted" (download.jpg, QCSetup.exe, SDelete.zip: a zero-length file deleted, the live
   file of the same path created within a second): deleted_as "replaced", or a note; c908395 covered only the
-  .crdownload rename. 3. `network` reads only Windows hives (empty `found` on Linux, no note) and `persistence` is
+  .crdownload rename. 3. (done 2026-11-11, `network-linux` and `persistence-linux`; netplan and systemd-networkd files named, not parsed; shell start files, PAM and udev not read) `network` reads only Windows hives (empty `found` on Linux, no note) and `persistence` is
   macOS-only: Linux interfaces, DHCP leases and startup locations (cron, systemd, init.d, rc.local, ld.so.preload,
   authorized_keys), or at least a note naming the platform read. 4. doc-meta's text_preview null with no reason on
   the USB images' $R8FAFWF.doc and NGDC_blank.doc (words 0): a reason. 5. (low) a FAT root's `ls` leaves out the

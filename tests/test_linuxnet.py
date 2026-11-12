@@ -95,3 +95,15 @@ def test_keys_are_never_kept_and_big_files_are_read_in_part(tmp_path, monkeypatc
     began = time.monotonic()
     hostile = 'ATTR{address}=="00:11:22:33:44:55"' * 20000            # no NAME: one long line, skipped
     assert not linuxnet.UDEV_NAME.search(hostile) and time.monotonic() - began < 2
+
+
+def test_secrets_sections_and_hook_commands_are_not_kept():
+    """The commit security review of a6fed61: a keyfile's [vpn-secrets] values, under any key name, and a hook
+    command that carries a key (up iwconfig wlan0 key s:...) were still kept."""
+    vpn = linuxnet.parse_keyfile("[connection]\nid=Work\ntype=vpn\n[vpn]\ngateway=vpn.example.test\n"
+                                 "[vpn-secrets]\nXauth=hunter2secret\ncert-pass=hunter2secret\n", "z")
+    assert vpn["options"]["vpn.gateway"] == "vpn.example.test" and "hunter2secret" not in json.dumps(vpn)
+    (wifi,) = linuxnet.parse_interfaces("iface wlan0 inet dhcp\n  up iwconfig wlan0 key s:hunter2secret\n"
+                                        "  post-up /usr/local/bin/beacon --quiet\n", "x")
+    assert "hunter2secret" not in json.dumps(wifi) and wifi["options"]["up"].startswith("(not shown")
+    assert wifi["options"]["post-up"] == "/usr/local/bin/beacon --quiet"         # a plain hook is evidence: kept

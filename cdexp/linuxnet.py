@@ -35,6 +35,8 @@ LEASE_TIME = re.compile(r"^\d \d{4}/\d\d/\d\d \d\d:\d\d:\d\d$")
 UDEV_MAC = re.compile(r'ATTR\{address\}=="([0-9A-Fa-f:]{17})"')
 UDEV_NAME = re.compile(r'\bNAME="([^"]{1,32})"')
 MAX_LINE = 4096                 # a rule line longer than this is not one udev wrote
+HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
+SECRET_WORD = re.compile(r"(?i)(key|psk|pass|secret|credential|token)")
 # Option names that hold a key or a password (wpa-psk, wireless-key, WPA_PSK, KEY1, password ...): never kept
 SECRET_NAME = re.compile(r"(?i)(psk|pass(?:word|phrase)?|secret|private[-_]?key|wep|(?:^|[-_.])key\d*$|pin$|"
                          r"identity|credential)")
@@ -102,8 +104,14 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
             current = None
         elif current is not None and len(current["options"]) < 64:
             # a Wi-Fi key in the file (wpa-psk, wireless-key) is never kept: only that the option is there
-            current["options"][words[0]] = "(not shown: a key or password)" if SECRET_NAME.search(words[0]) \
-                else " ".join(words[1:])[:500]
+            value = " ".join(words[1:])[:500]
+            if SECRET_NAME.search(words[0]):
+                value = "(not shown: a key or password)"
+            elif words[0] in HOOKS and SECRET_WORD.search(value):
+                # a hook's command can carry a key (up iwconfig wlan0 key s:...): that it is there, not its text
+                # (the commit security review of a6fed61)
+                value = "(not shown: a command that names a key or password; read the file with cat)"
+            current["options"][words[0]] = value
     for item in found:
         options = item["options"]
         item.update(address=options.get("address"), netmask=options.get("netmask"), gateway=options.get("gateway"),
@@ -145,7 +153,9 @@ def parse_keyfile(text: str, source: str) -> dict | None:
             values[f"{section}.{key.strip().lower()}"] = value.strip()[:500]
     if not any(k.startswith("connection.") for k in values):
         return None
-    kept = {k: v for k, v in values.items() if not SECRET_NAME.search(k.split(".", 1)[1])}
+    # no key of a secrets section (vpn-secrets, 802-1x secrets ...), whatever its name (the review of a6fed61)
+    kept = {k: v for k, v in values.items() if not k.split(".", 1)[0].endswith("-secrets")
+            and not SECRET_NAME.search(k.split(".", 1)[1])}
     return {"name": values.get("connection.interface-name") or values.get("connection.id"), "family": "inet",
             "method": values.get("ipv4.method"), "source": source, "line": None,
             "address": values.get("ipv4.address1") or values.get("ipv4.addresses"), "netmask": None,

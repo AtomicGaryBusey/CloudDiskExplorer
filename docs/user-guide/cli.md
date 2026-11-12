@@ -2241,8 +2241,9 @@ sizes included). Not read: the hard link (`HLIndex`) and `VIndex` trees, and a f
 
 ### persistence
 
-macOS persistence: what starts by itself, and what macOS recorded about it. Open the Data volume, or macOS as it
-boots.
+Persistence: what starts by itself. On macOS, with what macOS recorded about it (open the Data volume, or macOS as
+it boots); on a Linux root, its cron jobs, systemd units, init scripts and the like, and its SSH authorized keys
+(below).
 
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
@@ -2274,6 +2275,34 @@ as `sfltool dumpbtm` printed it; the overrides as `launchctl print-disabled` lis
 binary plist) and a login hook made there, read back. Types, flags and dispositions are named where `sfltool` named
 them on the VM (app, agent, daemon, developer, legacy; legacy and sandboxed; enabled, allowed, notified); other bits
 are given as numbers. Cron jobs, configuration profiles and the login items of macOS 12 and earlier are not read yet.
+
+**Linux.** On a volume with a Linux root and no macOS one, the rows are what that system starts by itself and who
+may log in without a password, in the same columns:
+
+- **cron job**: each line of `/etc/crontab` and `/etc/cron.d/*` (their USER field is `user`), of users' crontabs in
+  `/var/spool/cron/crontabs` or `/var/spool/cron` (the file's name is the user); `schedule` is the five time fields
+  or `@reboot` and the like, `program` the command, `path` the file and line. A file in `cron.d` with a dot in its
+  name is not run by cron: a note says so. **anacron job** (`/etc/anacrontab`), **cron script** (each file of
+  `/etc/cron.hourly`, `.daily`, `.weekly`, `.monthly`) and **at job** (queued, named only).
+- **systemd unit**: the unit files of `/etc/systemd/system` and of users' `~/.config/systemd/user`: `program` is
+  its ExecStart lines, `user` its `User=`, `schedule` its WantedBy, and `disabled` whether a link in a `.wants` or
+  `.requires` folder enables it, or that it is masked (a link to `/dev/null`). An enabled unit whose file is a
+  package's (`/lib/systemd/system`) is a row too, its note naming the file. `--all` adds the packages' own units in
+  `/lib/systemd/system` and `/usr/lib/systemd/system` (scope `package`).
+- **init script** (`/etc/init.d/*`: `schedule` the runlevels with an `S` link in `/etc/rcN.d`, `disabled` when
+  none) and **upstart job** (`/etc/init/*.conf`: its `exec` and `start on`).
+- **rc.local command**: each command line of `/etc/rc.local`, not comments or `exit 0`.
+- **ld.so preload**: each library in `/etc/ld.so.preload`, loaded into every program: seldom used at all, and a
+  known place for a rootkit's library.
+- **authorized key**: each key of root's and every `/home` user's `~/.ssh/authorized_keys` and `authorized_keys2`:
+  `program` is its type and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its
+  options (`command="..."`, `from="..."`).
+
+`created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
+intrusion. Shell start files (`~/.bashrc`, `/etc/profile.d`), PAM modules, udev rules, kernel modules and setuid
+files are not read here, which a note says. On the OSDFCon 2019 web server: 161 rows (86 upstart jobs, 45 init
+scripts, 18 cron scripts, 6 cron jobs, 6 systemd units), no authorized key, no `ld.so.preload`, an empty `rc.local`,
+and none written on the day of the attack.
 
 ### fsevents
 

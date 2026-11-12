@@ -6,6 +6,14 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Added:** `persistence` on a Linux root (it was macOS only, and listed nothing there): cron jobs, anacron jobs,
+  cron scripts, systemd units with whether each is enabled or masked, init scripts with their runlevels, upstart
+  jobs, `rc.local` commands, `ld.so.preload` libraries, and SSH authorized keys with their fingerprints and options,
+  each with its file's created and modified times. On the OSDFCon 2019 web server: 161 rows, none written on the day
+  of the attack (feature `persistence-linux`).
+- **Fixed:** the Linux `network` finding kept a key or password in three more places the commit security reviews
+  found: Debian `interfaces` options and Red Hat `ifcfg` values named for one, a NetworkManager keyfile's
+  `-secrets` sections, and a hook command that names one.
 - **Added:** `network` reads a Linux root too (it read only Windows' hives, and said nothing on a Linux volume):
   the host name, the interfaces as configured (Debian's `interfaces`, Red Hat's `ifcfg-*`, NetworkManager's
   keyfiles, never a key), udev's names by MAC, resolvers, `/etc/hosts`, and dhclient's DHCP leases, which say what
