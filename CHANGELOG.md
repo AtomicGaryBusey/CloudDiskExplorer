@@ -94,6 +94,17 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed: records lost when two jobs parsed at once.** dissect.cstruct evaluates a field's size expression with
+  working lists kept on an object every thread shares, so structures read from two threads at the same moment
+  failed, or got a wrong size with no error. In the GUI and its API, where analyses run in threads, event-log
+  records were lost that way: of three runs of the MCP server's round r1112 on the same images, one lost most of
+  two chunks of a Security log, their checksums good. Here, eight threads decoding two small logs lost records in
+  77 of 96 decodes, and in none with the fix (`cdexp/cstructfix.py`, a lock per expression, applied when cdexp is
+  imported). Every dissect parser shares the fault, so other analyses run at the same time can have been affected
+  in the same way; the command line, which parses in one thread, was not. An analysis that reported "a record
+  could not be decoded" on a log whose checksums were good should be run again. Not reported upstream yet.
+- **Changed:** `clock-changes` names the log each of the event-log reader's notes is about, and the note for a
+  record that cannot be decoded says the rest of that one chunk is not read, and the log's other chunks are.
 - **The MCP server's round r1112:** Linux `persistence`'s summary gives `kinds`, each kind as the rows spell it
   ("cron job") with its count: its own keys are names (`cron_job`), and a filter of rows by one matched none.
   `mail`'s note on a message that speaks of an attachment and has none also takes "Here are those documents..."

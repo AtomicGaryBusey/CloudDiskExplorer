@@ -3001,7 +3001,7 @@ read, whatever the file header says, and each chunk's header and records are che
 - a record in a chunk past the ones the file header counts, or numbered at or past its next record number, is
   listed with `recovered` saying why. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's later records are then
+- a chunk or record that fails its checksum, a record that cannot be decoded (the later records of that one chunk are then
   lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.

@@ -290,8 +290,9 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             decoded += 1
             yield _record(raw, number)
     except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
-        problems.append(f"{where}: a record could not be decoded ({type(exc).__name__}); the chunk's later records "
-                        f"are not read")
+        # (said of this chunk alone: "the chunk's later records are not read" was taken for the rest of the log)
+        problems.append(f"{where}: a record could not be decoded ({type(exc).__name__}); the records after it in "
+                        f"this one 64 KiB chunk are not read, and the log's other chunks are")
     if decoded < seen:
         problems.append(f"{where}: {seen} record header(s), {decoded} record(s) decoded")
 

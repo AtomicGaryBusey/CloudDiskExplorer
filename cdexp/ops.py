@@ -6186,7 +6186,12 @@ def run_clock_changes(session, opts, log) -> Result:
         for row in logs:
             try:
                 data = _read_capped(session, row, evtx.MAX_EVTX)
-                records = list(evtx.read(data, problems))
+                told: list = []
+                records = list(evtx.read(data, told))
+                # each of the reader's notes with the log it is about (the MCP server's round r1112: "chunk 2 ..."
+                # named no log, with several logs read)
+                problems.extend(f"{cli._printable(row['path'])}: {t}" for t in told if t != evtx.DIRTY_NOTE)
+                problems.extend(t for t in told if t == evtx.DIRTY_NOTE and t not in problems)
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
                 continue
