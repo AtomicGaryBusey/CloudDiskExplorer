@@ -1340,6 +1340,9 @@ command.
 A directory's own alternate data streams are not among its children. When the listed directory has
 streams (the root directory too: `echo x > C:\:hidden.txt`), `ls` names them in a note on stderr.
 
+On FAT, the root directory's volume label entry (and any deleted label entries) is not a file and is not listed: a
+note on the root's listing names it, with when it was written; `volinfo` gives the same.
+
 On ext, a deleted file's name is not in the index: ext keeps it only in the slack of its folder's directory blocks,
 where a live entry's record grew over it. `ls` of a live folder reads those blocks (up to 1,024) and lists the deleted
 names left there (up to 4,096), after the indexed entries, marked deleted, each with the inode number it named. While

@@ -757,6 +757,9 @@ class App:
             note = note or slack_note or (f"{len(slack)} deleted name(s) from this folder's directory blocks' slack, "
                                           f"after its indexed entries; each names an inode (@N reads it)"
                                           if slack else None)
+        if entry["kind"] == "dir" and fs_type == "fat" and entry["path"] == "/" and not note and not offset:
+            with state.fs_lock:         # the root's label entries, which are not files and are not listed
+                note = cli.fat_label_note(state.open_volume(), entry)
         listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)

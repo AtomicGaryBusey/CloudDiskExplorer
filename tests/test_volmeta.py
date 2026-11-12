@@ -331,3 +331,25 @@ def test_serials_as_windows_reads_them(tmp_path):
     for label in ("0", "1", "2"):
         meta = _meta(path, label)["fields"]
         assert {k: meta[k] for k in expected[label]} == expected[label], label
+
+
+def test_ls_of_a_fat_root_says_its_label_entry_is_not_listed(images, env, capsys, server):
+    """The MCP server's round r1110c, item 5: a FAT root's listing left out the volume label entry and said nothing,
+    so the label showed only in volinfo. A note on the root's listing names it (and deleted label entries)."""
+    image = images / "fat12.img"
+    cli.main(["ls", str(image), "/"])
+    said = capsys.readouterr().err
+    assert "the root directory also holds a volume label entry, 'FLOPPYLBL'" in said and "are not listed" in said
+    server.json("POST", "/api/disks", {"name": "f", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/f")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("f", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    response, _ = server.request("GET", vol_url("f", label, "ls", path="/"))
+    from urllib.parse import unquote
+
+    assert "a volume label entry, 'FLOPPYLBL'" in unquote(response.getheader("X-Cdexp-Note") or "")
+    assert cli.fat_label_note(types_ns(fs_type="ext"), {"kind": "dir", "path": "/"}) is None
+
+
+def types_ns(**kw):
+    return SimpleNamespace(**kw)

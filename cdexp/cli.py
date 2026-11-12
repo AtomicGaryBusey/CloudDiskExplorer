@@ -1491,6 +1491,31 @@ def carved_ext_entry(volume, ref: int) -> dict | None:
                                                    "inode": ref})
 
 
+def fat_label_note(volume, folder: dict) -> str | None:
+    """FAT: a note for a listing of the root directory, which holds volume label entries (live, and deleted ones)
+    that are not files and are not listed (the MCP server's round r1110c, item 5: a label showed only in volinfo).
+    None for another folder or file system, or a root with none."""
+    if volume is None or volume.fs_type != "fat" or folder["kind"] != "dir" or folder["path"] != "/":
+        return None
+    from . import volmeta
+
+    fields, notes = {}, []
+    try:
+        volmeta._fat(volume, fields, notes)
+    except Exception:
+        return None
+    said = []
+    if fields.get("label") is not None:
+        said.append(f"a volume label entry, {fields['label']!r}"
+                    + (f" (written {fields['label_written_local']}, the writer's clock)"
+                       if fields.get("label_written_local") else ""))
+    said += [n for n in notes if n.startswith("deleted volume label entries")]
+    if not said:
+        return None
+    return ("the root directory also holds " + "; and ".join(said) + ": label entries are not files and are not "
+            "listed (volinfo gives them, and read --fat-entries the root's raw entries)")
+
+
 def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     """ext: the deleted names a folder's own directory blocks still hold (extdeleted.dir_entries' slack), as deleted
     index-row-shaped entries under it, each with its inode's fields while that inode is still a deleted one (the MCP
@@ -2087,6 +2112,9 @@ def cmd_ls(args):
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"])
                                                         if entry["kind"] == "dir" else None) or slack_note
+    label_note = fat_label_note(session.volume, entry)
+    if label_note:
+        log(f"note: {_shown(entry['path'], path=True)}: {_printable(label_note)}")
     if why:
         log(f"note: {_shown(entry['path'], path=True)}: {_printable(why)}")
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}

@@ -6,6 +6,9 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### The MCP server's round r1110
+- **Fixed:** `ls` of a FAT volume's root said nothing of its volume label entry, which is not a file and is not
+  listed, so a label showed only in `volinfo`. A note on the root's listing (the API's `X-Cdexp-Note`) names the
+  label entry, when it was written, and any deleted label entries.
 - **Added:** `diff`'s summary says where each side was compared from (`roots`: `a`, `b`, and `a_chosen`, `b_chosen`
   when diff picked a Time Machine backup's folder by itself), as paths, `--under` and `--exclude` are relative to
   those folders: an absolute-path exclude does not match such a side.
