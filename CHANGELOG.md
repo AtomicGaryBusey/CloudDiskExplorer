@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Tested:** the full suite on 4e9c049: 3,263 passed, 27 skipped, none failed (macOS, four parts); the GUI sweep on
+  the same commit: 402 of 402 checks, with a sample of its sheets looked at (no front-end file changed since the
+  sweep of 259157f).
 - **Changed:** `udf-history`'s reading line gives the bytes there are to read, "B of T bytes", when it hashes or
   extracts, as `fat-orphans` does (asked by the cdexp MCP server, which estimates the time left from it).
 - **Changed:** `journal --lifecycles`: a file deleted where it lay inside a Recycle Bin, with no rename of its own
