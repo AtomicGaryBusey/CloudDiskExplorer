@@ -9386,6 +9386,21 @@ def _side_time(session) -> tuple[int | None, str | None, bool]:
     return None, None, False
 
 
+def _newest_entry_time(session, no_later_than: int) -> int | None:
+    """The latest modified, changed or created time among a side's live entries that is not after `no_later_than`
+    (its own image's acquisition: a time after that is not one the image can hold truly); None when its index
+    cannot be asked."""
+    try:
+        row = session.index.db.execute(
+            "SELECT MAX(mtime), MAX(ctime), MAX(btime) FROM (SELECT CASE WHEN mtime <= :t THEN mtime END AS mtime, "
+            "CASE WHEN ctime <= :t THEN ctime END AS ctime, CASE WHEN btime <= :t THEN btime END AS btime "
+            "FROM entries WHERE deleted = 0)", {"t": no_later_than}).fetchone()
+    except Exception:
+        return None
+    times = [t for t in (row or ()) if isinstance(t, int)]
+    return max(times) if times else None
+
+
 def diff_order(a, b) -> dict:
     """Which side of a diff shows the earlier moment: {"older": "A", "B" or None, "basis": why}. A shadow copy is older
     than the volume it is a copy of (the same source, its base label) even when no acquisition time is known; else
@@ -9407,10 +9422,25 @@ def diff_order(a, b) -> dict:
             (first == "B" and bound_b and not bound_a)
         if certain:
             return {"older": first, "basis": f"A: {why_a}; B: {why_b}"}
-        return {"older": None, "images_older": first,
-                "basis": f"not known for certain: A: {why_a}; B: {why_b}. An inner disk shows a moment no later than "
-                         f"its image's acquisition, and possibly much earlier, so these times do not order the "
-                         f"sides; side {first}'s image was acquired first"}
+        found = {"older": None, "images_older": first,
+                 "basis": f"not known for certain: A: {why_a}; B: {why_b}. An inner disk shows a moment no later than "
+                          f"its image's acquisition, and possibly much earlier, so these times do not order the "
+                          f"sides; side {first}'s image was acquired first"}
+        # What the sides' own contents say, as an inference and never as `older`: when the side whose image was
+        # acquired later holds entries dated after the other side's image was acquired, it was written to after
+        # that, so it shows the later moment, if those dates are true. (The cdexp MCP server's rounds r1110b to
+        # r1113: two VMDKs in two USB images, "older is null even though the two outer images are clearly
+        # ordered", and each run worked the order out by hand.)
+        later, bound = (b, ta) if first == "A" else (a, tb)
+        newest = _newest_entry_time(later, tb if first == "A" else ta)
+        if newest is not None and newest > bound:
+            other = "B" if first == "A" else "A"
+            found["likely_older"] = first
+            found["basis"] += (f". Likely {first}: side {other} holds entries dated up to {cli._time(newest)}, after "
+                               f"side {first}'s image was acquired, so side {other} was written to after that; an "
+                               f"inference from file times, which can be set, and from a guest's clock, which "
+                               f"can be wrong")
+        return found
     if ta is not None and tb is not None and (bound_a or bound_b):
         # the same time, one of them a bound: not "the same moment" (two inner disks of one image)
         return {"older": None, "basis": f"not known: A: {why_a}; B: {why_b}. An inner disk shows a moment no later "

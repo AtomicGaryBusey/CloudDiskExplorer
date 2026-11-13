@@ -637,6 +637,22 @@ def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
     assert _diff(inner(a, earlier), exact(b, later))[2].summary["sides_order"]["older"] == "A"
     unsure = _diff(inner(a, later), exact(b, earlier))[2].summary["sides_order"]
     assert unsure["older"] is None and unsure["images_older"] == "B"
+    # What the contents say, as an inference beside it (the MCP server's rounds to r1113: "older is null even though
+    # the two outer images are clearly ordered"): the side whose image was acquired later holds a file dated after
+    # the other side's image was acquired, so it was written to after that. `older` stays null.
+    import datetime
+
+    def ns(text):
+        return int(datetime.datetime.fromisoformat(text + "+00:00").timestamp()) * 1_000_000_000
+    between, after_both = ns("2012-07-10T09:00:00"), ns("2013-01-01T00:00:00")
+    written = _index(tmp_path / "w", [("/x.txt", "file", 1, 1, SEC, SEC, 0),
+                                      ("/late.txt", "file", 1, 2, between, between, 0),
+                                      ("/forged.txt", "file", 1, 3, after_both, after_both, 0)])
+    likely = _diff(inner(written, later), inner(b, earlier, container=False))[2].summary["sides_order"]
+    assert likely["older"] is None and likely["images_older"] == "B" and likely["likely_older"] == "B"
+    assert "Likely B: side A holds entries dated up to 2012-07-10" in likely["basis"]       # not the 2013 one
+    assert "an inference from file times, which can be set" in likely["basis"]
+    assert "likely_older" not in order and "likely_older" not in unsure
 
 
 def test_the_summary_says_where_each_side_was_compared_from(tmp_path):

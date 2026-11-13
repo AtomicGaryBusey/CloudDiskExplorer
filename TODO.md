@@ -225,7 +225,8 @@ case), and the messages and docs on private files say what each platform does (p
     text of
     a .ppt's earlier edits appears in previews (needs a real .ppt); netplan and
     systemd-networkd are still not parsed.
-  - From the MCP server's r1113 score, recurring and not done: inner disks' `sides_order` (USB 3/3); the
+  - From the MCP server's r1113 score, recurring: inner disks' `sides_order` (done 2026-11-12:
+    `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
     fat-orphans time estimate (390 s against about 2 minutes); a prefetch names-only mode. `unread_bytes` on
     fat-orphans, ext-deleted, f2fs-deleted and reiserfs-deleted rows.
   - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),

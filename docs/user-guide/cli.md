@@ -5236,7 +5236,10 @@ images' as their headers say). An inner disk (`inner:DISK#PATH`, a VMDK in an E0
 takes the acquisition of the image it is a file in. That is a bound, not the moment: its contents are no later than
 that, and can be much earlier. So an inner disk is the earlier side only when its image was acquired before the
 other side's own exact time; two inner disks, or an inner disk whose image was acquired after the other side, are
-not ordered (`older` null), and `images_older` says which image was acquired first. `basis` says all this, and the
+not ordered (`older` null), and `images_older` says which image was acquired first. `likely_older` is given
+beside them, as an inference and never as `older`, when the side whose image was acquired later holds entries dated
+after the other side's image was acquired: it was then written to after that, if those file times are true (they
+can be set, and a guest's clock can be wrong). `basis` says all this, and the
 summary's `acquired_from` names whose time each side's is. When B is the earlier, a note says so: `added` then means in the earlier side only.
 `--older-first` swaps the sides in that case, with their roots and labels, so the changes read forward in time
 (`swapped` true, and a note).
