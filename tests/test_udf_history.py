@@ -249,3 +249,30 @@ def test_the_files_found_are_read_with_progress(env, disc, capsys):
     cli.main(["udf-history", "--format", "json", str(disc)])
     said = capsys.readouterr().err
     assert re.search(r"read 0 of \d+ file entries found, 0 bytes", said)
+
+
+def test_unread_bytes_counts_a_runs_bytes_in_sectors_the_image_could_not_read():
+    """The MCP server's round r1113: a recovered file's row said runs_complete and gave a sha256 with nothing on
+    sectors the image's acquisition could not read (zeros in the image)."""
+    import types
+
+    from cdexp import ops
+
+    class Image:                    # sectors 100 to 103 and 200 not read, 2048 bytes each
+        sector_size = 2048
+
+        def unread_sectors(self, offset, length):
+            bad = [(100, 4), (200, 1)]
+            first, last = offset // 2048, (offset + length - 1) // 2048
+            return [(s, c) for s, c in bad if s <= last and s + c > first]
+
+    def session(image, contiguous=True, offset=0):
+        return types.SimpleNamespace(disk=image, volume=types.SimpleNamespace(is_contiguous=contiguous, offset=offset))
+    count = ops.unread_in_runs
+    assert count(session(Image()), [(0, 2048 * 50)]) == 0
+    assert count(session(Image()), [(2048 * 99, 2048 * 3)]) == 2048 * 2             # sectors 100 and 101 of the run
+    assert count(session(Image()), [(2048 * 101 + 100, 500)]) == 500                # inside one unread sector
+    assert count(session(Image()), [(0, 2048 * 300), (None, 4096)]) == 2048 * 5     # every one; a hole has none
+    assert count(session(Image(), offset=2048 * 100), [(0, 2048 * 2)]) == 2048 * 2  # the volume's place on the disk
+    assert count(session(object()), [(0, 4096)]) is None                            # an image with no such record
+    assert count(session(Image(), contiguous=False), [(0, 4096)]) is None

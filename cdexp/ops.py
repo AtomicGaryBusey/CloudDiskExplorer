@@ -7259,8 +7259,40 @@ def run_f2fs_deleted(session, opts, log) -> Result:
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
                        "unique_id", "entry_offset", "versions",
-                       "contents", "inside", "data_runs", "data_map", "runs_complete", "modified", "created", "changed",
-                       "accessed", "sha256", "extracted"]
+                       "contents", "inside", "data_runs", "data_map", "runs_complete", "unread_bytes", "modified",
+                       "created", "changed", "accessed", "sha256", "extracted"]
+
+
+def unread_in_runs(session, runs) -> int | None:
+    """How many bytes of these runs of the volume [(offset, length)] lie in sectors the disk image says its
+    acquisition could not read (EWF's error2, AFF's missing pages, AFF4's unreadable data: zeros in the image,
+    not the disk's bytes). None when the image keeps no such record, or the volume is not one range of the disk.
+    A recovered file's row said its runs were complete and gave a hash, with nothing on whether the hash is of such
+    zeros (the cdexp MCP server's round r1113, the Data Leakage case's rm3)."""
+    disk, volume = session.disk, session.volume
+    unread = getattr(disk, "unread_sectors", None)
+    if unread is None or not getattr(volume, "is_contiguous", False):
+        return None
+    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
+                                                           "bytes_per_sector", None)
+    if not isinstance(sector, int) or sector <= 0:
+        return None
+    total = 0
+    try:
+        for offset, length in runs:
+            if offset is None or length <= 0:
+                continue
+            lo, hi = volume.offset + offset, volume.offset + offset + length
+            spans = sorted({(first * sector, (first + count) * sector) for first, count in unread(lo, length)})
+            reached = lo
+            for start, end in spans:
+                start, end = max(start, reached), min(end, hi)
+                if end > start:
+                    total += end - start
+                    reached = end
+    except Exception:
+        return None
+    return total
 
 
 def run_udf_history(session, opts, log) -> Result:
@@ -7310,6 +7342,8 @@ def run_udf_history(session, opts, log) -> Result:
         return (f"{files} file(s) ({recorded} with data recorded) and {folders} folder(s) under it: the rows whose "
                 f"path starts with {item.path.rstrip('/')}/")
 
+    unread_rows = [0]       # rows whose runs hold sectors the image's acquisition could not read
+
     def rows():
         tick = _reading_progress(log, len(found), "file entries found")
         tick(0, force=True)
@@ -7355,6 +7389,12 @@ def run_udf_history(session, opts, log) -> Result:
             if version.embedded is not None:
                 pieces = [(0, version.size, None, version.embedded)]
             _, data_map, complete = _run_columns(pieces, version.size or 0)
+
+            def unread_counted(runs):
+                found_unread = unread_in_runs(session, [(o, n) for o, n in runs if o is not None])
+                if found_unread:
+                    unread_rows[0] += 1
+                return found_unread
             yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
                    "size": None if version.is_dir else version.size, **kind,
                    "earlier_names": " | ".join(item.names[:-1]) or None,
@@ -7363,6 +7403,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "versions": item.versions, "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,
+                   "unread_bytes": None if version.is_dir else unread_counted(version.runs),
                    "modified": cli._time_full(times.get("mtime")), "created": cli._time_full(times.get("btime")),
                    "changed": cli._time_full(times.get("ctime")), "accessed": cli._time_full(times.get("atime")),
                    "sha256": digest, "extracted": str(target) if target else None}
@@ -7376,6 +7417,16 @@ def run_udf_history(session, opts, log) -> Result:
                             f"its place in the file (FILEOFF@VOLOFF+LEN) and runs_complete whether they cover it. "
                             f"A row's file opens as @at:ENTRY_OFFSET (its File Entry, by entry_offset) in cat, stat, "
                             f"cp and the API's entry, download-ticket and download")
+        if unread_in_runs(session, []) is None:
+            result.notes.append("unread_bytes is empty: this image keeps no record of sectors its acquisition could "
+                                "not read (or the volume is not one range of the disk), so whether a row's runs "
+                                "hold such sectors is not known from it")
+        else:
+            result.summary["rows_with_unread_bytes"] = unread_rows[0]
+            result.notes.append(f"unread_bytes is how many bytes of a row's runs lie in sectors the image says its "
+                                f"acquisition could not read: zeros in the image, not the disc's bytes, so such a "
+                                f"row's contents and sha256 are of the image, with those zeros in them, whatever "
+                                f"runs_complete says. {unread_rows[0]} row(s) have some")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")

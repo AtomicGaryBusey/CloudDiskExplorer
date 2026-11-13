@@ -4337,6 +4337,7 @@ the current tree does not reach, with:
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
 | `data_map`, `runs_complete` | each recorded run with its place in the file, `FILEOFF@VOLOFF+LEN` (an unrecorded extent never moves a later run), and whether the runs cover the whole file |
+| `unread_bytes` | how many bytes of the file's runs lie in sectors the disk image says its acquisition could not read (EWF, AFF, AFF4): zeros in the image, not the disc's bytes, so the contents and the `sha256` have those zeros in them whatever `runs_complete` says. Empty when the image keeps no such record (a raw image); a note says which |
 | times, `size` | From its latest File Entry that has recorded extents |
 
 Each file whose data is recorded also gets `file_type` and `type_mismatch` (see [File types](#file-types)) and its
