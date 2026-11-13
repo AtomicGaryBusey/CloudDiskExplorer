@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** a `diff` that looks inside changed disk images set the job's progress back to 0 for each image (the
+  inner comparison's own progress lines moved it). `allocated` of a deleted file is documented as what its entry
+  still points at, which another file may hold now. Both from the review's open list.
 - **Tested:** the full suite on 754258e: 3,248 passed, 27 skipped, none failed (macOS, four parts). Named to the
   MCP server as the commit for its final evaluation round.
 - **Fixed:** `doc-meta`: an Office 97-2003 document whose text stream is there and cannot be read (a broken

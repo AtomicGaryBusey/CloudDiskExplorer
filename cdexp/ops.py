@@ -9238,8 +9238,15 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
     rows = []
     nested = argparse.Namespace(**{**vars(opts), "into_images": False, "root_a": None, "root_b": None,
                                    "under": None, "exclude": None, "label_a": None, "label_b": None})
-    for before, after in images[:MAX_INNER_DIFFS]:
+    looked = images[:MAX_INNER_DIFFS]
+    for number, (before, after) in enumerate(looked, 1):
         sides = []
+
+        def inner_log(message: str, number=number) -> None:
+            # An inner comparison's own "checked N of M" lines are of that image alone: at a line's start they
+            # set the whole job's progress, which went back to 0 for each image (suspected by the adversarial
+            # review of 2026-11-12, and so). Behind this prefix they are said and move nothing.
+            log(f"inside image {number} of {len(looked)}: {message}")
         try:
             from . import inner as inner_mod
 
@@ -9252,7 +9259,7 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
                                      "unambiguously: compare it by hand")
                 log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
                 sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
-            result = run_diff(*sides, nested, log)
+            result = run_diff(*sides, nested, inner_log)
             found = list(result.rows)
         except (SystemExit, Exception) as exc:   # a damaged or locked image: said, the rest of the diff kept
             message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"

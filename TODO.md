@@ -207,12 +207,12 @@ case), and the messages and docs on private files say what each platform does (p
   - Settled: `allocated=1` on ISO 9660, HFS+ and UDF 2.50 test images gives every file at least its size (no
     undercount seen; 1,837 files); sysklogd's "last message repeated N times" is read now; a Chromium URL with
     other terms in its query than its fragment is the fragment's search, and the row says so; a .ppt master's
-    text comes last and marked; a document stream that is there and cannot be read is said to be damaged.
+    text comes last and marked; a document stream that is there and cannot be read is said to be damaged; a nested `diff --into-images`
+    no longer sets the job's progress back for each image; `allocated` of a deleted file is documented as what
+    its entry still points at.
   - Still open and unverified: `allocated` is null for every file on APFS and on the UDF 2.01 test image (no runs
-    from those readers: a gap, not an undercount), and counts a deleted file's runs though another file may hold
-    them now; clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
-    record numbers than the change (a false slow_since: needs a real System.evtx); a nested `diff --into-images`
-    restarts its progress at 0; a raw download's wait can pass 240 s by a round of Retry-After sleeps (up to
+    from those readers: a gap, not an undercount); clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
+    record numbers than the change (a false slow_since: needs a real System.evtx); a raw download's wait can pass 240 s by a round of Retry-After sleeps (up to
     4 x 60 s) on top of its timeouts, and the budget is per request, not per body read; files inside a folder
     that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
     text of

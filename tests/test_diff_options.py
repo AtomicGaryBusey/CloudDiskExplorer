@@ -446,8 +446,22 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
     cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json"])
     plain = json.loads(capsys.readouterr().out)
     assert [r["path"] for r in plain] == ["/disk.img"] and "(or --into-images)" in plain[0]["detail"]
+    real = ops.run_diff
+
+    said = []
+
+    def chatty(*args, **kwargs):            # an inner comparison that reports its progress, as a large one does
+        log = args[3] if len(args) > 3 else kwargs.get("log")
+        if getattr(args[2], "into_images", False):      # the outer comparison: its log is listened to
+            return real(args[0], args[1], args[2], said.append)
+        log("checked 1 of 2 files")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(ops, "run_diff", chatty)
     cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json", "--into-images"])
+    monkeypatch.setattr(ops, "run_diff", real)
     captured = capsys.readouterr()
+    # the inner comparison's progress line comes behind a prefix, so it cannot set the whole job's progress back
+    assert "inside image 1 of 1: checked 1 of 2 files" in said and "checked 1 of 2 files" not in said
     rows = {r["path"]: r for r in json.loads(captured.out)}
     assert rows["/disk.img"]["detail"].endswith("a disk image: its contents are compared below, as IMAGE#PATH")
     inner = rows["/disk.img#/home/alice/notes.txt"]
@@ -695,3 +709,13 @@ def test_two_inner_disks_of_one_image_are_not_the_same_moment(tmp_path):
         return found
     order = _diff(inner(), inner())[2].summary["sides_order"]
     assert order["older"] is None and order["basis"].startswith("not known: A: acquired")
+
+
+def test_an_inner_comparisons_progress_lines_do_not_move_the_jobs():
+    """Suspected by the adversarial review of 2026-11-12: a nested comparison's "checked N of M" lines, logged as
+    they were, set the whole job's progress back to 0 for each image. (The nested diff test above checks the prefix
+    on a real run.)"""
+    from cdexp.gui.analysis import progress_of
+
+    assert progress_of("checked 5 of 10 files") == 0.5
+    assert progress_of("inside image 1 of 3: checked 5 of 10 files") is None

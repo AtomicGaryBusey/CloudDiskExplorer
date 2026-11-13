@@ -966,7 +966,8 @@ before that limit, so the limit counts only entries that pass them all. The resp
 
 The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
 
-`allocated=1` adds `allocated` to each file found: the bytes its contents take on the volume, the sum of its data
+`allocated=1` adds `allocated` to each file found: the bytes its contents take on the volume (for a deleted file,
+took: another file may hold those blocks now, and the figure is what its entry still points at), the sum of its data
 runs that are on the disk (a sparse file's holes take none; a compressed file's runs are the compressed ones), which
 is what reading it whole reads from the disk. It can be more than `size` (the last cluster's end) or far less. `0`
 for an empty file; null for a directory, and where it is not known: contents kept in the file's own record (NTFS
