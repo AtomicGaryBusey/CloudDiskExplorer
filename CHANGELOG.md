@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** Linux `network` reads systemd-networkd's `.network` files (in `/etc`, `/usr/lib`, `/lib` and `/run`
+  `systemd/network`): the interface matched, DHCP or its addresses, gateway and DNS, with any setting not known to
+  hold no key named and its value not shown. They were named in a note only (the review's open list). `.netdev`
+  files, which can hold a WireGuard or MACsec key, and netplan's YAML are still named and not read. Checked on
+  hand-written files only: no test image here has a networkd configuration.
 - **Checked:** the outage waits against a second kind of real outage: a web server that stays up and answers every
   request with HTTP 503 for a while, then recovers. The job waits, names the failure without the host, recovers and
   gives the same result as a local scan (`tests/test_outage_real.py`). A source that accepts the connection and

@@ -3,7 +3,8 @@
 - the host name: /etc/hostname (Debian, systemd), HOSTNAME= in /etc/sysconfig/network (Red Hat), /etc/HOSTNAME (SUSE);
 - interfaces as configured: Debian's /etc/network/interfaces and interfaces.d/* (`iface NAME FAMILY METHOD` and the
   options under it), Red Hat's /etc/sysconfig/network-scripts/ifcfg-* (KEY=VALUE), NetworkManager's keyfiles in
-  /etc/NetworkManager/system-connections (INI). netplan's YAML (/etc/netplan/*.yaml) and systemd-networkd's .network
+  /etc/NetworkManager/system-connections (INI), systemd-networkd's .network files (INI). netplan's YAML
+  (/etc/netplan/*.yaml) and systemd-networkd's .netdev and .link
   files are named, not parsed;
 - DHCP leases, which say what addresses the machine actually had and when: dhclient's lease files in /var/lib/dhcp,
   /var/lib/dhclient and /var/lib/NetworkManager (`lease { ... }` blocks; renew, rebind and expire are written in UTC,
@@ -323,6 +324,53 @@ def parse_keyfile(text: str, source: str) -> dict | None:
             "ssid": values.get("wifi.ssid"), "connection_type": values.get("connection.type"), "options": kept}
 
 
+# systemd-networkd's .network settings shown with their values: the ones that name or address an interface. Any other
+# is named with its value not shown, as elsewhere, free text such as Description too (a .network file holds no key as
+# a rule; a .netdev does: WireGuard's
+# PrivateKey and PresharedKey, MACsec's keys, which is why .netdev files are named and not read)
+NETWORKD_SHOWN = re.compile(r"^(?:match\.(?:name|macaddress|type|driver|path)|network\.(?:dhcp|address|gateway|dns|"
+                            r"domains|ntp|bridge|bond|vlan|ipforward|linklocaladdressing|ipv6acceptra)|"
+                            r"address\.(?:address|peer|label)|route\.(?:gateway|destination|metric)|"
+                            r"link\.(?:mtubytes|macaddress|requiredforonline)|dhcp\.(?:usedns|usehostname|hostname|"
+                            r"routemetric)|dhcpv4\.(?:usedns|usehostname|hostname|routemetric))$")
+
+
+def parse_networkd(text: str, source: str) -> dict | None:
+    """A systemd-networkd .network file (systemd.network(5): INI, a setting may be given more than once): the
+    interface it matches, whether it takes DHCP, its addresses, gateway and DNS. None when it has no [Match] or
+    [Network] section (not a .network file's shape)."""
+    section, values = None, {}
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+        elif "=" in line and not line.startswith(("#", ";")) and section:
+            key, _, value = line.partition("=")
+            name = f"{section}.{key.strip().lower()}"
+            if not re.fullmatch(r"[a-z0-9]{1,32}\.[a-z0-9]{1,48}", name):
+                name = "(settings whose names are not shown)"       # a name that is no setting's can hold anything
+            if name in values or len(values) < 256:
+                values.setdefault(name, []).append(value.strip()[:300])
+    if not any(k.startswith(("match.", "network.")) for k in values):
+        return None
+
+    def first(key):
+        return (values.get(key) or [None])[0]
+
+    def every(*keys):
+        found = [v for key in keys for v in values.get(key, []) if v]
+        return ", ".join(found[:16]) or None
+    dhcp = (first("network.dhcp") or "").lower()
+    addresses = every("network.address", "address.address")
+    kept = {k: (", ".join(v[:16])[:500] if NETWORKD_SHOWN.match(k) else NOT_SHOWN) if not k.startswith("(")
+            else str(len(v)) for k, v in values.items()}
+    return {"name": every("match.name") or every("match.macaddress") or "(any interface: no Name in [Match])",
+            "family": "inet", "method": "dhcp" if dhcp in ("yes", "true", "ipv4", "ipv6", "both", "1", "on") else
+            "static" if addresses else None, "source": source, "line": None, "address": addresses, "netmask": None,
+            "gateway": every("network.gateway", "route.gateway"), "dns": every("network.dns"),
+            "mac": every("match.macaddress", "link.macaddress"), "at_boot": True, "options": kept}
+
+
 def _lease_time(value: str) -> str | None:
     """dhclient's `W YYYY/MM/DD HH:MM:SS` (UTC), `epoch N`, or `never`, as ISO 8601 UTC; None for anything else."""
     value = value.strip()
@@ -448,12 +496,23 @@ def find_network(volume, disk, index) -> list[dict]:
             found = parsed(parse_keyfile, text, row) if text else None
             if found:
                 interfaces.append(found)
-    not_parsed = [row["path"] for folder in ("/etc/netplan", "/etc/systemd/network")
-                  for row in _children(index, folder, notes) if row["kind"] == "file"
-                  and row["name"].endswith((".yaml", ".yml", ".network"))]
+    not_parsed = []
+    for folder in ("/etc/systemd/network", "/usr/lib/systemd/network", "/lib/systemd/network", "/run/systemd/network"):
+        for row in _children(index, folder, notes):
+            if row["kind"] != "file":
+                continue
+            if row["name"].endswith(".network"):        # systemd-networkd: read (INI)
+                text = _text(volume, disk, row, notes)
+                found = parsed(parse_networkd, text, row) if text else None
+                if found:
+                    interfaces.append(found)
+            elif row["name"].endswith((".netdev", ".link")) and folder == "/etc/systemd/network":
+                not_parsed.append(row["path"])          # a .netdev can hold a WireGuard or MACsec key: named only
+    not_parsed += [row["path"] for row in _children(index, "/etc/netplan", notes)
+                   if row["kind"] == "file" and row["name"].endswith((".yaml", ".yml"))]
     if not_parsed:
-        notes.append("not parsed here (netplan's YAML, systemd-networkd's files); read them with cat: "
-                     + ", ".join(not_parsed[:20]))
+        notes.append("not parsed here (netplan's YAML; systemd-networkd's .netdev and .link files, of which a "
+                     ".netdev can hold a key); read them with cat: " + ", ".join(not_parsed[:20]))
 
     leases: list = []
     for folder in LEASE_FOLDERS:

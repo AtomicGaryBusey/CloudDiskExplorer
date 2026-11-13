@@ -223,8 +223,9 @@ case), and the messages and docs on private files say what each platform does (p
     record numbers than the change (a false slow_since: needs a real System.evtx); files inside a folder
     that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
     text of
-    a .ppt's earlier edits appears in previews (needs a real .ppt); netplan and
-    systemd-networkd are still not parsed.
+    a .ppt's earlier edits appears in previews (needs a real .ppt); netplan is still not parsed (no YAML
+    reader here), nor systemd-networkd's .netdev and .link files (its .network files are read since 2026-11-12,
+    on hand-written files only).
   - From the MCP server's r1113 score, recurring: inner disks' `sides_order` (done 2026-11-12:
     `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
     fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery

@@ -258,3 +258,25 @@ def test_hooks_under_the_third_adversarial_review():
     huge = "".join("  up /bin/echo " + "a" * 4000 + "\n" for _ in range(8))
     assert options(huge)["up"].endswith(linuxnet.CUT) and len(options(huge)["up"]) < 17_000
     assert options("  up /bin/echo " + "a" * 9000 + "\n")["up"].endswith(linuxnet.CUT)
+
+
+def test_systemd_networkd_network_files_are_read_and_no_key_is_shown():
+    """From the review's open list: systemd-networkd's files were named, not parsed. A .network file (INI, a setting
+    given more than once) gives its interface, DHCP or addresses, gateway and DNS; any setting not known to hold no
+    key is named with its value not shown, and a setting whose name is no setting's is counted."""
+    key = "Tr0ub4dor"
+    text = ("[Match]\nName=eth0\n\n[Network]\nDHCP=no\nAddress=192.0.2.10/24\nAddress=2001:db8::10/64\n"
+            "Gateway=192.0.2.1\nDNS=192.0.2.53\nDNS=192.0.2.54\n# a comment = not a setting\n"
+            f"[WireGuardPeer]\nPresharedKey={key}\nodd name here={key}\n")
+    found = linuxnet.parse_networkd(text, "/etc/systemd/network/10-eth0.network")
+    assert key not in json.dumps(found)
+    assert (found["name"], found["method"], found["gateway"]) == ("eth0", "static", "192.0.2.1")
+    assert found["address"] == "192.0.2.10/24, 2001:db8::10/64" and found["dns"] == "192.0.2.53, 192.0.2.54"
+    assert found["options"]["wireguardpeer.presharedkey"] == linuxnet.NOT_SHOWN
+    assert found["options"]["(settings whose names are not shown)"] == "1"
+    dhcp = linuxnet.parse_networkd("[Match]\nMACAddress=00:11:22:33:44:55\n[Network]\nDHCP=yes\n", "x.network")
+    assert (dhcp["name"], dhcp["method"], dhcp["mac"]) == ("00:11:22:33:44:55", "dhcp", "00:11:22:33:44:55")
+    assert linuxnet.parse_networkd("[Network]\nDHCP=ipv4\n", "x")["name"].startswith("(any interface")
+    assert linuxnet.parse_networkd("[Unit]\nDescription=x\n", "x") is None and linuxnet.parse_networkd("", "x") is None
+    # a line broken at a form feed is one line here too (only a newline ends one)
+    assert key not in json.dumps(linuxnet.parse_networkd(f"[Match]\nName=eth0\n[Network]\nDescription=a\x0c{key}=b\n", "x"))

@@ -1630,7 +1630,8 @@ arguments, and the other arguments are withheld and counted: a planted command c
 or behind a harmless first command. A setting whose name is not a setting's (anything but lower-case letters,
 digits, `-` and `_`) is counted, not named, since a line broken oddly can put a key there. That check is a
 word list, not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
-from `/etc/resolv.conf`; and `/etc/hosts`. netplan's YAML and systemd-networkd's files are named in a note, not
+from `/etc/resolv.conf`; and `/etc/hosts`. systemd-networkd's `.network` files are read too (the interface matched, DHCP or its addresses, gateway and DNS,
+under the same rule for values). netplan's YAML and systemd-networkd's `.netdev` and `.link` files are named in a note, not
 parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
 client's leases: dhclient's lease files in `/var/lib/dhcp`, `/var/lib/dhclient` and `/var/lib/NetworkManager`, one
 row per lease with its interface, address, mask, router, DNS, DHCP server, and renew, rebind and expire times (UTC,
