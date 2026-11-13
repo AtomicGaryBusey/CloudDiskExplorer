@@ -352,8 +352,14 @@ class PageStore:
 
     def _flush(self) -> None:
         tmp = self.bitmap_path.with_suffix(".tmp")
-        tmp.write_bytes(self.bitmap)
-        os.replace(tmp, self.bitmap_path)
+        try:
+            tmp.write_bytes(self.bitmap)
+            os.replace(tmp, self.bitmap_path)
+        except FileNotFoundError:
+            # the cache folder was removed while the disk was open (a cache cleared, a test's folder): there is
+            # nothing left to record which pages are held for, and a disk being closed must not fail on it
+            if self.bitmap_path.parent.exists():
+                raise
         self.dirty = 0
 
     def close(self) -> None:

@@ -803,3 +803,18 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
         assert ends == [blob.PATIENT_WAITS[0]] and waits.text() is None and waits.left() is None
     finally:
         server.shutdown()
+
+
+def test_closing_a_page_store_whose_folder_is_gone_does_not_fail(tmp_path):
+    """The full suite of 2026-11-12: a disk closed (or collected) after its cache folder was removed raised
+    FileNotFoundError from the bitmap's flush. With the folder gone there is nothing to record; with the folder there
+    and the write failing, the error is still raised."""
+    import shutil
+
+    from cdexp.blob import PageStore
+
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    store = PageStore(directory, 4 * 1024 * 1024, 64 * 1024)
+    shutil.rmtree(directory)
+    store.close()
