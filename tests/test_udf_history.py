@@ -276,3 +276,52 @@ def test_unread_bytes_counts_a_runs_bytes_in_sectors_the_image_could_not_read():
     assert count(session(Image(), offset=2048 * 100), [(0, 2048 * 2)]) == 2048 * 2  # the volume's place on the disk
     assert count(session(object()), [(0, 4096)]) is None                            # an image with no such record
     assert count(session(Image(), contiguous=False), [(0, 4096)]) is None
+
+
+def test_unread_bytes_on_a_real_image_format_with_a_page_not_read(tmp_path, monkeypatch, capsys):
+    """End to end, where it had rested on a stand-in: the rm3 test image laid in an AFF file with one 1 MiB page
+    left out (AFF's way of recording what an acquisition could not read; zeros when read). The recovered files
+    whose runs lie in that page say how many of their bytes it took, and the API's unread route gives the range."""
+    import gzip
+    import json
+    import struct
+
+    from cdexp import aff, cli
+    from test_aff import _quad, _segment
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    media = gzip.decompress((Path(__file__).parent / "fixtures" / "udf-history-rm3.img.gz").read_bytes())
+    page, lost = 1 << 20, 95                    # page 95: bytes 99,614,720 to 100,663,296
+    with open(tmp_path / "rm3.aff", "wb") as out:
+        out.write(aff.MAGIC + _segment("pagesize", arg=page) + _segment("imagesize", _quad(len(media)), 2))
+        for number in range(-(-len(media) // page)):
+            if number != lost:
+                out.write(_segment(f"page{number}", media[number * page:(number + 1) * page]))
+    cli.main(["udf-history", str(tmp_path / "rm3.aff"), "--format", "json"])
+    said = capsys.readouterr()
+    rows = {r["path"]: r for r in map(json.loads, said.out.splitlines())}
+    took = {path.rsplit("/", 1)[-1]: row["unread_bytes"] for path, row in rows.items() if row["kind"] == "file"}
+    lo, hi = lost * page, (lost + 1) * page
+
+    def in_page(row):               # by the row's own data_runs: the bytes of them inside the page left out
+        runs = [tuple(map(int, run.split("+"))) for run in (row["data_runs"] or "").split(";") if run]
+        return sum(max(0, min(start + size, hi) - max(start, lo)) for start, size in runs)
+    files = {path: row for path, row in rows.items() if row["kind"] == "file" and row["data_runs"]}
+    assert all(row["unread_bytes"] == in_page(row) for row in files.values())
+    # landscape.png ends 150,038 bytes into the page; #1d and #1p lie wholly in it; #2d begins in it
+    assert took["landscape.png"] == 150038 and took["diary_#1d.txt"] == 121441 and took["diary_#1p.txt"] == 458267
+    assert took["diary_#2d.txt"] == hi - 100347904 and took["diary_#3d.txt"] == 0
+    some = sum(1 for row in files.values() if row["unread_bytes"])
+    assert all(row["runs_complete"] for row in rows.values() if row["kind"] == "file")      # and yet
+    assert f"{some} row(s) have some" in said.err and "zeros in the image, not the disc's bytes" in said.err
+    whole = rows["/tr/diary_#1d.txt"]           # its hash is of the zeros the image has there
+    import hashlib
+
+    assert whole["sha256"] == hashlib.sha256(bytes(121441)).hexdigest()
+    from cdexp import ops
+
+    disk = cli.open_any(str(tmp_path / "rm3.aff"))
+    assert ops.unread_ranges(disk, 0, disk.size) == [(lost * page, page)]
+    assert ops.unread_ranges(disk, lost * page + 10, 100) == [(lost * page + 10, 100)]
+    assert ops.unread_ranges(disk, 0, lost * page) == []

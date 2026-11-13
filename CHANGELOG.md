@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Checked:** `unread_bytes` end to end on a real image format, where it had rested on a stand-in: the optical test
+  image laid in an AFF file with one 1 MiB page left out. Each recovered file's count equals the bytes of its own
+  data runs inside that page (four files have some; one lies wholly in it, and its sha256 is that of the zeros
+  the image has there, with `runs_complete` true). EWF's error2 and AFF4's record are read by the same helper and
+  were not exercised this way.
 - **Changed:** `diff` says in a note which side is likely the earlier, or whose image was acquired first, when the
   order is not certain: the command line prints notes and has no summary, so that reached only the API (the MCP
   server).
