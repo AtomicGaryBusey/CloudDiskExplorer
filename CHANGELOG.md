@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `recycle-bin --contents-info` says how far it is while it hashes an item over 256 MiB. It still
+  hashes the whole item, whatever its size: a hash of part of a file is not the file's (looked at from the
+  review's open list, with mail's attachment hashing, which is bounded already).
 - **Fixed:** a raw download's read could run a whole round of attempts past its 240 s budget (up to five timeouts
   and four back-off or Retry-After sleeps of up to 60 s). No attempt after the first begins past the budget, and no
   sleep goes past it (from the review's open list). The budget is each read's, not the whole body's.

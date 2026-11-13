@@ -209,14 +209,15 @@ case), and the messages and docs on private files say what each platform does (p
     other terms in its query than its fragment is the fragment's search, and the row says so; a .ppt master's
     text comes last and marked; a document stream that is there and cannot be read is said to be damaged; a nested `diff --into-images`
     no longer sets the job's progress back for each image; `allocated` of a deleted file is documented as what
-    its entry still points at; a raw download's read stays inside its 240 s budget (each read's, by design).
+    its entry still points at; a raw download's read stays inside its 240 s budget (each read's, by design); recycle-bin
+    `--contents-info` hashes a file of any size on purpose (a part's hash is not the file's) and now reports how
+    far it is; mail's attachment hashing is bounded by 256 MiB an attachment and by the store's own size.
   - Still open and unverified: `allocated` is null for every file on APFS and on the UDF 2.01 test image (no runs
     from those readers: a gap, not an undercount); clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
     record numbers than the change (a false slow_since: needs a real System.evtx); files inside a folder
     that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
     text of
-    a .ppt's earlier edits appears in previews (needs a real .ppt); recycle-bin `--contents-info` hashes a live
-    file of any size; mail hashes up to 200 attachments of 256 MiB each per message; netplan and
+    a .ppt's earlier edits appears in previews (needs a real .ppt); netplan and
     systemd-networkd are still not parsed.
   - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),
     so a diff can take an excluded clone off once; a job's busy time with no read waiting.

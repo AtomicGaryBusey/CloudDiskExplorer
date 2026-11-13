@@ -1013,8 +1013,15 @@ def run_recycle_bin(session, opts, log) -> Result:
             typed = filetype.describe(name, read, size)
             digest = hashlib.sha256()
             fh.seek(0)
+            done = 0
+            # The whole of it, whatever its size: a hash of part of a file is not the file's (looked at for the
+            # adversarial review of 2026-11-12, which noted no limit). A large one says how far it is, so the job
+            # shows it is at work and can be cancelled knowingly.
             while chunk := fh.read(4 << 20):
                 digest.update(chunk)
+                done += len(chunk)
+                if size > (256 << 20) and done % (256 << 20) < len(chunk):
+                    log(f"read {done} of {size} bytes of {cli._printable(name)}")
         except Exception as exc:
             problems.append(f"{where}:{cli._printable(contents)}: contents not read: {cli._printable(str(exc))[:200]}")
             info_counts["unread"] += 1

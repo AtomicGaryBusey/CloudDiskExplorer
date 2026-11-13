@@ -360,3 +360,46 @@ def test_contents_info_reads_live_contents_from_the_volume(tmp_path, monkeypatch
     first = next(r for r in found if r["record"] == 1)
     assert first["contents_read_from"] == "the volume" and first["contents_sha256"] == hashlib.sha256(exe).hexdigest()
     assert first["contents_type"] and first["contents_type_mismatch"] is None       # an .exe that is one
+
+
+def test_contents_info_says_how_far_it_is_in_a_large_item(tmp_path, monkeypatch):
+    """A large item is hashed whole (a part's hash is not the file's), and the job says how far it is."""
+    import hashlib
+
+    sid = "S-1-5-21-1-2-3-1001"
+    info2 = (BIN / "hacking-case-INFO2").read_bytes()
+    size = 600 << 20
+
+    class Zeros:                    # 600 MiB of zeros, never held at once
+        def __init__(self):
+            self.at = 0
+
+        def seek(self, offset, whence=0):
+            self.at = offset if whence == 0 else size
+            return self.at
+
+        def read(self, length=-1):
+            length = size - self.at if length < 0 else min(length, size - self.at)
+            self.at += length
+            return bytes(length)
+
+    rows = [("/", None, "", "dir", 0, 5, 0), (f"/RECYCLER/{sid}/INFO2", f"/RECYCLER/{sid}", "INFO2", "file",
+                                              len(info2), 10, 0),
+            (f"/RECYCLER/{sid}/Dc1.exe", f"/RECYCLER/{sid}", "Dc1.exe", "file", size, 90, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([info2]))
+    monkeypatch.setattr(files, "open_entry", lambda volume, row, *a, **k: (Zeros(), [], 1))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    said = []
+    found = list(ops.run_recycle_bin(session, types.SimpleNamespace(contents_info=True), said.append).rows)
+    first = next(r for r in found if r["record"] == 1)
+    digest = hashlib.sha256()
+    for _ in range(size >> 22):
+        digest.update(bytes(4 << 20))
+    assert first["contents_sha256"] == digest.hexdigest()               # the whole of it
+    progress = [m for m in said if m.startswith("read ") and " bytes of " in m]
+    assert [m.rsplit(" bytes of ", 1)[0] for m in progress] == [f"read {n << 20} of {size}" for n in (256, 512)]
