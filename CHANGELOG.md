@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `text-logs` reads sysklogd's and BSD syslogd's "last message repeated N times": such a row has
+  `repeated` and the program, address and user of the line before it, of the same host (rsyslog's form was read).
+  Checked again from the review's open list: `allocated` on ISO 9660, HFS+ and UDF 2.50 test images gives every
+  file at least its size (1,837 files; no undercount); it is null on APFS, which is logged.
 - **Checked:** the outage waits against a real outage, where they had been tested with stand-ins: a job reads a
   disk over HTTP from a web server of its own process, which is stopped mid-read and started again
   (`tests/test_outage_real.py`). The job says it is waiting (never the host), the disk route gives `source_waiting`

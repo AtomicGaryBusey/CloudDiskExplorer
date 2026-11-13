@@ -223,3 +223,22 @@ def test_message_repeated_lines_say_how_many_they_stand_for():
     assert lines[1].fields["address"] == "192.0.2.7"
     assert textlogs.parse("Oct  5 11:05:50 web sshd[1]: message repeated 9999999999 times: [ x]\n")[0].fields.get(
         "repeated") is None                         # more digits than any count: not read as one
+
+
+def test_last_message_repeated_takes_the_line_before():
+    """sysklogd's and BSD syslogd's form, which names no program and holds no message: N more of the line before it,
+    of the same host (logged as not read by the adversarial review of 2026-11-12)."""
+    lines = textlogs.parse(
+        "Oct  5 11:05:47 web sshd[1521]: Failed password for root from 192.0.2.7 port 1 ssh2\n"
+        "Oct  5 11:05:48 other cron[9]: something else\n"
+        "Oct  5 11:05:50 web last message repeated 3 times\n"
+        "Oct  5 11:06:00 web last message repeated 1 time\n"
+        "Oct  5 11:06:01 lonely last message repeated 2 times\n"
+        "Oct  5 11:06:02 web last message repeated 9999999999 times\n")
+    again = lines[2].fields
+    assert again["repeated"] == 3 and again["program"] == "sshd" and again["address"] == "192.0.2.7"
+    assert again["user"] == "root" and "Failed password for root" in again["message"]
+    assert lines[3].fields["repeated"] == 1 and lines[3].fields["address"] == "192.0.2.7"   # still that line
+    assert lines[4].fields["repeated"] == 2 and "is not in this file" in lines[4].fields["message"]
+    assert "address" not in lines[4].fields and "repeats_line_before" not in again
+    assert lines[5].fields.get("repeated") is None          # more digits than any count

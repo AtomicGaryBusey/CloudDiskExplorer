@@ -94,6 +94,7 @@ def _local_ns(year, month, day, h, m, s, us, zone, notes) -> tuple[int | None, s
 def parse(text: str) -> list[Line]:
     """Each line, recognised by its form (no years or zones applied yet)."""
     out = []
+    before: dict = {}       # host -> the fields of its last line that was not a repeat count
     for number, raw in enumerate(text.splitlines(), 1):
         if number > MAX_LINES:
             break
@@ -105,6 +106,16 @@ def parse(text: str) -> list[Line]:
             line.local = (MONTHS[found["mon"]], int(found["day"]), int(found["h"]), int(found["m"]), int(found["s"]),
                           int(frac.ljust(6, "0")) if frac else 0)
             line.fields = {"host": found["host"], **_program(found["rest"])}
+            if line.fields.pop("repeats_line_before", False):
+                last = before.get(found["host"])
+                if last:        # what was repeated: that line's program and who it names
+                    line.fields.update({k: last[k] for k in ("program", "pid", "address", "user") if last.get(k)})
+                    line.fields["message"] += f" [the line before, of {found['host']}: {str(last.get('message'))[:300]}]"
+                else:
+                    line.fields["message"] += " [the line it repeats is not in this file]"
+            else:
+                if len(before) < 256 or found["host"] in before:
+                    before[found["host"]] = line.fields
         elif found := ISO.match(line.text):
             line.kind = "iso"
             try:
@@ -137,9 +148,19 @@ def parse(text: str) -> list[Line]:
     return out
 
 
+LAST_REPEATED = re.compile(r"^last message repeated (?P<times>\d{1,9}) times?$")
+
+
 def _program(rest: str) -> dict:
     found = PROGRAM.match(rest)
     if not found:
+        again = LAST_REPEATED.match(rest.strip())
+        if again:
+            # sysklogd's (and BSD syslogd's) "last message repeated N times": N more of the line before it, of the
+            # same host, which the line does not repeat (rsyslog's "message repeated N times: [MSG]" holds it).
+            # parse() gives it that line's program, address and user (the adversarial review of 2026-11-12 had
+            # it as not read)
+            return {"message": rest, "repeated": int(again["times"]), "repeats_line_before": True}
         return {"message": rest}
     out = {"program": found["prog"], "pid": int(found["pid"]) if found["pid"] else None, "message": found["msg"]}
     out.update(message_fields(found["prog"], found["msg"]))

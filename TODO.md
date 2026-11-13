@@ -203,19 +203,24 @@ case), and the messages and docs on private files say what each platform does (p
   where the live log still holds the copy's oldest record. Checked by the MCP session on the Data Leakage PC (7 logs on each of
   volume 1 and 1@vss1: no mismatch); its three wording points done. Unverified: a real log that wrapped.
 - **An adversarial review of the r1110 work (2026-11-12).** Three reviewers, 38 defects each proved by a script, all
-  fixed the same day (CHANGELOG). Suspected by them and not reproduced, so open and unverified: `allocated=1` may
-  undercount on UDF, ISO, HFS and APFS (runs not aligned to 2048 bytes are dropped by open_entry), and counts a
-  deleted file's runs though another file may hold them now; clock-changes on an ordinary sleep and resume, whose
-  records may carry new-time stamps with lower record numbers than the change (a false slow_since: needs a real
-  System.evtx); a nested `diff --into-images` restarts its progress at 0; a raw download's wait can pass 240 s by a
-  round of Retry-After sleeps (up to 4 x 60 s) on top of its timeouts, and the budget is per request, not per body
-  read; files inside a folder that was recycled read "deleted" when the bin is emptied (only the folder is known
-  to be in the bin); sysklogd's "last message repeated N times" (rsyslog's "message repeated" is read); a
-  Chromium URL with different terms in its query and its fragment may be judged another search; dissect's OLE
-  reader swallows a damaged stream's error, which then reads as "none of their streams"; a .ppt's master
-  placeholder text ("Click to edit Master title style") and text of earlier edits appear in previews (needs a real
-  .ppt); recycle-bin `--contents-info` hashes a live file of any size; mail hashes up to 200 attachments of
-  256 MiB each per message; netplan and systemd-networkd are still not parsed. From the review of the repairs, also unverified: clock-changes'
+  fixed the same day (CHANGELOG). Suspected by them and not reproduced; looked at again 2026-11-12:
+  - Settled: `allocated=1` on ISO 9660, HFS+ and UDF 2.50 test images gives every file at least its size (no
+    undercount seen; 1,837 files); sysklogd's "last message repeated N times" is read now; a Chromium URL with
+    other terms in its query than its fragment is the fragment's search, and the row says so; a .ppt master's
+    text comes last and marked.
+  - Still open and unverified: `allocated` is null for every file on APFS and on the UDF 2.01 test image (no runs
+    from those readers: a gap, not an undercount), and counts a deleted file's runs though another file may hold
+    them now; clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
+    record numbers than the change (a false slow_since: needs a real System.evtx); a nested `diff --into-images`
+    restarts its progress at 0; a raw download's wait can pass 240 s by a round of Retry-After sleeps (up to
+    4 x 60 s) on top of its timeouts, and the budget is per request, not per body read; files inside a folder
+    that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
+    dissect's OLE reader swallows a damaged stream's error, which then reads as "none of their streams"; text of
+    a .ppt's earlier edits appears in previews (needs a real .ppt); recycle-bin `--contents-info` hashes a live
+    file of any size; mail hashes up to 200 attachments of 256 MiB each per message; netplan and
+    systemd-networkd are still not parsed.
+  - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF and ext only; FAT, exFAT, XFS, APFS and HFS+
+    still count them as in no live file (said in its note). Not tried on APFS, XFS or exFAT images. From the review of the repairs, also unverified: clock-changes'
   `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
   log, so `--clock-corrected` then corrects nothing; a set-back logged only in Security, with System rolled over,
   could still give a false slow_since in System (stretches are per log); the 20,000-jump timing test may pass on

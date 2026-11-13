@@ -4887,7 +4887,9 @@ def run_text_logs(session, opts, log) -> Result:
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
                             f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")
         if counts.get("repeated_lines"):
-            result.notes.append(f"{counts['repeated_lines']} line(s) shown are syslog's \"message repeated N times: "
+            result.notes.append(f"{counts['repeated_lines']} line(s) shown are syslog's \"last message repeated N "
+                                f"times\" (the line before it, whose program and names such a row is given) or "
+                                f"\"message repeated N times: "
                                 f"[...]\", which stand for {counts['repeated_events']} more of the message inside, "
                                 f"written once and not each with its time: repeated gives each one's N, and address "
                                 f"and user are the repeated message's. To count events, count such a line as its "
