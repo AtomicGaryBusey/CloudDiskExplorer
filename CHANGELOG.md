@@ -94,6 +94,13 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Checked:** the outage waits against a real outage, where they had been tested with stand-ins: a job reads a
+  disk over HTTP from a web server of its own process, which is stopped mid-read and started again
+  (`tests/test_outage_real.py`). The job says it is waiting (never the host), the disk route gives `source_waiting`
+  and `retry_after`, the job recovers when the server is back, reports `reads_recovered` and
+  `outage_waited_seconds`, and its result equals a scan of the same bytes read locally. Not covered by it: a 503
+  from a volume route during a real outage (this job holds no volume lock), and a server that answers with errors
+  or stalls where this one refuses connections.
 - **Fixed:** `nonzero-map --live` counted an ext folder's own directory blocks as in no live file, and its notes
   said folders count as live: on the ext4 test image it gave 4,096 live bytes where the library's own walk gives
   22,528. The extent table now has a live ext folder's blocks (so `owner` names the folder for a byte in one), and
