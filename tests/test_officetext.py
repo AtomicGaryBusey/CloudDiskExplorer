@@ -151,3 +151,23 @@ def test_a_masters_placeholder_text_is_not_the_presentations():
     # a master whose length runs past the stream's end: what is there is still read, and nothing raises
     assert officetext.ppt_text(struct.pack("<HHI", 0x000F, 0x03F8, 0xFFFFFFF0) + prompt) == \
         mark + " Click to edit Master title style"
+
+
+def test_the_notes_master_and_the_handout_master_are_masters_and_a_slides_notes_are_not():
+    """The MCP server's round r1113, on a real deck (the Data Leakage case's winter_storm.amr, read from its cached
+    pages): the prompts came first, unmarked, from the notes master, a NotesContainer like a slide's notes whose
+    NotesAtom names a master (0x80000003) and no slide; and from the handout master."""
+    def notes(slide_ref, text):
+        return container(0x03F0, atom(0x03F1, struct.pack("<IHH", slide_ref, 2, 0)) + container(
+            0x040C, container(0xF00D, atom(0x0FA8, text))))
+
+    prompts = b"Click to edit Master text styles"
+    stream = (notes(0x80000003, prompts) + container(0x0FC9, container(0x040C, atom(0x0FA8, b"handout prompt")))
+              + container(0x03EE, atom(0x0FA8, b"The title")) + notes(0x101, b"what the speaker says")
+              + notes(0, b"a notes master that names no slide"))
+    assert officetext.ppt_text(stream) == (
+        "The title\nwhat the speaker says\n" + officetext.MASTER_MARK +
+        " Click to edit Master text styles / handout prompt / a notes master that names no slide")
+    # a notes container cut before its NotesAtom, or with another record first, is read as notes: never dropped
+    assert officetext.ppt_text(container(0x03F0, atom(0x0FA8, b"notes with no atom first"))) == \
+        "notes with no atom first"

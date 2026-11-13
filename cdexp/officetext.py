@@ -16,8 +16,9 @@ the cells, not the table, and are not read. BIFF5 and earlier (Excel 95) keep te
 **.ppt.** The "PowerPoint Document" stream is a tree of records: an 8-byte header (a 16-bit version and instance,
 a 16-bit type, a 32-bit length), and a container (version 0xF) holds records in its data. Text is in TextCharsAtom
 (0x0FA0, UTF-16LE) and TextBytesAtom (0x0FA8, one byte a character). CString records (0x0FBA: comments' authors and text, header and
-footer text, names) are not body text and are not read. A master's text (the MainMasterContainer, 0x03F8, and the
-master's SlideListWithTextContainer, 0x0FF0 with instance 1) is the placeholders' prompt text ("Click to edit
+footer text, names) are not body text and are not read. A master's text (the MainMasterContainer, 0x03F8, the
+master's SlideListWithTextContainer, 0x0FF0 with instance 1, the handout master, 0x0FC9, and the notes master, a
+NotesContainer, 0x03F0, whose NotesAtom names no slide) is the placeholders' prompt text ("Click to edit
 Master title style"), which no slide shows: it is given after the rest, marked, never left out, since the
 container a record sits in is the file's own word. 0x0D ends a paragraph and 0x0B is a line break. The
 stream keeps earlier versions of edited slides after the first save (each save appends), so text removed from the
@@ -36,7 +37,23 @@ MAX_RECORDS = 2_000_000         # records of a stream looked at
 SST, CONTINUE, FILEPASS, BOF = 0x00FC, 0x003C, 0x002F, 0x0809
 TEXT_CHARS, TEXT_BYTES = 0x0FA0, 0x0FA8
 MAIN_MASTER, SLIDE_LIST_WITH_TEXT = 0x03F8, 0x0FF0
+NOTES, NOTES_ATOM, HANDOUT = 0x03F0, 0x03F1, 0x0FC9
 MASTER_MARK = "[text in a master, which slides do not show:]"
+
+
+def _is_notes_master(stream: bytes, at: int) -> bool:
+    """Whether the NotesContainer at `at` is the notes master and not a slide's notes: its NotesAtom, the first
+    record in it, names no slide (0) or names a master (an identifier from 0x80000000 up; slides' are below). The
+    notes master holds the same prompts as the main master ("Click to edit Master text styles"), and a real deck
+    had them first in its preview, unmarked (the cdexp MCP server's round r1113: the Data Leakage case's
+    winter_storm.amr, whose notes master names 0x80000003). A slide's notes are the presentation's text."""
+    if at + 20 > len(stream):
+        return False
+    _version, kind, size = struct.unpack_from("<HHI", stream, at + 8)
+    if kind != NOTES_ATOM or size < 4:
+        return False
+    slide = struct.unpack_from("<I", stream, at + 16)[0]
+    return slide == 0 or slide >= 0x80000000
 
 
 class OfficeTextError(ValueError):
@@ -178,7 +195,8 @@ def ppt_text(stream: bytes) -> str | None:
             # main master (MainMasterContainer), and the master's list of text in the document (a
             # SlideListWithTextContainer of instance 1; 0 is the slides', 2 the notes'). [MS-PPT] 2.5.3, 2.4.14.3.
             # It goes after the slides' text, not before (the MCP server's round r1112: previews began with it).
-            if kind == MAIN_MASTER or (kind == SLIDE_LIST_WITH_TEXT and version >> 4 == 1) or masters:
+            if kind == MAIN_MASTER or kind == HANDOUT or (kind == SLIDE_LIST_WITH_TEXT and version >> 4 == 1) \
+                    or (kind == NOTES and _is_notes_master(stream, at)) or masters:
                 masters.append(min(len(stream), at + 8 + size))
             at += 8
             continue

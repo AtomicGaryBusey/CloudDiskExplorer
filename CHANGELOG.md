@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** a PowerPoint 97-2003 preview could still begin with master prompts ("Click to edit Master text
+  styles"): the notes master (a notes container whose first record names no slide) and the handout master are
+  masters too, and their text now comes last, marked, as the main master's does. Found and checked on a real deck,
+  the Data Leakage case's winter_storm.amr, read from pages the MCP session had cached (its round r1113): the
+  first check of this reader on a file PowerPoint wrote. The preview starts with the title slide.
 - **Added:** `udf-history`'s `unread_bytes`: how many bytes of a recovered file's runs lie in sectors the disk image
   says its acquisition could not read (EWF's error2, AFF, AFF4). Such bytes are zeros in the image, so the row's
   contents and sha256 have them, whatever `runs_complete` says; nothing had said so (the MCP server's round r1113).

@@ -135,9 +135,8 @@ case), and the messages and docs on private files say what each platform does (p
   in its private eval data).** Done 2026-11-12: 2 (editing time), 3 (words beside an empty main text), 4 (an IE
   row's local time with its UTC), 5 (`unread_bytes` on udf-history rows; fat-orphans, ext-deleted, f2fs-deleted and
   reiserfs-deleted rows do not have it yet, and no test image has a UDF volume with recorded unread sectors), 6
-  (Dhcp 1007), 7 (`commit` in /api/info), 8 (an earlier file's cleared size). **Open:** 1. winter_storm.amr's .ppt
-  preview still begins with master text, unmarked (a second master or a title master?): needs the file's record
-  structure (the Data Leakage case's rm2; the MCP session will not export it without the owner's say-so).
+  (Dhcp 1007), 7 (`commit` in /api/info), 8 (an earlier file's cleared size). 1 (the notes master and the handout master are masters: checked on the real winter_storm.amr, read
+  from the MCP session's cached pages with no network). None open.
 - **The MCP server's eval round r1112 (2026-11-12, 18 runs, cdexp cadfccb; details in the server's private eval
   data, scores/r1112/score-r1112.md section 5).** Done 2026-11-12: 1 (51afd86: dissect.cstruct's expression
   evaluator is not thread-safe, so jobs decoding at once lost records; `parse-thread-safe`), 2 (042e5a5), 3
