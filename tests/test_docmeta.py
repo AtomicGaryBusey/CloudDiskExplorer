@@ -450,3 +450,18 @@ def test_a_document_too_large_for_a_preview_says_so(monkeypatch):
     assert "text_preview" not in found
     assert found["text_note"].startswith("no text preview: its text was not read (word/document.xml is ")
     assert "read the file itself" in found["text_note"]
+
+
+def test_a_damaged_document_stream_is_said_not_taken_for_no_document():
+    """Suspected by the adversarial review of 2026-11-12, and so: a Word document whose main stream cannot be read
+    (its chain broken) was "not a Word, Excel or PowerPoint document (none of their streams)". The stream is there."""
+    from pathlib import Path
+
+    data = bytearray((Path(__file__).parent / "fixtures" / "doc-textutil-table.doc").read_bytes())
+    assert docmeta.read(bytes(data))["text_preview"].startswith("Quarterly figures")
+    entry = bytes(data).find("WordDocument".encode("utf-16-le"))
+    struct.pack_into("<I", data, entry + 0x74, 0x00FFFFF0)          # its starting sector: far past the file
+    found = docmeta.read(bytes(data))
+    assert "text_preview" not in found
+    assert found["text_note"].startswith("no text preview: its WordDocument stream is there and could not be read")
+    assert "damaged or cut short" in found["text_note"]

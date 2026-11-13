@@ -79,25 +79,25 @@ def test_a_presentations_text_atoms_in_order():
 
 def test_doc_meta_previews_them(monkeypatch):
     workbook = BOF8 + rec(0x00FC, struct.pack("<II", 1, 1) + xstr("Budget for the merger")) + rec(0x000A)
-    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"Workbook": workbook})
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit, unread=None: {"Workbook": workbook})
     found: dict = {}
     docmeta._word_preview(b"", found)
     assert found == {"text_preview": "Budget for the merger"}
-    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit, unread=None: {
         "PowerPoint Document": container(0x03EE, atom(0x0FA8, b"Launch plan"))})
     found = {}
     docmeta._word_preview(b"", found)
     assert found == {"text_preview": "Launch plan"}
-    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"Book": b"x"})
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit, unread=None: {"Book": b"x"})
     found = {}
     docmeta._word_preview(b"", found)
     assert "Excel 95 or earlier" in found["text_note"]
-    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"Workbook": BOF8 + rec(0x000A)})
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit, unread=None: {"Workbook": BOF8 + rec(0x000A)})
     found = {}
     docmeta._word_preview(b"", found)
     assert found["text_note"].startswith("no text preview: the workbook has no shared string table")
     # a stream named in another case, as real files have it (the adversarial review of 2026-11-12)
-    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit: {"WORKBOOK": workbook})
+    monkeypatch.setattr(docmeta, "_dissect_streams", lambda data, wanted, limit, unread=None: {"WORKBOOK": workbook})
     found = {}
     docmeta._word_preview(b"", found)
     assert found == {"text_preview": "Budget for the merger"}

@@ -207,7 +207,7 @@ case), and the messages and docs on private files say what each platform does (p
   - Settled: `allocated=1` on ISO 9660, HFS+ and UDF 2.50 test images gives every file at least its size (no
     undercount seen; 1,837 files); sysklogd's "last message repeated N times" is read now; a Chromium URL with
     other terms in its query than its fragment is the fragment's search, and the row says so; a .ppt master's
-    text comes last and marked.
+    text comes last and marked; a document stream that is there and cannot be read is said to be damaged.
   - Still open and unverified: `allocated` is null for every file on APFS and on the UDF 2.01 test image (no runs
     from those readers: a gap, not an undercount), and counts a deleted file's runs though another file may hold
     them now; clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
@@ -215,7 +215,7 @@ case), and the messages and docs on private files say what each platform does (p
     restarts its progress at 0; a raw download's wait can pass 240 s by a round of Retry-After sleeps (up to
     4 x 60 s) on top of its timeouts, and the budget is per request, not per body read; files inside a folder
     that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
-    dissect's OLE reader swallows a damaged stream's error, which then reads as "none of their streams"; text of
+    text of
     a .ppt's earlier edits appears in previews (needs a real .ppt); recycle-bin `--contents-info` hashes a live
     file of any size; mail hashes up to 200 attachments of 256 MiB each per message; netplan and
     systemd-networkd are still not parsed.

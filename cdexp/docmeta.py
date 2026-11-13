@@ -120,16 +120,24 @@ def property_set(stream: bytes, names: dict) -> dict:
     return out
 
 
-def _dissect_streams(data: bytes, wanted: tuple, limit: int = MAX_STREAM) -> dict:
+def _dissect_streams(data: bytes, wanted: tuple, limit: int = MAX_STREAM, unread: dict | None = None) -> dict:
+    """The named streams that are there and can be read. One that is there and cannot be read (damage) goes in
+    `unread` with why: left out in silence, a damaged document read as "not a Word, Excel or PowerPoint document"
+    (suspected by the adversarial review of 2026-11-12)."""
     from dissect.ole import OLE
 
     ole = OLE(io.BytesIO(data))
     out = {}
     for name in wanted:
         try:
-            out[name] = ole.get(name).open().read(limit)
+            entry = ole.get(name)
         except Exception:
-            continue
+            continue                # no such stream
+        try:
+            out[name] = entry.open().read(limit)
+        except Exception as exc:
+            if unread is not None:
+                unread[name] = f"{type(exc).__name__}: {str(exc)[:120]}"
     return out
 
 
@@ -182,8 +190,9 @@ def _word_preview(data: bytes, found: dict) -> None:
     # without regard to case), so those are asked for too (the adversarial review of 2026-11-12)
     wanted = ("WordDocument", "0Table", "1Table", "Workbook", "WORKBOOK", "workbook", "Book", "BOOK", "book",
               "PowerPoint Document", "POWERPOINT DOCUMENT")
+    unread: dict = {}
     try:
-        streams = _dissect_streams(data, wanted, MAX_WORD_STREAM)
+        streams = _dissect_streams(data, wanted, MAX_WORD_STREAM, unread)
     except Exception:
         try:
             streams = cfb_streams(data, wanted, MAX_WORD_STREAM)
@@ -211,6 +220,11 @@ def _word_preview(data: bytes, found: dict) -> None:
             elif "PowerPoint Document" in streams:
                 text, what = officetext.ppt_text(streams["PowerPoint Document"]), "the presentation has no text " \
                     "(or it is encrypted, which leaves no text record readable)"
+            elif unread:
+                found["text_note"] = ("no text preview: its " + ", ".join(sorted(unread)) + " stream is there and "
+                                      "could not be read (" + "; ".join(sorted(set(unread.values())))[:200] +
+                                      "): the file is damaged or cut short")
+                return
             else:
                 found["text_note"] = ("no text preview: not a Word, Excel or PowerPoint document (none of their "
                                       "streams), and no other compound file's text is read here")
