@@ -139,6 +139,20 @@ def clean(text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+# The other parts of a document's text, after the main text in the same stream: their character counts in the FIB
+# ([MS-DOC] 2.5.4, FibRgLw97), which Word keeps beside ccpText
+OTHER_PARTS = ((0x50, "footnotes"), (0x54, "headers and footers"), (0x5C, "comments"), (0x60, "endnotes"),
+               (0x64, "text boxes"), (0x68, "text boxes of headers"))
+
+
+def other_parts(word: bytes) -> dict:
+    """{part: characters} of the parts of a .doc's text that are not its main text and hold any (each count as the
+    FIB gives it, which includes the part's closing paragraph marks); {} when the stream is too short to say."""
+    if len(word) < 0x6C:
+        return {}
+    return {name: count for offset, name in OTHER_PARTS if 0 < (count := _u32(word, offset)) < 1 << 30}
+
+
 def text(word: bytes, tables: dict[str, bytes]) -> str | None:
     """The main document's text as Word shows it, or None when it has none."""
     return clean(raw_text(word, tables)) or None

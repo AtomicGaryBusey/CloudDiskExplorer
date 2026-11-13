@@ -7676,9 +7676,16 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
             elif inode["size"] and extdeleted.extents(inode):
                 recovery, runs, _ = recover(inode, [])
+            size = inode["size"]
+            if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
+                # the journal's copy is of the inode after it was cleared: 0 is not "an empty file" here either
+                # (the cdexp MCP server's round r1113: 37292.c still read as size 0 in an earlier file's row)
+                size = None
+                recovery = ("its size is not known: this copy of the inode has 0, cleared with its blocks when "
+                            "the file was deleted (a file that was empty reads the same)")
             yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
-                   "size": inode["size"], "links": inode["links"], "deleted": _ext_dtime(inode["dtime"]),
+                   "size": size, "links": inode["links"], "deleted": _ext_dtime(inode["dtime"]),
                    "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
                    "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
                    "likely_name": extdeleted.name_text(name) if name is not None else None,

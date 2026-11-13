@@ -94,6 +94,13 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **The MCP server's round r1113:** `doc-meta` gave an editing time of "4294942816 min": a negative total that
+  Office stores wrapped in 32 bits is now shown as the negative number it is, and said. A Word document whose main
+  text is empty beside `words` and `characters` says those are the counts Word last stored, and names where its
+  text is when its own counts give some (footnotes, headers and footers, comments, endnotes, text boxes); checked on
+  the USB image's NGDC_blank.doc. `GET /api/info` gives `commit`, the git commit the server runs from (feature
+  `info-commit`). `ext-deleted`'s rows for an earlier file of an inode show no size, not 0, when the journal's copy
+  of the inode was cleared; checked on the OSDFCon web server (37292.c).
 - **Changed:** `recycle-bin --contents-info` says how far it is while it hashes an item over 256 MiB. It still
   hashes the whole item, whatever its size: a hash of part of a file is not the file's (looked at from the
   review's open list, with mail's attachment hashing, which is bounded already).

@@ -112,7 +112,7 @@ def property_set(stream: bytes, names: dict) -> dict:
             elif kind == VT_FILETIME and at + 8 <= end:
                 value = struct.unpack_from("<Q", stream, at)[0]
                 if name == "editing_time":          # a duration, in 100 ns units
-                    out[name] = f"{value // 600_000_000} min" if value else None
+                    out[name] = _editing_time(value // 600_000_000) if value else None
                 else:
                     out[name] = _filetime(value)
         except (struct.error, ValueError):
@@ -247,8 +247,17 @@ def _word_preview(data: bytes, found: dict) -> None:
 
         found["text_preview"] = preview(text, PREVIEW)
     else:
+        # where its text is, when it has some: `words` and `characters` beside an empty main text read as a
+        # contradiction (the cdexp MCP server's round r1113: NGDC_blank.doc, words 7 and characters 45)
+        elsewhere = wordtext.other_parts(streams["WordDocument"])
         found["text_note"] = ("no text preview: the document's main text is empty (read, and no characters in it; "
-                              "pictures, text boxes, headers and footers are not its main text and are not read)")
+                              "pictures, text boxes, headers and footers are not its main text and are not read)"
+                              + ("; it holds text elsewhere, by its own counts: " + ", ".join(
+                                  f"{count} characters in {part}" for part, count in elsewhere.items())
+                                 if elsewhere else "")
+                              + ("; words and characters are the counts Word last stored in the document's "
+                                 "properties, not a reading of its text"
+                                 if found.get("words") or found.get("characters") else ""))
 
 
 def _xml_values(raw: bytes, names: dict, prefixed: bool) -> dict:
@@ -269,6 +278,17 @@ def _xml_values(raw: bytes, names: dict, prefixed: bool) -> dict:
         if name and element.text and element.text.strip():
             out[name] = element.text.strip()[:MAX_TEXT]
     return out
+
+
+def _editing_time(minutes: int) -> str:
+    """A document's total editing time as it is shown. Office keeps the minutes in 32 bits before it stores them: a
+    negative total (the clock was earlier at a save than when the editing began) is stored wrapped, and read as it
+    stands it was "4294942816 min", some 8,000 years (the cdexp MCP server's round r1113, the Data Leakage PC's
+    diary_#3d). Such a value is given as the negative number it is, and said."""
+    if 1 << 31 <= minutes < 1 << 32:
+        return (f"{minutes - (1 << 32)} min (stored as {minutes}: a negative time wrapped in 32 bits; the clock was "
+                f"earlier at a save than when the editing began, or the property was edited)")
+    return f"{minutes} min"
 
 
 class NotOOXML(ValueError):
@@ -301,7 +321,7 @@ def from_ooxml(data: bytes) -> dict:
             except ValueError:
                 pass
     if isinstance(found.get("editing_time"), str) and found["editing_time"].isdigit():
-        found["editing_time"] = f"{found['editing_time']} min"
+        found["editing_time"] = _editing_time(int(found["editing_time"]))
     why = None
     skipped: list = []
     try:

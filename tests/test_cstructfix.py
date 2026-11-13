@@ -63,3 +63,20 @@ def test_the_api_says_the_fix_is_in_place():
     from cdexp.gui import server
 
     assert cstructfix._patched and "parse-thread-safe" in server.FEATURES
+
+
+def test_the_api_names_the_commit_it_runs_from(tmp_path):
+    """Asked by the MCP server (r1113): a note such as "cdexp 52aa865+" could not be checked against a server."""
+    import subprocess
+    from pathlib import Path
+
+    from cdexp import about
+    from cdexp.gui import server
+
+    repo = Path(about.__file__).resolve().parent.parent
+    assert "info-commit" in server.FEATURES
+    if not (repo / ".git").exists():
+        assert about.commit() is None
+        return
+    want = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert about.commit() == want and len(want) == 40

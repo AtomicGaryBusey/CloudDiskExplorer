@@ -131,6 +131,13 @@ case), and the messages and docs on private files say what each platform does (p
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
+- **The MCP server's eval round r1113 (2026-11-12, 18 runs, cdexp 754258e; scores/r1113/score-r1113.md section 5
+  in its private eval data).** Done 2026-11-12: 2 (editing time), 3 (words beside an empty main text), 7 (`commit`
+  in /api/info), 8 (an earlier file's cleared size). **Open, in its order:** 1. winter_storm.amr's .ppt preview
+  still begins with master text, unmarked (a second master or a title master?). 4. browser-history `state` mixes
+  "(local time)" with UTC on Internet Explorer rows. 5. udf-history rows say runs_complete and give a sha256 with no
+  word on sectors the image's read did not get. 6. (low) Dhcp 1007's decoded text could say the event names no
+  adapter.
 - **The MCP server's eval round r1112 (2026-11-12, 18 runs, cdexp cadfccb; details in the server's private eval
   data, scores/r1112/score-r1112.md section 5).** Done 2026-11-12: 1 (51afd86: dissect.cstruct's expression
   evaluator is not thread-safe, so jobs decoding at once lost records; `parse-thread-safe`), 2 (042e5a5), 3

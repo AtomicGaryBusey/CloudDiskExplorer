@@ -465,3 +465,18 @@ def test_a_damaged_document_stream_is_said_not_taken_for_no_document():
     assert "text_preview" not in found
     assert found["text_note"].startswith("no text preview: its WordDocument stream is there and could not be read")
     assert "damaged or cut short" in found["text_note"]
+
+
+def test_a_wrapped_negative_editing_time_and_where_a_blank_documents_text_is():
+    """The MCP server's round r1113: "4294942816 min" (a negative total wrapped in 32 bits), and words 7 beside "main
+    text is empty" with nothing to say why."""
+    from cdexp import wordtext
+
+    assert docmeta._editing_time(27) == "27 min"
+    assert docmeta._editing_time(4294942816).startswith("-24480 min (stored as 4294942816: a negative time")
+    assert docmeta._editing_time(1 << 32) == f"{1 << 32} min"           # past 32 bits: not a wrapped number
+    word = bytearray(0x200)
+    struct.pack_into("<I", word, 0x54, 45)          # ccpHdd: headers and footers
+    struct.pack_into("<I", word, 0x64, 12)          # ccpTxbx: text boxes
+    assert wordtext.other_parts(bytes(word)) == {"headers and footers": 45, "text boxes": 12}
+    assert wordtext.other_parts(bytes(0x200)) == {} and wordtext.other_parts(b"short") == {}

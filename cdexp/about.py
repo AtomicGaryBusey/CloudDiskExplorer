@@ -36,6 +36,37 @@ def text(width: int = 100) -> str:
     ])
 
 
+def commit() -> str | None:
+    """The git commit this code runs from, when it runs from a checkout (the hash HEAD names when the server
+    started: 40 hex digits), else None: an installed package has no repository beside it. Read from the .git
+    folder's own files, with no program run. Not whether the working tree has changes on top of it."""
+    import re
+    from pathlib import Path
+
+    try:
+        git = Path(__file__).resolve().parent.parent / ".git"
+        if git.is_file():       # a worktree: "gitdir: PATH"
+            git = (git.parent / git.read_text(encoding="utf-8").split(":", 1)[1].strip()).resolve()
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            name = head.split(":", 1)[1].strip()
+            common = git
+            if (git / "commondir").is_file():       # a worktree keeps its branches in the main repository
+                common = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve()
+            ref = common / name
+            if ref.is_file():
+                head = ref.read_text(encoding="utf-8").strip()
+            else:
+                packed = (common / "packed-refs").read_text(encoding="utf-8")
+                head = next((line.split()[0] for line in packed.splitlines() if line.endswith(" " + name)), "")
+        return head if re.fullmatch(r"[0-9a-f]{40}", head) else None
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+COMMIT = commit()       # once, when the code is loaded: what is running, not what the checkout has moved to since
+
+
 def as_json() -> dict:
     return {"name": NAME, "version": __version__, "license": LICENSE, "independence": INDEPENDENCE,
             "also_independent": ALSO_INDEPENDENT, "trademarks": TRADEMARKS}
