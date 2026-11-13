@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `diff` says in a note which side is likely the earlier, or whose image was acquired first, when the
+  order is not certain: the command line prints notes and has no summary, so that reached only the API (the MCP
+  server).
 - **Added:** `GET /api/disks/{disk}/unread`: the parts of any range of a disk or volume that the image says its
   acquisition could not read, from the image's own record, with nothing read (feature `unread-route`). And
   `unread_bytes` on the rows of `fat-orphans`, `ext-deleted`, `f2fs-deleted` and `reiserfs-deleted`, as on

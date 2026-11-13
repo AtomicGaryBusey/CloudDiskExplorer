@@ -652,6 +652,9 @@ def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
     assert likely["older"] is None and likely["images_older"] == "B" and likely["likely_older"] == "B"
     assert "Likely B: side A holds entries dated up to 2012-07-10" in likely["basis"]       # not the 2013 one
     assert "an inference from file times, which can be set" in likely["basis"]
+    notes = _diff(inner(written, later), inner(b, earlier, container=False))[2].notes
+    assert any(n.startswith("which side shows the earlier moment: not known for certain") and "Likely B" in n
+               for n in notes)          # in a note too: the command line prints notes, and has no summary
     assert "likely_older" not in order and "likely_older" not in unsure
 
 

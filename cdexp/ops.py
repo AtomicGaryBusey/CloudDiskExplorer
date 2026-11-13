@@ -9957,6 +9957,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append(f"B is the earlier side ({order['basis']}): \"added\" means it was in the earlier one "
                             f"and is gone from the later; \"removed\" that it appeared later. --older-first "
                             f"(older_first) swaps them to read the changes forward in time")
+    elif order["older"] is None and (order.get("likely_older") or order.get("images_older")):
+        # said in a note, which the command line prints: its rows carry no summary, so the inference reached only
+        # the API (the cdexp MCP server, 2026-11-12)
+        result.notes.append(f"which side shows the earlier moment: {order['basis']}")
     if reused:
         result.summary["records_reused"] = len(reused)
         result.notes.append(f"{len(reused)} record number(s) held another file or folder on each side (the created "
