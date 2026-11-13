@@ -121,6 +121,7 @@ class Event:
     search_from: str | None = None  # a search's terms: the browser's own search table, or decoded from its URL
     times_seen: int | None = None   # with searches_once: how many search rows of these terms were merged into this one
     last_ns: int | None = None      # and the latest of their times
+    state_local_ns: int | None = None   # a local time `state` gives, as if UTC: the caller adds its UTC to state
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -863,11 +864,12 @@ def _webcache(db, notes, kinds):
                              ("synced", filetime_ns(r["SyncTime"]))]
                     state = "; ".join(f"{label} {iso_ns(t)}" for label, t in times if t is not None) or None
                 else:       # in the daily and weekly containers, ModifiedTime is local time
-                    modified = iso_ns(filetime_ns(r["ModifiedTime"]))
+                    stated = filetime_ns(r["ModifiedTime"])
+                    modified = iso_ns(stated)
                     state = f"modified {modified[:-1]} (local time)" if modified else None
                 yield Event("visit", accessed, url=url, title=property_title(r["ResponseHeaders"]),
                             visit_count=r["AccessCount"], transition=where, visit_id=r["EntryId"], state=state,
-                            user=user)
+                            user=user, state_local_ns=stated if lower != "history" and modified else None)
             else:
                 found = download_strings(r["ResponseHeaders"])
                 if found is None:

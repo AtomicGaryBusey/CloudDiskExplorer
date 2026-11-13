@@ -1837,6 +1837,21 @@ BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "ur
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time"]
 
 
+def _state_in_utc(event, zone) -> None:
+    """A local time inside an event's `state` (WebCache's daily and weekly containers keep ModifiedTime so), beside
+    rows whose state is in UTC, read as two events or as noise (the cdexp MCP server's round r1113). Its UTC is said
+    with it where the zone of record is known, and that it is not where it is not. Once for an event."""
+    from . import browsers, zoneofrecord
+
+    if getattr(event, "state_local_ns", None) is None or not event.state or "; = " in event.state:
+        return
+    stated = zoneofrecord.wall_to_utc_ns(event.state_local_ns, zone) if zone is not None else None
+    if stated is None:
+        event.state += "; = no UTC given: the volume has no zone of record to put that local time on"
+    else:
+        event.state += f"; = {browsers.iso_ns(stated)} in UTC, by the zone of record, {zone.name} ({zone.source})"
+
+
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
@@ -1902,6 +1917,7 @@ def run_browser_history(session, opts, log) -> Result:
             except Exception:
                 zone = None
         for e in events:
+            _state_in_utc(e, zone)
             if e.time_ns is not None or e.local_ns is None:
                 continue
             utc = zoneofrecord.wall_to_utc_ns(e.local_ns, zone) if zone is not None else None

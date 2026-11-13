@@ -370,6 +370,21 @@ def test_internet_explorer_webcache():
                             "synced 2023-02-24T13:35:06.668202Z")
     daily = next(e for e in visits if e.url == "https://github.com/fox-it/dissect" and e.transition.startswith("MSHist"))
     assert daily.state == "modified 2023-02-24T14:34:43.063000 (local time)"    # an hour ahead of UTC: CET
+    # ... and its UTC is said with it, by the zone of record, where there is one (the MCP server's round r1113:
+    # "(local time)" beside UTC rows read as two events)
+    import zoneinfo
+
+    from cdexp import zoneofrecord
+
+    assert daily.state_local_ns is not None and search.state_local_ns is None
+    ops._state_in_utc(daily, zoneofrecord.Zone("Europe/Amsterdam", "a test", _tz=zoneinfo.ZoneInfo("Europe/Amsterdam")))
+    assert daily.state == ("modified 2023-02-24T14:34:43.063000 (local time); = 2023-02-24T13:34:43.063000Z in UTC, "
+                           "by the zone of record, Europe/Amsterdam (a test)")
+    ops._state_in_utc(daily, None)                              # once: not said twice
+    assert daily.state.count("; = ") == 1
+    other = next(e for e in visits if e.transition.startswith("MSHist") and e is not daily)
+    ops._state_in_utc(other, None)
+    assert other.state.endswith("; = no UTC given: the volume has no zone of record to put that local time on")
     assert browsers.iso_ns(daily.time_ns) == "2023-02-24T13:34:43.063167Z"
     download, = [e for e in events if e.kind == "download"]
     assert (download.url, download.download_path, download.referrer, download.mime_type) == (
