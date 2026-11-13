@@ -818,3 +818,37 @@ def test_closing_a_page_store_whose_folder_is_gone_does_not_fail(tmp_path):
     store = PageStore(directory, 4 * 1024 * 1024, 64 * 1024)
     shutil.rmtree(directory)
     store.close()
+
+
+def test_a_budget_also_bounds_a_round_of_attempts(tmp_path, monkeypatch):
+    """Suspected by the adversarial review of 2026-11-12: within a round, the back-off and Retry-After sleeps (up to
+    60 s each) and five timeouts ran on however far past the budget they went. No sleep goes past the budget now,
+    and no further attempt begins after it."""
+    import pytest
+
+    from cdexp import blob
+
+    waits, now = [], [0.0]
+    monkeypatch.setattr(blob, "STATUS_WAITS", (40, 40, 40, 40))
+    monkeypatch.setattr(blob.time, "monotonic", lambda: now[0])
+
+    def sleep(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+    monkeypatch.setattr(blob.time, "sleep", sleep)
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(256 * 1024))
+    server, url, gets = _faulty_server(image, lambda n, r: 503)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=64 * 1024)
+        with blob.FAILED_REQUESTS.counted(patient=True, budget=100) as mine:
+            with pytest.raises(blob.RemoteError, match=r"after 3 attempt\(s\)"):
+                disk.read(4096)
+        assert waits == [40, 40, 20] and now[0] == 100 and len(gets) == 3 and mine["count"] == 1
+        # with no budget, a round is as it was: five attempts and the four waits between them
+        del waits[:], gets[:]
+        with pytest.raises(blob.RemoteError):
+            disk.read(4096)
+        assert waits == [40, 40, 40, 40] and len(gets) == blob.RETRIES
+    finally:
+        server.shutdown()

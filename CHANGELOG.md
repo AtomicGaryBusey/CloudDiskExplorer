@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** a raw download's read could run a whole round of attempts past its 240 s budget (up to five timeouts
+  and four back-off or Retry-After sleeps of up to 60 s). No attempt after the first begins past the budget, and no
+  sleep goes past it (from the review's open list). The budget is each read's, not the whole body's.
 - **Fixed:** a `diff` that looks inside changed disk images set the job's progress back to 0 for each image (the
   inner comparison's own progress lines moved it). `allocated` of a deleted file is documented as what its entry
   still points at, which another file may hold now. Both from the review's open list.

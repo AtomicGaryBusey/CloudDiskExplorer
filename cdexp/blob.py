@@ -67,7 +67,9 @@ MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job
 PATIENT_WAITS = (15, 30, 60, 120)
 # A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
 # a client waits for each read of the body, and the cdexp MCP server's waits 600 s. A wait that would end past it
-# is not begun, so a read is given up within the budget and one round of attempts (up to RETRIES request timeouts).
+# is not begun, and within a round no attempt, back-off or Retry-After sleep goes past it either: a read is given up
+# by the budget plus one request's timeout at most. The budget is each read's (each piece of the body), which is what
+# a client's own timeout is about.
 RAW_PATIENCE = 240
 
 
@@ -510,10 +512,12 @@ class RemoteDisk(io.RawIOBase):
             if told and mine.get("waiting"):
                 mine["waiting"](None)
 
+        budget = mine.get("budget") if mine is not None else None
+        deadline = began + budget if budget is not None else None
         for round_ in range(len(waits) + 1):
             final = round_ == len(waits)
             try:
-                response = self._attempts(method, byte_range, url, headers, final)
+                response = self._attempts(method, byte_range, url, headers, final, deadline)
             except RemoteError as exc:
                 stop = mine.get("stop") if mine is not None else None
                 wait = 0 if final else waits[round_]
@@ -550,14 +554,19 @@ class RemoteDisk(io.RawIOBase):
         raise AssertionError("unreachable")
 
     def _attempts(self, method: str, byte_range: tuple[int, int] | None, url: str | None, headers: dict | None,
-                  final: bool) -> requests.Response:
-        """RETRIES attempts at one request. A retryable failure is counted in FAILED_REQUESTS only when `final`."""
+                  final: bool, deadline: float | None = None) -> requests.Response:
+        """RETRIES attempts at one request. A retryable failure is counted in FAILED_REQUESTS only when `final`.
+        With `deadline` (time.monotonic()), no attempt after the first begins past it, no back-off or Retry-After
+        sleep goes past it, and an attempt's read timeout ends at it: a read with a budget could run a whole round
+        past it, up to five timeouts and four Retry-After sleeps of 60 s (suspected by the adversarial review of
+        2026-11-12, and so by the arithmetic)."""
         headers = dict(headers or {})
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
         if method == "GET" and self.etag_header:
             headers["If-Match"] = self.etag_header
         last_error = None
+        tried = 0
         target = where(url or self.url)
         query = urlsplit(url or self.url).query
         path = urlsplit(url or self.url).path
@@ -565,9 +574,16 @@ class RemoteDisk(io.RawIOBase):
             start = time.perf_counter()
             status = None
             wait = 0.5 * 2**attempt
+            timeout = (10, 30)
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if attempt and left <= 0:
+                    break           # out of time: given up below, as after the last attempt
+                timeout = (min(10, max(1, left)), min(30, max(1, left)))
+            tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
-                response = self._session.request(method, url or self.url, headers=headers, timeout=(10, 30))
+                response = self._session.request(method, url or self.url, headers=headers, timeout=timeout)
                 status = response.status_code
                 if status in RETRY_STATUS and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
@@ -621,10 +637,12 @@ class RemoteDisk(io.RawIOBase):
                     raise error from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
+            if deadline is not None:
+                wait = min(wait, max(0, deadline - time.monotonic()))
             time.sleep(wait)
         if final:
             FAILED_REQUESTS.add(target, byte_range)
-        error = _remote_error(f"giving up on {SOURCE} after {RETRIES} attempts: {last_error}", target)
+        error = _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target)
         error.retry = True          # the server's 5xx or throttling every time
         raise error
 
