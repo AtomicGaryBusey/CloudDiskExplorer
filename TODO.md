@@ -220,9 +220,7 @@ case), and the messages and docs on private files say what each platform does (p
     far it is; mail's attachment hashing is bounded by 256 MiB an attachment and by the store's own size.
   - Still open and unverified: `allocated` is null for every file on APFS and on the UDF 2.01 test image (no runs
     from those readers: a gap, not an undercount); clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
-    record numbers than the change (a false slow_since: needs a real System.evtx); files inside a folder
-    that was recycled read "deleted" when the bin is emptied (only the folder is known to be in the bin);
-    text of
+    record numbers than the change (a false slow_since: needs a real System.evtx); text of
     a .ppt's earlier edits appears in previews (needs a real .ppt); netplan is still not parsed (no YAML
     reader here), nor systemd-networkd's .netdev and .link files (its .network files are read since 2026-11-12,
     on hand-written files only).

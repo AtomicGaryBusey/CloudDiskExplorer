@@ -490,7 +490,9 @@ def _lifecycles(records, result, recycled=None):
                         f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
                         f"writing a new file and swapping it in), \"recycled\" (renamed into a Recycle Bin, "
                         f"$Recycle.Bin, RECYCLER or RECYCLED, whether or not it was deleted from it after, and though "
-                        f"an exclude of the bin left that record out), \"no delete record\" (gone from the volume "
+                        f"an exclude of the bin left that record out; also a file deleted where it lay inside a "
+                        f"Recycle Bin with no rename of its own, as a recycled folder's files are), "
+                        f"\"no delete record\" (gone from the volume "
                         f"by file_now, with no FILE_DELETE among the records listed: deleted stays empty), or "
                         f"\"deleted\". The journal does not record who "
                         f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first three "
@@ -527,6 +529,20 @@ def _deleted_as(life, recycled=None) -> str | None:
             return f"download placeholder: deleted under {browser}'s partial-download name ({suffix})"
     if life["name_taken_by"]:
         return f"replaced: its name was taken by {life['name_taken_by']}"
+    path = life["path"] or ""
+    if RECYCLE_BIN.match(path):
+        # Deleted where it lay in a Recycle Bin, with no rename of its own into the bin among the records: a file
+        # inside a folder that was recycled (the folder is renamed, its files are not), or an item whose move into
+        # the bin the records listed do not hold. It read as a plain "deleted", as if deleted where the user kept
+        # it (suspected by the adversarial review of 2026-11-12).
+        parts = [part for part in path.split("/") if part]
+        below = parts[1 if parts[0].lower() == "recycled" else 2:]  # under the bin (Windows 9x) or the owner's folder
+        inside = ("it lay inside a folder there, so most likely the folder was recycled and this file went with it "
+                  "(a folder's files are not renamed when the folder is)" if len(below) > 1 else
+                  "its own move into the bin is not among the records listed (before them, or left out by a filter), "
+                  "or it was made there (the bin's own $I records and desktop.ini are)")
+        return (f"recycled: deleted from inside a Recycle Bin, at {cli._printable(path)} (the bin emptied, or the "
+                f"item deleted there); {inside}. An inference from where it lay when it was deleted")
     return "deleted"
 
 

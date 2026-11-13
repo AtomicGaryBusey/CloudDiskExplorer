@@ -605,3 +605,26 @@ def test_a_file_restored_from_the_bin_is_not_recycled(monkeypatch):
     assert said.startswith("deleted: not from the Recycle Bin; it had been in the bin as /$Recycle.Bin/")
     assert "moved out of it to /Users/alice/Documents/secret.docx" in said
     assert lives["50-1"]["deleted_as"] is None and result.summary["deleted_as"] == {"deleted": 1}
+
+
+def test_a_file_deleted_inside_a_recycle_bin_with_no_rename_of_its_own_reads_recycled():
+    """The adversarial review's open suspicion (2026-11-12): a recycled folder is renamed into the bin, its files are
+    not, so when the bin was emptied they read as a plain "deleted", as if deleted where the user kept them."""
+    from cdexp import ops
+
+    def life(path, taken=None):
+        return {"path": path, "deleted": "2026-01-02T03:04:05Z", "name_taken_by": taken, "last": None}
+    inside = ops._deleted_as(life("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABCDEF/plans/notes.txt"))
+    assert inside.startswith("recycled: deleted from inside a Recycle Bin") and "the folder was recycled" in inside
+    assert "An inference" in inside
+    direct = ops._deleted_as(life("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt"))
+    assert direct.startswith("recycled:") and "the folder was recycled" not in direct and "$I records" in direct
+    # Windows 9x has no owner's folder under RECYCLED; NT to XP has one under RECYCLER
+    assert "the folder was recycled" in ops._deleted_as(life("/RECYCLED/DC1/a.txt"))
+    assert "the folder was recycled" not in ops._deleted_as(life("/RECYCLED/DC1.txt"))
+    assert "the folder was recycled" in ops._deleted_as(life("/RECYCLER/S-1-5-21-1-2-3-500/Dc1/a.txt"))
+    # elsewhere it is as before, and a folder merely named like a bin deeper in the tree is not one
+    assert ops._deleted_as(life("/Users/a/notes.txt")) == "deleted"
+    assert ops._deleted_as(life("/Users/a/Recycled/notes.txt")) == "deleted"
+    assert ops._deleted_as(life("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RA/b.txt", "5-1")).startswith("replaced")
+    assert "\x1b" not in ops._deleted_as(life("/$Recycle.Bin/S-1/$RA/a\x1b[31m.txt"))
