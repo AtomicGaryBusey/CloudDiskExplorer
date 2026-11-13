@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** `nonzero-map --live` on APFS gave every run 0 live bytes, because that reader gives no file's place on
+  the volume: `live_bytes` is now not given there, and a note and the summary (`live_not_available`) say why. On
+  XFS a folder's own blocks now count as live (on the B+tree-directory test image, 6,920,192 live bytes where it
+  gave 11,264, equal to a count of the live entries' non-zero blocks). Run on three exFAT test images too: the
+  figures add up; folders' clusters are still not counted there, nor on FAT or HFS+.
 - **Added:** `prefetch --list` (API `list`): which programs have a prefetch file, from the files' names and times in
   the index, with no file read. A whole read of Windows 10's Prefetch folder was refused for its cost in the MCP
   server's evaluations, and the runs guessed `--name` patterns (feature `prefetch-list`).

@@ -15,7 +15,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "3"         # 3: an ext folder's own blocks
+TABLE_VERSION = "4"         # 3: an ext folder's own blocks; 4: an XFS folder's
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 
@@ -112,6 +112,17 @@ def _other_runs(volume, row, seen: set):
 
     if volume.fs_type == "udf" and hasattr(volume.fs, "space_at"):
         yield from list(_udf_runs(volume, row, seen))
+        return
+    if row["kind"] == "dir" and volume.fs_type == "xfs" and row["ref"] is not None and not row["deleted"]:
+        # an XFS folder's own blocks too (block and B+tree directories; a short one is in its inode and has none),
+        # by the same run reader its files are opened with
+        try:
+            runs = [(start, count) for start, count in files.node_runs(volume.fs.get_inode(row["ref"]))
+                    if start is not None]
+        except Exception:
+            return
+        if runs:
+            yield "", runs, volume.fs.block_size
         return
     if row["kind"] == "dir" and volume.fs_type == "ext" and row["ref"] is not None and not row["deleted"]:
         # a live folder's own directory blocks: without them a byte of one had no owner, and the non-zero map's

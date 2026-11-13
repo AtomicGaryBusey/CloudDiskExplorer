@@ -234,3 +234,28 @@ def test_live_counts_an_ext_folders_own_blocks(env, tmp_path, capsys):  # noqa: 
               "--format", "json", str(image)])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert want == 22 * 1024 and sum(r["live_bytes"] for r in rows) == want
+
+
+def test_live_is_not_given_where_no_file_can_be_located(env, fat_image, capsys, monkeypatch):  # noqa: F811
+    """Found on the APFS test image (2026-11-12): its reader gives no file's place on the volume, and every run read
+    "0 live", the opposite of what is known. With no extent in the table, live_bytes is not given, and said."""
+    import sqlite3
+
+    from cdexp import owner
+
+    image = fat_image
+    real = owner.build
+
+    def empty(volume, index, log=lambda m: None):
+        path = real(volume, index, log)
+        db = sqlite3.connect(path)
+        db.execute("DELETE FROM extents")
+        db.commit()
+        db.close()
+        return path
+    monkeypatch.setattr(owner, "build", empty)
+    cli.main(["nonzero-map", "--live", "--min-run", "65536", "--format", "json", str(image)])
+    out = capsys.readouterr()
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    assert rows and all(r["live_bytes"] is None and r["not_live"] is None for r in rows)
+    assert "live_bytes is not given: no file of this volume could be located on it" in out.err

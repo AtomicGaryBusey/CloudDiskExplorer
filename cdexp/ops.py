@@ -6602,11 +6602,22 @@ def run_nonzero_map(session, opts, log) -> Result:
     # (asked by the MCP server, 2026-11-12: its "bytes nothing accounts for" took the recovery jobs' runs off the
     # map, and had nothing to take live files off with). From the owner analysis's extent table, built here if
     # it is not there; it needs the volume's index, which the map alone does not.
-    table = None
+    table, no_extents = None, False
     if getattr(opts, "live", False):
         from . import owner
 
         table = owner.build(volume, session.index, log)
+        import sqlite3
+
+        db = sqlite3.connect(table)
+        try:
+            located = db.execute("SELECT count(*) FROM extents").fetchone()[0]
+        finally:
+            db.close()
+        if not located:
+            # A reader that gives no file's place on the volume (APFS, here): every run would read "0 live", which
+            # says the opposite of what is known (found 2026-11-12 on the APFS test image). Not given, and said.
+            table, no_extents = None, True
 
     def prefetch(pieces):
         if place is not None and hasattr(disk, "prefetch_ranges"):
@@ -6658,6 +6669,13 @@ def run_nonzero_map(session, opts, log) -> Result:
                            " (it is not one range of the disk: no disk_offset)")
             + ". A zero block says only that its bytes are zero: unwritten, wiped, and a file's own zeros read "
               "alike")
+        if no_extents:
+            result.summary.update(live=False, live_not_available=volume.fs_type or "no file system")
+            result.notes.append(
+                f"live_bytes is not given: no file of this volume could be located on it"
+                + (f" (the {volume.fs_type} reader gives no file's place on the volume)" if volume.fs_type else
+                   " (no file system was recognized)")
+                + ", so which of a run's bytes are a live file's is not known. It is not that none are")
         if table is not None:
             import sqlite3
 
@@ -6674,7 +6692,7 @@ def run_nonzero_map(session, opts, log) -> Result:
                 f"the index): {live_total[0]} of the runs' {totals['run_bytes']} bytes, so "
                 f"{totals['run_bytes'] - live_total[0]} are in no live file. Those are not all remnants: the file "
                 f"system's own structures that are not files (boot sectors, bitmaps, inode tables, journals), "
-                f"deleted files' data, the zero gaps a run joins across, and (except on NTFS, UDF and ext, where "
+                f"deleted files' data, the zero gaps a run joins across, and (except on NTFS, UDF, ext and XFS, where "
                 f"they count as live) folders' own blocks are among them. A file's blocks count whole, so the "
                 f"slack after its end is in the live figure, and so are zeros a file holds"
                 + ". not_live lists each run's parts in no live file as OFFSET+LENGTH of the volume, joined by ;"
