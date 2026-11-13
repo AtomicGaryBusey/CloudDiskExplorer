@@ -224,3 +224,30 @@ def test_a_volume_route_does_not_queue_on_an_unread_layout_during_a_wait(server,
         response, raw = server.request("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")
         assert json.loads(raw)["retry_after"] == 1
     assert server.json("GET", f"/api/disks/q/bytes?volume={label}&offset=0&length=4")["read"] == 4       # after
+
+
+def test_the_unread_route_gives_the_images_unread_sectors_for_a_range(server, wiped, monkeypatch):  # noqa: F811
+    """Asked by the MCP server (2026-11-12): hash and export of any range could not say whether the range holds
+    sectors the image's acquisition could not read. The record is the image's own; nothing of the evidence is read."""
+    server.json("POST", "/api/disks", {"name": "u", "url": str(wiped[0])}, expect=201)
+    plain = server.json("GET", "/api/disks/u/unread?offset=0&length=4096")
+    assert plain["known"] is False and plain["unread_bytes"] is None and "keeps no record" in plain["note"]
+    disk = server.app.library.disk("u").disk
+
+    def unread_sectors(offset, length):         # sectors 8 to 11 and 100, of 512 bytes
+        first, last = offset // 512, (offset + length - 1) // 512
+        return [(s, c) for s, c in ((8, 4), (100, 1)) if s <= last and s + c > first]
+    monkeypatch.setattr(disk, "unread_sectors", unread_sectors, raising=False)
+    monkeypatch.setattr(disk, "sector_size", 512, raising=False)
+    whole = server.json("GET", "/api/disks/u/unread")
+    assert whole["known"] is True and whole["unread_bytes"] == 5 * 512 and whole["range_count"] == 2
+    assert whole["ranges"] == [{"offset": 4096, "length": 2048}, {"offset": 51200, "length": 512}]
+    part = server.json("GET", "/api/disks/u/unread?offset=5000&length=200")
+    assert part["ranges"] == [{"offset": 5000, "length": 200}] and part["unread_bytes"] == 200
+    assert server.json("GET", "/api/disks/u/unread?offset=0&length=4096")["unread_bytes"] == 0
+    label = server.json("GET", "/api/disks/u")["volumes"][0]["label"]
+    volume = server.json("GET", f"/api/disks/u/unread?volume={label}")
+    assert volume["known"] is True and volume["volume"] == label
+    server.json("GET", "/api/disks/u/unread?offset=x", expect=400)
+    features = server.json("GET", "/api/info")["features"]
+    assert "unread-route" in features and "recovery-unread-bytes" in features

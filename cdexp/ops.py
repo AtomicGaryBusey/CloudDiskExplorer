@@ -610,7 +610,7 @@ def run_mlog(session, opts, log) -> Result:
 # -- fat-orphans ------------------------------------------------------------------------------------
 
 ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256",
-                  "first_cluster", "data_offset", "data_runs", "contents", "name_from", "created", "modified", "accessed",
+                  "first_cluster", "data_offset", "data_runs", "unread_bytes", "contents", "name_from", "created", "modified", "accessed",
                   "entry_offset"]
 
 
@@ -713,7 +713,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 # times (the cdexp MCP server's round 22 counted each such folder twice).
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "path": here,
                        "kind": "dir", "size": None, "file_type": None, "type_mismatch": None, "sha256": None,
-                       "data_runs": None, "first_cluster": cluster,
+                       "data_runs": None, "unread_bytes": None, "first_cluster": cluster,
                        "data_offset": fatdeleted.cluster_offset(fs, cluster), "contents": "directory",
                        "name_from": "unrecoverable: no entry in its parent names it any more",
                        "created": None, "modified": None, "accessed": None,
@@ -738,6 +738,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "path": f"{here}/{entry.name}",
                        "kind": "dir" if entry.is_directory() else "file", "size": entry.size, **kind, "sha256": digest,
                        "data_runs": ";".join(f"{o}+{n}" for o, n in runs) or None,
+                       "unread_bytes": unread_in_runs(session, runs) if runs else None,
                        "first_cluster": entry.cluster if entry.cluster is not None else
                        "|".join(map(str, entry.candidates[:16])),
                        # Where `cdexp read -v LABEL DATA_OFFSET SIZE` finds the contents (as one contiguous run)
@@ -7036,8 +7037,8 @@ def run_owner(session, opts, log) -> Result:
 # -- udf-history ------------------------------------------------------------------------------------
 
 F2FS_DELETED_COLUMNS = ["path", "name", "kind", "size", "state", "node_id", "parent_inode", "copies", "inode_block",
-                        "modified", "changed", "accessed", "created", "data", "data_runs", "data_map", "runs_complete",
-                        "live_overlap",
+                        "modified", "changed", "accessed", "created", "data", "data_runs", "unread_bytes", "data_map",
+                        "runs_complete", "live_overlap",
                         "file_type", "type_mismatch", "sha256"]
 
 
@@ -7108,7 +7109,7 @@ def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
 
 
 REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
-                            "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs",
+                            "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs", "unread_bytes",
                             "data_map", "runs_complete", "live_overlap", "file_type", "type_mismatch", "sha256",
                             "found_in"]
 
@@ -7190,6 +7191,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                    "changed": cli._time_full(_ns_or_none(info.get("ctime"))),
                    "accessed": cli._time_full(_ns_or_none(info.get("atime"))), "data": data,
                    "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
                    "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
                    "sha256": digest, "found_in": item["found_in"]}
@@ -7280,6 +7282,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                    "modified": cli._time_full(ino["mtime"]), "changed": cli._time_full(ino["ctime"]),
                    "accessed": cli._time_full(ino["atime"]), "created": cli._time_full(ino["btime"]),
                    "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
                    "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
                    "sha256": digest}
@@ -7312,13 +7315,35 @@ UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "ea
                        "created", "changed", "accessed", "sha256", "extracted"]
 
 
+def unread_ranges(disk, offset: int, length: int) -> list[tuple[int, int]] | None:
+    """The byte ranges (offset, length) of the disk's [offset, offset + length) that its image says the acquisition
+    could not read, in order and joined; None when the image keeps no such record (a raw image)."""
+    unread = getattr(disk, "unread_sectors", None)
+    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
+                                                           "bytes_per_sector", None)
+    if unread is None or not isinstance(sector, int) or sector <= 0:
+        return None
+    if length <= 0:
+        return []
+    found: list = []
+    for first, count in sorted(set(unread(offset, length))):
+        start, end = max(first * sector, offset), min((first + count) * sector, offset + length)
+        if end <= start:
+            continue
+        if found and start <= found[-1][1]:
+            found[-1][1] = max(found[-1][1], end)
+        else:
+            found.append([start, end])
+    return [(start, end - start) for start, end in found]
+
+
 def unread_in_runs(session, runs) -> int | None:
     """How many bytes of these runs of the volume [(offset, length)] lie in sectors the disk image says its
     acquisition could not read (EWF's error2, AFF's missing pages, AFF4's unreadable data: zeros in the image,
     not the disk's bytes). None when the image keeps no such record, or the volume is not one range of the disk.
     A recovered file's row said its runs were complete and gave a hash, with nothing on whether the hash is of such
     zeros (the cdexp MCP server's round r1113, the Data Leakage case's rm3)."""
-    disk, volume = session.disk, session.volume
+    disk, volume = getattr(session, "disk", None), getattr(session, "volume", None)
     unread = getattr(disk, "unread_sectors", None)
     if unread is None or not getattr(volume, "is_contiguous", False):
         return None
@@ -7503,7 +7528,8 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "names",
                        "names_json",
                        "likely_name", "likely_from", "likely_basis", "likely_seen", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
-                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256", "earlier_file",
+                       "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
+                       "earlier_file",
                        "names_now"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
@@ -7812,6 +7838,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "inline_data": (extdeleted.name_text(inline) if inline.isascii() else "hex:" + inline.hex())
                    if inline else None,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
                                     f"journal's copy of its inode; the row before is the inode's last file")}
 
@@ -8044,7 +8071,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
-                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None, **kind, "sha256": digest,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
                    if now_names.get(number) else None}

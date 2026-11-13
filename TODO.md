@@ -227,8 +227,8 @@ case), and the messages and docs on private files say what each platform does (p
     systemd-networkd are still not parsed.
   - From the MCP server's r1113 score, recurring: inner disks' `sides_order` (done 2026-11-12:
     `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
-    fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) `unread_bytes` on
-    fat-orphans, ext-deleted, f2fs-deleted and reiserfs-deleted rows.
+    fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery
+    analyses' rows, and `GET .../unread`.)
   - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),
     so a diff can take an excluded clone off once; a job's busy time with no read waiting.
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext and XFS; FAT, exFAT and HFS+ still

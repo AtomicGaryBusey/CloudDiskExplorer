@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `GET /api/disks/{disk}/unread`: the parts of any range of a disk or volume that the image says its
+  acquisition could not read, from the image's own record, with nothing read (feature `unread-route`). And
+  `unread_bytes` on the rows of `fat-orphans`, `ext-deleted`, `f2fs-deleted` and `reiserfs-deleted`, as on
+  `udf-history`'s (feature `recovery-unread-bytes`). Both asked by the MCP server; checked with a stand-in
+  record, as no test image here has one.
 - **Tested:** the full suite on 259157f: 3,257 passed, 27 skipped, none failed (macOS, four parts); the GUI sweep on
   the same commit: 402 of 402 checks at both window sizes.
 - **Changed:** `fat-orphans`' progress lines while it reads the entries found give the bytes there are to hash, known
