@@ -376,7 +376,10 @@ def _dhcp_1007(strings: list[str]) -> str | None:
     shown = ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper()
     apipa = " (169.254.0.0/16: an address the card gave itself, as Windows does when no DHCP server answers; " \
             "APIPA)" if address.startswith("169.254.") else ""
-    return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}")
+    # (the event names the card by its MAC address only: no adapter name or GUID is in it, so which adapter it was
+    # comes from elsewhere, e.g. the registry's network cards or Tcpip 4201 by time; the MCP server's round r1113)
+    return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}. The "
+            f"event names no adapter, only that MAC address")
 
 
 

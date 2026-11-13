@@ -94,6 +94,8 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `evtx`: Dhcp 1007's decoded text says the event names no adapter, only the card's MAC address (the
+  MCP server's round r1113: runs matched it to an adapter by time).
 - **Changed:** `browser-history`: an Internet Explorer row whose `state` gives a local time (WebCache's daily and
   weekly containers) now gives its UTC with it, by the zone of record, or says there is none. Beside rows in UTC
   it had read as two events (the MCP server's round r1113).
