@@ -219,6 +219,8 @@ case), and the messages and docs on private files say what each platform does (p
     a .ppt's earlier edits appears in previews (needs a real .ppt); recycle-bin `--contents-info` hashes a live
     file of any size; mail hashes up to 200 attachments of 256 MiB each per message; netplan and
     systemd-networkd are still not parsed.
+  - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),
+    so a diff can take an excluded clone off once; a job's busy time with no read waiting.
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF and ext only; FAT, exFAT, XFS, APFS and HFS+
     still count them as in no live file (said in its note). Not tried on APFS, XFS or exFAT images. From the review of the repairs, also unverified: clock-changes'
   `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
