@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Changed:** `fat-orphans`' progress lines while it reads the entries found give the bytes there are to hash, known
+  before the reading starts ("read 3 of 40 entries of the directories found, 1048576 of 15728640 bytes"): the
+  entries are uneven, and a pace by entries misleads an estimate (the MCP server).
 - **Fixed:** `nonzero-map --live` on APFS gave every run 0 live bytes, because that reader gives no file's place on
   the volume: `live_bytes` is now not given there, and a note and the summary (`live_not_available`) say why. On
   XFS a folder's own blocks now count as live (on the B+tree-directory test image, 6,920,192 live bytes where it

@@ -614,7 +614,7 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
                   "entry_offset"]
 
 
-def _reading_progress(log, total: int, what: str):
+def _reading_progress(log, total: int, what: str, total_bytes: int | None = None):
     """tick(done, bytes read) for a job's second phase, reading what a scan found: a line at most every 2 s, "read N of
     M WHAT, B bytes", which is the GUI job's progress and where its cancel is taken (the MCP server's round r1110b,
     item 6: fat-orphans and udf-history showed their scan's last line, "1 file entries", for minutes while the files
@@ -626,7 +626,11 @@ def _reading_progress(log, total: int, what: str):
         now = time.monotonic()
         if force or now - state["said"] >= 2:
             state["said"] = now
-            log(f"read {done} of {total} {what}, {state['bytes']} bytes")
+            # with the bytes there are to read, when the caller knows them before it starts: the entries are
+            # uneven (one 14 MB file among hundreds of small ones), so a pace by entries misleads, and a client can
+            # estimate from the bytes (the cdexp MCP server's estimate of a fat-orphans job, 2026-11-12)
+            of = f" of {total_bytes}" if total_bytes is not None else ""
+            log(f"read {done} of {total} {what}, {state['bytes']}{of} bytes")
     return tick
 
 
@@ -691,7 +695,12 @@ def run_fat_orphans(session, opts, log) -> Result:
         return f"orphan@{cluster}" if cluster in orphans else f"cluster {cluster} (no directory found there)"
 
     def rows():
-        tick = _reading_progress(log, sum(len(entries) for _, _, entries in found), "entries of the directories found")
+        to_hash = None
+        if hashing:         # what the files found hold, where their contents are readable: the bytes hashed below
+            to_hash = sum(entry.size for _, _, entries in found for entry, _ in entries
+                          if entry.cluster and entry.recovery()["contents"] == fatdeleted.READABLE)
+        tick = _reading_progress(log, sum(len(entries) for _, _, entries in found), "entries of the directories found",
+                                 to_hash)
         done = 0
         tick(0, force=True)
         for cluster, parent, entries in found:

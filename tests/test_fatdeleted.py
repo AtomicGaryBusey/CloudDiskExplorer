@@ -479,4 +479,12 @@ def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, win
 def test_orphans_entries_are_read_with_progress(env, windows, capsysbinary):
     """The MCP server's round r1110b, item 6: after the scan, the entries found are typed and hashed with progress."""
     cli.main(["fat-orphans", "--format", "json", str(windows / "winorph.vhd")])
+    said = capsysbinary.readouterr().err.decode()
+    # ... and with the bytes there are to hash, known before the reading starts, so a pace can go by bytes (the
+    # entries are uneven)
+    import re
+
+    first = re.search(r"read 0 of 1 entries of the directories found, 0 of (\d+) bytes", said)
+    assert first and int(first[1]) > 0
+    cli.main(["fat-orphans", "--no-hash", "--format", "json", str(windows / "winorph.vhd")])
     assert b"read 0 of 1 entries of the directories found, 0 bytes" in capsysbinary.readouterr().err
