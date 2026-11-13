@@ -5186,6 +5186,7 @@ def run_logins(session, opts, log) -> Result:
 
 PREFETCH_COLUMNS = ["executable", "executable_path", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
+PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified"]
 PREFETCH_ONLY_HERE = 20     # files of loaded_only_here given at most
 PREFETCH_DEFAULT = "/Windows/Prefetch"
 
@@ -5226,6 +5227,27 @@ def run_prefetch(session, opts, log) -> Result:
             return stem.rsplit("-", 1)[0] if "-" in stem else stem
         kept = {p: r for p, r in found.items() if any(fnmatch.fnmatchcase(executable_of(p).lower(), w) for w in wanted)}
         skipped, found = len(found) - len(kept), kept
+    if getattr(opts, "list_only", False):
+        # --list: which programs have a prefetch file, from the files' own names and times in the index, with no
+        # file read (the cdexp MCP server's rounds to r1113: a whole read of Windows 10's Prefetch was refused for
+        # its cost, and the runs guessed --name patterns, missing ARP, NETSH and others on the first try)
+        def listed(result):
+            for path, row in sorted(found.items()):
+                stem = row["name"][:-3] if row["name"].lower().endswith(".pf") else row["name"]
+                name, _, digest = stem.rpartition("-")
+                known = bool(name) and re.fullmatch(r"[0-9A-Fa-f]{8}", digest) is not None
+                yield {"executable": name if known else stem, "prefetch_hash": digest.upper() if known else None,
+                       "file": path, "size": row["size"], "file_created": cli._time_full(row["btime"]),
+                       "file_modified": cli._time_full(row["mtime"])}
+            result.summary.update(files=len(found), listed_only=True, **({"skipped_by_name": skipped} if wanted else {}))
+            result.notes.append(
+                f"{len(found)} prefetch file(s) listed by their names, none read: executable and prefetch_hash are "
+                f"the file name's two parts (NAME-HASH.pf; the name is cut at 29 characters), and file_created and "
+                f"file_modified are the .pf file's own times, which Windows sets when the program is first run and "
+                f"when it is last run (as a rule: copying or restoring the file changes them). Run counts, run "
+                f"times and loaded files are in the files: read the ones wanted with --name (API name)")
+            result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        return _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed)
     log(f"reading {len(found)} prefetch file(s)")
     problems = []
 

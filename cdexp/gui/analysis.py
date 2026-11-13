@@ -87,7 +87,8 @@ KINDS = {
                             "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
-    "prefetch": (None, {"path": None, "files": False, "names": None, "format": "csv", "output": None}),
+    "prefetch": (None, {"path": None, "files": False, "names": None, "list_only": False, "format": "csv",
+                        "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
     "tasks": (None, {"format": "csv", "output": None}),
@@ -548,6 +549,11 @@ class Analyses:
             name = body.get("name")
             body = dict(body, name=[name] if isinstance(name, str) and name else None if name == "" else name)
             opts["names"] = strings("name")
+            if not isinstance(body.get("list", False), bool):
+                raise ApiError(400, "list must be true or false", "bad_request")
+            opts["list_only"] = body.get("list") is True
+            if opts["list_only"] and opts["files"]:
+                raise ApiError(400, "list reads no file, so it cannot give files: leave one out", "bad_request")
         elif kind == "execution":
             opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
         elif kind == "srum":

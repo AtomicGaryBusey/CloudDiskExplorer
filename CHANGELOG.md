@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `prefetch --list` (API `list`): which programs have a prefetch file, from the files' names and times in
+  the index, with no file read. A whole read of Windows 10's Prefetch folder was refused for its cost in the MCP
+  server's evaluations, and the runs guessed `--name` patterns (feature `prefetch-list`).
 - **Added:** `diff`'s `sides_order` gives `likely_older` when the order of two inner disks cannot be certain: the
   side whose image was acquired later holds entries dated after the other side's image was acquired, so it was
   written to after that. An inference from file times, said as one; `older` stays null (the MCP server's rounds

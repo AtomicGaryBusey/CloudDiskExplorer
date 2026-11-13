@@ -3600,13 +3600,16 @@ List what Windows Prefetch files say about the programs that ran: the executable
 volumes and files it loaded.
 
 ```
-cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--list] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
 the files' own names (`NAME.EXE-HASH.pf`) before any is read: on a volume of 232 Prefetch files read over HTTPS,
-`--name 'eraser*'` reads one. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
+`--name 'eraser*'` reads one. `--list` reads none: one row per prefetch file with `executable` and `prefetch_hash`
+(the two parts of its name), `file`, `size`, and `file_created` and `file_modified`, the `.pf` file's own times,
+which Windows sets when the program is first run and when it is last run (as a rule: a copied or restored file's
+are the copy's). Use it to see which programs have a prefetch file and to choose `--name` patterns. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
 (Windows 10, both layouts of its header) and 31 (Windows 11), and the files Windows 10 and later compress (`MAM`,
 XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `executable_path`
 (its full path as recorded among the files it loaded, `\DEVICE\HARDDISKVOLUME1\...` or `\VOLUME{...}\...`; null,

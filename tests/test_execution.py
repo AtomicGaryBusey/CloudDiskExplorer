@@ -653,3 +653,34 @@ def test_a_program_run_from_another_volume_is_said_not_given_a_path():
     # and the path, when it is there, wherever it is
     path, note = prefetch.executable_path(parsed(on_disk + ("\\DEVICE\\CDROM0\\CAIN25B45.EXE",)))
     assert path == "\\DEVICE\\CDROM0\\CAIN25B45.EXE" and note is None
+
+
+def test_prefetch_list_names_the_programs_and_reads_no_file(tmp_path, monkeypatch):
+    """The MCP server's rounds to r1113: a whole read of Windows 10's Prefetch folder was refused for its cost, and
+    the runs guessed --name patterns. --list gives which programs have a prefetch file from the index alone."""
+    contents = {"/Windows/Prefetch/RUNDLL32.EXE-00000001.pf": _scca(17, "RUNDLL32.EXE"),
+                "/Windows/Prefetch/NETSH.EXE-0A1B2C3D.pf": _scca(17, "NETSH.EXE"),
+                "/Windows/Prefetch/odd name.pf": b"not a prefetch file"}
+    session = _session(tmp_path, monkeypatch, contents)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a file was read")
+    monkeypatch.setattr(files, "stream", refuse)
+    monkeypatch.setattr(files, "open_entry", refuse)
+    result = ops.run_prefetch(session, types.SimpleNamespace(path=None, list_only=True), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["executable"], r["prefetch_hash"]) for r in rows] == [
+        ("NETSH.EXE", "0A1B2C3D"), ("RUNDLL32.EXE", "00000001"), ("odd name", None)]
+    assert set(rows[0]) == set(ops.PREFETCH_LIST_COLUMNS) and rows[0]["file"] == "/Windows/Prefetch/NETSH.EXE-0A1B2C3D.pf"
+    assert result.summary == {"files": 3, "listed_only": True} and "none read" in result.notes[0]
+    only = ops.run_prefetch(session, types.SimpleNamespace(path=None, list_only=True, names=["net*"]), lambda m: None)
+    assert [r["executable"] for r in only.rows] == ["NETSH.EXE"] and only.summary["skipped_by_name"] == 2
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert analysis.Analyses._options("prefetch", {"list": True}).list_only is True
+    for bad in ({"list": "yes"}, {"list": True, "files": True}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("prefetch", bad)
+    args = cli.build_parser().parse_args(["prefetch", "disk", "--list"])
+    assert args.list_only is True
