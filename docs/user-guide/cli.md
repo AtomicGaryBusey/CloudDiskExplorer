@@ -4512,12 +4512,14 @@ boot sector), so a volume of mostly zeros gives a short map that says what it le
 (default 1000) are given; the scan stops there, and the summary's `next_offset` and a note give the `--start` to go
 on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
 
-`--live` adds `live_bytes` to each run: how much of it lies in the extents of live files and folders (not deleted,
+`--live` adds `live_bytes` to each run: how much of it lies in the extents of live files, and of folders' own
+blocks on NTFS, UDF and ext (elsewhere a folder's blocks count as in no live file; a file's blocks count whole,
+its slack included) (not deleted,
 by the volume's index, which it then needs; the extent table is the `owner` command's), and `not_live`, the
 run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;` (the first 256; `not_live_ranges`
 counts them all). The summary's `live_bytes`
 and `not_live_bytes` total them. What is in no live file is not all remnants: the file system's own structures that
-are not files, deleted files' data, the slack after a file's end, and the zero gaps a run joins across are in it
+are not files, deleted files' data and the zero gaps a run joins across are in it
 too; `owner` says what holds a given offset.
 
 The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`,

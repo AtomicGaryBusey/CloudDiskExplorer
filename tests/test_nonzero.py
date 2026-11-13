@@ -202,3 +202,35 @@ def test_live_says_how_much_of_a_run_is_in_live_files(env, fat_image, capsys, se
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     done = server.wait_job(server.json("POST", url, {"live": True, "min_run": 65536}, expect=202)["job"]["id"])
     assert done["status"] == "done" and "nonzero-live" in server.json("GET", "/api/info")["features"]
+
+
+def test_live_counts_an_ext_folders_own_blocks(env, tmp_path, capsys):  # noqa: F811
+    """Checked against dissect.extfs's own walk of the ext4 fixture (2026-11-12): its live files and folders hold 22
+    non-zero blocks of 1 KiB. The map had given 4,096 bytes, the four files alone: a folder's blocks had no owner."""
+    import gzip
+    import io
+    from pathlib import Path
+
+    from dissect.extfs import ExtFS
+
+    data = gzip.decompress((Path(__file__).parent / "fixtures" / "linux-ext4.img.gz").read_bytes())
+    image = tmp_path / "ext4.img"
+    image.write_bytes(data)
+    fs = ExtFS(io.BytesIO(data))
+    blocks = {b for start, count in fs.root.dataruns() for b in range(start, start + count)}
+
+    def walk(node, depth=0):
+        for name, child in node.listdir().items():
+            if name in (".", ".."):
+                continue
+            blocks.update(b for start, count in child.dataruns() if start is not None
+                          for b in range(start, start + count))
+            if child.filetype == 0x4000 and depth < 8:
+                walk(child, depth + 1)
+    walk(fs.root)
+    bs = fs.block_size
+    want = sum(bs for b in blocks if data[b * bs:(b + 1) * bs].strip(b"\0"))
+    cli.main(["nonzero-map", "--live", "--min-run", str(bs), "--granularity", str(bs), "--max-runs", "100000",
+              "--format", "json", str(image)])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert want == 22 * 1024 and sum(r["live_bytes"] for r in rows) == want

@@ -94,6 +94,12 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** `nonzero-map --live` counted an ext folder's own directory blocks as in no live file, and its notes
+  said folders count as live: on the ext4 test image it gave 4,096 live bytes where the library's own walk gives
+  22,528. The extent table now has a live ext folder's blocks (so `owner` names the folder for a byte in one), and
+  the map agrees with that walk. The notes now say what counts: files everywhere, folders' own blocks on NTFS, UDF
+  and ext only, a file's blocks whole (its slack included). Also run on the NTFS and FAT test images (the figures
+  add up; no independent count made there). APFS, XFS and exFAT were not tried.
 - **Fixed:** closing a disk whose cache folder had been removed while it was open raised `FileNotFoundError`
   from the cache's page bitmap (seen as warnings in the full suite). The GUI sweep's "Compare mail" check failed now
   and then because it matched text anywhere on the page, not in the dialog: scoped to the dialog. Full suite on

@@ -15,7 +15,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "2"
+TABLE_VERSION = "3"         # 3: an ext folder's own blocks
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 
@@ -112,6 +112,17 @@ def _other_runs(volume, row, seen: set):
 
     if volume.fs_type == "udf" and hasattr(volume.fs, "space_at"):
         yield from list(_udf_runs(volume, row, seen))
+        return
+    if row["kind"] == "dir" and volume.fs_type == "ext" and row["ref"] is not None and not row["deleted"]:
+        # a live folder's own directory blocks: without them a byte of one had no owner, and the non-zero map's
+        # live figure counted every folder's blocks as in no live file (found 2026-11-12, checking that figure
+        # against the library's own walk of the ext4 test image: 4,096 bytes live where 22,528 are)
+        try:
+            runs = [(start, count) for start, count in volume.fs.get_inode(row["ref"]).dataruns()
+                    if start is not None]
+        except Exception:
+            return
+        yield "", runs, volume.fs.block_size
         return
     if row["kind"] != "file" or not row["size"]:
         return
@@ -296,7 +307,7 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
 
 
 def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:
-    """The parts of the volume's bytes [lo, hi) that are in the extents of live entries (files and folders not
+    """The parts of the volume's bytes [lo, hi) that are in the extents of live entries (files, and folders' own blocks where the table has them: NTFS, UDF and ext; not
     deleted, by the index), as (start, end) in order, joined where they touch or overlap. A deleted FAT or exFAT
     entry's claimed extent is not one."""
     spans = []
