@@ -94,6 +94,8 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Tested:** the full suite on 754258e: 3,248 passed, 27 skipped, none failed (macOS, four parts). Named to the
+  MCP server as the commit for its final evaluation round.
 - **Fixed:** `doc-meta`: an Office 97-2003 document whose text stream is there and cannot be read (a broken
   chain) was reported as "not a Word, Excel or PowerPoint document". It now says the stream is damaged or cut
   short (from the review's open list).
