@@ -7435,7 +7435,11 @@ def run_udf_history(session, opts, log) -> Result:
     unread_rows = [0]       # rows whose runs hold sectors the image's acquisition could not read
 
     def rows():
-        tick = _reading_progress(log, len(found), "file entries found")
+        to_read = None
+        if hashing or extract is not None:      # what is read below: the files whose data the disc still records
+            to_read = sum(item.version.size for item in found
+                          if not item.version.is_dir and item.contents.startswith("recorded"))
+        tick = _reading_progress(log, len(found), "file entries found", to_read)
         tick(0, force=True)
         for done, item in enumerate(found, 1):
             tick(done)

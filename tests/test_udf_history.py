@@ -248,7 +248,7 @@ def test_the_files_found_are_read_with_progress(env, disc, capsys):
     the files found were typed and hashed. That second phase says how far it is, in the form the GUI job reads."""
     cli.main(["udf-history", "--format", "json", str(disc)])
     said = capsys.readouterr().err
-    assert re.search(r"read 0 of \d+ file entries found, 0 bytes", said)
+    assert re.search(r"read 0 of \d+ file entries found, 0 of \d+ bytes", said)
 
 
 def test_unread_bytes_counts_a_runs_bytes_in_sectors_the_image_could_not_read():
@@ -325,3 +325,14 @@ def test_unread_bytes_on_a_real_image_format_with_a_page_not_read(tmp_path, monk
     assert ops.unread_ranges(disk, 0, disk.size) == [(lost * page, page)]
     assert ops.unread_ranges(disk, lost * page + 10, 100) == [(lost * page + 10, 100)]
     assert ops.unread_ranges(disk, 0, lost * page) == []
+
+
+def test_the_reading_line_gives_the_bytes_there_are_to_read(env, disc, capsys):
+    """Asked by the cdexp MCP server (2026-11-12): with a total, a client can estimate the read phase."""
+    cli.main(["udf-history", str(disc), "--format", "json"])
+    said = capsys.readouterr()
+    rows = [json.loads(line) for line in said.out.splitlines()]
+    total = sum(r["size"] for r in rows if r["kind"] == "file" and r["sha256"])
+    lines = re.findall(r"read (\d+) of (\d+) file entries found, (\d+) of (\d+) bytes", said.err)
+    assert lines and all(int(of) == total for _, _, _, of in lines) and total > 0
+    assert int(lines[-1][2]) <= total
