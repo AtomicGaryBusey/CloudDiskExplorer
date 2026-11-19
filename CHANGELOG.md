@@ -94,6 +94,9 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Tested:** the full suite on f24224f but `tests/test_spaces.py`: 3,207 passed, 27 skipped, none failed (macOS;
+  the fourth part file by file, the disk being short of room for it whole, and the Storage Spaces tests, which need
+  about 7 GB, left for when there is room); the GUI sweep on the same commit: 402 of 402 checks.
 - **Added:** `GET .../unread` takes `ranges`, up to 256 ranges in one request (feature `unread-many`), and the
   summaries of `fat-orphans`, `ext-deleted`, `f2fs-deleted` and `reiserfs-deleted` have `rows_with_unread_bytes`,
   as `udf-history`'s has (feature `recovery-unread-rows`). Both asked by the cdexp MCP server. The count is tested
