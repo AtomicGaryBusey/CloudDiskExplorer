@@ -496,3 +496,27 @@ def test_a_stream_stays_beside_its_renamed_file(windows_udf, env, tmp_path, capf
     assert main.name.startswith("hello (ref ") and stream.name == main.name + "[note]"
     assert not (out / "hello.txt[note]").exists() and (out / "hello.txt").read_text(encoding="utf-8") == "someone else's"
     assert rows["/hello.txt:note"]["notes"].startswith(f"renamed: written beside its file's output name, {main.name}")
+
+
+@pytest.mark.parametrize("revision", ["201", "250"])
+def test_udf_on_a_hard_disk_gives_runs_in_its_own_512_byte_blocks(windows_udf, revision, tmp_path):
+    """allocated was null for every file of these images (TODO, 2026-11-12): their runs were kept in 2 KiB units and
+    left out unless on a 2 KiB boundary, and Windows formats UDF on a hard disk with 512-byte blocks. Now in the
+    volume's own blocks; the runs, read from the volume, are the data exactly. A file kept in its own entry has none."""
+    disk = LocalDisk(str(windows_udf[revision]))
+    [volume] = [v for v in volumes(disk) if v.fs_type == "udf"]
+    db = tmp_path / "udf.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    row = idx.lookup("/random.bin")
+    for stream in ("", "big"):
+        fh, runs, unit = files.open_entry(volume, row, stream=stream)
+        data = fh.read()
+        assert unit == 512 and runs and data
+        whole = b""
+        for start, count in runs:
+            volume.fh.seek(start * unit)
+            whole += volume.fh.read(count * unit)
+        assert whole[:len(data)] == data and len(whole) - len(data) < unit
+    assert files.allocated_bytes(volume, row) == -(-row["size"] // 512) * 512
+    assert files.allocated_bytes(volume, idx.lookup("/hello.txt")) is None     # in its own entry

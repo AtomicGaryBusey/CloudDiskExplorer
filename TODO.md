@@ -218,8 +218,7 @@ case), and the messages and docs on private files say what each platform does (p
     its entry still points at; a raw download's read stays inside its 240 s budget (each read's, by design); recycle-bin
     `--contents-info` hashes a file of any size on purpose (a part's hash is not the file's) and now reports how
     far it is; mail's attachment hashing is bounded by 256 MiB an attachment and by the store's own size.
-  - Still open and unverified: `allocated` is null for every file on the UDF 2.01 test image (no runs from that
-    reader: a gap, not an undercount; APFS gives runs since 2026-11-19); clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
+  - Still open and unverified: clock-changes on an ordinary sleep and resume, whose records may carry new-time stamps with lower
     record numbers than the change (a false slow_since: needs a real System.evtx); text of
     a .ppt's earlier edits appears in previews (needs a real .ppt); netplan is still not parsed (no YAML
     reader here), nor systemd-networkd's .netdev and .link files (its .network files are read since 2026-11-12,

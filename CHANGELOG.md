@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** `allocated` was null for every file on a UDF volume with blocks under 2 KiB (Windows formats UDF on a
+  hard disk with 512-byte blocks): its runs were kept in 2 KiB units and left out unless on a 2 KiB boundary. They
+  are in the volume's own blocks now, a named stream's too, which prefetching also uses. Checked on Windows 11's UDF
+  2.01 and 2.50 test images: the runs, read from the volume, are the data exactly. A file kept inside its own entry
+  still has no runs and `allocated` null, as documented.
 - **Added:** APFS files' places on the volume, from their file extent records (a compressed file's from its resource
   fork; a sparse file's holes kept as holes): `allocated` on `find` and `ls` (it was null for every APFS file),
   `owner` (an offset on an APFS volume now names the file there), `nonzero-map --live` (it was withheld on APFS),

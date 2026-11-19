@@ -126,6 +126,12 @@ def node_runs(node) -> list:
     return runs() if callable(runs) else runs
 
 
+def _udf_unit(fs, default: int) -> int:
+    """A UDF volume's logical block size (its sector size: 2048 on a disc, 512 on most hard disks), else `default`."""
+    block = getattr(fs, "block", None)
+    return block if isinstance(block, int) and block > 0 else default
+
+
 def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
                raw: bool = False, before_recall: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
@@ -196,8 +202,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         except UdfError as exc:
             raise ValueError(str(exc)) from None
         named = next(s for s in found.streams if s.name == stream and not s.deleted)
-        return fh, [(offset // SECTOR, -(-length // SECTOR)) for offset, length in named.runs
-                    if offset is not None and offset % SECTOR == 0], SECTOR
+        unit = _udf_unit(fs, SECTOR)
+        return fh, [(offset // unit, -(-length // unit)) for offset, length in named.runs
+                    if offset is not None and offset % unit == 0], unit
     if stream and volume.fs_type in ("hfs", "apfs"):
         from .apple import AppleError
 
@@ -253,10 +260,13 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
 
             placed = apfs_extents(fh)
             return (fh, *placed) if placed is not None else (fh, [], SECTOR)
-        # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume.
-        runs = [(offset // SECTOR, -(-length // SECTOR)) for offset, length in found.runs
-                if offset is not None and offset % SECTOR == 0]
-        return fh, runs, SECTOR
+        # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume; on UDF in its own
+        # logical blocks, which are 512 bytes on a hard disk Windows formatted: every run of those was left out as
+        # not on a 2 KiB boundary, and allocated was null for each such file (TODO, 2026-11-12)
+        unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else SECTOR
+        runs = [(offset // unit, -(-length // unit)) for offset, length in found.runs
+                if offset is not None and offset % unit == 0]
+        return fh, runs, unit
     if volume.fs_type == "exfat":
         from .exfat import ExfatError, ExfatStream
 
