@@ -229,9 +229,9 @@ case), and the messages and docs on private files say what each platform does (p
     analyses' rows, and `GET .../unread`.)
   - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),
     so a diff can take an excluded clone off once; a job's busy time with no read waiting.
-  - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext and XFS; FAT, exFAT and HFS+ still
-    count them as in no live file (said in its note). APFS gives file extents since 2026-11-19 (its folders have
-    no blocks of their own). Tried on exFAT, XFS and APFS test images 2026-11-12; HFS+ not tried. From the review of the repairs, also unverified: clock-changes'
+  - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
+    since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
+    gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs, also unverified: clock-changes'
   `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
   log, so `--clock-corrected` then corrects nothing; a set-back logged only in Security, with System rolled over,
   could still give a false slow_since in System (stretches are per log); the 20,000-jump timing test may pass on

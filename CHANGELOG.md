@@ -94,6 +94,11 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Fixed:** `nonzero-map --live` and `owner` on FAT and exFAT: a live folder's own clusters had no owner, so they
+  counted as in no live file (FAT12 and FAT16's root directory region too). Checked on three FAT images against
+  dissect.fat's own walk and on four exFAT images against the exFAT reader's listing: the live bytes now equal the
+  non-zero bytes of every live file's and folder's clusters; the code before gave less on every image (2,560 where
+  13,824 on one). The owner table is built again once (version 6).
 - **Fixed:** `allocated` was null for every file on a UDF volume with blocks under 2 KiB (Windows formats UDF on a
   hard disk with 512-byte blocks): its runs were kept in 2 KiB units and left out unless on a 2 KiB boundary. They
   are in the volume's own blocks now, a named stream's too, which prefetching also uses. Checked on Windows 11's UDF

@@ -317,3 +317,94 @@ def test_apfs_files_have_places_live_bytes_owners_and_allocated(env, tmp_path, c
     rows = [json.loads(line) for line in out.out.splitlines()]
     assert want > 0 and sum(r["live_bytes"] for r in rows) == want
     assert "live_bytes is not given" not in out.err
+
+
+def _live_total(image, label) -> int:
+    import contextlib
+    import io
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        cli.main(["nonzero-map", "-v", label, "--live", "--min-run", "512", "--granularity", "512",
+                  "--max-runs", "1000000", "--format", "json", str(image)])
+    return sum(json.loads(line)["live_bytes"] for line in out.getvalue().splitlines())
+
+
+def _nonzero_in(data: bytes, spans) -> int:
+    covered = set()
+    for start, end in spans:
+        covered.update(range(start // 512, -(-end // 512)))
+    return sum(512 for sector in covered if data[sector * 512:(sector + 1) * 512].strip(b"\0"))
+
+
+@pytest.mark.parametrize("name", ["fat32-test.img.gz", "fat16-zip.img.gz", "fat32-cloud.img.gz"])
+def test_live_counts_a_fat_folders_own_clusters(env, tmp_path, name):  # noqa: F811
+    """FAT folders' clusters counted as in no live file (TODO, 2026-11-12). Checked against dissect.fat's own walk:
+    each live file's runs and each folder's FAT chain, and FAT16's fixed root region. The code before gave 3,146,752,
+    18,944 and 2,560 bytes where these give 3,148,288, 19,456 and 13,824."""
+    import gzip
+    import io
+    from pathlib import Path
+
+    from dissect.fat import fat as dfat
+
+    from cdexp.disk import volumes
+
+    image = tmp_path / name[:-3]
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / name).read_bytes()))
+    volume = next(v for v in volumes(cli.open_any(str(image))) if v.fs_type == "fat")
+    volume.fh.seek(0)
+    data = volume.fh.read(volume.size)
+    fs = dfat.FATFS(io.BytesIO(data))
+    base, size = fs.first_data_sector * fs.sector_size, fs.cluster_size
+
+    def chain(first):
+        return [(base + (c - 2) * size, base + (c - 1) * size) for c in fs.fat.chain(first)]
+    if fs.bpb.BPB_RootEntCnt:
+        start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
+        spans = [(start, start + fs.bpb.BPB_RootEntCnt * 32)]
+    else:
+        spans = chain(fs.bpb_ext.BPB_RootClus)
+
+    def walk(folder, depth=0):
+        for entry in folder.iterdir():
+            if entry.name in (".", "..") or not entry.cluster:
+                continue
+            if entry.is_directory():
+                spans.extend(chain(entry.cluster))
+                if depth < 16:
+                    walk(entry, depth + 1)
+            else:
+                spans.extend((base + s * size, base + (s + n) * size) for s, n in entry.dataruns())
+    walk(fs.root)
+    assert _live_total(image, volume.label) == _nonzero_in(data, spans) > 0
+
+
+@pytest.mark.parametrize("name", ["exfat.img.gz", "exfat-macos.img.gz", "exfat-windows.vhd.gz",
+                                  "exfat-deleted-dirs.img.gz"])
+def test_live_counts_an_exfat_folders_own_clusters(env, tmp_path, name):  # noqa: F811
+    """The same on exFAT, against a walk of the exFAT reader's own listing (not the index or the extent table): each
+    live entry's clusters, and the root's chain. The code before gave 292,352, 552,448, 516,608 and 5,120 bytes where
+    these give 334,848, 562,688, 522,752 and 7,168."""
+    import gzip
+    from pathlib import Path
+
+    from cdexp.disk import volumes
+
+    image = tmp_path / name[:-3]
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / name).read_bytes()))
+    volume = next(v for v in volumes(cli.open_any(str(image))) if v.fs_type == "exfat")
+    fs = volume.fs
+    volume.fh.seek(0)
+    data = volume.fh.read(volume.size)
+    spans = [(fs.cluster_offset(c), fs.cluster_offset(c) + fs.cluster_size) for c in fs._chain(fs.root_cluster)]
+
+    def walk(folder, depth=0):
+        for entry in fs.directory(folder):
+            if entry.deleted:
+                continue
+            spans.extend((offset, offset + length) for offset, length in fs.runs(entry))
+            if entry.is_dir and depth < 16:
+                walk(entry, depth + 1)
+    walk(None)
+    assert _live_total(image, volume.label) == _nonzero_in(data, spans) > 0

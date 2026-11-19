@@ -4518,8 +4518,9 @@ boot sector), so a volume of mostly zeros gives a short map that says what it le
 on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
 
 `--live` adds `live_bytes` to each run: how much of it lies in the extents of live files, and of folders' own
-blocks on NTFS, UDF, ext and XFS (elsewhere a folder's blocks count as in no live file; a file's blocks count whole,
-its slack included; an APFS folder has no blocks of its own, its entries being records in the file system's tree,
+blocks on NTFS, UDF, ext, XFS, FAT and exFAT (FAT12 and FAT16's root its fixed region; elsewhere a folder's blocks
+count as in no live file; a file's blocks count whole, its slack included; an APFS or HFS+ folder has no blocks of its
+own, its entries being records in the file system's tree,
 and a file's blocks are those of its file extent records, a compressed file's those of its resource fork; on a file
 system whose reader gives no file's place on the volume it is not given, and a note says so) (not deleted,
 by the volume's index, which it then needs; the extent table is the `owner` command's), and `not_live`, the

@@ -15,7 +15,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "5"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents
+TABLE_VERSION = "6"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
+                            # 6: FAT and exFAT folders' clusters
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 
@@ -107,8 +108,66 @@ def _udf_runs(volume, row, seen: set):
         yield what, [(offset, length)], 1
 
 
+MAX_FOLDER_CLUSTERS = 1 << 17   # clusters of one FAT or exFAT folder followed (exFAT's 256 MiB at 2 KiB clusters)
+
+
+def _fat_folder_runs(volume, row) -> list[tuple[int, int]]:
+    """(volume byte offset, length) of a live FAT or exFAT folder's own clusters: its FAT chain to the end marker (a
+    FAT folder records no size), or, for FAT12 and FAT16's root, its fixed region before the data area. Empty where
+    they cannot be followed (a chain leaving the data area or looping is cut there)."""
+    fs = volume.fs
+    if volume.fs_type == "exfat":
+        if row["path"] == "/":
+            clusters = fs._chain(fs.root_cluster, MAX_FOLDER_CLUSTERS)
+            return [(fs.cluster_offset(c), fs.cluster_size) for c in clusters]
+        return fs.runs(fs.entry_at(row["ref"]))
+    from dissect.fat.c_fat import c_fat
+
+    from . import fatdeleted
+
+    if row["path"] == "/":
+        if fs.bpb.BPB_RootEntCnt:       # FAT12 and FAT16: a fixed region after the FATs
+            start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
+            return [(start, fs.bpb.BPB_RootEntCnt * 32)]
+        cluster = fs.bpb_ext.BPB_RootClus
+    else:
+        fs.fh.seek(row["ref"])
+        raw = fs.fh.read(32)
+        if len(raw) < 32 or raw[0] in (0x00, 0xE5):
+            return []
+        dirent = c_fat.Dirent(raw)
+        if not dirent.DIR_Attr & c_fat.ATTR_DIRECTORY:
+            return []
+        cluster = (dirent.DIR_FstClusHI << 16) | dirent.DIR_FstClusLO
+    limit = fatdeleted.data_clusters(fs)
+    base, size = fatdeleted.cluster_offset(fs, 2), fs.cluster_size
+    runs: list[list[int]] = []
+    seen: set = set()
+    while 2 <= cluster < limit and cluster not in seen and len(seen) < MAX_FOLDER_CLUSTERS:
+        seen.add(cluster)
+        offset = base + (cluster - 2) * size
+        if runs and runs[-1][0] + runs[-1][1] == offset:
+            runs[-1][1] += size
+        else:
+            runs.append([offset, size])
+        cluster = fs.fat.get(cluster)
+    return [(o, n) for o, n in runs]
+
+
 def _other_runs(volume, row, seen: set):
     from . import files
+
+    if row["kind"] == "dir" and volume.fs_type in ("fat", "exfat") and not row["deleted"] \
+            and (row["ref"] is not None or row["path"] == "/"):
+        # a live FAT or exFAT folder's own clusters: they had no owner, and the non-zero map's live figure counted
+        # them as in no live file (TODO, 2026-11-12)
+        try:
+            runs = _fat_folder_runs(volume, row)
+        except Exception:
+            return
+        if runs:
+            yield "", runs, 1
+        return
 
     if volume.fs_type == "udf" and hasattr(volume.fs, "space_at"):
         yield from list(_udf_runs(volume, row, seen))
