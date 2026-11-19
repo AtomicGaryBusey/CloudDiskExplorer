@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `GET .../unread` takes `ranges`, up to 256 ranges in one request (feature `unread-many`), and the
+  summaries of `fat-orphans`, `ext-deleted`, `f2fs-deleted` and `reiserfs-deleted` have `rows_with_unread_bytes`,
+  as `udf-history`'s has (feature `recovery-unread-rows`). Both asked by the cdexp MCP server. The count is tested
+  on a FAT image inside an AFF file with a page left out; the route on a stand-in record.
 - **Added:** `shared=1` on the API's `find` and `ls` (feature `find-shared`): each file's `shared_bytes`,
   `shared_with` and `shared_with_more`, what of its extents other live entries hold too: APFS clones, a file's
   other hard links, cross-linked files. Read from the volume's extent table (`409 extents_not_built` until the

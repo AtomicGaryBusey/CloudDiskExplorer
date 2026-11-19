@@ -249,5 +249,13 @@ def test_the_unread_route_gives_the_images_unread_sectors_for_a_range(server, wi
     volume = server.json("GET", f"/api/disks/u/unread?volume={label}")
     assert volume["known"] is True and volume["volume"] == label
     server.json("GET", "/api/disks/u/unread?offset=x", expect=400)
+    # several ranges in one request (asked by the MCP server, 2026-11-19): each as its own request answers
+    many = server.json("GET", "/api/disks/u/unread?ranges=5000:200,0%2B4096,51200+512")
+    assert many["known"] is True and many["unread_bytes"] == 200 + 0 + 512
+    assert [r["unread_bytes"] for r in many["results"]] == [200, 0, 512] and many["results"][0] == part
+    server.json("GET", "/api/disks/u/unread?ranges=5000", expect=400)
+    server.json("GET", "/api/disks/u/unread?ranges=1:2&offset=0", expect=400)
+    server.json("GET", "/api/disks/u/unread?ranges=" + ",".join(["0:1"] * 257), expect=400)
+    assert "unread-many" in server.json("GET", "/api/info")["features"]
     features = server.json("GET", "/api/info")["features"]
     assert "unread-route" in features and "recovery-unread-bytes" in features

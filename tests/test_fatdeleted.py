@@ -488,3 +488,51 @@ def test_orphans_entries_are_read_with_progress(env, windows, capsysbinary):
     assert first and int(first[1]) > 0
     cli.main(["fat-orphans", "--no-hash", "--format", "json", str(windows / "winorph.vhd")])
     assert b"read 0 of 1 entries of the directories found, 0 bytes" in capsysbinary.readouterr().err
+
+
+def test_the_summary_counts_the_rows_with_unread_bytes(env, windows, server, tmp_path, capsysbinary):  # noqa: F811
+    """Asked by the MCP server (2026-11-19): rows_with_unread_bytes in the summary, as udf-history has. The orphan
+    image laid in an AFF file with the 512-byte page of the recovered file's data left out (AFF's record of what an
+    acquisition could not read): that one row has unread bytes, and the summary says 1."""
+    from cdexp import aff
+    from cdexp.disk import volumes
+    from test_aff import _quad, _segment
+
+    cli.main(["fat-orphans", "--format", "json", str(windows / "winorph.vhd")])
+    secret = [json.loads(line) for line in _out(capsysbinary).splitlines()][1]
+    disk = cli.open_any(str(windows / "winorph.vhd"))
+    place = volumes(disk)[0].offset + int(secret["data_runs"].split("+")[0])       # the file's data, on the disk
+    disk.seek(0)
+    media = disk.read(disk.size)
+    page = 512                  # the orphaned directory is two clusters before: only the file's sector is left out
+    lost = place // page
+    with open(tmp_path / "winorph.aff", "wb") as out:
+        out.write(aff.MAGIC + _segment("pagesize", arg=page) + _segment("imagesize", _quad(len(media)), 2))
+        for number in range(-(-len(media) // page)):
+            piece = media[number * page:(number + 1) * page]
+            if number == lost:
+                continue
+            if piece.strip(bytes(1)):
+                out.write(_segment(f"page{number}", piece))
+            else:               # an all-zero page, kept as AFF keeps one
+                out.write(_segment(f"page{number}", struct.pack(">I", len(piece)), aff.COMPRESSED | 0x2 | aff.ALG_ZERO))
+
+    def summary_and_rows(name, path):
+        server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
+        label = server.json("GET", f"/api/disks/{name}")["volumes"][0]["label"]
+        job = server.json("POST", vol_url(name, label, "index"), {}, expect=202)["job"]
+        assert job is None or server.wait_job(job["id"])["status"] == "done"
+        done = server.wait_job(server.json("POST", vol_url(name, label, "analysis/fat-orphans"), {},
+                                           expect=202)["job"]["id"])
+        assert done["status"] == "done", done
+        _, raw = server.request("GET", f"/api/jobs/{done['id']}/result?limit=100")
+        result = json.loads(raw)
+        return result["summary"], result["rows"]
+
+    summary, rows = summary_and_rows("w", tmp_path / "winorph.aff")
+    with_some = [r for r in rows if r["unread_bytes"]]
+    assert [(r["name"], r["unread_bytes"]) for r in with_some] == [("secret notes.txt", 12)], rows
+    assert summary["rows_with_unread_bytes"] == 1
+    assert "recovery-unread-rows" in server.json("GET", "/api/info")["features"]
+    # and absent where the image keeps no record (the VHD itself)
+    assert "rows_with_unread_bytes" not in summary_and_rows("v", windows / "winorph.vhd")[0]

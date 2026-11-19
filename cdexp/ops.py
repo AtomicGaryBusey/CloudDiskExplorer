@@ -838,7 +838,7 @@ def run_fat_orphans(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in ORPHAN_COLUMNS])
 
-    result.rows = rows()
+    result.rows = _counting_unread(session, result, rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -7229,7 +7229,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in REISERFS_DELETED_COLUMNS])
 
-    result.rows = rows()
+    result.rows = _counting_unread(session, result, rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -7320,7 +7320,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in F2FS_DELETED_COLUMNS])
 
-    result.rows = rows()
+    result.rows = _counting_unread(session, result, rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -7351,6 +7351,19 @@ def unread_ranges(disk, offset: int, length: int) -> list[tuple[int, int]] | Non
         else:
             found.append([start, end])
     return [(start, end - start) for start, end in found]
+
+
+def _counting_unread(session, result, rows):
+    """`rows`, with the summary's rows_with_unread_bytes set once they are all read: how many have unread_bytes above
+    0, where the image keeps a record of unread sectors (absent where it keeps none), as udf-history gives it (asked
+    by the cdexp MCP server, 2026-11-19, which counted the rows itself, up to 50,000)."""
+    count = 0
+    for row in rows:
+        if row.get("unread_bytes"):
+            count += 1
+        yield row
+    if unread_in_runs(session, []) is not None:
+        result.summary["rows_with_unread_bytes"] = count
 
 
 def unread_in_runs(session, runs) -> int | None:
@@ -8135,7 +8148,7 @@ def run_ext_deleted(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_DELETED_COLUMNS])
 
-    result.rows = rows()
+    result.rows = _counting_unread(session, result, rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
