@@ -825,7 +825,8 @@ the owner on 2026-10-27.
   records, named from freed block/leaf/node directory entries, checked on images a Linux container made. The log
   done 2026-10-31: `cdexp xfs-log`, every record of the ring (before the tail too): inode copies, directory entries
   and freed extents, so files made and deleted before their inodes were written in place come back with their names,
-  sizes and data; checked against `xfs_logprint` (research log 86). Left: deleted entries in the GUI's tree; v4
+  sizes and data; checked against `xfs_logprint` (research log 86). Left: ~~deleted entries in the GUI's tree~~ (done 2026-11-19: `ls` and the GUI's tree list the names a
+  folder's blocks hold, as on ext); v4
   (non-CRC) volumes and v1 logs not tested; an external log device, B+tree-format extent lists and attribute forks
   in the log not read. Read on the RHEL 9 test VM's six volumes 2026-10-31 (research log 86); its logs were clean
   and unwrapped, so a real wrapped or dirty log is still to be seen.)

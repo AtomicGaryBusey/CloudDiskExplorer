@@ -301,7 +301,9 @@ MAX_SHARED_EXTENTS = 100_000    # overlapping extents looked at for one entry
 
 
 def shared(index, path: Path, entry: int, limit: int = 5) -> dict:
-    """What of an entry's extents other live entries hold too: {"shared_bytes", "shared_with", "shared_with_more"}.
+    """What of an entry's extents other live entries hold too: {"shared_bytes", "shared_with", "shared_with_more",
+    "shared_cut"}. shared_cut is true when more than MAX_SHARED_EXTENTS overlapping extents were to be looked at:
+    the rest were not, so shared_bytes and shared_with can be short (asked by the MCP server, 2026-11-19).
     shared_bytes counts each shared byte of the volume once; shared_with is up to `limit` of the others' paths, in
     order, shared_with_more how many more there are. Clones (APFS, reflinks), a file's other hard links (each name
     is an entry), and cross-linked files all show so. A deleted entry's extents, and a deleted FAT or exFAT entry's
@@ -309,14 +311,17 @@ def shared(index, path: Path, entry: int, limit: int = 5) -> dict:
     db = sqlite3.connect(path)
     try:
         mine = db.execute("SELECT start, end FROM extents WHERE entry = ? AND stream != ?", (entry, CLAIMED)).fetchall()
-        spans, looked = [], 0
+        spans, looked, cut = [], 0, False
         for lo, hi in mine:
+            if cut:
+                break
             for start, end, other, stream, reach in db.execute(
                     "SELECT start, end, entry, stream, reach FROM extents WHERE start < ? ORDER BY start DESC", (hi,)):
                 if reach <= lo:
                     break
                 looked += 1
                 if looked > MAX_SHARED_EXTENTS:
+                    cut = True
                     break
                 if end > lo and other != entry and stream != CLAIMED:
                     spans.append((max(lo, start), min(hi, end), other))
@@ -340,7 +345,8 @@ def shared(index, path: Path, entry: int, limit: int = 5) -> dict:
             total += end - reached
             reached = end
     paths = sorted(live.values())
-    return {"shared_bytes": total, "shared_with": paths[:limit], "shared_with_more": max(0, len(paths) - limit)}
+    return {"shared_bytes": total, "shared_with": paths[:limit], "shared_with_more": max(0, len(paths) - limit),
+            "shared_cut": cut}
 
 
 def _record_size(volume) -> int | None:

@@ -1356,6 +1356,14 @@ number left them (most often this name's); otherwise none are. A note on stderr 
 them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, a root-owned 18-byte
 symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
 
+On XFS the same holds for a folder kept in blocks (not a short one kept in its inode, which keeps no deleted name):
+the names left in the free regions of its directory blocks are listed after the indexed entries, marked deleted, each
+with the inode number it named (taken from its low 32 bits where freeing the region overwrote the high ones, and
+said). While that inode is free and keeps its extents its times are given; otherwise none are. No size, and nothing
+reads such a name's contents: [`xfs-deleted`](#xfs-deleted) reads a free inode's old blocks while they are free.
+Checked on a test image Linux made: the four names it deleted from a block and a leaf folder, with the inode numbers
+recorded before the deletion.
+
 ### tree
 
 Print a directory tree.

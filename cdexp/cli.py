@@ -1624,6 +1624,110 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     return out, note
 
 
+XFS_SLACK_NOTE = ("a deleted name left in a free region of this folder's own directory blocks, with the inode "
+                  "number it named; ")
+XFS_FTYPES = {1: "file", 2: "dir", 7: "symlink"}
+
+
+def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
+    """XFS: the deleted names a live folder's own directory blocks still hold in their free regions
+    (xfsdeleted.freed_names, as xfs-deleted reads them), as deleted index-row-shaped entries under it, each with the
+    times of the inode it named while that inode is free and keeps its extents. No ref: a free inode is not opened
+    as a file here (xfs-deleted reads its old blocks while they are free, and says whether they are). A short-form
+    folder (in its inode) keeps no deleted names. ([], None) on other file systems; a note when there were more
+    than MAX_EXT_SLACK_NAMES or the blocks could not be read. Asked by the audit of 2026-10-27 (deleted XFS entries
+    in the GUI's tree)."""
+    if volume is None or volume.fs_type != "xfs" or folder["kind"] != "dir" or folder["ref"] is None \
+            or folder["deleted"]:
+        return [], None
+    from . import xfsdeleted as X
+    from .names import escape_component, escape_lone_surrogates
+
+    fs = volume.fs
+    try:
+        geo = X.Geometry(fs.sb)
+        node = fs.get_inode(folder["ref"])
+        if node.inode.di_format not in (2, 3):         # short-form: its entries are in the inode, no free regions
+            return [], None
+        data = node.open().read(min(X.MAX_DIR_BYTES, MAX_EXT_DIR_BLOCKS * geo.dir_block))
+    except Exception as exc:
+        return [], f"{EXT_SLACK_UNREAD}: {str(exc)[:200]}"
+    live = {}
+    try:
+        for name, child in node.listdir().items():
+            live.setdefault(getattr(child, "inum", None), name)
+    except Exception:
+        pass
+    out, seen, more = [], set(), False
+    for at in range(0, len(data), geo.dir_block):
+        for found in X.freed_names(data[at:at + geo.dir_block], geo):
+            whole, low = found["inode"], found["inode_low32"]
+            number = whole if whole is not None else (low if geo.inode_valid(low) else None)
+            key = (number, found["name"])
+            if key in seen or found["name"] in (b".", b".."):
+                continue
+            seen.add(key)
+            if len(out) >= MAX_EXT_SLACK_NAMES:
+                more = True
+                break
+            name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
+            if number is not None and live.get(number) == name:
+                continue        # a stale copy of an entry live under the same name: nothing was deleted
+            times, why = {}, None
+            if whole is None:
+                why = (f"its inode number's high 32 bits were overwritten when the region was freed; {low} is its low "
+                       f"32 bits" + (", taken as the number (it fits this volume)" if number is not None else
+                                     ", which is not an inode number of this volume"))
+            held = None
+            if number is not None and geo.inode_valid(number):
+                agshift = geo.agblklog + geo.inopblog
+                try:
+                    fs.fh.seek(geo.inode_byte(number >> agshift, number & ((1 << agshift) - 1)))
+                    raw = fs.fh.read(geo.inode_size)
+                    held = X.deleted_inode(raw, geo) if len(raw) == geo.inode_size else None
+                except Exception:
+                    held = None
+            if held is not None:
+                times = held
+                said = (f"inode {number} is free and keeps its extents: its times are given, as the last file to "
+                        f"hold that number left them (most often this name's); xfs-deleted reads its old blocks while "
+                        f"they are free")
+            elif number is not None and number in live:
+                said = (f"inode {number} is live in this folder as {escape_component(str(live[number]))}: this name is "
+                        f"that file's earlier one here (it was renamed), or a deleted file's whose inode number was "
+                        f"then given to it; its fields are not given here")
+            else:
+                said = (f"inode {number} is not a free inode with extents now: in use, or free with none left (a "
+                        f"file made and deleted within one mount leaves none); its fields are not given"
+                        if number is not None else "no inode number is left for it")
+            path = f"{folder['path'].rstrip('/')}/{name}"
+            kind = XFS_FTYPES.get(found["ftype"], "file") if found["ftype"] is not None else "file"
+            extra = {"carved": XFS_SLACK_NOTE + "; ".join(filter(None, [why, said])), "inode": number,
+                     "inode_low32": low, "offset_in_directory": at + found["offset"]}
+            out.append({"id": None, "path": path, "parent_path": path.rsplit("/", 1)[0] or "/", "name": name,
+                        "kind": "dir" if kind == "dir" else "symlink" if kind == "symlink" else "file",
+                        "size": None, "ref": None, "deleted": 1, "btime": times.get("created"),
+                        "mtime": times.get("modified"), "ctime": times.get("changed"), "atime": times.get("accessed"),
+                        "fn_btime": None, "fn_mtime": None, "link": None, "streams": None, "attributes": None,
+                        "reparse_tag": None, "ntfs": json.dumps(extra), "fn_ctime": None, "fn_atime": None,
+                        "added": None})
+        if more:
+            break
+    note = f"more deleted names than {MAX_EXT_SLACK_NAMES}: the rest are not listed" if more else None
+    return out, note
+
+
+def slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
+    """The deleted names a folder's own directory blocks still hold: ext (ext_slack_entries) and XFS
+    (xfs_slack_entries); ([], None) elsewhere."""
+    if volume is not None and volume.fs_type == "xfs":
+        return xfs_slack_entries(volume, folder)
+    return ext_slack_entries(volume, folder)
+
+
+SLACK_FS = ("ext", "xfs")       # file systems whose folders' deleted names ls lists from their blocks
+
+
 def ref_entry(volume, index, ref: int):
     """The index's entry with ref N, or on FAT the directory entry at byte N decoded where it is (carved_fat_entry),
     or on ext a deleted inode read where it is (carved_ext_entry); None when none. ValueError says why nothing can be
@@ -2137,13 +2241,14 @@ def cmd_ls(args):
     entry = session.entry(args.path)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
-    if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type == "ext":
-        # deleted names the folder's own blocks still hold, which the index has not (ext keeps them only there)
-        slack, slack_note = ext_slack_entries(session.volume, entry)
+    if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
+        # deleted names the folder's own blocks still hold, which the index has not (ext and XFS keep them there)
+        slack, slack_note = slack_entries(session.volume, entry)
         rows = list(rows) + slack
         if slack:
             log(f"note: {_shown(entry['path'], path=True)}: {len(slack)} deleted name(s) from its directory blocks' "
-                f"slack, marked deleted; each names an inode (@N reads it)")
+                f"slack, marked deleted; each names an inode "
+                + ("(@N reads it)" if session.volume.fs_type == "ext" else "(xfs-deleted reads its old blocks)"))
     mode = getattr(args, "times", "utc")
     zone = session.zone() if args.long else None
     fs_type = session.volume.fs_type

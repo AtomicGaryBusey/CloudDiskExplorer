@@ -94,6 +94,14 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `shared_cut` beside `shared_bytes` (feature `find-shared-cut`): true when the file had more than 100,000
+  overlapping extents to look at and the rest were not, so its shared figures can be short. It had stopped there
+  and said nothing (asked by the cdexp MCP server).
+- **Added:** `ls` and the GUI's tree list, on XFS as on ext, the deleted names left in a live folder's directory
+  blocks (their free regions), after the indexed entries, marked deleted, each with the inode number it named and,
+  while that inode is free and keeps its extents, its times (feature `xfs-slack-names`). Checked on the XFS test
+  image Linux made: the four names it deleted from a block and a leaf folder come back with the inode numbers
+  recorded before the deletion. A short-form folder keeps no deleted name. From the audit of 2026-10-27.
 - **Tested:** the full suite on f24224f but `tests/test_spaces.py`: 3,207 passed, 27 skipped, none failed (macOS;
   the fourth part file by file, the disk being short of room for it whole, and the Storage Spaces tests, which need
   about 7 GB, left for when there is room); the GUI sweep on the same commit: 402 of 402 checks.

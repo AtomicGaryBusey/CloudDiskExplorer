@@ -451,8 +451,19 @@ def test_find_shared_names_a_clones_shared_bytes_and_a_job_gives_its_busy_time(s
     for path, (shared_bytes, others) in want.items():
         got = found[path]
         assert (got["shared_bytes"], got["shared_with"], got["shared_with_more"]) == (shared_bytes, others[:5], 0), got
+        assert got["shared_cut"] is False
     folder = next(r for r in found.values() if r["kind"] == "dir")
     assert folder["shared_bytes"] is None and folder["shared_with"] is None
+    assert folder["shared_cut"] is None
+    from cdexp import owner as owner_module          # past the limit: cut, and said
+    limit = owner_module.MAX_SHARED_EXTENTS
+    owner_module.MAX_SHARED_EXTENTS = 1
+    try:
+        cut = {r["path"]: r for r in server.json("GET", url) if not r.get("stream")}["/orig.bin"]
+    finally:
+        owner_module.MAX_SHARED_EXTENTS = limit
+    assert cut["shared_cut"] is True and cut["shared_bytes"] <= want["/orig.bin"][0]
+    assert "find-shared-cut" in server.json("GET", "/api/info")["features"]
     listed = {r["path"]: r for r in server.json("GET", vol_url("c", label, "ls", path="/", shared=1))}
     assert listed["/orig.bin"]["shared_with"] == want["/orig.bin"][1]
     assert "shared_bytes" not in server.json("GET", vol_url("c", label, "find", pattern="*"))[0]

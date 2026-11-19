@@ -13,6 +13,7 @@ import pytest
 
 from cdexp import cli, xfsdeleted as X
 import fixturecopy
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "xfs-deleted.json").read_text(encoding="utf-8"))
@@ -106,3 +107,48 @@ def test_other_file_systems_are_refused():
         ops.run_xfs_deleted(session, SimpleNamespace(), lambda m: None)
     args = cli.build_parser().parse_args(["xfs-deleted", "--no-hash", "d"])
     assert args.func is cli.cmd_xfs_deleted and args.no_hash
+
+
+def test_ls_lists_the_deleted_names_a_folders_blocks_hold(image, tmp_path, monkeypatch, capsys):
+    """The audit of 2026-10-27: deleted XFS entries were not in the GUI's tree (nor in ls). The names Linux deleted
+    from the block and leaf folders come back, each with the inode number it had (xfs-deleted.json, written before
+    the deletion) and that inode's times while it is free; a short-form folder keeps none, and says nothing."""
+    import json as _json
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    expected = _json.loads((FIX / "xfs-deleted.json").read_text())
+    cli.main(["ls", "-l", str(image), "/block"])
+    said = capsys.readouterr()
+    assert "b7.txt" in said.out and "b30.txt" in said.out and "2 deleted name(s)" in said.err
+    from cdexp.disk import volumes
+
+    volume = next(v for v in volumes(cli.open_any(str(image))) if v.fs_type == "xfs")
+    found = {}
+    for folder in ("/", "/short", "/block", "/leaf"):
+        row = {"kind": "dir", "ref": volume.fs.get(folder).inum, "deleted": 0, "path": folder}
+        rows, note = cli.xfs_slack_entries(volume, row)
+        assert note is None
+        for r in rows:
+            found[r["path"]] = r
+    in_blocks = {p: v for p, v in expected.items() if p.startswith(("/block/", "/leaf/"))}
+    assert set(found) == set(in_blocks)                     # the short-form folder and the root keep none
+    for path, row in found.items():
+        extra = _json.loads(row["ntfs"])
+        assert extra["inode"] == in_blocks[path]["inode"] and row["deleted"] == 1 and row["ref"] is None
+        assert row["mtime"] and row["kind"] == "file" and "free and keeps its extents" in extra["carved"]
+
+
+def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa: F811
+    """The GUI's tree reads GET .../ls: the same names, after the folder's indexed entries, with the counts in the
+    headers as on ext."""
+    server.json("POST", "/api/disks", {"name": "xd", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/xd")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("xd", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    response, raw = server.request("GET", vol_url("xd", label, "ls", path="/leaf", limit=1000))
+    rows = json.loads(raw)
+    deleted = [r for r in rows if r["deleted"] and r["path"] in MANIFEST]
+    assert sorted(r["path"] for r in deleted) == ["/leaf/leaf-entry-number-17.txt", "/leaf/leaf-entry-number-400.txt"]
+    assert response.headers["X-Cdexp-Slack-Names"] == "2" and response.headers["X-Cdexp-Slack-State"] == "read"
+    assert {r["path"] for r in rows[-2:]} == {r["path"] for r in deleted}     # after the indexed entries
