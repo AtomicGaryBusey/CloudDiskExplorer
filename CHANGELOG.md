@@ -94,6 +94,16 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `shared=1` on the API's `find` and `ls` (feature `find-shared`): each file's `shared_bytes`,
+  `shared_with` and `shared_with_more`, what of its extents other live entries hold too: APFS clones, a file's
+  other hard links, cross-linked files. Read from the volume's extent table (`409 extents_not_built` until the
+  `owner` analysis has run). Checked on the APFS clone test image macOS made, against the files' own extents.
+  Asked by the cdexp MCP server, so what a diff reads counts a clone's bytes once. The owner table is built again
+  once (version 7, an index by entry).
+- **Added:** features `apfs-extents` and `fat-folders-live`, for the two changes below that a client could not
+  tell from `/api/info` (asked by the cdexp MCP server).
+- **Added:** an analysis job's `busy_seconds` (feature `job-busy-seconds`), running or finished: its time less the
+  time a read of it was waiting out an outage; `outage_waited_seconds` is given while the job runs too.
 - **Checked:** the outage waits against the third kind of real outage: a web server that takes each request and
   never answers. Each attempt ends at the read timeout, the job says "did not answer in time" without the host,
   waits, recovers, and gives the same result as a local scan (`tests/test_outage_real.py`, its timeouts shortened

@@ -408,3 +408,51 @@ def test_live_counts_an_exfat_folders_own_clusters(env, tmp_path, name):  # noqa
                 walk(entry, depth + 1)
     walk(None)
     assert _live_total(image, volume.label) == _nonzero_in(data, spans) > 0
+
+
+def test_find_shared_names_a_clones_shared_bytes_and_a_job_gives_its_busy_time(server, tmp_path):  # noqa: F811
+    """Asked by the MCP server (2026-11-12): what of a file's extents other live files hold too, so a clone's bytes
+    count once in what a diff reads. On the APFS clone image macOS made, against the files' own extents; and a job's
+    busy_seconds, its time less its reads' waits."""
+    import lzma
+    import tarfile
+    from pathlib import Path
+
+    from cdexp import files
+    from cdexp.disk import volumes
+
+    with lzma.open(Path(__file__).parent / "fixtures" / "apfs-clones.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(tmp_path, filter="data")
+    image = str(tmp_path / "apfs-clones.dmg")
+    volume = next(v for v in volumes(cli.open_any(image)) if v.fs_type == "apfs")
+    blocks, unit = {}, None
+    for entry in volume.fs.entries():
+        if entry.kind == "file" and entry.size:
+            row = {"kind": "file", "size": entry.size, "ref": entry.ref, "path": entry.path, "deleted": 0}
+            _, runs, unit = files.open_entry(volume, row)
+            blocks[entry.path] = {b for start, count in runs if start is not None for b in range(start, start + count)}
+    want = {path: (len(mine & set().union(*(o for p, o in blocks.items() if p != path))) * unit,
+                   sorted(p for p, o in blocks.items() if p != path and o & mine)) for path, mine in blocks.items()}
+    assert want["/orig.bin"][1] and "/clone.bin" in want["/orig.bin"][1]        # the image has what is tested
+
+    server.json("POST", "/api/disks", {"name": "c", "url": image}, expect=201)
+    label = volume.label
+    job = server.json("POST", vol_url("c", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    assert {"find-shared", "job-busy-seconds"} <= set(server.json("GET", "/api/info")["features"])
+    url = vol_url("c", label, "find", pattern="*", shared=1)
+    assert server.json("GET", url, expect=409)["code"] == "extents_not_built"
+    done = server.wait_job(server.json("POST", vol_url("c", label, "analysis/owner"), {"offsets": [0]},
+                                       expect=202)["job"]["id"])
+    assert done["status"] == "done"
+    assert 0 <= done["busy_seconds"] <= done["finished"] - done["started"] + 0.1
+    assert "outage_waited_seconds" not in done
+    found = {r["path"]: r for r in server.json("GET", url) if not r.get("stream")}     # not its attributes' rows
+    for path, (shared_bytes, others) in want.items():
+        got = found[path]
+        assert (got["shared_bytes"], got["shared_with"], got["shared_with_more"]) == (shared_bytes, others[:5], 0), got
+    folder = next(r for r in found.values() if r["kind"] == "dir")
+    assert folder["shared_bytes"] is None and folder["shared_with"] is None
+    listed = {r["path"]: r for r in server.json("GET", vol_url("c", label, "ls", path="/", shared=1))}
+    assert listed["/orig.bin"]["shared_with"] == want["/orig.bin"][1]
+    assert "shared_bytes" not in server.json("GET", vol_url("c", label, "find", pattern="*"))[0]

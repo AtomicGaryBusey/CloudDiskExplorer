@@ -227,8 +227,10 @@ case), and the messages and docs on private files say what each platform does (p
     `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
     fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery
     analyses' rows, and `GET .../unread`.)
-  - Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS clones, reflinks),
-    so a diff can take an excluded clone off once; a job's busy time with no read waiting.
+  - (Done 2026-11-19: `shared=1` on find and ls, feature `find-shared`; `busy_seconds`, feature
+    `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS
+    clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:
+    the CLI has neither `allocated` nor `shared` on `find`; reflinks on XFS and Btrfs not tried (no test image).
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
     gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs, also unverified: clock-changes'

@@ -26,6 +26,7 @@ class Job:
         self.started = time.time()
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
+        self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
 
     def update(self, message: str | None = None, progress: float | None = None) -> None:
         if message is not None:
@@ -37,9 +38,17 @@ class Job:
             raise Cancelled()
 
     def to_json(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
-                "status": self.status, "message": self.message, "started": self.started,
-                "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
+        out = {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
+               "status": self.status, "message": self.message, "started": self.started,
+               "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
+        if self.waits is not None:
+            # the job's time with no read waiting out an outage, while it runs too: a pace taken from `started`
+            # counts the waits (asked by the cdexp MCP server, 2026-11-12)
+            waited = self.waits.waited()
+            out["busy_seconds"] = round(max(0.0, (self.finished or time.time()) - self.started - waited), 1)
+            if waited >= 0.05 and "outage_waited_seconds" not in out:
+                out["outage_waited_seconds"] = round(waited, 1)
+        return out
 
 
 class JobManager:

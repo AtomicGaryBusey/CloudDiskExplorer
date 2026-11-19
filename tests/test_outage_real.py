@@ -109,6 +109,7 @@ def test_a_job_waits_out_a_web_server_that_answers_503_and_then_recovers(server,
             assert status["status"] == "running", status
             if status.get("source_waiting"):
                 said = status["source_waiting"]
+                assert "busy_seconds" in status and status["busy_seconds"] <= time.time() - status["started"] + 0.1
                 break
             time.sleep(0.2)
         assert said and "503" in said and "127.0.0.1" not in said
@@ -116,6 +117,8 @@ def test_a_job_waits_out_a_web_server_that_answers_503_and_then_recovers(server,
         done = server.wait_job(job["id"], timeout=120)
         assert done["status"] == "done" and done["reads_recovered"] >= 1 and "read_failures" not in done
         assert done["outage_waited_seconds"] >= 2
+        took = done["finished"] - done["started"]      # busy_seconds: its time less the waits, while it ran too
+        assert abs(done["busy_seconds"] - (took - done["outage_waited_seconds"])) < 0.3 and done["busy_seconds"] > 0
         response, raw = server.request("GET", f"/api/jobs/{job['id']}/result?limit=100")
         result = json.loads(raw)
         volume = disk["volumes"][0]
@@ -165,6 +168,7 @@ def test_a_job_waits_out_a_web_server_that_takes_requests_and_never_answers(serv
             assert status["status"] == "running", status
             if status.get("source_waiting"):
                 said = status["source_waiting"]
+                assert "busy_seconds" in status and status["busy_seconds"] <= time.time() - status["started"] + 0.1
                 break
             time.sleep(0.2)
         assert said and "did not answer in time" in said and "127.0.0.1" not in said, said
@@ -172,6 +176,8 @@ def test_a_job_waits_out_a_web_server_that_takes_requests_and_never_answers(serv
         done = server.wait_job(job["id"], timeout=120)
         assert done["status"] == "done" and done["reads_recovered"] >= 1 and "read_failures" not in done
         assert done["outage_waited_seconds"] >= 2
+        took = done["finished"] - done["started"]      # busy_seconds: its time less the waits, while it ran too
+        assert abs(done["busy_seconds"] - (took - done["outage_waited_seconds"])) < 0.3 and done["busy_seconds"] > 0
         response, raw = server.request("GET", f"/api/jobs/{job['id']}/result?limit=100")
         result = json.loads(raw)
         volume = disk["volumes"][0]

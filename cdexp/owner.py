@@ -15,8 +15,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "6"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
-                            # 6: FAT and exFAT folders' clusters
+TABLE_VERSION = "7"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
+                            # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared)
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 
@@ -272,12 +272,75 @@ def build(volume, index, log=lambda message: None) -> Path:
     db.execute("DROP TABLE extents")
     db.execute("ALTER TABLE sorted RENAME TO extents")
     db.execute("CREATE INDEX extents_start ON extents (start)")
+    db.execute("CREATE INDEX extents_entry ON extents (entry)")
     db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)",
                    [("source", key), ("unknown", str(unknown)), ("fs_type", volume.fs_type or ""), ("complete", "1")])
     db.commit()
     db.close()
     partial.replace(path)   # not rename: on Windows that fails if another build (GUI and CLI) got there first
     return path
+
+
+def ready(index) -> Path | None:
+    """The extent table of this index if it is built and current (build would return it at once), else None."""
+    path = table_path(index)
+    if not path.exists():
+        return None
+    try:
+        db = sqlite3.connect(path)
+        try:
+            found = dict(db.execute("SELECT key, value FROM meta"))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return None
+    return path if found.get("source") == _source_key(index) and found.get("complete") == "1" else None
+
+
+MAX_SHARED_EXTENTS = 100_000    # overlapping extents looked at for one entry
+
+
+def shared(index, path: Path, entry: int, limit: int = 5) -> dict:
+    """What of an entry's extents other live entries hold too: {"shared_bytes", "shared_with", "shared_with_more"}.
+    shared_bytes counts each shared byte of the volume once; shared_with is up to `limit` of the others' paths, in
+    order, shared_with_more how many more there are. Clones (APFS, reflinks), a file's other hard links (each name
+    is an entry), and cross-linked files all show so. A deleted entry's extents, and a deleted FAT or exFAT entry's
+    claimed one, are not counted: nothing reads them with a live file's."""
+    db = sqlite3.connect(path)
+    try:
+        mine = db.execute("SELECT start, end FROM extents WHERE entry = ? AND stream != ?", (entry, CLAIMED)).fetchall()
+        spans, looked = [], 0
+        for lo, hi in mine:
+            for start, end, other, stream, reach in db.execute(
+                    "SELECT start, end, entry, stream, reach FROM extents WHERE start < ? ORDER BY start DESC", (hi,)):
+                if reach <= lo:
+                    break
+                looked += 1
+                if looked > MAX_SHARED_EXTENTS:
+                    break
+                if end > lo and other != entry and stream != CLAIMED:
+                    spans.append((max(lo, start), min(hi, end), other))
+    finally:
+        db.close()
+    others = sorted({other for _, _, other in spans})
+    live: dict = {}
+    for at in range(0, len(others), 500):
+        part = others[at:at + 500]
+        live.update((rowid, found) for rowid, found, deleted in index.db.execute(
+            f"SELECT rowid, path, deleted FROM entries WHERE rowid IN ({','.join('?' * len(part))})", part)
+            if not deleted)
+    total, reached = 0, None
+    for start, end, other in sorted(spans):
+        if other not in live:
+            continue
+        if reached is None or start >= reached:
+            total += end - start
+            reached = end
+        elif end > reached:
+            total += end - reached
+            reached = end
+    paths = sorted(live.values())
+    return {"shared_bytes": total, "shared_with": paths[:limit], "shared_with_more": max(0, len(paths) - limit)}
 
 
 def _record_size(volume) -> int | None:
