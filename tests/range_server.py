@@ -4,7 +4,9 @@ start it again (a real outage of a disk's source: tests/test_outage_real.py).
     python tests/range_server.py FILE PORT [SECONDS-BEFORE-EACH-ANSWER [MODE-FILE]]
 
 MODE-FILE, when given, is read before each answer: a file holding "503" makes every request answer HTTP 503 (a
-server that is up and failing), until its contents change; anything else, or no file, answers as usual.
+server that is up and failing), and one holding "stall" makes it take each request and never answer (it holds the
+connection until the mode changes, then closes it unanswered), until its contents change; anything else, or no
+file, answers as usual.
 """
 import http.server
 import os
@@ -19,16 +21,29 @@ def main() -> None:
     mode_file = sys.argv[4] if len(sys.argv) > 4 else None
     size = os.path.getsize(path)
 
-    def failing() -> bool:
+    def mode() -> str:
         try:
-            with open(mode_file, encoding="utf-8") as mode:
-                return mode.read().strip() == "503"
+            with open(mode_file, encoding="utf-8") as found:
+                return found.read().strip()
         except (OSError, TypeError):
-            return False
+            return ""
+
+    def failing() -> bool:
+        if mode() != "stall":
+            return mode() == "503"
+        while mode() == "stall":        # the request taken, no answer: the client's read timeout ends it
+            time.sleep(0.1)
+        raise ConnectionAbortedError("stalled")     # closed unanswered (the handler's error is not logged)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def handle_one_request(self):
+            try:
+                super().handle_one_request()
+            except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
 
         def do_HEAD(self):
             if failing():

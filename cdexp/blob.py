@@ -65,6 +65,9 @@ MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job
 # and udf-history lost after 13 minutes, evtx 4 logs, prefetch 5 files). Requests outside a patient job (a listing, a
 # file opened by hand) fail as before, at once.
 PATIENT_WAITS = (15, 30, 60, 120)
+# One request's timeouts, in seconds: to connect, and between bytes of the answer. A source that takes the connection
+# and never answers costs this much an attempt (a test shortens it: tests/test_outage_real.py).
+TIMEOUT = (10, 30)
 # A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
 # a client waits for each read of the body, and the cdexp MCP server's waits 600 s. A wait that would end past it
 # is not begun, and within a round no attempt, back-off or Retry-After sleep goes past it either: a read is given up
@@ -574,12 +577,12 @@ class RemoteDisk(io.RawIOBase):
             start = time.perf_counter()
             status = None
             wait = 0.5 * 2**attempt
-            timeout = (10, 30)
+            timeout = TIMEOUT
             if deadline is not None:
                 left = deadline - time.monotonic()
                 if attempt and left <= 0:
                     break           # out of time: given up below, as after the last attempt
-                timeout = (min(10, max(1, left)), min(30, max(1, left)))
+                timeout = (min(TIMEOUT[0], max(1, left)), min(TIMEOUT[1], max(1, left)))
             tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None

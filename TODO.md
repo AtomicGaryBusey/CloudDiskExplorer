@@ -152,7 +152,7 @@ case), and the messages and docs on private files say what each platform does (p
   data, read in place).** Open, most useful first: 1. (done 2026-11-10, `lnk-coverage`: `--all`, and the default's
   `covered`, `elsewhere` and a note naming the folders left out; 153 on the Hacking Case) `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
   Menu and NetHood shortcuts left out, and nothing says which folders were covered). 2. (done 2026-11-10, `job-outage-wait`: an
-  analysis's read waits out about 4 minutes of outage before it fails; not checked against a real outage) long jobs lost to a passing
+  analysis's read waits out about 4 minutes of outage before it fails; checked against real outages since 2026-11-12: a server stopped, one answering 503, and since 2026-11-19 one taking requests and never answering) long jobs lost to a passing
   network error (fat-orphans and udf-history after 13 min, udf-history at 55%, evtx losing 4 logs and saying done,
   prefetch's 5 read failures): retry each failed item, or rerun only those. 3. (answered 2026-11-10: the MCP server's own tool; cdexp's raw
   download, on a failed source read, resets the connection (RST, which can drop bytes still unsent), so what a client

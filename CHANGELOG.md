@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Checked:** the outage waits against the third kind of real outage: a web server that takes each request and
+  never answers. Each attempt ends at the read timeout, the job says "did not answer in time" without the host,
+  waits, recovers, and gives the same result as a local scan (`tests/test_outage_real.py`, its timeouts shortened
+  through `blob.TIMEOUT`, the (10, 30) seconds they were).
 - **Fixed:** `nonzero-map --live` and `owner` on FAT and exFAT: a live folder's own clusters had no owner, so they
   counted as in no live file (FAT12 and FAT16's root directory region too). Checked on three FAT images against
   dissect.fat's own walk and on four exFAT images against the exFAT reader's listing: the live bytes now equal the
