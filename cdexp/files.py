@@ -246,6 +246,13 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         except (OpticalError, UdfError, AppleError, ReiserError, F2fsError, ErofsError, SquashfsError,
                 BtrfsError, VmfsError, UfsError, CramfsError, Jffs2Error) as exc:
             raise ContentsUnavailable(str(exc)) from None
+        if volume.fs_type == "apfs":
+            # the file's extents, in the container's blocks from its start (the volume read is the container): for
+            # allocated, the owner table and nonzero-map --live, which had none on APFS (TODO, 2026-11-12)
+            from .apple import apfs_extents
+
+            placed = apfs_extents(fh)
+            return (fh, *placed) if placed is not None else (fh, [], SECTOR)
         # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume.
         runs = [(offset // SECTOR, -(-length // SECTOR)) for offset, length in found.runs
                 if offset is not None and offset % SECTOR == 0]

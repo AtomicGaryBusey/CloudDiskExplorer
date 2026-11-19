@@ -78,6 +78,37 @@ RESOURCE_FORK = "com.apple.ResourceFork"
 DECMPFS = "com.apple.decmpfs"
 MAX_XATTRS = 4096   # extended attributes listed on one file; a damaged attributes tree is not walked further
 MAX_LINK = 4096     # bytes of an APFS symlink's target read (PATH_MAX is 1024)
+MAX_EXTENTS = 1 << 20   # file extents of one APFS file walked; a damaged tree is not followed further
+
+
+def apfs_extents(fh) -> tuple[list[tuple[int | None, int]], int] | None:
+    """Where an opened APFS file's data lies: (runs, unit), runs as (first block, blocks) in the container's blocks,
+    from the start of the container, a hole as (None, blocks); for a compressed file, its resource fork's. None when
+    it has no extents to give: data kept inside an attribute (a small compressed file, an inline attribute), a reader
+    that is not dissect's, or a file extent tree that could not be walked to the end. Read from the same file extent
+    records dissect reads the data by (FileStream._lookup), so the places are those the bytes are read from. On an
+    encrypted volume they are the places of its encrypted bytes."""
+    from dissect.apfs import stream as apfs_stream
+
+    if isinstance(fh, apfs_stream.DecmpfsStream):
+        fh = getattr(fh, "_fork", None)     # None: the compressed data is inside the decmpfs attribute
+    if not isinstance(fh, apfs_stream.FileStream):
+        return None
+    unit = fh.volume.container.block_size
+    runs, offset = [], 0
+    try:
+        while offset < fh.size:
+            if len(runs) >= MAX_EXTENTS:
+                return None
+            logical, physical, length, _ = fh._lookup(offset)
+            if length <= 0 or logical > offset or logical + length <= offset:
+                return None
+            blocks = -(-length // unit)
+            runs.append((physical or None, blocks))     # physical block 0: a hole of a sparse file (apfsfix)
+            offset = logical + length
+    except Exception:
+        return None
+    return runs, unit
 FIRMLINK = "com.apple.fs.firmlink"   # on a system volume's folder: the path, from the Data volume's root, it shows
 
 

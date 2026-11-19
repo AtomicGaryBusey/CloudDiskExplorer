@@ -15,7 +15,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "4"         # 3: an ext folder's own blocks; 4: an XFS folder's
+TABLE_VERSION = "5"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 

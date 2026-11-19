@@ -259,3 +259,61 @@ def test_live_is_not_given_where_no_file_can_be_located(env, fat_image, capsys, 
     rows = [json.loads(line) for line in out.out.splitlines()]
     assert rows and all(r["live_bytes"] is None and r["not_live"] is None for r in rows)
     assert "live_bytes is not given: no file of this volume could be located on it" in out.err
+
+
+def test_apfs_files_have_places_live_bytes_owners_and_allocated(env, tmp_path, capsys):  # noqa: F811
+    """APFS gave no file's place on the volume (TODO, 2026-11-12): allocated was null, owner named nothing and the
+    map's live_bytes was withheld. From the file extent records now. The check that does not lean on them: each
+    file's extents, read from the volume, are its bytes exactly (a clone's shared ones, a sparse file's holes as
+    zeros), on a test image macOS made."""
+    import lzma
+    import tarfile
+    from pathlib import Path
+
+    from cdexp import files
+    from cdexp.disk import volumes
+
+    with lzma.open(Path(__file__).parent / "fixtures" / "apfs-clones.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(tmp_path, filter="data")
+    image = str(tmp_path / "apfs-clones.dmg")
+    disk = cli.open_any(image)
+    volume = next(v for v in volumes(disk) if v.fs_type == "apfs")
+    unit, placed, blocks = None, {}, set()
+    for entry in volume.fs.entries():
+        if entry.kind != "file" or not entry.size:
+            continue
+        row = {"kind": "file", "size": entry.size, "ref": entry.ref, "path": entry.path, "deleted": 0}
+        fh, runs, unit = files.open_entry(volume, row)
+        assert runs, entry.path
+        whole = b""
+        for start, count in runs:
+            if start is None:
+                whole += bytes(count * unit)
+                continue
+            volume.fh.seek(start * unit)
+            whole += volume.fh.read(count * unit)
+            blocks.update(range(start, start + count))
+        assert whole[:entry.size] == fh.read(), entry.path
+        assert files.allocated_bytes(volume, row) == sum(n for s, n in runs if s is not None) * unit
+        placed[entry.path] = runs
+    assert any(start is None for runs in placed.values() for start, _ in runs)     # a sparse file's hole
+    label = volume.label
+
+    # owner: an offset inside a file's first extent names it
+    path, runs = next((p, r) for p, r in sorted(placed.items()) if r[0][0] is not None)
+    cli.main(["owner", "-v", label, "--format", "json", image, str(runs[0][0] * unit + 10)])
+    said = capsys.readouterr().out
+    assert path in said, said[:500]
+
+    # nonzero-map --live: the non-zero blocks of the live files' extents, each counted once
+    volume.fh.seek(0)
+    want = 0
+    for block in blocks:
+        volume.fh.seek(block * unit)
+        want += unit if volume.fh.read(unit).strip(b"\0") else 0
+    cli.main(["nonzero-map", "-v", label, "--live", "--min-run", str(unit), "--granularity", str(unit),
+              "--max-runs", "100000", "--format", "json", image])
+    out = capsys.readouterr()
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    assert want > 0 and sum(r["live_bytes"] for r in rows) == want
+    assert "live_bytes is not given" not in out.err
