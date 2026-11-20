@@ -1095,3 +1095,42 @@ def test_a_deleted_name_that_a_live_file_shares_says_so_and_its_path_reads_nothi
     server.json("POST", vol_url("n", label, "export"),
                 {"paths": [{"path": "/home/alice/notes.txt", "ref": None, "deleted": True}],
                  "output": str(tmp_path / "out")}, expect=404)
+    # a ticket keeps its entry's deleted flag: one granted for a deleted entry with no ref, found again by its path
+    # when redeemed, never gives the live file there (the commit security review of b28f61c)
+    import time as _time
+
+    server.app._tickets["planted"] = (_time.monotonic() + 60, "n", label, "/home/alice/notes.txt", None, "", "", True)
+    response, raw = server.request("GET", vol_url("n", label, "download", ticket="planted"), token=False)
+    assert response.status == 404 and facts["live_content"] not in raw
+    ticket = server.json("POST", vol_url("n", label, "download-ticket"), {"path": "/home/alice/notes.txt"},
+                         expect=201)["ticket"]
+    response, raw = server.request("GET", vol_url("n", label, "download", ticket=ticket), token=False)
+    assert response.status == 200 and raw == facts["live_content"]       # a live grant is unchanged
+
+
+def test_diff_root_gives_the_bytes_the_files_take_on_disk(tmp_path, server):
+    """Asked by the MCP server (2026-11-12, after diff-root-bytes): the bytes a hashed diff reads are what the files
+    take on disk, not their logical sizes. allocated=1 sums each live file's runs under the root, for at most
+    allocated_limit files, and says whether that is all of them."""
+    from test_gui import vol_url
+
+    image = tmp_path / "plain.img"
+    image.write_bytes(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    server.json("POST", "/api/disks", {"name": "r", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/r")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("r", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    found = server.json("GET", vol_url("r", label, "find", pattern="*", allocated=1, deleted=0))
+    found = found["entries"] if isinstance(found, dict) else found
+    under = [e for e in found if e["kind"] == "file" and e["path"].startswith("/etc/")]
+    assert len(under) == 2 and all(e["allocated"] for e in under)
+    plain = server.json("GET", vol_url("r", label, "diff-root", root="/etc"))
+    assert "allocated" not in plain                                         # read only when asked for
+    sized = server.json("GET", vol_url("r", label, "diff-root", root="/etc", allocated=1))
+    assert sized["allocated"] == {"bytes": sum(e["allocated"] for e in under), "files_read": 2, "files_unknown": 0,
+                                  "complete": True, "limit": 10000}
+    assert sized["allocated"]["bytes"] > sized["bytes"]                     # whole blocks, not 120 bytes of text
+    cut = server.json("GET", vol_url("r", label, "diff-root", root="/etc", allocated=1, allocated_limit=1))
+    assert cut["allocated"]["files_read"] == 1 and cut["allocated"]["complete"] is False
+    server.json("GET", vol_url("r", label, "diff-root", allocated=1, allocated_limit=0), expect=400)
+    assert "diff-root-allocated" in server.json("GET", "/api/info")["features"]

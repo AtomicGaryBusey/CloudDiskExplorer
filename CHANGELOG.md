@@ -77,6 +77,14 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** `allocated=1` on `GET .../diff-root` (feature `diff-root-allocated`): the bytes the live files under
+  the root take on the volume, each file's runs read, for at most `allocated_limit` files (default 10,000), with
+  whether that was all of them and how many files' runs are not known. Asked by the MCP server on 2026-11-12, after
+  `diff-root-bytes`: a hashed diff reads what files take on disk, which logical sizes overstate for sparse and
+  compressed files.
+- **Fixed (the commit security review of b28f61c):** a download ticket kept its entry's path and ref but not
+  whether it was deleted, so a ticket for a deleted entry with no ref was redeemed by its path alone, which a live
+  file can share. The ticket keeps the flag.
 - **Fixed (suspected by the 2026-11-12 review, reproduced 2026-11-20):** in the GUI, a deleted name from an ext or
   XFS folder's directory blocks, which has no ref, was downloaded, exported and shown by its path alone; when a
   live file of that folder had the same name, its bytes and details were given as the deleted name's. The GUI now

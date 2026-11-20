@@ -143,11 +143,14 @@ case), and the messages and docs on private files say what each platform does (p
   (13cc012: the pairing was right, the fragment held the search; said in `state`), 4 (042e5a5: summary `kinds`), 5
   (45a14df: `inode_names`, and a cleared size is null). Also its three later asks: used bytes (diff-root with
   root=/ already gives them), `X-Cdexp-Kind` and `X-Cdexp-Link` on download (3570b56), `nonzero-map --live`
-  (167368b; checked on FAT only: try NTFS, ext and APFS). **Open, all low:** 6. XP prefetch executable_path null
-  for programs run from the CD (CAIN25B45.EXE, CUTE3032.EXE). 7. .ppt previews start with the slide master's
-  placeholder text; a 35 MB .docx gives no preview and no reason. 8. partition types in decimal with no scheme;
-  check-archive says "9 members" and lists 6; mail-diff and mail disagree on whether the Drafts copy is deleted; a
-  symlink's target text served as the file's content (the download now says it is a link).
+  (167368b; checked on FAT only: try NTFS, ext and APFS). All done (TODO caught up 2026-11-20): 6. XP prefetch
+  executable_path null for programs run from the CD (680fa33: no CD path is recorded, so the note says the program
+  was likely started from another volume; checked 2026-11-20 on the Hacking Case, CAIN25B45.EXE and CUTE3032.EXE).
+  7. .ppt previews start with the slide master's placeholder text (2ff1dda, 38da9a0, b184dd8); a 35 MB .docx gives
+  no preview and no reason (2ff1dda: the body left unread is said). 8. partition types in decimal (38da9a0: MBR
+  types in hex with their meaning); check-archive says "9 members" and lists 6 (233c123: the three are folders);
+  mail-diff and mail disagree on the Drafts copy (4a01e1a: which kind of deleted); a symlink's target text served
+  as the file's content (`X-Cdexp-Kind` and `X-Cdexp-Link`).
 - **The MCP server's eval round r1110 (2026-11-10, 18 runs, cdexp 6c9aca6; transcripts in the server's private eval
   data, read in place).** Open, most useful first: 1. (done 2026-11-10, `lnk-coverage`: `--all`, and the default's
   `covered`, `elsewhere` and a note naming the folders left out; 153 on the Hacking Case) `lnk` reads only Recent (the Hacking Case's Desktop\Tools, Start
@@ -197,8 +200,8 @@ case), and the messages and docs on private files say what each platform does (p
   Asked 2026-11-12: (done 2026-11-12, `diff-summary-roots`, `diff-root-route`) a feature flag for the diff summary's
   roots, and the root diff would choose, before a job.
   Asked 2026-11-12: (done 2026-11-12) `unread: true` on the other routes' 404s, and both notes kept on a listing.
-  Asked 2026-11-12: (done 2026-11-12, `diff-root-bytes`) a byte total under a diff root. Open: the on-disk
-  (allocated) total, which needs each file's runs read.
+  Asked 2026-11-12: (done 2026-11-12, `diff-root-bytes`) a byte total under a diff root; (done 2026-11-20,
+  `diff-root-allocated`) the on-disk (allocated) total, each file's runs read, up to `allocated_limit` files.
   Asked 2026-11-12: (done 2026-11-12, `find-unread-anywhere`, `diff-root-deleted`) find's unread flag with no `under`;
   deleted totals on diff-root.
   Asked 2026-11-12: (done 2026-11-12) nonzero-map's option errors as a 400 at once, not a failed job.

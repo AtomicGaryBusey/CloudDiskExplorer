@@ -59,7 +59,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated"]   # GET /api/info: what this server offers beyond the original API
 
 # "parse-thread-safe" is true of this process only when the fix is in place (cstructfix.py): analyses that run at the
 # same time no longer lose records to dissect.cstruct's shared expression state. A server without the feature can
@@ -80,6 +80,9 @@ HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used
 MAX_TRANSIENT = 32         # images open through open-inner at once
 MAX_NESTING = 4            # open-inner on an image open-inner opened, at most this deep
 LS_LIMIT = 10000  # entries per page of a directory listing
+DIFF_ROOT_ALLOCATED = 10000         # files diff-root's allocated=1 reads the runs of, by default
+DIFF_ROOT_ALLOCATED_MAX = 1_000_000  # and at most, with allocated_limit
+DIFF_ROOT_ALLOCATED_BATCH = 256      # files read under one hold of the volume's lock
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
 MAX_BODY = 1 << 20
@@ -232,11 +235,15 @@ class App:
         now = time.monotonic()
         with self.lock:
             self._tickets = {k: v for k, v in self._tickets.items() if v[0] > now}
-            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream, variant)
+            # the entry's deleted flag too: one with no ref is found again by its path, which a live file can share
+            # (the commit security review of b28f61c)
+            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream, variant,
+                                     bool(entry["deleted"]))
         return {"ticket": ticket, "expires_in": TICKET_SECONDS}
 
     def redeem_ticket(self, ticket: str, name, label, consume: bool = True) -> tuple:
-        """Consume a ticket; return the (path, ref, stream, variant) it grants if issued for this disk and volume.
+        """Consume a ticket; return the (path, ref, stream, variant, deleted) it grants if issued for this disk and
+        volume.
 
         With consume=False (HEAD requests) the ticket is checked but stays valid.
         """
@@ -1252,9 +1259,39 @@ class App:
             unnamed = side.index.unread_unnamed()
         # the deleted entries a diff with `deleted` also reads, apart: their sizes are what the entries say, and a
         # deleted file's contents are often not all there to read
-        return {"root": root, "chosen": root != "/" and not given, "files": files, "bytes": size,
-                "deleted_files": gone, "deleted_bytes": gone_size, "unread_dirs": unread,
-                "unread_dirs_unnamed": unnamed}
+        found = {"root": root, "chosen": root != "/" and not given, "files": files, "bytes": size,
+                 "deleted_files": gone, "deleted_bytes": gone_size, "unread_dirs": unread,
+                 "unread_dirs_unnamed": unnamed}
+        if query.get("allocated") == "1":
+            found["allocated"] = self._allocated_under(state, where, args,
+                                                       _count(query, "allocated_limit", DIFF_ROOT_ALLOCATED, 1,
+                                                              DIFF_ROOT_ALLOCATED_MAX))
+        return found
+
+    @staticmethod
+    def _allocated_under(state, where: str, args: tuple, limit: int) -> dict:
+        """diff-root's allocated=1: the bytes the live files under the root take on the volume (files.allocated_bytes:
+        each file's data runs read), for at most `limit` files in path order, so a client can size a hashed diff by
+        what it reads rather than by logical sizes (asked by the MCP server, 2026-11-12, after diff-root-bytes). The
+        volume's lock is taken for each batch, not for the whole walk. Each name is counted, as in `bytes`: a hard
+        link's runs, and runs a clone shares with another file, count once per file."""
+        with state.index_lock:
+            rows = state.require_index().db.execute(
+                "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0" + where + " ORDER BY path LIMIT ?",
+                (*args, limit + 1)).fetchall()
+        complete = len(rows) <= limit
+        rows = rows[:limit]
+        total = known = 0
+        for at in range(0, len(rows), DIFF_ROOT_ALLOCATED_BATCH):
+            with fs_locked(state):
+                volume = state.open_volume()
+                for row in rows[at:at + DIFF_ROOT_ALLOCATED_BATCH]:
+                    taken = files.allocated_bytes(volume, row)
+                    if taken is not None:
+                        total += taken
+                        known += 1
+        return {"bytes": total, "files_read": len(rows), "files_unknown": len(rows) - known, "complete": complete,
+                "limit": limit}
 
     def unread_under(self, name, label, under) -> str | None:
         """find's note when `under` is a directory the index build could not list, or under one: an empty or short
@@ -2240,14 +2277,14 @@ class Handler(BaseHTTPRequestHandler):
         from .. import files
 
         if "ticket" in query:  # the ticket alone decides what is downloaded
-            path, ref, stream, variant = self.app.redeem_ticket(query["ticket"], name, label,
+            path, ref, stream, variant, deleted = self.app.redeem_ticket(query["ticket"], name, label,
                                                                 consume=self.command != "HEAD")
         else:  # header-authenticated (scripts, tests)
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
             variant = query.get("variant", "")
-        # a ticket holds the resolved entry's own path and ref; a direct request may say its row was a deleted one
-        state, entry, stream = self.app.downloadable(name, label, path, ref, stream, variant,
-                                                     "ticket" not in query and query.get("deleted") == "1")
+            deleted = query.get("deleted") == "1"
+        # a ticket holds the resolved entry's path, ref and deleted flag; a direct request may say its row was deleted
+        state, entry, stream = self.app.downloadable(name, label, path, ref, stream, variant, deleted)
         start, length = self._range(query, entry, stream, variant)
         filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
