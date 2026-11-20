@@ -48,6 +48,14 @@ class Job:
             out["busy_seconds"] = round(max(0.0, (self.finished or time.time()) - self.started - waited), 1)
             if waited >= 0.05 and "outage_waited_seconds" not in out:
                 out["outage_waited_seconds"] = round(waited, 1)
+            if "source_waiting" in out:
+                # what is left of the wait, not only its length (`source_waiting`'s text): the seconds until the
+                # soonest waiting read tries the source again, as a 503 source_waiting's retry_after gives it (asked
+                # by the cdexp MCP server, 2026-11-12). It may fail again and wait longer: when the answer can next
+                # change, not when the source is back
+                left = self.waits.left()
+                if left is not None:
+                    out["source_waiting_left"] = left
         return out
 
 

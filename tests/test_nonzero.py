@@ -512,3 +512,43 @@ def test_the_cli_find_gives_allocated_and_shared_as_the_api_does(tmp_path, monke
     cli.main(["find", image, "-v", volume.label, "*.bin", "--shared"])     # built: not again
     again = capsys.readouterr()
     assert "building" not in again.err and "[allocated:" not in again.out and "[shared:" in again.out
+
+
+def test_a_waiting_job_says_how_long_is_left_of_its_wait():
+    """Asked by the MCP server (2026-11-12): a running job's source_waiting named the wait's length, not what was
+    left of it. source_waiting_left gives the seconds until the soonest waiting read tries again, as a 503's
+    retry_after does; none when nothing waits."""
+    import threading
+    import time
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.jobs import Job
+    from cdexp.gui.state import Waits
+
+    job = Job("1", "analysis", "t")
+    job.waits = waits = Waits()
+    assert "source_waiting_left" not in job.to_json()
+    waits.ends_in(30)
+    waits("a read failed (HTTP 503); waiting 30 s, try 2 of 4")
+    job.meta["source_waiting"] = waits.text()
+    told = job.to_json()
+    assert told["source_waiting"].startswith("a read failed") and 28 <= told["source_waiting_left"] <= 30
+    # a second read whose wait ends sooner: the soonest is given
+    ended = threading.Event()
+
+    def other():
+        waits.ends_in(3)
+        waits("another read failed; waiting 3 s")
+        ended.wait(5)
+        waits(None)
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    time.sleep(0.2)
+    assert job.to_json()["source_waiting_left"] <= 3
+    ended.set()
+    thread.join()
+    waits(None)
+    job.meta.pop("source_waiting")
+    assert "source_waiting_left" not in job.to_json()
+    assert "job-source-waiting-left" in gui_server.FEATURES

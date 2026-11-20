@@ -77,6 +77,9 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** a running job's `source_waiting_left` (feature `job-source-waiting-left`): the seconds until the
+  soonest of its waiting reads tries the source again, as a `503 source_waiting`'s `retry_after` gives it. Asked
+  by the MCP server on 2026-11-12: the job's `source_waiting` text named the wait's length, not what was left.
 - **Added:** `allocated=1` on `GET .../diff-root` (feature `diff-root-allocated`): the bytes the live files under
   the root take on the volume, each file's runs read, for at most `allocated_limit` files (default 10,000), with
   whether that was all of them and how many files' runs are not known. Asked by the MCP server on 2026-11-12, after

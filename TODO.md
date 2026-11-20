@@ -205,8 +205,8 @@ case), and the messages and docs on private files say what each platform does (p
   Asked 2026-11-12: (done 2026-11-12, `find-unread-anywhere`, `diff-root-deleted`) find's unread flag with no `under`;
   deleted totals on diff-root.
   Asked 2026-11-12: (done 2026-11-12) nonzero-map's option errors as a 400 at once, not a failed job.
-  Asked 2026-11-12: (done 2026-11-12, `source-waiting-retry-after`) a time on `503 source_waiting`. Open: the same
-  on a running job's status (its `source_waiting` text names the wait's length, not what is left of it).
+  Asked 2026-11-12: (done 2026-11-12, `source-waiting-retry-after`) a time on `503 source_waiting`; (done
+  2026-11-20, `job-source-waiting-left`) the same on a running job's status, `source_waiting_left`.
   Asked 2026-11-12 (its scorer leftovers, 3b9525c): (done 2026-11-12, `evtx-ranges`) each log's oldest and newest record
   number and written time from the headers alone, to hold back a shadow copy's clock-changes, burns and evtx offer
   where the live log still holds the copy's oldest record. Checked by the MCP session on the Data Leakage PC (7 logs on each of
@@ -227,8 +227,9 @@ case), and the messages and docs on private files say what each platform does (p
     reader here), nor systemd-networkd's .netdev and .link files (its .network files are read since 2026-11-12,
     on hand-written files only).
   - From the MCP server's r1113 score, recurring: inner disks' `sides_order` (done 2026-11-12:
-    `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
-    fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery
+    `likely_older`, an inference from the later side's file dates; `older` stays null). (Settled 2026-11-20: the
+    fat-orphans time estimate, 390 s against about 2 minutes, was the MCP server's own `estimated_seconds_left` from
+    the scan phase's progress alone, by its own notes; it estimates by phase since, using 259157f's byte totals.) (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery
     analyses' rows, and `GET .../unread`.)
   - Asked by the MCP server 2026-11-19 (after d289cae). (Done 2026-11-19: XFS slack rows' `carved` and
     `xfs_recovery`, and a `404` for a slack name's path with `slack_name` and `inode`, on ext too; exFAT with no
