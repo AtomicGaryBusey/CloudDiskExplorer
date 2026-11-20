@@ -1845,7 +1845,8 @@ cdexp find web01 'ConsoleHost_history.txt'
 Show every indexed field of one entry.
 
 On ext and XFS, a "not found" for the path of a deleted name that `ls` lists from its folder's directory blocks says
-so: the name has no index entry, so it is not an absence. On ext the message names the inode to open it by (`@N`); on
+so: the name has no index entry, so it is not an absence. On ext the message names the inode to open it by (`@N`)
+while that inode is still a deleted one, and otherwise says the inode is another file's now, or free; on
 XFS, `xfs-deleted` reads the old blocks of the inode it named. `cat` and the other file commands say the same.
 
 ```

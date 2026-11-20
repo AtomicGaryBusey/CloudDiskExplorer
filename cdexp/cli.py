@@ -1758,9 +1758,13 @@ def slack_name(volume, folder: dict, name: str) -> tuple[str, int | None] | None
     if row is None:
         return None
     inode = _ntfs_extra(row).get("inode")
+    # ext gives a ref only while the inode is a deleted one still (ext_slack_entries): with none, the inode is
+    # another file's now, or free, and @N would open that, not this name (the cdexp MCP server, 2026-11-19)
     how = (f"open it by its inode as @{row['ref']}" if row["ref"] is not None else
-           "xfs-deleted reads the blocks of the inode it named while they are free" if inode is not None else
-           "no inode number is left for it")
+           "no inode number is left for it" if inode is None else
+           f"inode {inode} is not this name's now (another file's, or free), so @{inode} does not open it"
+           if volume.fs_type == "ext" else
+           "xfs-deleted reads the blocks of the inode it named while they are free")
     return (f"a deleted name that {folder['path']}'s directory blocks still hold, as ls lists it: it has no index "
             f"entry, so this is not an absence; {how}"), inode
 

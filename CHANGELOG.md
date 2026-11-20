@@ -97,7 +97,9 @@ program a hook runs is always shown, only its arguments withheld.
 - **Added:** `find --allocated` and `find --shared` in the CLI, as the API's `allocated=1` and `shared=1`
   (`--shared` builds the volume's extent table first when it is not built). On the APFS clone image macOS made,
   against the files' own extents. The CLI's `stat`, `cat` and other file commands, and the registry's `hive` route
-  (feature `slack-name-404-hive`), say a deleted slack name's path is one, as the other routes do.
+  (feature `slack-name-404-hive`), say a deleted slack name's path is one, as the other routes do. On ext, where
+  the name's inode is another file's now or free, it says so and that `@N` does not open the name; it had pointed
+  at `xfs-deleted` (asked by the cdexp MCP server).
 - **Added:** XFS's deleted slack names reach the API with `carved` and `xfs_recovery` (`inode`, `inode_low32`,
   `offset_in_directory`), as ext's have `ext_recovery` (feature `xfs-slack-recovery`); the inode number had stayed
   in the index row's JSON. A `404` for the path of such a name, on ext or XFS, says it is a slack name and not an

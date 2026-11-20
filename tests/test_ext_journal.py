@@ -813,6 +813,11 @@ def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_ar
     reused = names["notes.txt"]
     assert reused["ref"] is None and reused["size"] is None and "is not a deleted one now" in json.loads(reused["ntfs"])["carved"]
     assert json.loads(reused["ntfs"])["inode"] == facts["inode"]
+    # its path's "not found" says the inode is not this name's now (it had pointed at xfs-deleted: the MCP server)
+    said, inode = cli.slack_name(volume, folder, "notes.txt")
+    assert inode == facts["inode"] and "xfs-deleted" not in said
+    assert f"inode {facts['inode']} is not this name's now (another file's, or free), so @{facts['inode']} does not " \
+           f"open it" in said
 
 
 def test_allocated_bytes_on_find_and_ls_rows(tmp_path, server, monkeypatch):
