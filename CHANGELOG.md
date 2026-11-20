@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Tested:** the full suite but `tests/test_spaces.py`, each file on its own (the disk had 31 to 33 GiB free):
+  3,212 passed, 27 skipped, none failed. 156 files ran on ff679557; the other 34 were stopped for disk room and
+  passed on c65466a5, which changed only the ext slack-name text and its test. Storage Spaces left for when there
+  is room. The GUI sweep was not rerun: nothing in the GUI changed since f24224f's.
 - **Added:** `find --allocated` and `find --shared` in the CLI, as the API's `allocated=1` and `shared=1`
   (`--shared` builds the volume's extent table first when it is not built). On the APFS clone image macOS made,
   against the files' own extents. The CLI's `stat`, `cat` and other file commands, and the registry's `hive` route
