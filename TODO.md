@@ -243,6 +243,9 @@ case), and the messages and docs on private files say what each platform does (p
     `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS
     clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:
     (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
+    Checked on every file system 2026-11-20 (FAT's null fixed). Left: Btrfs, UFS and VMFS give no runs, so no
+    `allocated`, `owner` or `--live` for their files (their readers would have to give extents); F2FS, EROFS and
+    ReiserFS runs are rounded to 2 KiB, not the block (a partly filled last block counts short).
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
     gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files: checked 2026-11-20 on three images

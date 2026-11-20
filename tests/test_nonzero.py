@@ -611,3 +611,42 @@ def test_live_counts_hfs_files_blocks(env, tmp_path, image):  # noqa: F811
                   "--max-runs", "100000", "--format", "json", path])
     assert want > 0 and sum(json.loads(line)["live_bytes"] for line in out.getvalue().splitlines()) == want
     assert ("could not be located" in err.getvalue()) == bool(unplaced)
+
+
+@pytest.mark.parametrize("name", ["fat32-test.img.gz", "fat16-zip.img.gz", "fat32-cloud.img.gz"])
+def test_fat_files_have_their_allocated_bytes(env, tmp_path, name):  # noqa: F811
+    """allocated (find, ls, diff-root) was null for every FAT file, found 2026-11-20 by trying each file system: a FAT
+    file's clusters are its stream's runlist, not volume runs. Each live file's allocated is now the bytes of its FAT
+    chain, checked against dissect.fat's own walk of the chain."""
+    import gzip
+    import io
+    import types
+    from pathlib import Path
+
+    from dissect.fat import fat as dfat
+
+    from cdexp import files
+
+    image = tmp_path / name[:-3]
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / name).read_bytes()))
+    session = cli.Session(types.SimpleNamespace(disk=str(image), volume="auto", rebuild=False))
+    volume = session.volume
+    volume.fh.seek(0)
+    fs = dfat.FATFS(io.BytesIO(volume.fh.read(volume.size)))
+    expected = {}
+
+    def walk(folder, path, depth=0):
+        for entry in folder.iterdir():
+            if entry.name in (".", "..") or entry.is_volume_id():
+                continue
+            where = f"{path.rstrip('/')}/{entry.name}"
+            if entry.is_directory():
+                if depth < 16 and entry.cluster:
+                    walk(entry, where, depth + 1)
+            elif entry.size:
+                expected[where.lower()] = sum(n for _, n in entry.dataruns()) * fs.cluster_size
+    walk(fs.root, "/")
+    got = {row["path"].lower(): files.allocated_bytes(volume, row) for row in session.index.db.execute(
+        "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND size > 0")}
+    assert got and got == expected
+    session.close()

@@ -985,7 +985,11 @@ is what reading it whole reads from the disk. It can be more than `size` (the la
 for an empty file; null for a directory, and where it is not known: contents kept in the file's own record (NTFS
 resident data, ext inline data, an APFS file compressed into its own attribute), a reader that gives no runs, or contents
 that cannot be opened. Each file's runs are
-read for it. `ls` takes it too (feature `find-allocated`).
+read for it. Checked on 2026-11-20 against each file's bytes on NTFS, ext, XFS, FAT (its cluster chain: null for
+every FAT file before then), exFAT, ISO 9660, UDF, HFS+, APFS, ReFS, F2FS, EROFS and ReiserFS. Btrfs, UFS and VMFS
+give no runs, so null there; SquashFS, CramFS and JFFS2 files are compressed or scattered in nodes, null too. On
+F2FS, EROFS and ReiserFS a run is the bytes recorded rounded up to 2 KiB, not the file system's block: a last
+block a file fills only in part, or a tail kept in the inode (EROFS), counts short by up to a block. `ls` takes it too (feature `find-allocated`).
 
 `shared=1` adds to each file found what of its extents other live entries hold too (feature `find-shared`; `ls`
 takes it too): `shared_bytes`, those bytes of the volume, each once; `shared_with`, up to 5 of the other entries'

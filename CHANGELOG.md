@@ -77,6 +77,12 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Fixed:** `allocated` (`find`, `ls`, `diff-root`) was null for every FAT file: a FAT file's clusters are its
+  stream's runlist, not volume runs. It is now the bytes of its FAT chain, checked against dissect.fat's walk on
+  three FAT images. Found by checking `allocated` against each file's bytes on every file system with a test image:
+  NTFS, ext, XFS, exFAT, ISO 9660, UDF, HFS+, APFS, ReFS, F2FS, EROFS and ReiserFS hold (no file's runs disagree
+  with its bytes); Btrfs, UFS and VMFS give no runs (null); on F2FS, EROFS and ReiserFS a run is rounded to 2 KiB,
+  not the block, so a partly filled last block counts short (documented).
 - **Checked:** `nonzero-map --live` on HFS+ files, which had not been tried: on three images macOS made (488
   files, most of `hfs-fragmented.dmg`'s in several extents) each file's runs hold its bytes, and `live_bytes` is
   exactly the non-zero blocks of the files' runs. A file macOS compressed into its resource fork gives its

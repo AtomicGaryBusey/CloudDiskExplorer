@@ -1254,9 +1254,15 @@ def allocated_bytes(volume, entry) -> int | None:
     if not entry["size"]:
         return 0
     try:
-        _, runs, unit = open_entry(volume, entry)
+        fh, runs, unit = open_entry(volume, entry)
     except Exception:
         return None
+    if not runs and getattr(volume, "fs_type", None) == "fat":
+        # a FAT file's clusters are its stream's runlist ((cluster - 2, count), _fat_runs), not volume runs: null
+        # for every FAT file before 2026-11-20, though its chain was read (owner reads the same runlist)
+        runlist = getattr(fh, "runlist", None)
+        if runlist:
+            return sum(count for start, count in runlist if start is not None) * volume.fs.cluster_size
     if not runs:
         return None
     return sum(length for start, length in runs if start is not None) * unit
