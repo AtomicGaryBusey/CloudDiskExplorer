@@ -297,7 +297,8 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         if extra.get("carved"):
             found["carved"] = extra["carved"]
             found["ext_recovery"] = {k: extra.get(k) for k in ("inode", "uid", "gid", "mode", "links", "dtime",
-                                                               "block", "offset_in_block", "inode_names")}
+                                                               "block", "offset_in_block", "inode_names",
+                                                               "live_namesake")}
     if fs_type == "xfs" and row["id"] is None:
         # a deleted name from a folder's directory blocks (ls, cli.xfs_slack_entries): its ref is null, as a free
         # inode is not opened as a file here, so the inode number it named is given here (asked by the MCP server,
@@ -307,7 +308,8 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         extra = _ntfs_extra(row)
         if extra.get("carved"):
             found["carved"] = extra["carved"]
-            found["xfs_recovery"] = {k: extra.get(k) for k in ("inode", "inode_low32", "offset_in_directory")}
+            found["xfs_recovery"] = {k: extra.get(k) for k in ("inode", "inode_low32", "offset_in_directory",
+                                                               "live_namesake")}
     if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
         from ..cli import _ntfs_extra
 
@@ -478,13 +480,19 @@ def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool
         return False
 
 
-def resolve_entry(index: Index, path: str, ref=None, volume=None):
+def resolve_entry(index: Index, path: str, ref=None, volume=None, deleted: bool = False):
     """The entry at `path`; with `ref`, the one with that MFT segment / inode number.
 
     Several entries can share a path (a deleted file and its live replacement, same-named orphans),
     so the GUI always sends the ref of the row the user picked. "@N" paths work like the CLI's, and with `volume`,
     "@SEGMENT-SEQUENCE" on NTFS (cli.entry_with_sequence): a 404 when the record holds another file now.
+    With `deleted` and no ref, only a deleted entry at `path`: the row picked was a deleted one, and an ext or XFS
+    deleted name from a folder's blocks has no ref and no index entry, so its path alone would give a live file of
+    the same name (the adversarial review of 2026-11-12, reproduced 2026-11-20).
     """
+    if deleted and ref is None and not re.fullmatch(r"@\d+", path or "") and not cli.AT_REF.fullmatch(path or "") \
+            and not cli.REF_WITH_SEQUENCE.fullmatch(path or ""):
+        return next((row for row in index.lookup_all(path) if row["deleted"]), None)
     if ref is None and re.fullmatch(r"@\d+", path or ""):
         return index.lookup_ref(int(path[1:]))
     if ref is None and cli.AT_REF.fullmatch(path or ""):

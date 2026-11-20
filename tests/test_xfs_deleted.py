@@ -182,3 +182,23 @@ def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa
         refused = server.json("GET", vol_url("xd", label, "entry", path=there), expect=404)
         assert "slack_name" not in refused, there
     assert {"xfs-slack-recovery", "slack-name-404"} <= set(server.json("GET", "/api/info")["features"])
+
+
+def test_a_deleted_name_a_live_file_shares_names_it(image, monkeypatch):
+    """As on ext (2026-11-20): an XFS deleted name has no ref, so its path alone opens a live file of the same name in
+    the folder, if there is one. The row names that live file's inode, and says its path opens that file."""
+    from cdexp.disk import volumes
+
+    volume = next(v for v in volumes(cli.open_any(str(image))) if v.fs_type == "xfs")
+    fs = volume.fs
+    folder = fs.get("/block")
+    other = fs.get("/short").inum
+    real = type(folder).listdir
+    # a live entry named as one of the folder's deleted names: listdir as Linux would give it after `ln` there
+    monkeypatch.setattr(type(folder), "listdir", lambda self: {**real(self), **(
+        {"b7.txt": fs.get_inode(other)} if self.inum == folder.inum else {})})
+    rows, _ = cli.xfs_slack_entries(volume, {"kind": "dir", "ref": folder.inum, "deleted": 0, "path": "/block"})
+    by_name = {r["name"]: json.loads(r["ntfs"]) for r in rows}
+    assert by_name["b7.txt"]["live_namesake"] == other
+    assert "the path /block/b7.txt opens that file, not this name" in by_name["b7.txt"]["carved"]
+    assert all("live_namesake" not in e for n, e in by_name.items() if n != "b7.txt")

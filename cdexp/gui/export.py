@@ -39,7 +39,10 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
         for item in items:
             path, ref = (item.get("path", ""), item.get("ref")) if isinstance(item, dict) else (item, None)
             stream = item.get("stream") if isinstance(item, dict) else None
-            entry = resolve_entry(index, str(path), ref)
+            # a deleted row picked with no ref (an ext or XFS name from a folder's blocks) is not the live file at
+            # its path (resolve_entry)
+            entry = resolve_entry(index, str(path), ref,
+                                  deleted=isinstance(item, dict) and item.get("deleted") is True)
             if entry is None:
                 named = str(path or "")        # a path, not an "@N" ref: under a folder the index could not read?
                 gap = unread_note(index, named) if named and not (

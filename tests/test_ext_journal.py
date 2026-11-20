@@ -1020,3 +1020,78 @@ def test_a_deleted_inode_whose_size_was_cleared_has_no_size_not_zero():
     # with the journal's copy of the inode, the size is the copy's
     (kept,) = [r for r in _run(_deleted_image()[0], "ext-deleted")[0] if r["inode"] == facts["inode"]]
     assert "size is not known" not in (kept["recovery"] or "")
+
+
+def _namesake_image(reused=False):
+    """_deleted_image's volume with a live /home/alice/notes.txt again, another file's (a hard link to /etc/passwd)
+    in an entry after the deleted one, which stays in the slack of "..": the deleted name and a live file share the
+    path. `reused`: the deleted name's inode is given to a live file too, so its row has no ref."""
+    data, facts = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    bs, folder = fs.block_size, facts["dir"]
+    passwd = fs.get("/etc/passwd").inum
+    at = 0
+    while True:                                              # ".." holds the deleted entry in its slack
+        inode, rec_len, name_len = struct.unpack_from("<IHB", data, folder * bs + at)
+        if data[folder * bs + at + 8:folder * bs + at + 8 + name_len] == b"..":
+            break
+        at += rec_len
+    new = at + 12 + 20                                       # after ".." (12) and the deleted notes.txt (8 + 9, padded)
+    struct.pack_into("<H", data, folder * bs + at + 4, new - at)
+    struct.pack_into("<IHBB", data, folder * bs + new, passwd, bs - new, 9, 1)
+    data[folder * bs + new + 8:folder * bs + new + 17] = b"notes.txt"
+    if reused:
+        slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
+        struct.pack_into("<H", data, slot + 0x1A, 1)
+        struct.pack_into("<I", data, slot + 0x14, 0)
+    return data, {**facts, "live": passwd, "live_content": fs.get("/etc/passwd").open().read()}
+
+
+@pytest.mark.parametrize("reused", [False, True])
+def test_a_deleted_name_that_a_live_file_shares_says_so_and_its_path_reads_nothing(tmp_path, server, reused):
+    """The adversarial review of 2026-11-12, reproduced 2026-11-20: an ext deleted name from a folder's blocks with no
+    ref, whose path is a live file's too, was downloaded by the GUI by its path alone, giving the live file's bytes as
+    the deleted name's. The row names the live namesake, and a request saying its row was a deleted one (download,
+    ticket, entry, export) never gets the live file."""
+    from cdexp import cli
+    from test_gui import vol_url
+
+    data, facts = _namesake_image(reused)
+    fs = _fs(data)
+    assert fs.get("/home/alice/notes.txt").inum == facts["live"]            # the path is the live file's
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    (row,) = [r for r in slack if r["name"] == "notes.txt"]
+    extra = json.loads(row["ntfs"])
+    assert (row["ref"] is None) is reused and extra["inode"] == facts["inode"]
+    assert extra["live_namesake"] == facts["live"]
+    assert f"a live file of this folder has this name too (inode {facts['live']})" in extra["carved"]
+    image = tmp_path / "namesake.img"
+    image.write_bytes(bytes(data))
+    server.json("POST", "/api/disks", {"name": "n", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/n")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("n", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    listed = server.json("GET", vol_url("n", label, "ls", path="/home/alice"))
+    gone = [e for e in listed if e["name"] == "notes.txt" and e["deleted"]]
+    assert gone and gone[0]["ext_recovery"]["live_namesake"] == facts["live"]
+    assert "slack-live-namesake" in server.json("GET", "/api/info")["features"]
+    if not reused:
+        return              # with a ref, the GUI asks by it: the deleted inode, not the path
+    # the path alone is the live file's, as it should be
+    plain = server.json("POST", vol_url("n", label, "download-ticket"), {"path": "/home/alice/notes.txt", "ref": None},
+                        expect=201)
+    assert plain["ticket"]
+    # the deleted row's requests: none gives the live file
+    refused = server.json("POST", vol_url("n", label, "download-ticket"),
+                          {"path": "/home/alice/notes.txt", "ref": None, "deleted": True}, expect=404)
+    assert refused["slack_name"] is True and refused["inode"] == facts["inode"]
+    response, raw = server.request("GET", vol_url("n", label, "download", path="/home/alice/notes.txt", deleted=1))
+    assert response.status == 404 and facts["live_content"] not in raw
+    server.json("GET", vol_url("n", label, "entry", path="/home/alice/notes.txt", deleted=1), expect=404)
+    assert server.json("GET", vol_url("n", label, "entry", path="/home/alice/notes.txt"))["ref"] == facts["live"]
+    server.json("POST", vol_url("n", label, "export"),
+                {"paths": [{"path": "/home/alice/notes.txt", "ref": None, "deleted": True}],
+                 "output": str(tmp_path / "out")}, expect=404)

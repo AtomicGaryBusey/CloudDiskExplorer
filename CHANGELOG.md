@@ -77,6 +77,16 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Fixed (suspected by the 2026-11-12 review, reproduced 2026-11-20):** in the GUI, a deleted name from an ext or
+  XFS folder's directory blocks, which has no ref, was downloaded, exported and shown by its path alone; when a
+  live file of that folder had the same name, its bytes and details were given as the deleted name's. The GUI now
+  says its row is a deleted one (`deleted` on `download-ticket`, `download`, `entry` and `export`), and the server
+  then gives only a deleted entry at that path, or the slack-name `404`. The row names the live file's inode,
+  `live_namesake` in `ext_recovery` and `xfs_recovery`, and `carved` says the path opens that file (feature
+  `slack-live-namesake`). A client that sends a path with neither a ref nor `deleted` still gets the live file at
+  that path, which is what the path names. Tested on an ext4 image with a live `notes.txt` hard-linked into the
+  folder after the deleted one (the test fails on the old code), and on the XFS test image with a live entry
+  added to its listing.
 - **Changed:** a raw download of a volume (`GET .../raw` with `volume`) held that volume's lock from its first
   byte to its last, so every other call on the volume waited behind it, for minutes when the download was waiting
   out an outage. The lock is taken for each piece read; and a volume's `bytes` or `raw` that finds it held by a read

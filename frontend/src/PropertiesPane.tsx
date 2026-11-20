@@ -138,14 +138,14 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     setDetails(null);
     if (listed.kind === "file" || listed.kind === "dir") {
       api
-        .entry(disk, volume, listed.path, listed.ref)
+        .entry(disk, volume, listed.path, listed.ref, listed.deleted)
         .then((e) => current && setDetails(e))
         .catch(() => undefined); // details are optional
     }
     return () => {
       current = false;
     };
-  }, [disk, volume, listed.path, listed.ref, listed.kind, reload]);
+  }, [disk, volume, listed.path, listed.ref, listed.deleted, listed.kind, reload]);
   const entry: Entry = details && details.ref === listed.ref ? { ...listed, ...details } : listed;
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refs = volumeInfo?.fs_type === "refs";

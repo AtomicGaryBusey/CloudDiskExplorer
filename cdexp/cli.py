@@ -1565,6 +1565,7 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     seen = set()
     slack: list = []            # (block, entry) of the names left in slack
     live: dict = {}             # inode -> the name a live entry of this folder gives it
+    named: dict = {}            # name -> the inode a live entry of this folder gives it
     for _logical, physical, length, _uninit in runs:
         for block in range(physical, physical + length):
             if blocks >= MAX_EXT_DIR_BLOCKS:
@@ -1574,6 +1575,7 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             for found in extdeleted.dir_entries(layout.read_block(block), layout.inodes_count, layout.filetype) or ():
                 if found["state"] == "live":
                     live.setdefault(found["inode"], found["name"])
+                    named.setdefault(found["name"], found["inode"])
                     continue
                 key = (found["inode"], found["name"])
                 if key in seen or found["name"] in (b".", b".."):
@@ -1624,13 +1626,25 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                     "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
                     "links": None, "dtime": None, "mode": 0}
         path = f"{folder['path'].rstrip('/')}/{name}"
-        out.append(_ext_row(ref, held, path, name, {"carved": EXT_SLACK_NOTE + why, "inode": number,
-                                                       "inode_names": sharing.get(number, 1),
-                                                       "block": block, "offset_in_block": found["offset"]},
-                            found["type"]))
+        extra = {"carved": EXT_SLACK_NOTE + why, "inode": number, "inode_names": sharing.get(number, 1),
+                 "block": block, "offset_in_block": found["offset"]}
+        _say_live_namesake(extra, named.get(found["name"]), path)
+        out.append(_ext_row(ref, held, path, name, extra, found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "
             f"rest are not listed") if more else None
     return out, note
+
+
+def _say_live_namesake(extra: dict, inode, path: str) -> None:
+    """A deleted name of a folder's blocks that a live entry of the same folder has too: the path is the live file's,
+    so anything opening this row by its path reads that file, not this name (the adversarial review of 2026-11-12,
+    reproduced 2026-11-20: the GUI downloaded such a row, with no ref, by its path alone). Said in `carved`, and the
+    live file's inode given as `live_namesake`."""
+    if inode is None:
+        return
+    extra["live_namesake"] = inode
+    extra["carved"] += (f"; a live file of this folder has this name too (inode {inode}): the path {path} opens that "
+                        f"file, not this name")
 
 
 XFS_SLACK_NOTE = ("a deleted name left in a free region of this folder's own directory blocks, with the inode "
@@ -1661,10 +1675,11 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         data = node.open().read(min(X.MAX_DIR_BYTES, MAX_EXT_DIR_BLOCKS * geo.dir_block))
     except Exception as exc:
         return [], f"{EXT_SLACK_UNREAD}: {str(exc)[:200]}"
-    live = {}
+    live, named = {}, {}
     try:
         for name, child in node.listdir().items():
             live.setdefault(getattr(child, "inum", None), name)
+            named.setdefault(name, getattr(child, "inum", None))
     except Exception:
         pass
     out, seen, more = [], set(), False
@@ -1713,6 +1728,7 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             kind = XFS_FTYPES.get(found["ftype"], "file") if found["ftype"] is not None else "file"
             extra = {"carved": XFS_SLACK_NOTE + "; ".join(filter(None, [why, said])), "inode": number,
                      "inode_low32": low, "offset_in_directory": at + found["offset"]}
+            _say_live_namesake(extra, named.get(name), path)
             out.append({"id": None, "path": path, "parent_path": path.rsplit("/", 1)[0] or "/", "name": name,
                         "kind": "dir" if kind == "dir" else "symlink" if kind == "symlink" else "file",
                         "size": None, "ref": None, "deleted": 1, "btime": times.get("created"),

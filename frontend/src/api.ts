@@ -545,11 +545,14 @@ export const api = {
       note: note ? decodeURIComponent(note) : null,
     };
   },
-  entry: async (disk: string, volume: string, path: string, ref?: number | string | null) =>
+  /** `deleted`: the row is a deleted one. With no ref (an ext or XFS name from a folder's blocks), its path alone
+   * would give a live file of the same name, so the server is told to give only a deleted entry. */
+  entry: async (disk: string, volume: string, path: string, ref?: number | string | null, deleted = false) =>
     (
       await call<Entry>(
         "GET",
-        `${volBase(disk, volume)}/entry?path=${enc(path)}${ref !== null && ref !== undefined ? `&ref=${ref}` : ""}`,
+        `${volBase(disk, volume)}/entry?path=${enc(path)}${ref !== null && ref !== undefined ? `&ref=${ref}` : ""}` +
+          (deleted && (ref === null || ref === undefined) ? "&deleted=1" : ""),
       )
     ).data,
   find: async (disk: string, volume: string, pattern: string, deleted = true, filters: FindFilter[] = []) => {
@@ -565,7 +568,12 @@ export const api = {
   exportFiles: async (disk: string, volume: string, entries: Entry[], output: string, deleted: boolean, streams = true) =>
     (
       await call<{ job: Job }>("POST", `${volBase(disk, volume)}/export`, {
-        paths: entries.map((e) => (e.stream ? { path: e.path, ref: e.ref, stream: e.stream } : { path: e.path, ref: e.ref })),
+        paths: entries.map((e) => ({
+          path: e.path,
+          ref: e.ref,
+          ...(e.stream ? { stream: e.stream } : {}),
+          ...(e.deleted && e.ref === null ? { deleted: true } : {}),   // not the live file at its path
+        })),
         output,
         recursive: true,
         deleted,
@@ -582,6 +590,7 @@ export const api = {
         ref: entry.ref,
         stream,
         ...(variant ? { variant } : {}),
+        ...(entry.deleted && entry.ref === null ? { deleted: true } : {}),   // not the live file at its path
       })
     ).data.ticket,
   /** Start an analysis on a volume, or (volume null) a disk-level one such as pageranges. */
