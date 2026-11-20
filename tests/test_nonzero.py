@@ -467,3 +467,48 @@ def test_find_shared_names_a_clones_shared_bytes_and_a_job_gives_its_busy_time(s
     listed = {r["path"]: r for r in server.json("GET", vol_url("c", label, "ls", path="/", shared=1))}
     assert listed["/orig.bin"]["shared_with"] == want["/orig.bin"][1]
     assert "shared_bytes" not in server.json("GET", vol_url("c", label, "find", pattern="*"))[0]
+
+
+def test_the_cli_find_gives_allocated_and_shared_as_the_api_does(tmp_path, monkeypatch, capsys):
+    """`find --allocated --shared` (2026-11-19: the API had both, the CLI neither). On the APFS clone image macOS
+    made, against the files' own extents: the extent table is built when it is not, and a clone names its original."""
+    import lzma
+    import tarfile
+    from pathlib import Path
+
+    from cdexp import files
+    from cdexp.disk import volumes
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with lzma.open(Path(__file__).parent / "fixtures" / "apfs-clones.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(tmp_path, filter="data")
+    image = str(tmp_path / "apfs-clones.dmg")
+    volume = next(v for v in volumes(cli.open_any(image)) if v.fs_type == "apfs")
+    blocks, sizes, unit = {}, {}, None
+    for entry in volume.fs.entries():
+        if entry.kind == "file" and entry.size:
+            row = {"kind": "file", "size": entry.size, "ref": entry.ref, "path": entry.path, "deleted": 0}
+            _, runs, unit = files.open_entry(volume, row)
+            blocks[entry.path] = {b for start, count in runs if start is not None for b in range(start, start + count)}
+    for path, mine in blocks.items():
+        sizes[path] = len(mine) * unit
+    cli.main(["find", image, "-v", volume.label, "*.bin", "--allocated", "--shared"])
+    said = capsys.readouterr()
+    assert "building the volume's extent table" in said.err
+    import re
+
+    lines = {m[1]: line for line in said.out.splitlines() if (m := re.match(r"\S+\s+\S+\s+(\S+)", line))
+             and m[1] in blocks}
+    assert "/orig.bin" in lines and "/clone.bin" in lines
+    for path, line in lines.items():
+        assert f"[allocated: {cli._size(sizes[path])}]" in line, line
+        others = sorted(p for p, o in blocks.items() if p != path and o & blocks[path])
+        if others:
+            shared = len(blocks[path] & set().union(*(blocks[p] for p in others))) * unit
+            assert f"[shared: {cli._size(shared)} with " in line and all(p in line.split("[shared:")[1] for p in others)
+        else:
+            assert "[shared:" not in line, line
+    cli.main(["find", image, "-v", volume.label, "*.bin", "--shared"])     # built: not again
+    again = capsys.readouterr()
+    assert "building" not in again.err and "[allocated:" not in again.out and "[shared:" in again.out

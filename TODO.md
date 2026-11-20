@@ -233,12 +233,12 @@ case), and the messages and docs on private files say what each platform does (p
     `active_fat` in volume metadata.) Left: a FAT volume's differing FAT copies and cross-linked chains need the
     whole FAT read or walked (check-volume), so no cheap flag is offered; cdexp reads FAT 1 only, even when
     another copy is the current one (said in the metadata's notes, not read from the current copy); exFAT TexFAT
-    (`active_fat` 1) likewise; the CLI's `stat` of a slack name's path does not say it is one; the registry
-    `hive` route's `404` does not look for slack names (it holds the volume's lock).
+    (`active_fat` 1) likewise. (Done 2026-11-19: the CLI's `stat` and `cat` of a slack name's path, and the
+    registry `hive` route's `404`, say it is one.)
   - (Done 2026-11-19: `shared=1` on find and ls, feature `find-shared`; `busy_seconds`, feature
     `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS
     clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:
-    the CLI has neither `allocated` nor `shared` on `find`; reflinks on XFS and Btrfs not tried (no test image).
+    (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
     gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs, also unverified: clock-changes'

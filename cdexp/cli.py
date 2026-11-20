@@ -1259,8 +1259,7 @@ class Session:
         if not rows and _unescape(path) != path:
             rows = self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive)
         if not rows:
-            gap = unread_note(self.index, _unescape(path))
-            raise SystemExit(f"not found: {_printable(path)}" + (f" ({_printable(gap)})" if gap else "") + _slash_hint(path))
+            raise SystemExit(self._not_found(path))
         if len(rows) > 1:
             others = ", ".join(f"@{r['ref']}{' (deleted)' if r['deleted'] else ''}" for r in rows[1:])
             getattr(self, "note", log)(f"note: {len(rows)} entries share this path; using @{rows[0]['ref']}"
@@ -1311,7 +1310,17 @@ class Session:
                     return row, stream, None
                 raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
                                  + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
-        raise SystemExit(f"not found: {_printable(path)}{_slash_hint(path)}")
+        raise SystemExit(self._not_found(path))
+
+    def _not_found(self, path: str) -> str:
+        """Why `path` is not found: under a folder the index build could not read (unread_note), or a deleted name
+        left in its folder's blocks (slack_name), or neither."""
+        why = unread_note(self.index, _unescape(path))
+        if why is None and self.volume is not None:
+            found = slack_name_folder(self.index, path)
+            said = slack_name(self.volume, *found) if found else None
+            why = said[0] if said else None
+        return f"not found: {_printable(path)}" + (f" ({_printable(why)})" if why else "") + _slash_hint(path)
 
     def zone(self):
         """The volume's zone of record (zoneofrecord.resolve), or None: the examiner's, its system's, or that of
@@ -1726,6 +1735,34 @@ def slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
 
 
 SLACK_FS = ("ext", "xfs")       # file systems whose folders' deleted names ls lists from their blocks
+
+
+def slack_name_folder(index, path: str):
+    """The live folder a not-found `path` would be a slack name in (ext and XFS), or None: the index part of
+    slack_name, so a caller can take the index's lock for it alone."""
+    text = path.rstrip("/")
+    if not text or text.startswith("@") or index.meta().get("fs_type") not in SLACK_FS:
+        return None
+    folder_path, _, name = text.rpartition("/")
+    folder = next((r for r in index.lookup_all(folder_path or "/") if r["kind"] == "dir" and not r["deleted"]), None)
+    return (folder, name) if folder is not None else None
+
+
+def slack_name(volume, folder: dict, name: str) -> tuple[str, int | None] | None:
+    """ext and XFS: when `name` is one of the deleted names ls lists from live `folder`'s own directory blocks
+    (slack_entries), why its path is not found, and the inode it named: such a name has no index entry, so "not
+    found" is not an absence (asked by the cdexp MCP server, 2026-11-19, for the API; the CLI's too). None
+    otherwise."""
+    rows, _ = slack_entries(volume, folder)
+    row = next((r for r in rows if r["name"] == name), None)
+    if row is None:
+        return None
+    inode = _ntfs_extra(row).get("inode")
+    how = (f"open it by its inode as @{row['ref']}" if row["ref"] is not None else
+           "xfs-deleted reads the blocks of the inode it named while they are free" if inode is not None else
+           "no inode number is left for it")
+    return (f"a deleted name that {folder['path']}'s directory blocks still hold, as ls lists it: it has no index "
+            f"entry, so this is not an absence; {how}"), inode
 
 
 def ref_entry(volume, index, ref: int):
@@ -2852,13 +2889,46 @@ def cmd_find(args):
                 if kind["type_mismatch"]:
                     kinds[id(item)] = kind
         found = [item for item in found if id(item) in kinds]
+    table = None
+    if getattr(args, "shared", False):
+        # the volume's extent table (owner.build), as the owner analysis builds it: once per index, reading every
+        # file's location (the API refuses until it is built; here the examiner asked, so it is built now)
+        from . import owner
+
+        table = owner.ready(session.index)
+        if table is None:
+            log("building the volume's extent table (once per index: every file's location is read) ...")
+            table = owner.build(session.volume, session.index, log)
     for item in sorted(found, key=lambda item: (item[0], item[2] or "")):
         _, row, stream = item
         size = row["size"] if stream is None else json.loads(row["streams"])[stream]
         shown = _shown(row["path"], path=True, stream=stream)
         what = f"  [contents: {kinds[id(item)]['file_type']}]" if id(item) in kinds else ""
+        what += _find_extras(session, args, table, row, stream)
         print(f"{_flag(row)} {_size(size):>8}  {shown}{_ref_hint(row)}{what}")
     session.close()
+
+
+def _find_extras(session, args, table, row, stream) -> str:
+    """find's --allocated and --shared columns for one row, as the API's allocated=1 and shared=1 give them (asked
+    by the cdexp MCP server for the API, 2026-11-11 and 11-12; the CLI's since 2026-11-19). Files only: a stream,
+    a directory or an entry not in the index shows none."""
+    if stream is not None or row["id"] is None or row["kind"] != "file":
+        return ""
+    out = ""
+    if getattr(args, "allocated", False):
+        found = files.allocated_bytes(session.volume, row)
+        out += f"  [allocated: {'unknown' if found is None else _size(found)}]"
+    if table is not None:
+        from . import owner
+
+        found = owner.shared(session.index, table, row["id"])
+        if found["shared_bytes"] or found["shared_cut"]:
+            names = ", ".join(_shown(p, path=True) for p in found["shared_with"])
+            more = f" and {found['shared_with_more']} more" if found["shared_with_more"] else ""
+            cut = "; more extents than were looked at, so it can be short" if found["shared_cut"] else ""
+            out += f"  [shared: {_size(found['shared_bytes'])} with {names or 'none found'}{more}{cut}]"
+    return out
 
 
 def timezone_lines(finding: dict) -> list[str]:
@@ -5875,6 +5945,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--utc-offset", metavar="OFFSET",
                    help="exFAT: only entries with a time recorded at this UTC offset (+04:00, -0430, UTC-5), or "
                         "'none' for times recorded without one")
+    p.add_argument("--allocated", action="store_true",
+                   help="show each file's on-disk bytes (its data runs: a sparse file's holes take none, a "
+                        "compressed file's are the compressed ones); reads each file's runs")
+    p.add_argument("--shared", action="store_true",
+                   help="show what of each file's extents other live files hold too (clones, hard links, "
+                        "cross-links); builds the volume's extent table first if it is not built (once per index)")
     for word in FIND_TIMES:
         for side, what in (("after", "at or after"), ("before", "before")):
             p.add_argument(f"--{word}-{side}", metavar="TIME",

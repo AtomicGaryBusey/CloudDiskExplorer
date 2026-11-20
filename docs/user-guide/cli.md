@@ -1782,7 +1782,7 @@ stream name matches it.
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
            [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] [--type-mismatch]
            [--created-after TIME] [--created-before TIME] [--modified-after TIME] [--modified-before TIME]
-           [--changed-after TIME] [--changed-before TIME]
+           [--changed-after TIME] [--changed-before TIME] [--allocated] [--shared]
            DISK PATTERN
 ```
 
@@ -1802,7 +1802,14 @@ Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so yo
 expand it.
 
 Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Deleted entries end with
-`  @N` so you can address them directly. A matching stream is printed as `PATH:STREAM` with the
+`  @N` so you can address them directly. `--allocated` adds `[allocated: SIZE]` to each file: the bytes its data
+runs take on the volume (a sparse file's holes take none, a compressed file's runs are the compressed ones;
+`unknown` for data kept in the file's own record, or a reader that gives no runs). `--shared` adds `[shared: SIZE
+with PATH, ...]` to each file other live files share extents with (APFS clones, reflinks, hard links, cross-linked
+FAT files): the bytes shared, counted once, and up to five of the others (`and N more`); `can be short` when more
+than 100,000 overlapping extents were to be looked at. It needs the volume's extent table, which `owner` builds:
+`find --shared` builds it first when it is not built (once per index; it reads every file's location). These are
+the API's `allocated=1` and `shared=1`. A matching stream is printed as `PATH:STREAM` with the
 stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
 `/Windows/Tracing:test.dll`.
 
@@ -1836,6 +1843,10 @@ cdexp find web01 'ConsoleHost_history.txt'
 ### stat
 
 Show every indexed field of one entry.
+
+On ext and XFS, a "not found" for the path of a deleted name that `ls` lists from its folder's directory blocks says
+so: the name has no index entry, so it is not an absence. On ext the message names the inode to open it by (`@N`); on
+XFS, `xfs-deleted` reads the old blocks of the inode it named. `cat` and the other file commands say the same.
 
 ```
 cdexp stat [-v LABEL] DISK PATH

@@ -736,6 +736,10 @@ def test_a_deleted_inode_by_its_number_and_a_folders_deleted_names(tmp_path):
     shown = entry_json(slack[0], "ext")
     assert shown["carved"].startswith("a deleted name left in this folder's own directory blocks")
     assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] == 501
+    # its path's "not found" says what it is, with the inode to open it by (2026-11-19: the CLI's and the API's)
+    said, inode = cli.slack_name(volume, folder, "notes.txt")
+    assert inode == facts["inode"] and f"open it by its inode as @{facts['inode']}" in said
+    assert cli.slack_name(volume, folder, "never-there.txt") is None
     # an index that has no entry for the inode: ref_entry reads it where it is
     from cdexp.index import Index
 

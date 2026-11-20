@@ -137,6 +137,14 @@ def test_ls_lists_the_deleted_names_a_folders_blocks_hold(image, tmp_path, monke
         extra = _json.loads(row["ntfs"])
         assert extra["inode"] == in_blocks[path]["inode"] and row["deleted"] == 1 and row["ref"] is None
         assert row["mtime"] and row["kind"] == "file" and "free and keeps its extents" in extra["carved"]
+    # stat and cat of such a path say it is a slack name, not an absence (2026-11-19, as the API does)
+    for command in ("stat", "cat"):
+        with pytest.raises(SystemExit) as refused:
+            cli.main([command, str(image), "/leaf/leaf-entry-number-17.txt"])
+        assert "not an absence" in str(refused.value) and "/leaf's directory blocks" in str(refused.value), command
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["stat", str(image), "/leaf/never-there.txt"])
+    assert "not an absence" not in str(refused.value) and "not found" in str(refused.value)
 
 
 def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa: F811
@@ -165,7 +173,8 @@ def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa
     gone = "/leaf/leaf-entry-number-17.txt"
     for method, url, body in (("GET", vol_url("xd", label, "entry", path=gone), None),
                               ("POST", vol_url("xd", label, "download-ticket"), {"path": gone}),
-                              ("GET", vol_url("xd", label, "ls", path=gone), None)):
+                              ("GET", vol_url("xd", label, "ls", path=gone), None),
+                              ("GET", vol_url("xd", label, "registry", hive=gone), None)):
         refused = server.json(method, url, body, expect=404) if body else server.json(method, url, expect=404)
         assert refused["slack_name"] is True and refused["inode"] == MANIFEST[gone]["inode"], url
         assert "not an absence" in refused["error"] and "unread" not in refused, url

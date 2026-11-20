@@ -94,6 +94,10 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** `find --allocated` and `find --shared` in the CLI, as the API's `allocated=1` and `shared=1`
+  (`--shared` builds the volume's extent table first when it is not built). On the APFS clone image macOS made,
+  against the files' own extents. The CLI's `stat`, `cat` and other file commands, and the registry's `hive` route
+  (feature `slack-name-404-hive`), say a deleted slack name's path is one, as the other routes do.
 - **Added:** XFS's deleted slack names reach the API with `carved` and `xfs_recovery` (`inode`, `inode_low32`,
   `offset_in_directory`), as ext's have `ext_recovery` (feature `xfs-slack-recovery`); the inode number had stayed
   in the index row's JSON. A `404` for the path of such a name, on ext or XFS, says it is a slack name and not an
