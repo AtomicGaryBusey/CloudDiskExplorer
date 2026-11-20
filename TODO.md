@@ -227,6 +227,14 @@ case), and the messages and docs on private files say what each platform does (p
     `likely_older`, an inference from the later side's file dates; `older` stays null). Not done: the
     fat-orphans time estimate (390 s against about 2 minutes). (Done 2026-11-12: `prefetch --list`.) (Done 2026-11-12: `unread_bytes` on the other recovery
     analyses' rows, and `GET .../unread`.)
+  - Asked by the MCP server 2026-11-19 (after d289cae). (Done 2026-11-19: XFS slack rows' `carved` and
+    `xfs_recovery`, and a `404` for a slack name's path with `slack_name` and `inode`, on ext too; exFAT with no
+    readable bitmap labelled `read with no free check`, and `allocation_bitmap`, FAT32 `fat_mirroring` and
+    `active_fat` in volume metadata.) Left: a FAT volume's differing FAT copies and cross-linked chains need the
+    whole FAT read or walked (check-volume), so no cheap flag is offered; cdexp reads FAT 1 only, even when
+    another copy is the current one (said in the metadata's notes, not read from the current copy); exFAT TexFAT
+    (`active_fat` 1) likewise; the CLI's `stat` of a slack name's path does not say it is one; the registry
+    `hive` route's `404` does not look for slack names (it holds the volume's lock).
   - (Done 2026-11-19: `shared=1` on find and ls, feature `find-shared`; `busy_seconds`, feature
     `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS
     clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:

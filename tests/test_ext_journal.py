@@ -761,6 +761,10 @@ def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, serve
     listed = server.json("GET", vol_url("x", label, "ls", path="/home/alice", owner=1))
     gone = [e for e in listed if e["name"] == "notes.txt"]
     assert gone and gone[0]["deleted"] and gone[0]["ext_recovery"]["inode"] == facts["inode"]
+    # its path is in no index: a 404 for it says so, and names the inode to open it by (the MCP server, 2026-11-19)
+    refused = server.json("GET", vol_url("x", label, "entry", path="/home/alice/notes.txt"), expect=404)
+    assert refused["slack_name"] is True and refused["inode"] == facts["inode"]
+    assert f"open it by its inode as @{facts['inode']}" in refused["error"]
     assert gone[0]["owner"]["uid"] == 501
     assert all(e.get("owner") for e in listed)
     assert all("owner" not in e for e in server.json("GET", vol_url("x", label, "ls", path="/home/alice")))

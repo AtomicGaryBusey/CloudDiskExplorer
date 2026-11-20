@@ -1019,6 +1019,10 @@ def _exfat_dir_state(fs, entry) -> dict:
     return found
 
 
+READ_UNCHECKED = ("read with no free check: the volume has no allocation bitmap cdexp could read, so its clusters "
+                  "may belong to another file now")
+
+
 def _exfat_deleted_state(fs, entry) -> dict:
     """What can be said of a deleted exFAT entry's contents: read only from clusters still free."""
     found = {"cluster": entry.first_cluster if entry.allocated else None}
@@ -1026,6 +1030,13 @@ def _exfat_deleted_state(fs, entry) -> dict:
         found["contents"] = "empty"
         return found
     needed = -(-entry.size // fs.cluster_size)
+    if not fs.has_bitmap():
+        # nothing is known to be free (the MCP server, 2026-11-19: it had said "clusters in use again", while a
+        # contiguous file was read all the same). ExFAT._still_free reads such a file with no check; a directory's
+        # and a fragmented file's clusters are taken only while free, so those are not read
+        found["contents"] = (READ_UNCHECKED if entry.contiguous and not entry.is_dir else
+                             "not read: no allocation bitmap to tell free clusters by")
+        return found
     if entry.is_dir:
         free = len(fs.deleted_clusters(entry))
         found["contents"] = ("first cluster in use again" if not free else

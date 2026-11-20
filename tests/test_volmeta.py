@@ -94,6 +94,26 @@ def test_fat_and_exfat_layout_offsets(images):
         disk.close()
 
 
+def test_fat32_mirroring_and_the_active_fat(images, tmp_path):
+    """BPB_ExtFlags (the MCP server, 2026-11-19): with mirroring off and another FAT kept current, what cdexp reads
+    from FAT 1 can be stale, and the metadata says so."""
+    data = bytearray((images / "fat32.img").read_bytes())
+    path = tmp_path / "fat32.img"
+    path.write_bytes(data)
+    fields = _meta(path)
+    assert fields["fields"]["fat_mirroring"] is True and fields["fields"]["active_fat"] is None
+    assert not any("mirroring is turned off" in n for n in fields["notes"])
+    struct.pack_into("<H", data, 40, 0x81)           # mirroring off, FAT 2 the active one
+    path.write_bytes(data)
+    fields = _meta(path)
+    assert fields["fields"]["fat_mirroring"] is False and fields["fields"]["active_fat"] == 1
+    assert any("FAT 2 is the one kept current, but cdexp reads FAT 1" in n for n in fields["notes"])
+    struct.pack_into("<H", data, 40, 0x80)           # off, FAT 1 the active one: nothing to warn of
+    path.write_bytes(data)
+    fields = _meta(path)
+    assert fields["fields"]["active_fat"] == 0 and not any("kept current" in n for n in fields["notes"])
+
+
 def test_ntfs_label_version_and_a_dirty_volume(tmp_path):
     data = bytearray(gzip.decompress((FIXTURES / "ntfs-meta.img.gz").read_bytes()))
     path = tmp_path / "ntfs.img"

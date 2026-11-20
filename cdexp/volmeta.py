@@ -149,6 +149,16 @@ def _fat(volume, fields: dict, notes: list) -> None:
     fields.update(fat_offset=reserved * bps, root_directory_offset=None if subtype == "FAT32" else
                   (reserved + nfats * fatsz) * bps, data_area_offset=data_start, bytes_per_cluster=spc * bps)
     if subtype == "FAT32":
+        # BPB_ExtFlags: bit 7 set turns mirroring off, and bits 0-3 then name the one FAT kept current. cdexp's
+        # readers (dissect.fat, and fatdeleted's free check) read the first FAT only (asked by the MCP server,
+        # 2026-11-19: whether what is read of a deleted file can be trusted, without a check-volume)
+        ext_flags, = struct.unpack_from("<H", boot, 40)
+        mirroring = not ext_flags & 0x80
+        fields.update(fat_mirroring=mirroring, active_fat=None if mirroring else ext_flags & 0x0F)
+        if not mirroring and ext_flags & 0x0F:
+            notes.append(f"FAT mirroring is turned off and FAT {(ext_flags & 0x0F) + 1} is the one kept current, "
+                         f"but cdexp reads FAT 1: its chains and free clusters can be stale here, so deleted files' "
+                         f"contents and live files' clusters may be wrong (check-volume compares the copies)")
         root_cluster, fsinfo, backup = struct.unpack_from("<IHH", boot, 44)
         fields["root_cluster"] = root_cluster
         chain, seen = [], set()
@@ -234,6 +244,20 @@ def _exfat(volume, fields: dict, notes: list) -> None:
     # Byte offsets in the volume: cluster N starts at cluster_heap_offset + (N - 2) * bytes_per_cluster.
     fields.update(fat_offset=fat_offset * sector, fat_length_bytes=fat_length * sector,
                   cluster_heap_offset=heap_offset * sector)
+    # whether cdexp could read an allocation bitmap: without one, a deleted contiguous file is read with no free
+    # check (asked by the MCP server, 2026-11-19)
+    has_bitmap = getattr(volume.fs, "has_bitmap", None)
+    try:
+        fields["allocation_bitmap"] = bool(has_bitmap()) if has_bitmap is not None else None
+    except Exception:       # a damaged bitmap: said as not read, the volume's other fields still given
+        fields["allocation_bitmap"] = False
+    if fields["allocation_bitmap"] is False:
+        notes.append("no allocation bitmap could be read: no cluster is known to be free, so a deleted contiguous "
+                     "file is read with no free check (its clusters may be another file's now), and deleted folders "
+                     "and fragmented files are not read")
+    if flags & 1:
+        notes.append("the second FAT is the active one (TexFAT), but cdexp reads the first: its chains can be stale "
+                     "here")
     if flags & 2:
         notes.append("the volume is marked dirty: it was not unmounted cleanly (or was in use when imaged)")
     if flags & 4:

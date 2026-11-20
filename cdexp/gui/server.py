@@ -59,7 +59,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes"]   # GET /api/info: what this server offers beyond the original API
 
 # "parse-thread-safe" is true of this process only when the fix is in place (cstructfix.py): analyses that run at the
 # same time no longer lose records to dissect.cstruct's shared expression state. A server without the feature can
@@ -132,6 +132,35 @@ def _base_source(source: str) -> str:
     return source
 
 
+def slack_name(state, path: str) -> tuple[str, dict] | None:
+    """ext and XFS: when `path` is one of the deleted names `ls` lists from a live folder's own directory blocks
+    (cli.slack_entries), why it is not found, and its inode: such a name has no index entry, so the 404 is not an
+    absence (asked by the MCP server, 2026-11-19). None otherwise. Takes index_lock, releases it, then fs_lock (the
+    order is fs_lock, then index_lock): call it with neither held."""
+    text = path.rstrip("/")
+    if not text or text.startswith("@"):
+        return None
+    folder_path, _, name = text.rpartition("/")
+    with state.index_lock:
+        index = state.require_index()
+        if index.meta().get("fs_type") not in cli.SLACK_FS:
+            return None
+        folder = resolve_entry(index, folder_path or "/", None)
+    if folder is None or folder["kind"] != "dir" or folder["deleted"]:
+        return None
+    with fs_locked(state):
+        rows, _ = cli.slack_entries(state.open_volume(), folder)
+    row = next((r for r in rows if r["name"] == name), None)
+    if row is None:
+        return None
+    inode = cli._ntfs_extra(row).get("inode")
+    how = (f"open it by its inode as @{row['ref']}" if row["ref"] is not None else
+           "xfs-deleted reads the blocks of the inode it named while they are free" if inode is not None else
+           "no inode number is left for it")
+    return (f"a deleted name that {folder['path']}'s directory blocks still hold, as ls lists it: it has no index "
+            f"entry, so this is not an absence; {how}", {"inode": inode})
+
+
 class App:
     """Everything the request handlers share."""
 
@@ -169,8 +198,12 @@ class App:
             else:
                 with state.index_lock:
                     gap = cli.unread_note(state.require_index(), str(path))
-        return ApiError(404, f"not found: {path}" + (f" ({gap})" if gap else ""), "not_found",
-                        **({"unread": True} if gap else {}))
+        if gap:
+            return ApiError(404, f"not found: {path} ({gap})", "not_found", unread=True)
+        slack = slack_name(state, text) if index is None and text else None
+        if slack is not None:
+            return ApiError(404, f"not found: {path} ({slack[0]})", "not_found", slack_name=True, **slack[1])
+        return ApiError(404, f"not found: {path}", "not_found")
 
     def downloadable(self, name, label, path, ref=None, stream="", variant=""):
         """Resolve a file (and optional NTFS alternate data stream) for download; directories only for
@@ -860,11 +893,11 @@ class App:
             found = resolve_entry(state.require_index(), path, ref)
         if found is None:
             carved = state.carved_entry(path, ref)    # FAT: a directory entry the index lacks, by its offset
+            if carved is None:      # with no lock held: a deleted slack name's 404 reads its folder's blocks
+                raise self._not_found(state, query.get("path") or "/")
         with state.index_lock:
             index = state.require_index()
             entry = carved or found   # @N as the CLI takes it
-            if entry is None:
-                raise self._not_found(state, query.get("path") or "/", index)
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
             note, more, indexed = None, False, 0

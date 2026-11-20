@@ -213,8 +213,10 @@ class ExFAT:
 
     def _still_free(self, entry: Entry, clusters) -> None:
         """A deleted file is read from its old clusters only while none of them belongs to another file."""
-        if self._bitmap_at is None:
-            return     # no bitmap to tell by (a damaged volume): read as before, the clusters may have been reused
+        if not self.has_bitmap():
+            # no bitmap to tell by (a damaged volume), or one that cannot be read: read as before, the clusters may
+            # have been reused; index._exfat_deleted_state says so. An unreadable one had said "in use again"
+            return
         for cluster in clusters:
             if not self.is_free(cluster):
                 raise ExfatError(f"deleted file: cluster {cluster} is in use again (it belongs to another file "

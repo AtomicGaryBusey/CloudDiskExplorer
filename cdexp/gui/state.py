@@ -298,6 +298,16 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["carved"] = extra["carved"]
             found["ext_recovery"] = {k: extra.get(k) for k in ("inode", "uid", "gid", "mode", "links", "dtime",
                                                                "block", "offset_in_block", "inode_names")}
+    if fs_type == "xfs" and row["id"] is None:
+        # a deleted name from a folder's directory blocks (ls, cli.xfs_slack_entries): its ref is null, as a free
+        # inode is not opened as a file here, so the inode number it named is given here (asked by the MCP server,
+        # 2026-11-19: it had stayed in the row's ntfs JSON)
+        from ..cli import _ntfs_extra
+
+        extra = _ntfs_extra(row)
+        if extra.get("carved"):
+            found["carved"] = extra["carved"]
+            found["xfs_recovery"] = {k: extra.get(k) for k in ("inode", "inode_low32", "offset_in_directory")}
     if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
         from ..cli import _ntfs_extra
 

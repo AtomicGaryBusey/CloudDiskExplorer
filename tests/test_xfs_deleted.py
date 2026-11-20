@@ -152,3 +152,24 @@ def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa
     assert sorted(r["path"] for r in deleted) == ["/leaf/leaf-entry-number-17.txt", "/leaf/leaf-entry-number-400.txt"]
     assert response.headers["X-Cdexp-Slack-Names"] == "2" and response.headers["X-Cdexp-Slack-State"] == "read"
     assert {r["path"] for r in rows[-2:]} == {r["path"] for r in deleted}     # after the indexed entries
+    # each with carved and the inode number it named, as ext's have ext_recovery (the MCP server, 2026-11-19: the
+    # number had stayed in the index row's ntfs JSON, out of the API's reach)
+    for r in deleted:
+        assert r["carved"].startswith(cli.XFS_SLACK_NOTE) and r["ref"] is None
+        recovery = r["xfs_recovery"]
+        assert recovery["inode"] == MANIFEST[r["path"]]["inode"] and recovery["inode_low32"] is not None
+        assert isinstance(recovery["offset_in_directory"], int)
+    live = [r for r in rows if not r["deleted"]]
+    assert live and all("xfs_recovery" not in r and "carved" not in r for r in live)
+    # and a 404 for such a path says it is a slack name, not an absence, on stat, the downloads and ls alike
+    gone = "/leaf/leaf-entry-number-17.txt"
+    for method, url, body in (("GET", vol_url("xd", label, "entry", path=gone), None),
+                              ("POST", vol_url("xd", label, "download-ticket"), {"path": gone}),
+                              ("GET", vol_url("xd", label, "ls", path=gone), None)):
+        refused = server.json(method, url, body, expect=404) if body else server.json(method, url, expect=404)
+        assert refused["slack_name"] is True and refused["inode"] == MANIFEST[gone]["inode"], url
+        assert "not an absence" in refused["error"] and "unread" not in refused, url
+    for there in ("/leaf/never-there.txt", "/short/anything", "/no-folder/x"):
+        refused = server.json("GET", vol_url("xd", label, "entry", path=there), expect=404)
+        assert "slack_name" not in refused, there
+    assert {"xfs-slack-recovery", "slack-name-404"} <= set(server.json("GET", "/api/info")["features"])

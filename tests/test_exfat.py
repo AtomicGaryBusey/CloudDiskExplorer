@@ -57,6 +57,44 @@ def test_deleted_file_is_recovered(volume):
     assert result["sha256"] == EXPECTED["deleted"]["/trash/deleted.bin"]["sha256"]
 
 
+def test_with_no_allocation_bitmap_a_deleted_file_is_not_read_and_says_why(tmp_path):
+    """The MCP server, 2026-11-19: on an exFAT volume with no allocation bitmap, a deleted contiguous file is read
+    with no free check, while its contents said "clusters in use again". It is still read (its data may be there),
+    and says it was not checked; the volume's metadata gives allocation_bitmap, so a client can tell."""
+    from cdexp import volmeta
+
+    image = tmp_path / "exfat.img"
+    data = bytearray(gzip.decompress((FIX / "exfat.img.gz").read_bytes()))
+    image.write_bytes(data)
+    disk = LocalDisk(str(image))
+    try:
+        vol = get_volume(disk, "0")
+        assert volmeta.read(vol)["fields"]["allocation_bitmap"] is True
+        root = vol.fs.cluster_offset(vol.fs.root_cluster)
+        cluster = bytes(data[root:root + vol.fs.cluster_size])
+    finally:
+        disk.close()
+    at = next(i for i in range(0, len(cluster), 32) if cluster[i] == 0x81)
+    data[root + at] = 0x01          # the bitmap's directory entry, marked not in use: the volume has none
+    image.write_bytes(data)
+    disk = LocalDisk(str(image))
+    try:
+        vol = get_volume(disk, "0")
+        meta = volmeta.read(vol)
+        assert meta["fields"]["allocation_bitmap"] is False
+        assert any("no allocation bitmap could be read" in n for n in meta["notes"])
+        assert not vol.fs.has_bitmap()
+        index = build_index(vol, disk, tmp_path / "index.sqlite", log=lambda *_: None)
+        row = index.db.execute("SELECT * FROM entries WHERE path = '/trash/deleted.bin'").fetchone()
+        assert row["deleted"] == 1
+        state = json.loads(row["ntfs"])["exfat_deleted"]
+        assert state["contents"].startswith("read with no free check")
+        result, _ = _extract(vol, disk, row)
+        assert result["sha256"] == EXPECTED["deleted"]["/trash/deleted.bin"]["sha256"]   # nothing reused it here
+    finally:
+        disk.close()
+
+
 def test_valid_data_length_reads_as_zeros(volume):
     vol, disk, index, _ = volume
     row = index.db.execute("SELECT * FROM entries WHERE path = '/extended.bin'").fetchone()

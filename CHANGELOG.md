@@ -94,6 +94,18 @@ program a hook runs is always shown, only its arguments withheld.
   as the reference promised. The API's `ranges` given as `"true"` or `1` ran the whole read in silence: 400 now. An
   `ls` `offset` too large for the index was a 500: 400 now. Not fixed, documented: record headers are not checked
   against the records' data, so a tampered log can give other numbers than a full read.
+- **Added:** XFS's deleted slack names reach the API with `carved` and `xfs_recovery` (`inode`, `inode_low32`,
+  `offset_in_directory`), as ext's have `ext_recovery` (feature `xfs-slack-recovery`); the inode number had stayed
+  in the index row's JSON. A `404` for the path of such a name, on ext or XFS, says it is a slack name and not an
+  absence, with `slack_name: true` and `inode` (feature `slack-name-404`), from `entry`, `ls` and the downloads.
+  Both asked by the cdexp MCP server.
+- **Fixed:** on an exFAT volume with no allocation bitmap cdexp could read, a deleted contiguous file was read with
+  no free check while its `contents` said `clusters in use again`; one whose bitmap was there but unreadable was
+  refused for the same wrong reason. Both are read now, and say `read with no free check` (its clusters may be
+  another file's now); deleted folders and fragmented files there say `not read: no allocation bitmap` (feature
+  `exfat-no-bitmap`). Volume metadata gives exFAT's `allocation_bitmap` and FAT32's `fat_mirroring` and
+  `active_fat`, with a note when the current FAT is not the first: cdexp's readers read FAT 1 only (feature
+  `fat-active-copy`). Found from a question of the cdexp MCP server: it was right that such a file is read unchecked.
 - **Added:** `shared_cut` beside `shared_bytes` (feature `find-shared-cut`): true when the file had more than 100,000
   overlapping extents to look at and the rest were not, so its shared figures can be short. It had stopped there
   and said nothing (asked by the cdexp MCP server).
