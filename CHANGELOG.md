@@ -77,6 +77,15 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Fixed (suspected by the 2026-11-12 review of the repairs, reproduced 2026-11-20):** `clock-changes`'
+  `logged_again` was left empty past a budget of 5 million records looked at, about 25 set-backs on a
+  200,000-record log, so `timeline --clock-corrected` corrected nothing for the later ones. It is now counted
+  exactly for every set-back, each log read once from its end (N log N). A fast clock set back with the change
+  logged in Security only (System's record of it rolled over) left System's fast-clock records past a later
+  forward jump's old time, read as a slow clock set right: a false `slow_since` and `stamped_early`. Such a row
+  now names that set-back in `past_old_by` and infers nothing (feature `clock-changes-past-old-by`). The timing
+  test of 20,000 jumps, which could pass on quadratic code on a fast machine, now checks the growth from 5,000 to
+  20,000 jumps (about 4 times; quadratic code gave 12.7 times, and fails it).
 - **Added:** a running job's `source_waiting_left` (feature `job-source-waiting-left`): the seconds until the
   soonest of its waiting reads tries the source again, as a `503 source_waiting`'s `retry_after` gives it. Asked
   by the MCP server on 2026-11-12: the job's `source_waiting` text named the wait's length, not what was left.

@@ -243,6 +243,108 @@ def test_slow_clock_claims_only_what_the_log_shows(monkeypatch):
                 event(None, "Service Control Manager", 7036, at(29, 12)),
                 _rec(2, change, 1, {"OldTime": at(29, 11), "NewTime": at(29, 13)})]
     assert run(nameless)[2]["large"]                                # no TypeError: the nameless records are passed by
-    many = [_rec(n, change, 1, {"OldTime": at(1, 1), "NewTime": at(1, 3)}) for n in range(1, 20_001)]
-    began = time.monotonic()
-    assert len(run(many)) == 20_000 and time.monotonic() - began < 20
+    # linear in the jumps: 4 times as many take about 4 times as long. A bound on the time alone could pass on the
+    # quadratic code on a fast machine (the review of the repairs, 2026-11-12): the growth is what is tested, each
+    # size its best of three runs, and the quadratic code grows about 16 times
+    def took(count):
+        many = [_rec(n, change, 1, {"OldTime": at(1, 1), "NewTime": at(1, 3)}) for n in range(1, count + 1)]
+        best = None
+        for _ in range(3):
+            began = time.perf_counter()
+            assert len(run(many)) == count
+            spent = time.perf_counter() - began
+            best = spent if best is None else min(best, spent)
+        return best
+    small, large = took(5_000), took(20_000)
+    assert large < 9 * small and large < 20, (small, large)
+
+
+def test_logged_again_is_counted_exactly_for_every_set_back(monkeypatch):
+    """The adversarial review of 2026-11-12, reproduced 2026-11-20: logged_again looked at every record after each
+    set-back, within a budget of 5 million in all, so about 25 set-backs on a 200,000-record log left the later ones
+    uncounted (null), and `timeline --clock-corrected` corrected nothing on them. Each is now counted exactly, and
+    the count agrees with a plain one on random logs."""
+    import random
+
+    def at(seconds):
+        return datetime.datetime(2021, 1, 1, tzinfo=UTC) + datetime.timedelta(seconds=seconds)
+
+    def event(n, when):
+        return evtx.Record(record=n, time_created=when, event_id=7036, level=4, provider="Service Control Manager",
+                           channel=None, computer=None, user_sid=None, data={}, chunk=0)
+
+    def run(records):
+        logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
+        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+        return ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+
+    change = "Microsoft-Windows-Kernel-General"
+    # 120 set-backs of an hour each, early in a 60,000-record log: 120 x ~60,000 records after them is past 5 million
+    records = [evtx.Record(record=1, time_created=at(0), event_id=6005, level=4, provider="EventLog", channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)]
+    clock, n = 0, 2
+    for _ in range(120):
+        for _ in range(5):
+            clock += 60
+            records.append(event(n, at(clock)))
+            n += 1
+        records.append(_rec(n, change, 1, {"OldTime": at(clock + 1), "NewTime": at(clock + 1 - 3600)}))
+        clock += 1 - 3600
+        n += 1
+    while n <= 60_000:
+        clock += 1
+        records.append(event(n, at(clock)))
+        n += 1
+    rows = [r for r in run(records).rows if r["large"]]
+    assert len(rows) == 120 and all(r["wrong_since"] for r in rows)
+    assert all(isinstance(r["logged_again"], int) for r in rows)              # none left uncounted
+
+    def plain(found, low, high):
+        return sum(1 for _, t in found if low <= t <= high)
+    rng = random.Random(7)
+    for _ in range(200):
+        found = [(i, rng.randrange(50)) for i in range(rng.randrange(1, 40))]
+        asked = [(rng.randrange(len(found) + 1), rng.randrange(50), rng.randrange(50), None) for _ in range(10)]
+        assert ops._count_after(found, asked) == [plain(found[f:], lo, hi) for f, lo, hi, _ in asked]
+
+
+def test_a_set_back_logged_only_in_security_explains_a_later_forward_jumps_records(monkeypatch):
+    """The review of the repairs, 2026-11-12, reproduced 2026-11-20: a fast clock set back with the change logged in
+    Security only (System's record of it rolled over, or never written) left System's fast-clock records past a later
+    forward jump's old time, and they were read as a slow clock set right: a false slow_since and stamped_early. A
+    large set-back in another log that reached past those records and came back before the jump's old time can
+    explain them, so nothing is inferred, and the row says which change."""
+    def at(day, hour, minute=0):
+        return datetime.datetime(2021, 4, day, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)
+
+    def run(system, security):
+        logs = {"/Windows/System32/winevt/Logs/System.evtx": system,
+                "/Windows/System32/winevt/Logs/Security.evtx": security}
+        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+        result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+        return {(r["log"].rsplit("/", 1)[-1], r["record"]): r for r in result.rows}
+
+    system = [event(1, "EventLog", 6005, at(30, 10)), event(2, "Service Control Manager", 7036, at(30, 10, 5)),
+              event(3, "Service Control Manager", 7036, at(30, 10, 8)),
+              event(5, "EventLog", 6005, at(29, 10, 15)), event(6, "Service Control Manager", 7036, at(29, 10, 30)),
+              _rec(8, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(29, 11), "NewTime": at(29, 13)})]
+    set_back = _rec(40, "Microsoft-Windows-Security-Auditing", 4616,
+                    {"PreviousTime": at(30, 10, 10), "NewTime": at(29, 10, 10)})
+    rows = run(system, [set_back])
+    jump = rows[("System.evtx", 8)]
+    assert jump["already_past_old"] == 3                                    # the records are there, as before
+    assert jump["slow_since"] is None and jump["stamped_early"] is None
+    assert rows[("Security.evtx", 40)]["large"]
+    assert "Security.evtx" in (jump["past_old_by"] or "") and "record 40" in jump["past_old_by"]
+    # with no such change anywhere, the inference is made as before
+    rows = run(system, [])
+    assert rows[("System.evtx", 8)]["slow_since"].startswith("2021-04-29T10:15:00")
+    assert rows[("System.evtx", 8)]["past_old_by"] is None

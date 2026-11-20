@@ -6209,8 +6209,43 @@ def run_shellbags(session, opts, log) -> Result:
 
 
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
-                 "already_past_old", "slow_since", "stamped_early", "events_in_window", "source", "reason", "process", "user", "log", "record"]
+                 "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "source", "reason", "process", "user", "log", "record"]
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
+
+
+def _count_after(records: list, asked: list) -> list[int]:
+    """For each (first, low, high, _) of `asked`: how many of `records` (record number, UTC ns), in record order, from
+    index `first` on, have a time from low to high. One pass from the end, inserting each record's time into a
+    Fenwick tree over the distinct times, so the whole is O((records + asked) log records)."""
+    import bisect
+
+    values = sorted({at for _, at in records})
+    tree = [0] * (len(values) + 1)
+
+    def add(at):
+        i = bisect.bisect_left(values, at) + 1
+        while i <= len(values):
+            tree[i] += 1
+            i += i & -i
+
+    def upto(i):                # how many inserted times are among values[:i]
+        total = 0
+        while i > 0:
+            total += tree[i]
+            i -= i & -i
+        return total
+
+    out = [0] * len(asked)
+    inserted = len(records)
+    for k in sorted(range(len(asked)), key=lambda k: asked[k][0], reverse=True):
+        first, low, high = asked[k][:3]
+        while inserted > first:
+            inserted -= 1
+            add(records[inserted][1])
+        out[k] = upto(bisect.bisect_right(values, high)) - upto(bisect.bisect_left(values, low)) if low <= high else 0
+    return out
+
+
 CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
 # Logons, logoffs, startups and shutdowns: their logged times inside a large jump's window are on a clock that ran
 # that stretch twice (set back) or never (set forward)
@@ -6300,6 +6335,7 @@ def run_clock_changes(session, opts, log) -> Result:
                                  else None, "old_time": _ns_text(old), "new_time": _ns_text(new),
                                  "jump_seconds": jump, "large": big, "wrong_since": None, "logged_again": None,
                                  "already_past_old": None, "slow_since": None, "stamped_early": None,
+                                 "past_old_by": None,
                                  "events_in_window": None,
                                  "source": source,
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
@@ -6327,27 +6363,42 @@ def run_clock_changes(session, opts, log) -> Result:
                 large_records.setdefault(change["log"], []).append(change["record"])
         for found_records in large_records.values():
             found_records.sort()
-        budget = [5_000_000]            # records looked at for logged_again, in all: past it the count is not made
         # When a clock a large change set back had gone fast: the last boot logged before the change (set wrong at
         # boot from the hardware clock), or the last large change before it, whichever is later. A clock set forward
         # is most often one that stopped while the machine slept or a VM was paused, which nothing logs: its start
         # is not inferred. logged_again: the records the same log wrote after the change with times in that stretch
         # (the clock ran it again while they were written; 0: it did not, as far as the log was kept)
         corrected_to = sorted(new for change, old, new in changes if change["large"] and new is not None)
+        again: dict = {}                # log path: [(index of the first record after the change, start, end, change)]
+        # each log's large set-backs by new time, with the furthest old time reached among those up to each: for
+        # past_old_by, looked up by bisection (a scan of every change for each forward jump was quadratic)
+        set_backs: dict = {}
+        for path in {c["log"] for c, *_ in changes}:
+            backs = sorted(((n, o, c) for c, o, n in changes if c["log"] == path and c["large"] and o is not None
+                            and n is not None and n < o), key=lambda b: b[0])
+            reach, best = [], None
+            for n, o, c in backs:
+                if best is None or o > best[0]:
+                    best = (o, c)
+                reach.append(best)
+            if backs:
+                set_backs[path] = ([n for n, _, _ in backs], reach)
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None and new < old:
                 since = [at for at in boots if at <= old] + [at for at in corrected_to if at <= old and at != new]
                 if since and change["record"] is not None:
                     start_at = max(since)
                     change["wrong_since"] = _ns_text(start_at)
-                    mine = ordered.get(change["log"], ())
                     first = bisect.bisect_right(numbers.get(change["log"], ()), change["record"])
-                    budget[0] -= len(mine) - first
-                    # many set-backs over a long log would look at every later record for each (the review: 8,000
-                    # changes took seconds, 10^5 hours): past the budget the count is not made, which timeline
-                    # --clock-corrected reads as "may have run again", and corrects nothing on
-                    change["logged_again"] = None if budget[0] < 0 else sum(
-                        1 for _, at in mine[first:] if start_at <= at <= old)
+                    again.setdefault(change["log"], []).append((first, start_at, old, change))
+        # logged_again, counted exactly for every set-back: the records after each change (by record number) with
+        # times in its stretch, read once per log from its end with a count of the times inserted so far
+        # (_count_after). A scan from each change to the log's end was quadratic, and the budget that bounded it
+        # ran out after about 25 set-backs on a 200,000-record log, so `--clock-corrected` corrected nothing (the
+        # adversarial review of 2026-11-12, reproduced 2026-11-20)
+        for path, asked in again.items():
+            for (_first, _start, _old, change), count in zip(asked, _count_after(ordered.get(path, ()), asked)):
+                change["logged_again"] = count
         # A clock set forward over times the same log had already written, on records before the change: the clock
         # had been set back with no change logged, most often at boot from a hardware clock kept in another zone
         # (local time read as UTC, or the reverse), and this change set it right (the MCP server's round r1110, item
@@ -6370,6 +6421,24 @@ def run_clock_changes(session, opts, log) -> Result:
             past = [record for record, at in stretch if at > old]
             change["already_past_old"] = len(past)
             if not past:
+                continue
+            # A large set-back logged in another log only (System's own record of it rolled over, or never written)
+            # that reached past these records and came back to before this jump's old time: a fast clock it set
+            # right can have written them, so no slow clock is inferred (the review of the repairs, 2026-11-12,
+            # reproduced 2026-11-20). The stretch above is bounded by this log's own changes only, as record numbers
+            # do not order two logs
+            earliest = min(at for _, at in stretch if at > old)
+            other = None
+            for path, (news, reach) in set_backs.items():
+                if path != change["log"]:
+                    k = bisect.bisect_right(news, old)     # the set-backs whose new time is at or before old
+                    if k and reach[k - 1][0] >= earliest:
+                        other = reach[k - 1][1]
+                        break
+            if other is not None:
+                change["past_old_by"] = (f"{other['log'].rsplit('/', 1)[-1]} record {other['record']}: a clock set "
+                                         f"back from {other['old_time']} to {other['new_time']}, which the records "
+                                         f"past old_time can have been written before")
                 continue
             # the boot that came after the last of those records: the slow session's start
             after = [(record, at) for record, at in boot_records.get(change["log"], ())
@@ -6421,11 +6490,14 @@ def run_clock_changes(session, opts, log) -> Result:
                                 "the slow clock; empty when there is none), and stamped_early counts the records "
                                 "from that boot to the change with times up to old_time, each stamped about "
                                 "jump_seconds early, while the records counted in already_past_old are on the "
-                                "right clock. Only records since the log's last large change before this one are "
+                                "right clock. past_old_by names a large set-back logged in another log that reached past "
+                                "those records and came back before old_time (System's own record of it rolled over): "
+                                "a fast clock it set right can have written them, so no slow_since is inferred. "
+                                "Only records since the log's last large change before this one are "
                                 "looked at: before it the clock was another one (an inference; `timeline "
                                 "--clock-corrected` does not correct these, as the earlier session can have "
-                                "written the same times rightly). logged_again is empty when it was not counted "
-                                "(more records to look at than the analysis reads for it)")
+                                "written the same times rightly). logged_again is counted for every clock set back that "
+                                "has a wrong_since")
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")

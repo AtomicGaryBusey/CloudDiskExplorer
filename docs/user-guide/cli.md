@@ -2687,8 +2687,11 @@ counted: before it the clock was another one (a fast clock that a logged change 
 `slow_since` is then the first boot the log wrote after those records and before the change (its time on the slow
 clock; empty when there is none), and `stamped_early` counts the records from that boot to the change with times up
 to `old_time`, each stamped about `jump_seconds` early; the records counted in `already_past_old` are on the right
-clock. `logged_again` is empty when it was not counted (a log with more records after its set-backs than the
-analysis reads for it), which `timeline --clock-corrected` takes as "may have run again".
+clock. `logged_again` is counted for every clock set back that has a `wrong_since`, however long the log and however
+many set-backs it holds (before 2026-11-20 it was left empty past a budget of records looked at, which `timeline
+--clock-corrected` takes as "may have run again"). `past_old_by` names a large set-back logged in another log (most
+often Security's 4616, when System's own record of it has rolled over) that reached past those records and came back
+before `old_time`: a fast clock it set right can have written them, so no `slow_since` is inferred.
 This is an inference too, and `timeline --clock-corrected` does not correct these times: the earlier session can
 have written the same times rightly. On the Windows 10 desktop the MCP server examined, a jump from 19:58 to 00:58
 came after records of 00:17 and 00:46.

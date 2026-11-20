@@ -245,12 +245,13 @@ case), and the messages and docs on private files say what each platform does (p
     (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
-    gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs, also unverified: clock-changes'
+    gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs (each reproduced and done 2026-11-20 unless said): clock-changes'
   `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
-  log, so `--clock-corrected` then corrects nothing; a set-back logged only in Security, with System rolled over,
-  could still give a false slow_since in System (stretches are per log); the 20,000-jump timing test may pass on
-  the old code on a fast machine; (done 2026-11-20, `slack-live-namesake`: reproduced in the GUI, on XFS too) an ext slack row with no ref whose
-  path is a live file's is opened by path and gives the live file's bytes; the hook word list still shows `curl -u user:password`.
+  log, so `--clock-corrected` then corrects nothing (counted exactly now); a set-back logged only in Security, with
+  System rolled over, could still give a false slow_since in System (`past_old_by`); the 20,000-jump timing test may
+  pass on the old code on a fast machine (it checks the growth now); (done 2026-11-20, `slack-live-namesake`: reproduced in the GUI, on XFS too) an ext slack row with no ref whose
+  path is a live file's is opened by path and gives the live file's bytes; (done before 2026-11-20, found then: `tests/test_linuxnet.py` checks `curl -u admin:...` is hidden) the hook word
+  list still shows `curl -u user:password`.
 - **The MCP server's eval round r1109 (2026-11-09, 18 runs, cdexp 6c9aca6).** Done 2026-11-10: 1 (check-image's
   cancel takes effect while a batch is fetched), 2 (reads of a remote E01 no longer take turns: per-segment locks, none
   for a remote segment, and the GUI reads the image by offset; a read needing a page of a job's prefetch waits for that
