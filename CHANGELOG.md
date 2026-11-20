@@ -77,6 +77,10 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Checked:** `nonzero-map --live` on HFS+ files, which had not been tried: on three images macOS made (488
+  files, most of `hfs-fragmented.dmg`'s in several extents) each file's runs hold its bytes, and `live_bytes` is
+  exactly the non-zero blocks of the files' runs. A file macOS compressed into its resource fork gives its
+  compressed bytes on disk; one whose data is inside its decmpfs attribute has no runs, and the run says so.
 - **Fixed (suspected by the 2026-11-12 review of the repairs, reproduced 2026-11-20):** `clock-changes`'
   `logged_again` was left empty past a budget of 5 million records looked at, about 25 set-backs on a
   200,000-record log, so `timeline --clock-corrected` corrected nothing for the later ones. It is now counted

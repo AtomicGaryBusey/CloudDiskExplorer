@@ -2,6 +2,7 @@
 runs of at least min_run bytes, joined across shorter zero gaps, in blocks of `granularity`; at most max_runs, with
 where to go on from."""
 
+import contextlib
 import io
 import json
 import time
@@ -552,3 +553,61 @@ def test_a_waiting_job_says_how_long_is_left_of_its_wait():
     job.meta.pop("source_waiting")
     assert "source_waiting_left" not in job.to_json()
     assert "job-source-waiting-left" in gui_server.FEATURES
+
+
+@pytest.mark.parametrize("image", ["dmg-hfs-zlib.dmg", "mac-xattrs.tar.xz:hfs-fragmented.dmg", "mac-xattrs.tar.xz:hfs.dmg"])
+def test_live_counts_hfs_files_blocks(env, tmp_path, image):  # noqa: F811
+    """HFS+ files were not tried with nonzero-map --live (TODO, 2026-11-19). Each file's runs, read from the volume,
+    are its bytes (a file macOS compressed into its resource fork excepted: its runs are the compressed bytes on
+    disk, fewer than its size), and live_bytes is exactly the non-zero blocks of the files' runs, on images macOS
+    made (hfs-fragmented.dmg: 476 files, most in several extents). A file whose data is inside its decmpfs
+    attribute has no runs, and the run says so."""
+    import lzma
+    import tarfile
+    from pathlib import Path
+
+    from cdexp import files
+    from cdexp.disk import volumes
+
+    fixtures = Path(__file__).parent / "fixtures"
+    if ":" in image:
+        archive, name = image.split(":")
+        with lzma.open(fixtures / archive) as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(tmp_path, filter="data")
+        path = str(tmp_path / name)
+    else:
+        path = str(fixtures / image)
+    volume = next(v for v in volumes(cli.open_any(path)) if v.fs_type == "hfs")
+    unit, blocks, read, compressed, unplaced = None, set(), 0, 0, 0
+    for entry in volume.fs.entries():
+        if entry.kind != "file" or not entry.size:
+            continue
+        row = {"kind": "file", "size": entry.size, "ref": entry.ref, "path": entry.path, "deleted": 0}
+        fh, runs, unit = files.open_entry(volume, row)
+        if not runs:
+            unplaced += 1
+            continue
+        whole = b""
+        for start, count in runs:
+            volume.fh.seek(start * unit)
+            whole += volume.fh.read(count * unit)
+            blocks.update(range(start, start + count))
+        if whole[:entry.size] == fh.read():
+            read += 1
+        else:                       # compressed: fewer bytes on disk than the file holds
+            compressed += 1
+            assert len(whole) < entry.size, entry.path
+    assert read and (image != "mac-xattrs.tar.xz:hfs-fragmented.dmg" or read == 476)
+    if image == "mac-xattrs.tar.xz:hfs.dmg":
+        assert compressed == 1 and unplaced == 1                            # /large.z, and /small.z in its attribute
+    want = 0
+    for block in blocks:
+        volume.fh.seek(block * unit)
+        want += unit if volume.fh.read(unit).strip(b"\0") else 0
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        cli.main(["nonzero-map", "-v", volume.label, "--live", "--min-run", str(unit), "--granularity", str(unit),
+                  "--max-runs", "100000", "--format", "json", path])
+    assert want > 0 and sum(json.loads(line)["live_bytes"] for line in out.getvalue().splitlines()) == want
+    assert ("could not be located" in err.getvalue()) == bool(unplaced)

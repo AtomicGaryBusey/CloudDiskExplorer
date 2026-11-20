@@ -245,7 +245,8 @@ case), and the messages and docs on private files say what each platform does (p
     (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
-    gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files not tried. From the review of the repairs (each reproduced and done 2026-11-20 unless said): clock-changes'
+    gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files: checked 2026-11-20 on three images
+    macOS made (488 files: live_bytes exact; a compressed file's runs are its compressed bytes). From the review of the repairs (each reproduced and done 2026-11-20 unless said): clock-changes'
   `logged_again` budget (5 million records in all) leaves it empty after about 25 set-backs on a 200,000-record
   log, so `--clock-corrected` then corrects nothing (counted exactly now); a set-back logged only in Security, with
   System rolled over, could still give a false slow_since in System (`past_old_by`); the 20,000-jump timing test may
