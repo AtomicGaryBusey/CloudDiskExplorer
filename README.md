@@ -724,7 +724,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   (`tests/fixtures/make-xfs-deleted.sh`).
 - XFS log (`cdexp/xfslog.py`, written from these): the Linux kernel's `xfs_log_format.h` and `xfs_log_recover.c`
   (GPL-2.0; read, not copied) and XFS Algorithms & Data Structures (the log). Checked against `xfs_logprint` from
-  xfsprogs, on logs Linux wrote in a Debian container (`tests/fixtures/make-xfs-log.sh`).
+  xfsprogs, on logs Linux wrote in a Debian container (`tests/fixtures/make-xfs-log.sh`; B+tree extent lists and
+  attributes, against `xfs_bmap` and `getfattr` from attr, `tests/fixtures/make-xfs-log-forks.sh`).
 - Volume metadata (`cdexp/volmeta.py`, written from these): Microsoft's FAT specification ("FAT: General Overview of
   On-Disk Format" 1.03) and exFAT file system specification; the Linux kernel's ext4 documentation ("Super Block");
   XFS Algorithms & Data Structures; Apple's Technical Note TN1150 (HFS Plus Volume Format) and the Apple File System

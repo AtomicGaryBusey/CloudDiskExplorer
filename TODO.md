@@ -868,8 +868,10 @@ the owner on 2026-10-27.
   and freed extents, so files made and deleted before their inodes were written in place come back with their names,
   sizes and data; checked against `xfs_logprint` (research log 86). Left: ~~deleted entries in the GUI's tree~~ (done 2026-11-19: `ls` and the GUI's tree list the names a
   folder's blocks hold, as on ext); v4
-  (non-CRC) volumes and v1 logs not tested; an external log device, B+tree-format extent lists and attribute forks
-  in the log not read. Read on the RHEL 9 test VM's six volumes 2026-10-31 (research log 86); its logs were clean
+  (non-CRC) volumes and v1 logs not tested; an external log device and attribute forks in B+tree form not read
+  (~~B+tree-format extent lists and attribute forks~~ done 2026-11-21: `make-xfs-log-forks.sh`, checked against
+  `xfs_logprint`, `xfs_bmap` and `getfattr`; the B+tree's blocks from the log's copies as of the inode copy's
+  transaction). Read on the RHEL 9 test VM's six volumes 2026-10-31 (research log 86); its logs were clean
   and unwrapped, so a real wrapped or dirty log is still to be seen.)
 
 ### Verification passes (find the gaps, do not assume them)

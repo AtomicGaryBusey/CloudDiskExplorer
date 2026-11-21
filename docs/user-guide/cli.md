@@ -4647,11 +4647,18 @@ the ring comes round and overwrites it, long after the volume stopped needing it
 the ring, those before the tail too, and lists its items oldest first. One row per item:
 
 - `inode`: an inode as it was logged: `kind` (`free` once it was freed), `mode`, `size`, `links`, `generation`, the
-  four times, `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`), a symbolic link's target in `link`, a short-form
-  directory's `entries`, and `names`, from the directory entries in the log that point at this inode and
+  four times, `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`, `unwritten` for preallocated ones), a symbolic link's
+  target in `link`, a short-form directory's `entries`, `attributes` (extended attributes, `NAMESPACE.NAME=VALUE`, a
+  value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
   generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
   now is named from its own entries in the log, not given the new folder's path. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
   another file (generation N)`, `free`, or `no inode there on the volume (its chunk not written in place)`.
+  A file of many extents keeps them in a B+tree, whose root is in the inode and whose other blocks are logged on
+  their own: they are read from the log's copies as they were by that inode copy's transaction, and from the volume
+  only where the log holds none (and only a block with the B+tree magic, the right level and, on v5, this inode as
+  its owner). `extents_from` says which. A deleted file's B+tree blocks may never have been written in place, or may
+  hold a later file's tree. Attributes kept in blocks of their own are read the same way (`attributes_from`): every
+  leaf, with its local values and the remote values' blocks.
 - `directory block`: the directory entries found in the logged parts of a directory block, as
   `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
@@ -4665,11 +4672,14 @@ place, which `xfs-deleted` cannot find, comes back with its name, size, times an
 record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is
 not known. When the log does not end with an unmount record, the transactions from its tail on are `in the active
 log: replayed on the next mount`: the volume may not hold them yet, so the log is newer than the volume there. An
-external log device, B+tree-format extent lists, attribute forks and quota items are not read.
+external log device, an attribute fork in B+tree form (only noted) and quota items are not read.
 
 Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
 transaction, item and inode core, and the records before the tail; and on a busy volume whose log had wrapped
-(research log 86).
+(research log 86). B+tree extent lists and attributes (`tests/fixtures/make-xfs-log-forks.sh`): each fork read as the
+kind `xfs_logprint` labels it; one- and two-level trees (230 and 11,990 extents) read as `xfs_bmap` gave them before
+deletion, the two-level tree's node block only in the log; the deleted files' SHA-256 as before; every attribute as
+`getfattr` gave it, in the inode and in attribute blocks.
 
 ### ext-deleted
 

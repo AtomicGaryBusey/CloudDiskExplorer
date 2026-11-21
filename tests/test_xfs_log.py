@@ -5,6 +5,7 @@ with their extents), unmounted cleanly (xfs-log-clean), then made dirty.txt and 
 deletion; xfs-log-*.logprint.txt.xz is xfs_logprint's transactional view of the whole log (-t -i -b -o -s 0)."""
 
 import argparse
+import io
 import json
 import lzma
 import re
@@ -25,7 +26,7 @@ BLOCK = 4096
 @pytest.fixture(scope="module")
 def images(tmp_path_factory):
     out = {}
-    for name in ("clean", "dirty"):
+    for name in ("clean", "dirty", "forks"):
         path = tmp_path_factory.mktemp("xfs-log") / f"{name}.img"
         with lzma.open(FIX / f"xfs-log-{name}.img.xz") as src, open(path, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
@@ -71,10 +72,12 @@ def _logprint(name):
             core["links"] = int(m.group(1))
         if core is not None and (m := re.search(r"\sgen:(\d+)", line)):
             core["generation"] = int(m.group(1))
+        if core is not None and (m := re.match(r"\t\t(DATA|ATTR) FORK ([A-Z]+) inode data", line)):
+            core[m.group(1).lower() + "_fork"] = m.group(2)
     return items, cores
 
 
-@pytest.mark.parametrize("name", ["clean", "dirty"])
+@pytest.mark.parametrize("name", ["clean", "dirty", "forks"])
 def test_every_item_and_inode_core_as_xfs_logprint(images, name):
     xlog, geo, notes, fh = _log_of(images[name])
     items, cores = [], []
@@ -89,8 +92,20 @@ def test_every_item_and_inode_core_as_xfs_logprint(images, name):
             if kind == L.LI_INODE:
                 found = L.inode_item(regions, order, geo)
                 items.append(("I", found["inode"], found["fields"]))
-                cores.append({k: found[k] for k in ("inode", "mode", "format", "size", "nblocks", "nextents",
-                                                    "links", "generation")})
+                core = {k: found[k] for k in ("inode", "mode", "format", "size", "nblocks", "nextents", "links",
+                                              "generation")}
+                # the forks' kinds as xfs_logprint labels them: each region read as the kind it is
+                if "btree_root" in found:
+                    core["data_fork"] = "BTREE"
+                elif "extents" in found:
+                    core["data_fork"] = "EXTENTS"
+                elif "entries" in found or "link" in found:
+                    core["data_fork"] = "LOCAL"
+                if "attributes" in found:
+                    core["attr_fork"] = "LOCAL"
+                elif "attribute_extents" in found:
+                    core["attr_fork"] = "EXTENTS"
+                cores.append(core)
             elif kind == L.LI_BUF:
                 found = L.buffer_item(regions, order)
                 items.append(("B", found["daddr"], found["length"] // 512))
@@ -327,7 +342,7 @@ def test_directory_entries_from_logged_chunks():
 
 
 def test_reuse_lookups_share_a_budget(monkeypatch):
-    monkeypatch.setattr(ops._XfsLogClaims, "BUDGET", 5)
+    monkeypatch.setattr(ops._XfsLogClaims, "BUDGET", 30)
     geo = type("G", (), {"agblklog": 15, "agblocks": 20480})()
     claims = ops._XfsLogClaims(geo)
     for i in range(10):
@@ -337,6 +352,22 @@ def test_reuse_lookups_share_a_budget(monkeypatch):
     for _ in range(3):
         claims.reused([(0, 5, 1, False)], 9, (9, 1))          # none later: each looks at every claim
     assert claims.exhausted and claims.reused([(0, 0, 1, False)], 0, (0, 1)) is None
+
+
+def test_one_long_claim_does_not_make_every_lookup_read_the_short_ones():
+    """A lookup passes over the claims that end before its range: with a window as long as the longest claim, one
+    5,000-block extent made each lookup among 10,000 one-block extents read about 2,500 of them."""
+    geo = type("G", (), {"agblklog": 15, "agblocks": 20480})()
+    claims = ops._XfsLogClaims(geo)
+    claims.add(0, (1, 1), [(0, 0, 5000, False)])
+    for k in range(10000):
+        claims.add(1, (2, 1), [(k, 10 + 2 * k, 1, False)])
+    claims.done()
+    before = claims.left
+    assert claims.reused([(0, 15000, 1, False)], 5, (3, 1)) is None
+    assert before - claims.left < 64
+    assert claims.reused([(0, 6000, 1, False)], 0, (3, 1)) == (2, 1)        # past the long one: a short one
+    assert claims.reused([(0, 4001, 1, False)], -1, (3, 1)) == (1, 1)       # between two short ones: the long one
 
 
 def test_cli_and_gui_options():
@@ -482,3 +513,110 @@ def test_every_file_system_an_analysis_takes_has_a_name_for_its_refusal():
     from cdexp.gui import analysis as A
     allowed = {f for fs_types, _ in A.KINDS.values() if fs_types for f in fs_types}
     assert allowed <= set(A.FS_NAMES)
+
+
+def _value(text):
+    return bytes.fromhex(text[2:]) if text.startswith("0x") else text.encode()
+
+
+def test_b_tree_extents_and_attributes_as_the_kernel_had_them(images, tmp_path, monkeypatch):
+    """xfs-log-forks (make-xfs-log-forks.sh): files whose extents are a B+tree (one level: 230 extents; two: 11,990)
+    and files with attributes, in the inode and in attribute blocks, each recorded by the kernel before it was
+    deleted (xfs-log-forks.json). A B+tree's blocks come from the log's copies as of the copy's transaction: the
+    two-level tree's node block was never written in place (zeros on the volume), and inplace.bin's leaf block was
+    then given to logonly.bin, which took its inode number too."""
+    want = json.loads((FIX / "xfs-log-forks.json").read_text(encoding="utf-8"))
+    rows, result = _rows(images["forks"], tmp_path, monkeypatch)
+
+    def extents(path):
+        return "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in want[path]["extents"])
+    for path, state in (("/tree/inplace.bin", "used again"), ("/tree/live.bin", None), ("/tree/logonly.bin", "free"),
+                        ("/tree/deep.bin", "free")):
+        copies = [r for r in _copies(rows, want[path]["inode"]) if r["names"] == path and r["kind"] == "file"]
+        # the record's xfs_bmap parse keeps no flags: the blocks between those written (every other one) are
+        # unwritten, preallocated by the kernel, and only those
+        same = [r for r in copies if r["extents"].replace(" unwritten", "") == extents(path)]
+        for r in same:
+            for extent in r["extents"].split("; "):
+                assert extent.endswith(" unwritten") == (int(extent.split("+")[0]) % 2 == 1), (path, extent)
+        assert same and all(r["extents_from"].startswith("its B+tree as logged") for r in same), path
+        if state is None:
+            assert {r["inode_now"] for r in same} == {"in use, the same file"}
+        elif state == "free":
+            assert {(r["blocks_state"], r["sha256"]) for r in same} == {("free", want[path]["sha256"])}, path
+        else:
+            assert all(r["blocks_state"].startswith("used again later in the log (inode 132,") and not r["sha256"]
+                       for r in same)
+    deep = [r for r in _copies(rows, want["/tree/deep.bin"]["inode"])
+            if (r["extents"] or "").replace(" unwritten", "") == extents("/tree/deep.bin")]
+    assert {r["extents_from"] for r in deep} == {"its B+tree as logged"}         # no block of it from the volume
+    for path, source in (("/attrs/short.txt", "the inode (short form)"), ("/attrs/leaf.txt", "its attribute blocks "
+                                                                                                "as logged"),
+                         ("/attrs/live.txt", "the inode (short form)")):
+        copies = [r for r in _copies(rows, want[path]["inode"]) if r["kind"] == "file"]
+        assert copies and all(r["attributes_from"] == source for r in copies), path
+        for r in copies:
+            got = {a["name"]: _value(a["value"]) for a in json.loads(r["attributes_json"])}
+            assert got == {k: bytes.fromhex(v) for k, v in want[path]["attributes"].items()}, path
+    assert "user.colour=blue | user.empty= | trusted.tag=t1" in {r["attributes"] for r in rows if r["attributes"]}
+    assert not any("its B+tree of extents" in n or "too many long extents" in n for n in result.notes)
+
+
+def test_a_b_tree_block_that_is_not_the_files_is_refused():
+    """A block below the root is taken only with the B+tree magic, the level it should have and (v5) the inode as
+    its owner; a loop is read once."""
+    geo = type("G", (), {"agblklog": 15, "agcount": 4, "agblocks": 20480})()
+    geo.fsb_valid = lambda fsb, count: X.Geometry.fsb_valid(geo, fsb, count)
+
+    def leaf(owner, level=0, records=(), pointers=()):
+        raw = bytearray(BLOCK)
+        raw[:4] = b"BMA3"
+        struct.pack_into(">HH", raw, 4, level, len(records) or len(pointers))
+        struct.pack_into(">Q", raw, 56, owner)
+        for i, (fb, fsb, count) in enumerate(records):
+            struct.pack_into(">QQ", raw, 72 + 16 * i, fb << 9 | fsb >> 43, (fsb & ((1 << 43) - 1)) << 21 | count)
+        most = (BLOCK - 72) // 16
+        for i, p in enumerate(pointers):
+            struct.pack_into(">Q", raw, 72 + 8 * most + 8 * i, p)
+        return bytes(raw)
+    blocks = {10: leaf(7, records=[(0, 100, 1), (2, 102, 1)]), 11: leaf(8, records=[(4, 104, 1)]),
+              12: leaf(7, level=1, pointers=[12])}
+    read = lambda fsb: (blocks[fsb], "log") if fsb in blocks else (None, "not there")    # noqa: E731
+    got, problems = L.btree_extents((1, [10, 11, 13]), read, 7, geo, True)
+    assert got == [(0, 100, 1, False), (2, 102, 1, False)]
+    assert any("owner 8" in p for p in problems) and any("13: not there" in p for p in problems)
+    got, problems = L.btree_extents((2, [12]), read, 7, geo, True)
+    assert got == [] and any("level 1 (not 0)" in p or "a loop" in p for p in problems)
+    assert L.btree_root(b"BMA3" + struct.pack(">HH", 0, 1) + bytes(80)) is None                  # level 0: no root
+    assert L.btree_root(b"BMA3" + struct.pack(">HH", 1, 9) + bytes(80)) is None                  # more than room
+
+
+def test_logged_blocks_and_remote_values_are_bounded(monkeypatch):
+    """A crafted log: a chunk past its block is not kept (it would grow the block and count as covering it); laying
+    copies over each other shares one budget; a remote value of one-byte blocks is not read block after block."""
+    geo = type("G", (), {"agblklog": 15, "agblocks": 20480, "block_size": BLOCK, "v5": True})()
+    geo.fsb_to_byte = lambda fsb: X.Geometry.fsb_to_byte(geo, fsb)
+    notes = []
+    head = bytearray(128)
+    head[:4] = b"BMA3"
+    struct.pack_into(">Q", head, 56, 7)
+    fs = type("F", (), {"fh": io.BytesIO(bytes(BLOCK * 4))})()
+    blocks = ops._XfsLogBlocks(fs, geo, notes)
+    blocks.add({"daddr": 8, "length": BLOCK, "chunks": {0: bytes(head), BLOCK * 2: bytes(128)}}, 0)
+    raw, where = blocks.block(1, 0, 7)
+    assert len(raw) == BLOCK and where == "log"          # one chunk of 32 from the log, no volume copy of it
+    monkeypatch.setattr(ops._XfsLogBlocks, "BUDGET", 3)
+    blocks = ops._XfsLogBlocks(fs, geo, notes)
+    for when in range(5):
+        blocks.add({"daddr": 8, "length": BLOCK, "chunks": {0: bytes(head)}}, when)
+    assert blocks.block(1, 9, 7) == (None, "not read (too many logged copies of blocks)")
+    assert sum("too many logged copies" in n for n in notes) == 1
+    reads = []
+
+    def one_byte(blk):
+        reads.append(blk)
+        raw = bytearray(BLOCK)
+        raw[:4] = b"XARM"
+        struct.pack_into(">IIIQ", raw, 4, 0, 1, 0, 7)
+        return bytes(raw)
+    assert L.remote_value(one_byte, 0, 10000, 7, True, BLOCK) is None and len(reads) <= 10000 // (BLOCK - 56) + 2

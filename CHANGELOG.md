@@ -77,6 +77,20 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** `xfs-log` reads a file's extents when they are a B+tree (a file of many extents), and extended
+  attributes, in the inode or in attribute blocks: new columns `extents_from`, `attributes`, `attributes_json` and
+  `attributes_from` (API feature `xfs-log-forks`). The B+tree's blocks below its root are read from the log's
+  copies as they were by that inode copy's transaction, and from the volume only where the log holds none, and
+  only a block with the B+tree magic, its level and (v5) the inode as its owner: on the new test image a deleted
+  two-level tree's node block was never written in place, and a deleted file's leaf block held a later file's tree.
+  Before, such a copy said "(a B+tree of extents: not read)" and gave no blocks, hash or reuse. Checked on
+  `tests/fixtures/xfs-log-forks.img.xz` (`make-xfs-log-forks.sh`): every fork read as the kind `xfs_logprint`
+  labels it, 230 and 11,990 extents as `xfs_bmap` gave them, the deleted files' SHA-256 as before, and every
+  attribute as `getfattr` gave it.
+- **Fixed:** `xfs-log`'s check of whether a later file used a deleted file's blocks again looked through every claim
+  within the longest extent's length of each block, so one long extent made each lookup read thousands of short
+  ones; a file of 11,991 extents used up the whole budget and set "too many long extents in the log" with free
+  blocks unchecked. Lookups now pass over the claims that end before the blocks looked up (a segment tree).
 - **Added:** deleted JFFS2 files whose nodes are still on the flash are listed with their size, times, mode and
   contents (before, a deleted name was listed alone, and inodes no name reached were only counted). Each name keeps
   the inodes its older entries named, so a deleted name is read from the inode it named, a name given to another

@@ -23,7 +23,18 @@ Read as the Linux kernel's xfs_log_format.h and xfs_log_recover.c describe it, a
 - The format structures and an inode's core are in the byte order of the computer that wrote the log (told from the
   transaction header's magic); buffers, extents and short-form directories are in the volume's (big-endian).
 
-Not read: an external log device, quota and realtime items, B+tree-format data forks (only noted), attribute forks.
+- An inode item's data fork in B+tree form is logged as the kernel holds the root in memory: a long-format B+tree
+  block header ("BMA3", 72 bytes on v5; "BMAP", 24, on v4), then as many keys and pointers as the region has room
+  for, not the on-disk root (xfs_bmdr_block, which log recovery converts it to). The blocks below it are B+tree
+  buffers, logged on their own when they change (xfs_bmap_btree.c), so they are read from the log's copies first,
+  as they were by that transaction: a deleted file's blocks may never have been written in place (on the test image
+  a two-level tree's node block is all zeros on the volume) or may hold a later file's tree.
+- An attribute fork follows the data fork's region: in short form (a header, then name length, value length,
+  namespace flags, name and value of each), or extents (or a B+tree) of attribute blocks: leaves (0x3BEE on v5,
+  0xFBEE on v4) with each name and either its value or the attribute block of a remote value ("XARM" blocks on v5),
+  and node blocks above them, which need not be walked: every leaf of the fork is read.
+
+Not read: an external log device, quota and realtime items, attribute forks in B+tree form (only noted).
 """
 
 from __future__ import annotations
@@ -57,6 +68,16 @@ ITEM_NAMES = {LI_EFI: "extent free intent", LI_EFD: "extent free done", LI_INODE
               0x1246: "attribute intent", 0x1247: "attribute done", 0x1248: "exchange intent",
               0x1249: "exchange done"}
 ILOG_CORE, ILOG_DDATA, ILOG_DEXT, ILOG_DBROOT, ILOG_DEV = 0x1, 0x2, 0x4, 0x8, 0x10
+ILOG_ADATA, ILOG_AEXT, ILOG_ABROOT = 0x40, 0x80, 0x100
+BMAP_MAGICS = {b"BMA3": 72, b"BMAP": 24}         # long-format B+tree block magic -> its header's length
+BMAP_MAX_LEVELS = 9                              # XFS's own limit for a data fork's B+tree, with room
+MAX_TREE_BLOCKS = 1 << 16                        # B+tree blocks read for one inode copy
+MAX_TREE_EXTENTS = 1 << 20
+ATTR_LEAF_MAGICS = {0x3BEE: 80, 0xFBEE: 32}       # attribute leaf magic -> its header's length
+ATTR_LOCAL, ATTR_INCOMPLETE = 0x01, 0x80
+ATTR_NAMESPACES = {0: "user.", 0x02: "trusted.", 0x04: "security.", 0x08: "parent."}
+MAX_ATTRS = 1 << 12                              # attributes listed for one inode copy
+MAX_ATTR_VALUE = 64 << 10                        # XFS's own limit for one value
 BLF_CHUNK = 128
 BLFT_SHIFT, BLFT_MASK = 11, 0x1F
 BLFT_NAMES = {1: "user quota", 2: "project quota", 3: "group quota", 4: "B+tree block", 5: "AGF", 6: "AGFL",
@@ -342,7 +363,11 @@ def inode_item(regions: list, order: str, geo) -> dict | None:
     out.update(mode=mode, version=version, format=dformat, uid=uid, gid=gid, links=nlink, size=size,
                nblocks=nblocks, nextents=nextents, generation=gen, accessed=ts(32), modified=ts(40),
                changed=ts(48), created=ts(144) if version == 3 else None)
-    fork = regions[2] if len(regions) > 2 and fields & (ILOG_DDATA | ILOG_DEXT | ILOG_DBROOT) else None
+    data_logged = len(regions) > 2 and bool(fields & (ILOG_DDATA | ILOG_DEXT | ILOG_DBROOT))
+    at = 3 if data_logged else 2
+    if fields & (ILOG_ADATA | ILOG_AEXT | ILOG_ABROOT) and len(regions) > at:
+        _attr_fork(regions[at], fields, geo, out)
+    fork = regions[2] if data_logged else None
     if fork is None:
         return out
     if fields & ILOG_DEXT:
@@ -362,7 +387,166 @@ def inode_item(regions: list, order: str, geo) -> dict | None:
             out["link"] = fork[:size if 0 <= size <= len(fork) else len(fork)]
     elif fields & ILOG_DBROOT:
         out["btree_fork"] = True
+        root = btree_root(fork)
+        if root is not None:
+            out["btree_root"] = root
     return out
+
+
+def _attr_fork(fork: bytes, fields: int, geo, out: dict) -> None:
+    if fields & ILOG_ADATA:
+        out["attributes"] = shortform_attributes(fork)
+    elif fields & ILOG_AEXT:
+        extents = []
+        for at in range(0, len(fork) - 15, 16):
+            offset, start, count, unwritten = bmbt_record(fork[at:at + 16])
+            if not geo.fsb_valid(start, count):
+                break
+            extents.append((offset, start, count, unwritten))
+        out["attribute_extents"] = extents
+    else:
+        out["attribute_btree"] = True
+
+
+def btree_root(fork: bytes) -> tuple[int, list[int]] | None:
+    """(level, child pointers) of a data fork's B+tree root as logged: the in-memory form, a long-format block
+    header then keys and pointers (the on-disk form, a 4-byte header, when it has no magic)."""
+    head = BMAP_MAGICS.get(fork[:4], 4)
+    if len(fork) < head + 16:
+        return None
+    level, count = struct.unpack_from(">HH", fork, 4 if head > 4 else 0)
+    most = (len(fork) - head) // 16
+    if not 1 <= level <= BMAP_MAX_LEVELS or not 1 <= count <= most:
+        return None
+    return level, list(struct.unpack_from(f">{count}Q", fork, head + 8 * most))
+
+
+def btree_extents(root: tuple[int, list[int]], block, ino: int, geo, v5: bool) -> tuple[list, list[str]]:
+    """(extents, problems) of a data fork's B+tree: block(fsb) gives (bytes, where from) of a B+tree block, or
+    (None, why). A block is taken only with the B+tree magic, the level it should have, and on v5 this inode as
+    its owner; each is read once, at most MAX_TREE_BLOCKS of them."""
+    level, pointers = root
+    extents: list = []
+    problems: list[str] = []
+    seen: set = set()
+    stack = [(level - 1, fsb) for fsb in reversed(pointers)]
+    while stack:
+        want, fsb = stack.pop()
+        if fsb in seen or not geo.fsb_valid(fsb, 1):
+            problems.append(f"block {fsb}: " + ("read already (a loop)" if fsb in seen else "not on the volume"))
+            continue
+        if len(seen) >= MAX_TREE_BLOCKS or len(extents) >= MAX_TREE_EXTENTS:
+            problems.append(f"more than {MAX_TREE_BLOCKS} B+tree blocks or {MAX_TREE_EXTENTS} extents: the rest not "
+                            "read")
+            break
+        seen.add(fsb)
+        raw, where = block(fsb)
+        if raw is None:
+            problems.append(f"block {fsb}: {where}")
+            continue
+        head = BMAP_MAGICS.get(raw[:4])
+        if head is None or len(raw) < head + 16:
+            problems.append(f"block {fsb}: not a B+tree block of extents (its magic is {raw[:4].hex()})")
+            continue
+        got, count = struct.unpack_from(">HH", raw, 4)
+        owner = struct.unpack_from(">Q", raw, 56)[0] if head == 72 else None
+        most = (len(raw) - head) // 16
+        if got != want or count > most or (v5 and owner != ino):
+            problems.append(f"block {fsb}: level {got} (not {want}), {count} records, owner {owner}: not this "
+                            "file's B+tree block")
+            continue
+        if got:
+            stack.extend((got - 1, p) for p in reversed(struct.unpack_from(f">{count}Q", raw, head + 8 * most)))
+            continue
+        for i in range(count):
+            record = bmbt_record(raw[head + 16 * i:head + 16 * i + 16])
+            if not geo.fsb_valid(record[1], record[2]):
+                problems.append(f"block {fsb}: record {i} names blocks not on the volume")
+                break
+            extents.append(record)
+    return sorted(extents)[:MAX_TREE_EXTENTS], problems
+
+
+def _attribute_name(flags: int, name: bytes) -> str:
+    space = ATTR_NAMESPACES.get(flags & 0x0E, f"namespace {flags & 0x0E:#x}.")
+    return space + name.decode("utf-8", "surrogateescape")
+
+
+def shortform_attributes(fork: bytes) -> list[dict]:
+    """A short-form attribute fork's attributes: {name (with its namespace), value}."""
+    if len(fork) < 4:
+        return []
+    total, count = struct.unpack_from(">HB", fork, 0)
+    end, at, out = min(total, len(fork)), 4, []
+    for _ in range(count):
+        if at + 3 > end:
+            break
+        namelen, valuelen, flags = fork[at], fork[at + 1], fork[at + 2]
+        if at + 3 + namelen + valuelen > end or not namelen:
+            break
+        name = fork[at + 3:at + 3 + namelen]
+        out.append({"name": _attribute_name(flags, name), "value": fork[at + 3 + namelen:at + 3 + namelen + valuelen]})
+        at += 3 + namelen + valuelen
+    return out
+
+
+def attribute_leaf(raw: bytes, ino: int, v5: bool) -> list[dict] | None:
+    """An attribute leaf block's attributes: {name, value} for a local value, {name, remote: (attribute block,
+    length)} for one held in its own blocks; None when the block is not a leaf (of this inode, on v5)."""
+    if len(raw) < 80:
+        return None
+    magic, = struct.unpack_from(">H", raw, 8)
+    head = ATTR_LEAF_MAGICS.get(magic)
+    if head is None or (head == 80) != v5 or (v5 and struct.unpack_from(">Q", raw, 48)[0] != ino):
+        return None
+    count, = struct.unpack_from(">H", raw, head - 24 if v5 else 12)
+    out = []
+    for i in range(min(count, (len(raw) - head) // 8, MAX_ATTRS)):
+        _hash, at, flags = struct.unpack_from(">IHB", raw, head + 8 * i)
+        if flags & ATTR_INCOMPLETE:
+            continue
+        if flags & ATTR_LOCAL:
+            if at + 3 > len(raw):
+                continue
+            valuelen, namelen = struct.unpack_from(">HB", raw, at)
+            name = raw[at + 3:at + 3 + namelen]
+            value = raw[at + 3 + namelen:at + 3 + namelen + valuelen]
+            if len(name) == namelen and len(value) == valuelen and namelen:
+                out.append({"name": _attribute_name(flags, name), "value": value})
+        else:
+            if at + 9 > len(raw):
+                continue
+            valueblk, valuelen, namelen = struct.unpack_from(">IIB", raw, at)
+            name = raw[at + 9:at + 9 + namelen]
+            if len(name) == namelen and namelen:
+                out.append({"name": _attribute_name(flags, name), "remote": (valueblk, valuelen)})
+    return out
+
+
+def remote_value(read_block, valueblk: int, valuelen: int, ino: int, v5: bool, block_size: int) -> bytes | None:
+    """A remote attribute value from its attribute blocks, read_block(attribute block) giving bytes or None: on v5
+    each block has its own header ("XARM", this inode as owner, the byte count it holds)."""
+    if not 0 <= valuelen <= MAX_ATTR_VALUE:
+        return None
+    out = bytearray()
+    blk = valueblk
+    for _ in range(valuelen // max(1, block_size - 56) + 2):     # each block holds all it can, but the last
+        if len(out) >= valuelen:
+            break
+        raw = read_block(blk)
+        if raw is None:
+            return None
+        if v5:
+            if raw[:4] != b"XARM" or struct.unpack_from(">Q", raw, 16)[0] != ino:
+                return None
+            count, = struct.unpack_from(">I", raw, 8)
+            out += raw[56:56 + min(count, block_size - 56, valuelen - len(out))]
+            if not count:
+                return None
+        else:
+            out += raw[:valuelen - len(out)]
+        blk += 1
+    return bytes(out[:valuelen]) if len(out) >= valuelen else None
 
 
 def shortform_entries(data: bytes, ftype: bool) -> list[dict]:

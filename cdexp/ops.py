@@ -3168,7 +3168,8 @@ def run_xfs_deleted(session, opts, log) -> Result:
 
 XFS_LOG_COLUMNS = ["lsn", "state", "transaction", "item", "inode", "kind", "mode", "size", "links", "generation",
                    "modified", "accessed", "changed", "created", "extents", "link", "block", "directory", "entries",
-                   "entries_json", "names", "inode_now", "blocks_state", "sha256"]
+                   "entries_json", "names", "inode_now", "blocks_state", "sha256", "extents_from", "attributes",
+                   "attributes_json", "attributes_from"]
 
 
 # a v5 directory entry's file type -> the mode bits of that type, and its name
@@ -3239,6 +3240,8 @@ def run_xfs_log(session, opts, log) -> Result:
                         yield trans, "inode", found
                 elif kind == L.LI_BUF:
                     found = L.buffer_item(regions, order)
+                    if first and found and not found["cancelled"]:
+                        blocks.add(found, trans.ordinal)
                     if found and found["type"] in L.DIR_TYPES and not found["cancelled"]:
                         found["owner"], found["entries"] = L.directory_entries(found["chunks"], geo)
                         del found["chunks"]
@@ -3255,6 +3258,56 @@ def run_xfs_log(session, opts, log) -> Result:
     import bisect
 
     counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
+    blocks = _XfsLogBlocks(fs, geo, notes)
+    resolved: dict = {}
+
+    def forks(found, ordinal):
+        """The B+tree's extents and the attributes of an inode copy, from the blocks as of its transaction."""
+        ino = found["inode"]
+        key = (ino, found["generation"], ordinal, found.get("btree_root") and tuple(found["btree_root"][1]))
+        if key in resolved:
+            return resolved[key]
+        out: dict = {}
+        sources: set = set()
+
+        def block(fsb):
+            raw, where = blocks.block(fsb, ordinal, ino)
+            if raw is not None:
+                sources.add(where)
+            return raw, where
+        if "btree_root" in found:
+            extents, problems = L.btree_extents(found["btree_root"], block, ino, geo, geo.v5)
+            out["extents"], out["problems"] = extents, problems
+            out["from"] = _xfs_blocks_from("its B+tree", sources)
+        elif found.get("btree_fork"):
+            out["problems"] = ["its B+tree root not read"]
+        attributes = found.get("attributes")
+        if "attribute_extents" in found:
+            sources = set()
+            fork_blocks: dict = {}
+            for fb, fsb, count, _u in found["attribute_extents"]:
+                for k in range(min(count, L.MAX_ATTRS - len(fork_blocks))):      # MAX_ATTRS blocks in all
+                    fork_blocks[fb + k] = fsb + k
+            attributes = []
+            for fb in sorted(fork_blocks)[:L.MAX_ATTRS]:
+                raw, _where = block(fork_blocks[fb])
+                leaf = L.attribute_leaf(raw, ino, geo.v5) if raw is not None else None
+                for attribute in leaf or ():
+                    if "remote" in attribute:
+                        valueblk, valuelen = attribute.pop("remote")
+                        attribute["value"] = L.remote_value(
+                            lambda b: block(fork_blocks[b])[0] if b in fork_blocks else None,
+                            valueblk, valuelen, ino, geo.v5, geo.block_size)
+                        attribute["size"] = valuelen
+                    attributes.append(attribute)
+            out["attributes_from"] = _xfs_blocks_from("its attribute blocks", sources)
+        elif found.get("attribute_btree"):
+            out["attributes_from"] = "an attribute fork in B+tree form: not read"
+        out["attributes"] = attributes
+        resolved[key] = out
+        return out
+
+    deferred: list = []         # (item index, ordinal, copy) of copies whose forks need the logged blocks
     # inode -> arrays of (item index, transaction ordinal, generation, type) of its copies: a used copy's own
     # generation and type; a freed copy's generation less one (XFS adds one when it frees an inode, and keeps the
     # number when it gives the inode to a new file) and type 0, so each is the generation of the file it was
@@ -3277,7 +3330,10 @@ def run_xfs_log(session, opts, log) -> Result:
             if found["mode"]:
                 if found["inode"] > 0xFFFFFFFF:
                     low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
-                claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
+                if "btree_root" in found:
+                    deferred.append((i, t_index, found))     # its blocks may be logged later in the transaction
+                else:
+                    claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
             for e in found.get("entries", ())[1:]:
                 entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live", None))
         elif kind == "directory block":
@@ -3287,6 +3343,9 @@ def run_xfs_log(session, opts, log) -> Result:
                 if e["name"] not in (b".", b".."):
                     entry_facts.append((i, t_index, found["owner"], found["daddr"], e["inode"], e["name"],
                                         e["state"], e.get("ftype")))
+    for i, t_index, found in deferred:
+        claims.add(i, (found["inode"], found["generation"]), forks(found, t_index).get("extents") or ())
+    del deferred
     claims.done()
 
     def copy_at(ino, i, t_index):
@@ -3416,6 +3475,10 @@ def run_xfs_log(session, opts, log) -> Result:
                    "state": state, "transaction": f"{trans.tid:#010x}", "item": kind}
             if kind == "inode":
                 ino = found["inode"]
+                fork = forks(found, trans.ordinal) if found["mode"] and (
+                    found.get("btree_fork") or "attribute_extents" in found or found.get("attribute_btree")) else {}
+                if "extents" in fork:
+                    found["extents"] = fork["extents"]
                 extents = found.get("extents")
                 # freed: XFS added one to the generation, and the names are the file's before
                 generation = found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF
@@ -3429,7 +3492,25 @@ def run_xfs_log(session, opts, log) -> Result:
                     row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
                                                for fb, fsb, c, u in extents)
                 if found.get("btree_fork"):
-                    row["extents"] = "(a B+tree of extents: not read)"
+                    row["extents_from"] = fork.get("from")
+                    if not extents:
+                        row["extents"] = "(a B+tree of extents: not read)"
+                    for problem in fork.get("problems", ())[:4]:
+                        notes.append(f"inode {ino} at {row['lsn']}: its B+tree of extents: {problem}")
+                attributes = fork.get("attributes", found.get("attributes"))
+                if attributes is not None:
+                    row["attributes"] = " | ".join(f"{cli._printable(a['name'])}={_xfs_value_text(a['value'])}"
+                                                   for a in attributes[:64]) or None
+                    listed, room = [], XFS_ATTRIBUTE_BYTES       # all of them, values whole, to 1 MiB a row
+                    for a in attributes:
+                        value = a["value"]
+                        shown = None if value is None or len(value) > room else _xfs_value_text(value, len(value))
+                        room -= len(value) if shown is not None else 0
+                        listed.append({"name": cli._printable(a["name"]), "size": a.get("size", len(value or b"")),
+                                       "value": shown})
+                    row["attributes_json"] = json.dumps(listed, ensure_ascii=False)
+                row["attributes_from"] = fork.get("attributes_from") or (
+                    "the inode (short form)" if found.get("attributes") is not None else None)
                 if "link" in found:
                     row["link"] = cli._printable(found["link"].decode("utf-8", "surrogateescape"))
                 if "entries" in found:
@@ -3506,9 +3587,123 @@ def run_xfs_log(session, opts, log) -> Result:
     return _simple_result("xfs-log", XFS_LOG_COLUMNS, rows)
 
 
+XFS_ATTRIBUTE_BYTES = 1 << 20     # attribute values given whole in one row's attributes_json (past it, value null)
+
+
+def _xfs_value_text(value: bytes | None, limit: int = 256) -> str:
+    """An attribute value as text when it is printable UTF-8, else 0x and its hex; past limit bytes, cut and its
+    size given."""
+    if value is None:
+        return "(not read: its blocks are not this file's any more)"
+    cut = value[:limit]
+    try:
+        text = cut.decode("utf-8")
+        shown = text if text.isprintable() else "0x" + cut.hex()
+    except UnicodeDecodeError:
+        shown = "0x" + cut.hex()
+    return shown + (f"... ({len(value)} bytes)" if len(value) > limit else "")
+
+
+def _xfs_blocks_from(what: str, sources: set) -> str | None:
+    if not sources:
+        return None
+    if sources == {"log"}:
+        return f"{what} as logged"
+    if sources == {"volume"}:
+        return f"{what} on the volume (not in the log: as last written in place)"
+    return f"{what} as logged, and on the volume where the log has no copy"
+
+
+class _XfsLogBlocks:
+    """The log's copies of the B+tree, attribute leaf and remote value blocks, by disk address, to read a copy's
+    B+tree and attribute blocks as they were by its transaction. Kept to MAX_BYTES in all."""
+
+    MAX_BYTES = 256 << 20
+    BUDGET = 1 << 26                    # chunks laid over each other in all, across every block read
+
+    def __init__(self, fs, geo, notes):
+        self.fs, self.geo, self.notes = fs, geo, notes
+        self.copies: dict = {}          # daddr -> [(ordinal, {offset: 128 bytes})], in log order
+        self.held = 0
+        self.full = False
+        self.left = self.BUDGET
+
+    @staticmethod
+    def wanted(head: bytes) -> bool:
+        from . import xfslog as L
+
+        return head[:4] in L.BMAP_MAGICS or head[:4] == b"XARM" or (
+            len(head) >= 10 and struct.unpack_from(">H", head, 8)[0] in L.ATTR_LEAF_MAGICS)
+
+    def add(self, item: dict, ordinal: int) -> None:
+        chunks = item["chunks"]
+        if not chunks or not (item["daddr"] in self.copies or self.wanted(chunks.get(0, b""))):
+            return
+        if item["length"] != self.geo.block_size:
+            return
+        chunks = {k: v for k, v in chunks.items() if 0 <= k < self.geo.block_size}    # none past the block
+        size = len(chunks) * 128
+        if self.held + size > self.MAX_BYTES:
+            if not self.full:
+                self.full = True
+                self.notes.append(f"more than {self.MAX_BYTES} bytes of logged B+tree and attribute blocks: the rest "
+                                  "read from the volume")
+            return
+        self.held += size
+        self.copies.setdefault(item["daddr"], []).append((ordinal, chunks))
+
+    def block(self, fsb: int, ordinal: int, ino: int):
+        """(bytes, "log" | "volume" | "both") of a file system block as of transaction `ordinal`: its logged copies
+        up to then, laid over each other; what they leave out from the volume when the volume's copy is this
+        inode's; (None, why) when there is neither."""
+        size = self.geo.block_size
+        byte = self.geo.fsb_to_byte(fsb)
+        out, covered = bytearray(size), set()
+        for when, chunks in self.copies.get(byte // 512, ()):
+            if when > ordinal:
+                break
+            self.left -= len(chunks)
+            if self.left < 0:
+                if self.left + len(chunks) >= 0:
+                    self.notes.append("too many logged copies of B+tree and attribute blocks to lay over each other: "
+                                      "the rest of the copies' blocks not read")
+                return None, "not read (too many logged copies of blocks)"
+            for offset, data in chunks.items():
+                out[offset:offset + len(data)] = data
+                covered.add(offset)
+        if len(covered) * 128 >= size:
+            return bytes(out), "log"
+        try:
+            self.fs.fh.seek(byte)
+            disk = self.fs.fh.read(size)
+        except Exception:
+            disk = b""
+        if len(disk) == size and _xfs_owned(disk, ino, self.geo.v5):
+            for offset in range(0, size, 128):
+                if offset not in covered:
+                    out[offset:offset + 128] = disk[offset:offset + 128]
+            return bytes(out), "both" if covered else "volume"
+        if covered:
+            return bytes(out), "log"
+        return None, "not in the log, and on the volume not this file's block (another file's, or never written there)"
+
+
+def _xfs_owned(raw: bytes, ino: int, v5: bool) -> bool:
+    """Whether a block is a B+tree, attribute leaf or remote value block of this inode (on v4, by its magic only)."""
+    from . import xfslog as L
+
+    if raw[:4] in L.BMAP_MAGICS:
+        return not v5 or struct.unpack_from(">Q", raw, 56)[0] == ino
+    if raw[:4] == b"XARM":
+        return struct.unpack_from(">Q", raw, 16)[0] == ino
+    if struct.unpack_from(">H", raw, 8)[0] in L.ATTR_LEAF_MAGICS:
+        return not v5 or struct.unpack_from(">Q", raw, 48)[0] == ino
+    return False
+
+
 class _XfsLogClaims:
     """The blocks each used inode copy of the log gives its file, to tell which a later copy used again. Lookups
-    share a budget of claims looked at, so a log of many long extents cannot make them quadratic."""
+    share a budget of tree nodes visited, so a log of many extents cannot make them quadratic."""
 
     BUDGET = 1 << 25
 
@@ -3516,7 +3711,8 @@ class _XfsLogClaims:
         self.geo = geo
         self.claims: list = []
         self.starts: list = []
-        self.longest = 0
+        self.size = 1
+        self.ends: list = [0, 0]
         self.left = self.BUDGET
 
     def add(self, index: int, who, extents) -> None:
@@ -3528,7 +3724,18 @@ class _XfsLogClaims:
     def done(self) -> None:
         self.claims.sort()
         self.starts = [c[0] for c in self.claims]
-        self.longest = max((c[1] - c[0] for c in self.claims), default=0)
+        # a segment tree of the claims' ends, in start order: a lookup passes over every subtree whose claims all
+        # end before the range, so one long extent does not make each lookup read past every short one (with a
+        # window of the longest claim it did: 11,991 one-block extents of one file spent the whole budget)
+        size = 1
+        while size < len(self.claims):
+            size *= 2
+        self.size = size
+        self.ends = [0] * (2 * size)
+        for k, claim in enumerate(self.claims):
+            self.ends[size + k] = claim[1]
+        for k in range(size - 1, 0, -1):
+            self.ends[k] = max(self.ends[2 * k], self.ends[2 * k + 1])
 
     def block(self, fsb: int) -> int:
         return (fsb >> self.geo.agblklog) * self.geo.agblocks + (fsb & ((1 << self.geo.agblklog) - 1))
@@ -3538,18 +3745,28 @@ class _XfsLogClaims:
         if there is none, or the budget is spent (then exhausted is true)."""
         import bisect
 
+        if not self.claims:
+            return None
         for _fb, fsb, count, _u in extents:
             lo = self.block(fsb)
             hi = lo + count
-            k = bisect.bisect_left(self.starts, lo - self.longest)
-            while k < len(self.claims) and self.claims[k][0] < hi:
+            last = bisect.bisect_left(self.starts, hi)      # claims [0, last) start before the range ends
+            stack = [(1, 0, self.size)]
+            while stack:
+                node, a, b = stack.pop()
                 self.left -= 1
                 if self.left < 0:
                     return None
-                start, end, i, who = self.claims[k]
-                if end > lo and i > index and who != owner:
-                    return who
-                k += 1
+                if a >= last or self.ends[node] <= lo:
+                    continue
+                if b - a == 1:
+                    _start, _end, i, who = self.claims[a]
+                    if i > index and who != owner:
+                        return who
+                    continue
+                mid = (a + b) // 2
+                stack.append((2 * node + 1, mid, b))
+                stack.append((2 * node, a, mid))
         return None
 
     @property
