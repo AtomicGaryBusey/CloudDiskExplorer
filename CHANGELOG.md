@@ -83,7 +83,9 @@ program a hook runs is always shown, only its arguments withheld.
   only when the image as it is has a node there whose CRC fails, the dump stripped once into a buffer made for it,
   and the choice is a problem of the volume's, with how many nodes the dump as it is held. Then (the review
   of 39200dd3) the whole image is checked before it is stripped: a directory entry or inode with every CRC holding
-  across one of the layout's out-of-band areas, which a NAND dump cannot have, keeps it read as it is, and says so.
+  across one of the layout's out-of-band areas, which a NAND dump cannot have, keeps it read as it is, and says so;
+  that check (the review of 29761f3e) counts extended attribute nodes too, is bounded (a node counted is stepped
+  past, at most twice the image's bytes put through a CRC), and when it cannot finish keeps the image as it is.
 - **Added:** JFFS2 NAND dumps with each page's out-of-band bytes after it (`nanddump --oob`, a chip-off read): found
   (their first MiB holds only cleanmarkers in the out-of-band areas) and read without those bytes, which cut every
   node across a page. The layout is the one whose data holds the most nodes with CRCs that hold; `volinfo`'s

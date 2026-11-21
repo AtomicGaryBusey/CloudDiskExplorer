@@ -230,35 +230,70 @@ def _first_node(image, limit: int = 1 << 16) -> int | None:
     return found
 
 
-def whole_across_oob(image, page: int, oob: int) -> int:
-    """How many directory entries and inodes in the whole image as it is have every CRC holding (header, node, and
-    an inode's data) and lie across one of a layout's out-of-band areas: in a NAND dump there are none (the
-    out-of-band bytes in one cut it), so any are a sign the image is not one, and stripping would drop them. At most
-    MAX_NODES magic numbers are looked at (the commit security review of 39200dd3: the layout was chosen from a
-    sample, and nodes past it were not looked at)."""
-    unit, count, hits = page + oob, 0, 0
+def _whole(image, at: int, order: str, kind: int, total: int) -> int | None:
+    """The bytes a node's CRCs cover, if every one of them holds (a directory entry's or inode's header and data, an
+    extended attribute's and a reference's); None if one fails or the node is not of those kinds."""
+    view = memoryview(image)
+    if kind == DIRENT:
+        if total < DIRENT_HEAD or crc(view[at:at + 32]) != struct.unpack_from(order + "I", image, at + 32)[0]:
+            return None
+        nsize = image[at + 28]
+        name_crc = struct.unpack_from(order + "I", image, at + 36)[0]
+        return 40 + nsize if DIRENT_HEAD + nsize <= total and crc(view[at + 40:at + 40 + nsize]) == name_crc else None
+    if kind == INODE:
+        if total < INODE_HEAD or crc(view[at:at + 60]) != struct.unpack_from(order + "I", image, at + 64)[0]:
+            return None
+        csize = struct.unpack_from(order + "I", image, at + 48)[0]
+        data_crc = struct.unpack_from(order + "I", image, at + 60)[0]
+        if INODE_HEAD + csize > total:
+            return None
+        return 68 + csize if crc(view[at + 68:at + 68 + csize]) == data_crc else None
+    if kind == XATTR:
+        if total < XATTR_HEAD or crc(view[at:at + 28]) != struct.unpack_from(order + "I", image, at + 28)[0]:
+            return None
+        name_len, value_len = image[at + 21], struct.unpack_from(order + "H", image, at + 22)[0]
+        size = name_len + 1 + value_len
+        if XATTR_HEAD + size > total:
+            return None
+        data_crc = struct.unpack_from(order + "I", image, at + 24)[0]
+        return 32 + size if crc(view[at + 32:at + 32 + size]) == data_crc else None
+    if kind == XREF:
+        node_crc = struct.unpack_from(order + "I", image, at + 24)[0]
+        return 28 if total >= XREF_SIZE and crc(view[at:at + 24]) == node_crc else None
+    return None
+
+
+def whole_across_oob(image, page: int, oob: int) -> tuple[int, bool]:
+    """(how many, whether the whole image was looked at): the directory entries, inodes, extended attributes and
+    references in the image as it is with every CRC holding that lie across or inside one of a layout's out-of-band
+    areas. In a NAND dump there are none (the out-of-band bytes in one cut it), so any are a sign the image is not
+    one, and stripping would drop them (the commit security review of 39200dd3). Bounded (the review of 29761f3e):
+    a node counted is stepped past as _scan steps past it; only aligned magic numbers whose header CRC holds count
+    toward MAX_NODES, for each byte order; at most twice the image's bytes are put through a CRC. A scan that ends
+    early says so, and the caller keeps the image as it is."""
+    unit, count, budget = page + oob, 0, 2 * len(image)
     for order in ("<", ">"):
         magic = struct.pack(order + "H", MAGIC)
-        at = image.find(magic)
-        while 0 <= at <= len(image) - 68 and hits < MAX_NODES:
-            hits += 1
+        at, headers = image.find(magic), 0
+        while 0 <= at <= len(image) - 12:
+            step = 1
             if at % 4 == 0 and _order_at(bytes(image[at:at + 12])) == order:
+                headers += 1
+                if headers > MAX_NODES:
+                    return count, False
                 kind, total = struct.unpack_from(order + "HI", image, at + 2)
                 kind |= ACCURATE
                 inside = at % unit
-                if kind in (DIRENT, INODE) and at + total <= len(image) and (inside >= page or inside + total > page):
-                    end, stored = (32, 32) if kind == DIRENT else (60, 64)
-                    if crc(image[at:at + end]) == struct.unpack_from(order + "I", image, at + stored)[0]:
-                        if kind == DIRENT:
-                            count += 1
-                        else:
-                            csize, data_crc = struct.unpack_from(order + "I", image, at + 48)[0], \
-                                struct.unpack_from(order + "I", image, at + 60)[0]
-                            if INODE_HEAD + csize <= total and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) \
-                                    == data_crc:
-                                count += 1
-            at = image.find(magic, at + 1)
-    return count
+                if kind in (DIRENT, INODE, XATTR, XREF) and at + total <= len(image) \
+                        and (inside >= page or inside + total > page):
+                    budget -= min(total, len(image))
+                    if budget < 0:
+                        return count, False
+                    if _whole(image, at, order, kind, total) is not None:
+                        count += 1
+                        step = max(4, (total + 3) & ~3)      # what it holds is not looked into again
+            at = image.find(magic, at + step)
+    return count, True
 
 
 def nand_layout(image) -> tuple[tuple[int, int] | None, tuple[int, int]]:
@@ -361,12 +396,14 @@ class JFFS2:
         self.image = fh.read(size)
         self.nand, plain = nand_layout(self.image)   # (page, out-of-band bytes) of a NAND dump with them interleaved
         if self.nand is not None:
-            across = whole_across_oob(self.image, *self.nand)
-            if across:
+            across, complete = whole_across_oob(self.image, *self.nand)
+            if across or not complete:
+                said = (f"{across} nodes with every CRC holding lie across those out-of-band areas, which a NAND dump "
+                        "cannot have" if across else "too many nodes to check that none with every CRC holding lies "
+                        "across those out-of-band areas")
                 self.problems.append(
                     f"the volume looks like a NAND dump of {self.nand[0]}-byte pages with {self.nand[1]} bytes out of "
-                    f"band each, but {across} directory entries and inodes with every CRC holding lie across those "
-                    "out-of-band areas, which a NAND dump cannot have: read as it is, so as not to drop them")
+                    f"band each, but {said}: read as it is, so as not to drop them")
                 self.nand = None
         if self.nand is not None:
             data = nand_strip(self.image, *self.nand)

@@ -614,7 +614,24 @@ def test_whole_nodes_across_out_of_band_areas_keep_a_dump_as_it_is():
     node = _inode("<", 77, 1, 5, 0, b"plain") + _dirent("<", 1, 1, 77, b"hidden.txt")
     at = (len(image) // unit - 2) * unit + 2048 - 40              # near the end, across the page's out-of-band area
     image[at:at + len(node)] = node
-    assert J.whole_across_oob(bytes(image), 2048, 64) >= 1
+    assert J.whole_across_oob(bytes(image), 2048, 64)[0] >= 1
     fs = J.JFFS2(io.BytesIO(bytes(image)))
     assert fs.nand is None and any("which a NAND dump cannot have" in p for p in fs.problems)
     assert any(e.path == "/hidden.txt" for e in fs.entries())
+
+
+def test_the_whole_image_check_is_bounded_and_fails_closed(monkeypatch):
+    """The check for whole nodes across out-of-band areas counts extended attribute nodes too, and when it cannot
+    finish (here MAX_NODES lowered) keeps the image as it is, said (the commit security review of 29761f3e)."""
+    image = _image("jffs2-nand")
+    assert J.whole_across_oob(image, 2048, 64) == (0, True)
+    planted = bytearray(image)
+    unit = 2048 + 64
+    at = (len(planted) // unit - 3) * unit + 2048 - 16
+    node = _xattr("<", 9, 1, 1, b"n", b"v" * 8)
+    planted[at:at + len(node)] = node
+    assert J.whole_across_oob(bytes(planted), 2048, 64) == (1, True)
+    monkeypatch.setattr(J, "MAX_NODES", 5)
+    assert J.whole_across_oob(image, 2048, 64)[1] is False
+    fs = J.JFFS2(io.BytesIO(image))
+    assert fs.nand is None and any("too many nodes to check" in p for p in fs.problems)
