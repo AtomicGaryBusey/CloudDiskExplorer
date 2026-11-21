@@ -1,0 +1,105 @@
+{
+ "attributes": {
+  "/": {},
+  "/etc": {},
+  "/etc/attrs.txt": {
+   "security.label": "736563726574",
+   "trusted.tag": "7431",
+   "user.colour": "626c7565",
+   "user.empty": ""
+  },
+  "/etc/changed.txt": {
+   "user.v": "7365636f6e64"
+  },
+  "/etc/removed.txt": {
+   "user.stays": "68657265"
+  },
+  "/etc/same-a.txt": {
+   "user.shared": "6f6e652d76616c7565"
+  },
+  "/etc/same-b.txt": {
+   "user.shared": "6f6e652d76616c7565"
+  },
+  "/keep": {
+   "user.folder": "796573"
+  }
+ },
+ "deleted": {
+  "/etc/deleted.txt": {
+   "trusted.t": "00ff10",
+   "user.secret": "68696464656e"
+  }
+ },
+ "entries": {
+  "/": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 0,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795297717,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/attrs.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795297717,
+   "sha256": "03ba707f6af93167d1d7ea4586a79582e900d9c745f385a7dfd4a2f0ecddd314",
+   "size": 11,
+   "uid": 0
+  },
+  "/etc/changed.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795297717,
+   "sha256": "7f8b1dfc466b6249f06cbe55c9174df2578e7754da793fded244ef5cba2a38f1",
+   "size": 8,
+   "uid": 0
+  },
+  "/etc/removed.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795297717,
+   "sha256": "6b95743f7339e0aff16c1d1b9f453711ffcdc3fed9b6787af264f9601c4e2961",
+   "size": 8,
+   "uid": 0
+  },
+  "/etc/same-a.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795297717,
+   "sha256": "15cd2e6a6377b14b58088d3151e48081b3758eda327ca1bc67f01f7bb121b4aa",
+   "size": 15,
+   "uid": 0
+  },
+  "/etc/same-b.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795297717,
+   "sha256": "15cd2e6a6377b14b58088d3151e48081b3758eda327ca1bc67f01f7bb121b4aa",
+   "size": 15,
+   "uid": 0
+  },
+  "/keep": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795297717,
+   "size": 0,
+   "uid": 0
+  }
+ },
+ "kernel": "6.6.142-0-lts"
+}

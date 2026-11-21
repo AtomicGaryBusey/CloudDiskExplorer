@@ -126,6 +126,8 @@ class Sweep:
             shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "xfs-log-clean.img.xz") as src, open(img / "xfs-log.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "jffs2-xattr.img.xz") as src, open(img / "jffs2-xattr.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "ext4-external-journal.img.gz") as src, open(img / "ext-xjournal.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
@@ -145,7 +147,7 @@ class Sweep:
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -198,7 +200,7 @@ class Sweep:
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
-                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("ext-xjournal", "0"),
+                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -751,6 +753,21 @@ class Sweep:
         self.record("xfs-log", "XFS log has the --no-hash choice, and lists /fresh/f1.txt, made and deleted within "
                     "one mount, from the log", has_hash and page.get_by_text("/fresh/f1.txt").count() > 0)
 
+    def step_jffs2_xattrs(self, page):
+        """JFFS2 extended attributes Linux set: a file's attributes in effect, and one since removed."""
+        self.open_volume(page, "jffs2")
+        page.get_by_text("etc", exact=True).first.dblclick()
+        page.wait_for_timeout(1200)
+        page.get_by_text("removed.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        page.get_by_text("Earlier attribute", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "jffs2-properties")
+        self.record("jffs2-xattrs", "Properties lists the extended attribute in effect and the one since removed",
+                    page.get_by_text("Extended attributes", exact=True).count() > 0
+                    and page.get_by_text(":user.stays").count() > 0
+                    and page.get_by_text("user.gone=was-here (removed)").count() > 0)
+
     def step_ext_journal(self, page):
         """ext journal on a volume whose journal is on another (an external journal): the form names that volume,
         and the transaction the journal device holds is listed."""
@@ -1186,7 +1203,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

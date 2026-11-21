@@ -214,9 +214,18 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             return fs.open_stream(found, stream), [], 1   # an extended attribute: read through the reader
         except AppleError as exc:
             raise ValueError(str(exc)) from None
+    if stream and volume.fs_type == "jffs2":
+        from .jffs2 import Jffs2Error
+
+        try:
+            fs.entries()
+            found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
+            return fs.open_stream(found, stream), [], 1   # an extended attribute, held whole by the reader
+        except Jffs2Error as exc:
+            raise ValueError(str(exc)) from None
     if stream:
         raise ValueError("alternate data streams exist only on NTFS and ReFS, named streams on UDF, and extended "
-                         "attributes on HFS+ and APFS")
+                         "attributes on HFS+, APFS and JFFS2")
     if volume.fs_type == "archive":
         from .archive import ArchiveError
 

@@ -66,7 +66,7 @@ export function fsLabel(fs: string | null): string {
  *  HFS+ and APFS extended attributes (the resource fork among them). */
 export function streamNoun(fs: string | null | undefined, plural = true): string {
   const noun =
-    fs === "ntfs" || fs === "refs" ? "alternate data stream" : fs === "udf" ? "named stream" : fs === "hfs" || fs === "apfs" ? "extended attribute" : "stream";
+    fs === "ntfs" || fs === "refs" ? "alternate data stream" : fs === "udf" ? "named stream" : fs === "hfs" || fs === "apfs" || fs === "jffs2" ? "extended attribute" : "stream";
   return plural ? `${noun}s` : noun;
 }
 

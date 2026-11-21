@@ -311,7 +311,10 @@ from what the flash still holds: a deleted name with the inode it named, read fr
 `recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
 `(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
-listed as a name whose note gives the live file's path; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+listed as a name whose note gives the live file's path; extended attributes are listed as the file's streams
+(`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
+since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
+(the API's `attribute_history`); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head

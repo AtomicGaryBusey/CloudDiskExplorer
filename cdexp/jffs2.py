@@ -27,8 +27,19 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   listed at the root as "(inode N)". Its data is the nodes the flash still holds, so where garbage collection erased
   some, part of it is older or missing.
 
-Not read: extended attributes (xattr nodes), summary nodes (only an index of the others), NAND images with their
-out-of-band areas interleaved (take them out first).
+- Extended attributes (CONFIG_JFFS2_FS_XATTR; fs/jffs2/xattr.c): an attribute node (0xE008) holds an attribute ID,
+  a version, the name's prefix (user, security, trusted, the two POSIX ACLs), the name, a NUL and the value, with
+  a CRC over them; the newest version of each ID is the one in effect. The kernel shares one attribute node between
+  every file that has the same name and value. A reference node (0xE009) ties an inode to an attribute ID, with a
+  sequence number; an odd one marks the reference deleted. For each name of an inode, the reference with the
+  highest sequence number decides: a removed attribute's is odd, and a changed value's earlier reference is only
+  outranked by the newer one, so both earlier values stay on the flash. They are listed beside the entry
+  ("attribute_history"), the attributes in effect as its streams. A deleted file's references are left as they
+  were (the kernel drops them only in memory), so its attributes are read too. Checked on extended attributes
+  Linux 6.6 set (tests/fixtures/make-jffs2-xattr.sh): every attribute as getfattr gave it.
+
+Not read: summary nodes (only an index of the others), NAND images with their out-of-band areas interleaved (take
+them out first). An ACL's value is JFFS2's own form of it, given as it is.
 """
 
 from __future__ import annotations
@@ -44,6 +55,11 @@ from .names import escape_component
 MAGIC, MAGIC_OLD = 0x1985, 0x1984
 ACCURATE = 0x2000
 DIRENT, INODE = 0xE001, 0xE002
+XATTR, XREF = 0xE008, 0xE009
+XATTR_HEAD, XREF_SIZE = 32, 28
+XPREFIXES = {1: "user.", 2: "security.", 3: "system.posix_acl_access", 4: "system.posix_acl_default", 5: "trusted."}
+XREF_DELETED = 0x1
+MAX_ATTRS = 1 << 16                 # attribute references kept for one inode
 COMPR_NONE, COMPR_ZERO, COMPR_RTIME, COMPR_RUBINMIPS, COMPR_COPY, COMPR_DYNRUBIN, COMPR_ZLIB, COMPR_LZO = (
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07)
 DIRENT_HEAD, INODE_HEAD = 40, 68
@@ -142,6 +158,17 @@ class Entry:
     deleted: bool = False
     ino: int = 0
     note: str | None = None
+    streams: list = field(default_factory=list)          # the extended attributes in effect, as Stream
+    attribute_history: list = field(default_factory=list)  # earlier ones: {name, value, state}
+
+
+@dataclass
+class Stream:
+    """An extended attribute in effect: listed as a named stream of its file, its value read through open_stream."""
+    name: str
+    size: int
+    value: bytes = b""
+    deleted: bool = False
 
 
 @dataclass
@@ -175,6 +202,8 @@ class JFFS2:
         self.named: dict[tuple[int, bytes], dict[int, tuple[int, int, int]]] = {}  # (pino, name) -> {ino: (version, type, mctime)}
         self.meta: dict[int, tuple] = {}         # ino -> (version, mode, uid, gid, isize, atime, mtime, ctime)
         self.data: dict[int, list[_Data]] = {}
+        self.xdatums: dict[int, tuple[int, str, bytes]] = {}     # attribute ID -> (version, full name, value)
+        self.xrefs: dict[int, dict[int, int]] = {}               # inode -> {attribute ID: highest sequence number}
         self._scan()
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
@@ -210,6 +239,10 @@ class JFFS2:
                 self._dirent(at, total)
             elif kind == INODE and total >= INODE_HEAD:
                 self._inode(at, total)
+            elif kind == XATTR and total >= XATTR_HEAD:
+                self._xattr(at, total)
+            elif kind == XREF and total >= XREF_SIZE:
+                self._xref(at)
             else:
                 self.counts["other"] += 1
             at = image.find(magic, at + ((total + 3) & ~3))
@@ -247,6 +280,65 @@ class JFFS2:
             self.meta[ino] = (version, mode, uid, gid, isize, atime, mtime, ctime)
         self.data.setdefault(ino, []).append(_Data(version, offset, dsize, isize, compr, at + INODE_HEAD, csize))
 
+    def _xattr(self, at: int, total: int) -> None:
+        image, order = self.image, self.order
+        xid, version, prefix, name_len, value_len, data_crc, node_crc = struct.unpack_from(order + "IIBBHII", image,
+                                                                                            at + 12)
+        data = image[at + XATTR_HEAD:at + XATTR_HEAD + name_len + 1 + value_len]
+        if (crc(image[at:at + XATTR_HEAD - 4]) != node_crc or XATTR_HEAD + len(data) > total
+                or len(data) != name_len + 1 + value_len or crc(data) != data_crc):
+            self.counts["bad_crc"] += 1
+            return
+        name = XPREFIXES.get(prefix, f"prefix {prefix}.") + data[:name_len].decode("utf-8", "surrogateescape")
+        have = self.xdatums.get(xid)
+        if have is None or version > have[0]:
+            self.xdatums[xid] = (version, name, data[name_len + 1:])
+
+    def _xref(self, at: int) -> None:
+        image, order = self.image, self.order
+        ino, xid, seqno, node_crc = struct.unpack_from(order + "IIII", image, at + 12)
+        if crc(image[at:at + XREF_SIZE - 4]) != node_crc:
+            self.counts["bad_crc"] += 1
+            return
+        refs = self.xrefs.setdefault(ino, {})
+        if xid in refs or len(refs) < MAX_ATTRS:
+            refs[xid] = max(refs.get(xid, -1), seqno)
+        elif len(refs) == MAX_ATTRS:
+            self.problems.append(f"inode {ino}: more than {MAX_ATTRS} attribute references: the rest not read")
+            refs[-1] = -1                          # said once
+
+    def _attributes(self, entry: Entry, ino: int) -> None:
+        """The inode's extended attributes in effect (entry.streams), and the earlier ones the flash still holds."""
+        by_name: dict[str, list[tuple[int, int]]] = {}
+        unknown = 0
+        for xid, seqno in self.xrefs.get(ino, {}).items():
+            if xid < 0:
+                continue                           # the marker of references not kept
+            datum = self.xdatums.get(xid)
+            if datum is None:
+                unknown += 1
+                continue
+            by_name.setdefault(datum[1], []).append((seqno, xid))
+        for name in sorted(by_name):
+            refs = sorted(by_name[name], reverse=True)
+            seqno, xid = refs[0]                  # the newest reference decides
+            if not seqno & XREF_DELETED:
+                value = self.xdatums[xid][2]
+                entry.streams.append(Stream(name, len(value), value))
+            for old_seqno, old_xid in refs[0 if seqno & XREF_DELETED else 1:]:
+                entry.attribute_history.append({
+                    "name": name, "value": self.xdatums[old_xid][2], "sequence": old_seqno,
+                    "state": "removed" if old_seqno & XREF_DELETED else "replaced by a later value"})
+        if unknown:
+            entry.attribute_history.append({"name": None, "value": None, "state": f"{unknown} reference(s) to an "
+                                            "attribute whose node is not on the flash", "sequence": None})
+
+    def open_stream(self, entry: Entry, name: str):
+        found = next((s for s in entry.streams if s.name == name), None)
+        if found is None:
+            raise Jffs2Error(f"no extended attribute named {name!r}")
+        return io.BytesIO(found.value)
+
     def _kind(self, ino: int, dtype: int) -> str:
         meta = self.meta.get(ino)
         if meta is not None:
@@ -272,6 +364,8 @@ class JFFS2:
             children.setdefault(pino, []).append((name, version, ino, dtype, mctime))
         out: list[Entry] = []
         self._by_ref[1] = self.root_entry
+        if not self.root_entry.streams and not self.root_entry.attribute_history:
+            self._attributes(self.root_entry, 1)
         stack = [(self.root_entry, 0)]
         walked = {1}
         while stack:
@@ -315,6 +409,7 @@ class JFFS2:
         entry.attributes, entry.uid, entry.gid = mode, uid, gid
         entry.size = isize if entry.kind in ("file", "symlink") else 0
         entry.atime, entry.mtime, entry.ctime = (t * 1_000_000_000 for t in (atime, mtime, ctime))
+        self._attributes(entry, ino)
         if entry.kind == "symlink":
             try:
                 entry.link = self._contents(ino)[:4096].decode("utf-8", "surrogateescape")

@@ -277,6 +277,12 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         found["local_times"] = True
     from ..index import RECOVERY_NOTE_FS
 
+    if fs_type == "jffs2":      # extended attributes since removed or replaced, still on the flash
+        from ..cli import _ntfs_extra
+
+        history = _ntfs_extra(row).get("attribute_history")
+        if history:
+            found["attribute_history"] = history
     if row["deleted"] and fs_type in RECOVERY_NOTE_FS:   # what a deleted entry was read from, as its reader says
         from ..cli import _ntfs_extra
 

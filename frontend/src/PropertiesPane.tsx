@@ -256,6 +256,10 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         />
       )}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
+      {(entry.attribute_history ?? []).map((h, i) => (
+        <Prop key={`attr-history-${i}`} name="Earlier attribute"
+              value={`${printable(h.name ?? "?")}=${printable(h.value ?? "?")} (${h.state})`} prose />
+      ))}
       {entry.fat_recovery && (
         <>
           <Prop name="8.3 name" value={printable(entry.fat_recovery.short_name ?? "")} mono />

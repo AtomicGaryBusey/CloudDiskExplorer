@@ -69,10 +69,11 @@ UDF_READER = "1"
 # JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
-JFFS2_READER = "1"
+JFFS2_READER = "2"                      # 2: extended attributes
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
+MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
@@ -1267,6 +1268,18 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
     return len(present)
 
 
+def value_text(value: bytes, limit: int = 4096) -> str:
+    """An attribute value as text when it is printable UTF-8, else 0x and its hex; past limit bytes, cut and its size
+    given."""
+    cut = value[:limit]
+    try:
+        text = cut.decode("utf-8")
+        shown = text if text.isprintable() else "0x" + cut.hex()
+    except UnicodeDecodeError:
+        shown = "0x" + cut.hex()
+    return shown + (f"... ({len(value)} bytes)" if len(value) > limit else "")
+
+
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     """A file system listed by its reader's entries(): optical.py (one tree of an ISO 9660/UDF image; `ref`
     is the position in the walk, `attributes` the ISO 9660 flags or UDF characteristics) and apple.py
@@ -1297,9 +1310,14 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         deleted = bool(getattr(e, "deleted", False))
         # a deleted entry's note (JFFS2: what it was read from), in the extra column as `recovery_note`
         note = getattr(e, "note", None) if deleted and volume.fs_type in RECOVERY_NOTE_FS else None
+        extra = {"recovery_note": note} if note else {}
+        history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
+        if history:
+            extra["attribute_history"] = [{"name": h["name"], "state": h["state"], "value": None if h["value"] is None
+                                           else value_text(h["value"])} for h in history[:MAX_ATTRIBUTE_HISTORY]]
         rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(deleted), e.btime,
                      e.mtime, e.ctime, e.atime, None, None, e.link, json.dumps(streams) if streams else None,
-                     e.attributes, None, json.dumps({"recovery_note": note}) if note else None, None, None,
+                     e.attributes, None, json.dumps(extra) if extra else None, None, None,
                      getattr(e, "added", None)))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")

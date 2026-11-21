@@ -47,6 +47,7 @@ export interface Entry {
   /** JFFS2, deleted entries only: what it was read from (the inode whose nodes are still on the flash, the deleting
    * entry's version and time), or that only its name is left. */
   recovery_note?: string;
+  attribute_history?: { name: string | null; value: string | null; state: string }[];
   /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
    * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
    * the candidates leave it open), and `contents`: "contiguous and free" (read on that assumption), "clusters in use

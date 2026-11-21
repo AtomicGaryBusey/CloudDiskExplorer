@@ -77,6 +77,12 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** JFFS2 extended attributes (attribute nodes and the references tying them to inodes, as
+  `fs/jffs2/xattr.c` writes them): listed as each file's streams, read with `cat PATH:NAME` (API feature
+  `jffs2-xattr`), a deleted file's too (the kernel leaves its references as they were). A changed value's earlier
+  one and a removed attribute stay on the flash: `stat`'s `earlier attribute`, the API's `attribute_history`, the
+  GUI's Properties. JFFS2 indexes are built again. Checked on attributes Linux 6.6 set
+  (`tests/fixtures/jffs2-xattr.img.xz`, `make-jffs2-xattr.sh`): every one as getfattr gave it.
 - **Added:** `xfs-log` reads a file's extents when they are a B+tree (a file of many extents), and extended
   attributes, in the inode or in attribute blocks: new columns `extents_from`, `attributes`, `attributes_json` and
   `attributes_from` (API feature `xfs-log-forks`). The B+tree's blocks below its root are read from the log's

@@ -1275,8 +1275,8 @@ class Session:
                     or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive))
 
     def entry_and_stream(self, path: str):
-        """Resolve PATH, or on NTFS, ReFS, UDF, HFS+ and APFS the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS, UDF,
-        HFS+ and APFS: $DATA only; UDF's are its named streams, HFS+ and APFS's extended attributes).
+        """Resolve PATH, or on NTFS, ReFS, UDF, HFS+, APFS and JFFS2 the Windows stream syntax NAME:STREAM[:$TYPE]
+        (the others: $DATA only; UDF's are its named streams, HFS+, APFS and JFFS2's extended attributes).
 
         Returns (entry, stream name, attribute type or None). Examples: "f::$DATA" (main stream),
         "f:Zone.Identifier", "f:Zone.Identifier:$DATA", "dir:$I30:$INDEX_ALLOCATION" (raw directory
@@ -1286,7 +1286,7 @@ class Session:
         if re.fullmatch(r"@\d+", path) or REF_WITH_SEQUENCE.fullmatch(path) or AT_REF.fullmatch(path) \
                 or UDF_CARVED_PATH.fullmatch(path) or self._exists(path):
             return self.entry(path), "", None
-        if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs"):
+        if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs", "jffs2"):
             prefix, _, last = path.rpartition("/")
             prefix = prefix + "/" if path.startswith("/") or prefix else ""
             for i, ch in enumerate(last):
@@ -2617,6 +2617,10 @@ def cmd_stat(args):
             fields.append(("held now by", held))
     if row["deleted"] and _ntfs_extra(row).get("recovery_note"):     # JFFS2: what a deleted entry was read from
         fields.append(("recovered", _ntfs_extra(row)["recovery_note"]))
+    for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
+        fields.append(("earlier attribute", f"{_printable(earlier['name'] or '?')}="
+                                            f"{_printable(earlier['value'] if earlier['value'] is not None else '?')} "
+                                            f"({earlier['state']})"))
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes and session.volume.fs_type in POSIX_MODE_FS:
         fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))

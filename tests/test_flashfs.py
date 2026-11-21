@@ -441,3 +441,73 @@ def test_a_chain_of_deleted_folders_stops_at_the_depth_limit(monkeypatch):
     fs = _fs(o, *nodes)
     depths = [e.path.count("/") for e in fs.entries()]
     assert max(depths) == 5 and any("nested deeper than 5" in p for p in fs.problems)
+
+
+def _xattr(order, xid, version, prefix, name, value, bad_data=False):
+    data = name + b"\0" + value
+    fixed = struct.pack(order + "IIBBHI", xid, version, prefix, len(name), len(value), J.crc(data) ^ bad_data)
+    head = struct.pack(order + "HHI", J.MAGIC, J.XATTR, 32 + len(data))
+    head += struct.pack(order + "I", J.crc(head))
+    raw = head + fixed + struct.pack(order + "I", J.crc(head + fixed)) + data
+    return raw + bytes(-len(raw) % 4)
+
+
+def _xref(order, ino, xid, seqno):
+    head = struct.pack(order + "HHI", J.MAGIC, J.XREF, 28)
+    head += struct.pack(order + "I", J.crc(head))
+    fixed = struct.pack(order + "III", ino, xid, seqno)
+    return head + fixed + struct.pack(order + "I", J.crc(head + fixed))
+
+
+def test_extended_attributes_linux_set_on_a_jffs2(tmp_path, monkeypatch, capsys):
+    """jffs2-xattr (make-jffs2-xattr.sh): Linux 6.6 set user, trusted and security attributes and an empty one, gave
+    two files the same attribute (one shared attribute node), changed a value, removed an attribute, set one on a
+    folder, and deleted a file that had attributes; getfattr read each (jffs2-xattr.json). Every attribute in effect
+    is a stream with getfattr's value, the deleted file's too; the changed value's earlier one and the removed one
+    are its attribute history, through the index, stat, cat PATH:NAME and the GUI's entry."""
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    want = json.loads((FIX / "jffs2-xattr.json").read_text(encoding="utf-8"))
+    image = _image("jffs2-xattr")
+    fs = J.JFFS2(io.BytesIO(image))
+    entries = [fs.root_entry] + fs.entries()
+    assert not fs.problems and fs.counts["bad_crc"] == 0
+    for e in entries:
+        expected = want["deleted"][e.path] if e.deleted else want["attributes"][e.path]
+        assert {s.name: s.value.hex() for s in e.streams} == expected, e.path
+    assert want["attributes"]["/etc/attrs.txt"]["user.empty"] == "" and "security.label" in want["attributes"][
+        "/etc/attrs.txt"]
+    history = {e.path: [(h["name"], h["value"], h["state"]) for h in e.attribute_history] for e in entries}
+    assert history["/etc/changed.txt"] == [("user.v", b"first", "replaced by a later value")]
+    assert history["/etc/removed.txt"] == [("user.gone", b"was-here", "removed")]
+    assert sum(bool(h) for h in history.values()) == 2
+    assert {xid for xid, (_v, name, _x) in fs.xdatums.items() if name == "user.shared"} == {5}    # one, shared
+    path = tmp_path / "jffs2-xattr.img"
+    path.write_bytes(image)
+    cli.main(["stat", str(path), "/etc/removed.txt"])
+    out = capsys.readouterr().out
+    assert "earlier attribute" in out and "user.gone=was-here (removed)" in out and "stream :user.stays" in out
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    row, stream, _ = session.entry_and_stream("/etc/deleted.txt:trusted.t")      # cat PATH:NAME's resolution
+    assert row["deleted"] and b"".join(files.stream(session.volume, session.disk, row, size=3, ads=stream)) == \
+        b"\x00\xff\x10"
+    row = session.entry("/etc/changed.txt")
+    assert entry_json(row, "jffs2")["attribute_history"] == [
+        {"name": "user.v", "state": "replaced by a later value", "value": "first"}]
+    session.close()
+
+
+def test_attribute_nodes_with_a_wrong_crc_or_too_many_references_are_not_used():
+    """An attribute node whose data CRC is wrong is not used (counted, as any other node), nor a reference with a
+    wrong CRC; an attribute whose node is not on the flash is said, not invented."""
+    o = "<"
+    bad_ref = bytearray(_xref(o, 2, 3, 4))
+    bad_ref[-1] ^= 1
+    fs = _fs(o, _dirent(o, 1, 1, 2, b"f"), _inode(o, 2, 1, 1, 0, b"x"),
+             _xattr(o, 1, 1, 1, b"good", b"value"), _xref(o, 2, 1, 2),
+             _xattr(o, 2, 1, 1, b"bad", b"value", bad_data=True), _xref(o, 2, 2, 4),
+             bytes(bad_ref), _xref(o, 2, 9, 6))
+    entry = next(e for e in fs.entries() if e.path == "/f")
+    assert [(s.name, s.value) for s in entry.streams] == [("user.good", b"value")]
+    assert fs.counts["bad_crc"] == 2
+    assert entry.attribute_history[-1]["state"].startswith("2 reference(s) to an attribute whose node is not")
