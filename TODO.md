@@ -52,6 +52,17 @@ case), and the messages and docs on private files say what each platform does (p
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
   or a real focus race. Look when it recurs.
 
+## Standards evaluation (planned 2026-11-21)
+
+Plan: [docs/forensics/standards-evaluation-plan.md](docs/forensics/standards-evaluation-plan.md): evaluate against
+NIST CFTT, SWGDE 18-Q-001 v2.1, ASTM E3016-18, ISO/IEC 27041/27042/17025 and US evidence law, producing per-function
+validation reports, an error mitigation analysis, a limitations register and practitioner material. Can start
+alone: phase 1 (the exact build, commit included, in the version and stamped on every output: manifest, analysis
+outputs, audit log, index; a limitations register drawn from this file and the docs) and phase 2 (validation
+reports from existing tests). Needs the owner: numbered signed releases, CFReDS / NIST Federated Testing / NSRL
+downloads, outreach to NIST CFTT or a validating lab, encryption at rest of the cache, legal review of practitioner
+material.
+
 ## Upstream reports to consider
 
 | Project | What | Evidence | Status |
