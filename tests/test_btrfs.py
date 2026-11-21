@@ -231,3 +231,26 @@ def test_files_have_their_place_on_the_volume(env, capsys):
     path.write_bytes(_image())
     found = runscheck.check(str(path), "0", capsys, {"/big.bin"})
     assert found["/big.bin"] == 1048576
+
+
+def test_a_crafted_chunk_cannot_make_a_files_runs_endless(monkeypatch):
+    """The commit security review of efbfd4d: the cap on a file's runs was checked after each extent, so a chunk with
+    a crafted tiny stripe length split one extent into as many pieces as its bytes before the check. Each piece now
+    counts against the cap, and a stripe shorter than a sector is refused: no runs, and the file still reads."""
+    import io as _io
+
+    from cdexp import btrfs as B
+    from cdexp.btrfs import BtrfsFS
+
+    fs = BtrfsFS(_io.BytesIO(_image()))
+    big = fs.entry(next(e.ref for e in fs.entries() if e.path == "/big.bin"))
+    whole = fs.open(big).read()
+    assert big.runs                                                        # mapped on the real image
+    chunks = fs.fs._logical_fh
+    real = list(chunks.chunks)
+    chunks.chunks[:] = [c._replace(stripe_length=1) for c in real]
+    assert fs.open(big).read() == whole and big.runs == []                 # refused, and read all the same
+    chunks.chunks[:] = real
+    monkeypatch.setattr(B, "MAX_RUNS", 3)
+    chunks.chunks[:] = [c._replace(stripe_length=fs.fs.sector_size, type=c.type | 0x8) for c in real]   # RAID0
+    assert fs.open(big).read() == whole and big.runs == []                 # past the cap within one extent

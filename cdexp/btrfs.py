@@ -220,6 +220,8 @@ class BtrfsFS:
         if starts is None:
             return []
         out = []
+        steps = 0               # pieces mapped, in all: the cap holds inside an extent too (the commit security review
+                                # of efbfd4d: a crafted tiny stripe length split one extent into billions of pieces)
         try:
             for extent in stream.extents:
                 if (extent.disk_offset, extent.disk_length) == (0, 0):
@@ -230,12 +232,16 @@ class BtrfsFS:
                 else:
                     logical, length = extent.disk_offset + extent.offset, extent.length
                 while length > 0:
+                    steps += 1
+                    if steps > MAX_RUNS:
+                        return []
                     k = bisect.bisect_right(starts, logical) - 1
                     if k < 0:
                         return []
                     chunk = chunks.chunks[k]
-                    if not chunk.offset <= logical < chunk.offset + chunk.length:
-                        return []
+                    if not chunk.offset <= logical < chunk.offset + chunk.length or \
+                            chunk.stripe_length < self.fs.sector_size:
+                        return []       # no chunk here, or a stripe shorter than a sector (no real chunk has one)
                     stripe_num, stripe_idx, stripe_offset, remaining = _get_stripe_read_info(chunk,
                                                                                             logical - chunk.offset)
                     stripe = chunk.stripes[stripe_idx % chunk.num_stripes]
@@ -251,8 +257,6 @@ class BtrfsFS:
                         out.append((place, take))
                     logical += take
                     length -= take
-                if len(out) > MAX_RUNS:
-                    return []
         except (*_READ_ERRORS, AttributeError, TypeError):
             return []           # where the file is, not its contents: never a reason the read fails
         return out
