@@ -50,7 +50,7 @@ FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industri
 `dissect.qnxfs`'s structures, its extent chains, block trees and directories walked by cdexp with limits), the
 read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
 compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded devices, by cdexp's own readers:
-JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; names a later entry deleted) and CramFS (both byte orders,
+JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nodes are still on the flash) and CramFS (both byte orders,
 padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
 
 ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).

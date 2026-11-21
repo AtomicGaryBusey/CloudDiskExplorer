@@ -150,7 +150,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refs = volumeInfo?.fs_type === "refs";
   const archived = volumeInfo?.fs_type === "archive";
-  const mac = volumeInfo?.fs_type === "hfs" || volumeInfo?.fs_type === "apfs";   // attributes hold the POSIX mode
+  // attributes hold the POSIX mode (HFS+, APFS and the other Unix file systems: the server words it "mode ...")
+  const posixMode = entry.attributes?.length === 1 && entry.attributes[0].startsWith("mode ");
   const fat = volumeInfo?.fs_type === "fat" || volumeInfo?.fs_type === "exfat";   // ref: the directory entry's offset
   const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference"
     : fat ? "Directory entry (byte offset)" : "Inode";
@@ -254,6 +255,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           warn={entry.type_mismatch ? entry.type_mismatch.charAt(0).toUpperCase() + entry.type_mismatch.slice(1) : undefined}
         />
       )}
+      {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {entry.fat_recovery && (
         <>
           <Prop name="8.3 name" value={printable(entry.fat_recovery.short_name ?? "")} mono />
@@ -297,9 +299,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
-          name={mac ? "Mode" : "Attributes"}
-          value={mac ? entry.attributes.join(", ").replace(/^mode /, "") : entry.attributes.join(", ")}
-          mono={mac}
+          name={posixMode ? "Mode" : "Attributes"}
+          value={posixMode ? entry.attributes.join(", ").replace(/^mode /, "") : entry.attributes.join(", ")}
+          mono={posixMode}
           warn={
             entry.attributes.includes("encrypted (EFS)")
               ? "EFS-encrypted: exports contain ciphertext and the $EFS key blobs, not the plain contents"

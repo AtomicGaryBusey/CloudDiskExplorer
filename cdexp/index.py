@@ -66,6 +66,11 @@ FAT_READER = "4"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "1"
+# JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
+# metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
+# note (`recovery_note`).
+JFFS2_READER = "1"
+RECOVERY_NOTE_FS = ("jffs2",)   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -152,7 +157,8 @@ class Index:
     @property
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader')"))
+                                    "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
+                                    "'jffs2_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -161,6 +167,8 @@ class Index:
             return False   # built before deleted entries were indexed: built again (FAT volumes only)
         if meta.get("fs_type") == "udf" and meta.get("udf_reader") != UDF_READER:
             return False   # deleted identifiers given another entry's times: built again (UDF volumes only)
+        if meta.get("fs_type") == "jffs2" and meta.get("jffs2_reader") != JFFS2_READER:
+            return False   # deleted files only counted: built again (JFFS2 volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -305,6 +313,7 @@ class Index:
         info["exfat_reader"] = EXFAT_READER
         info["fat_reader"] = FAT_READER
         info["udf_reader"] = UDF_READER
+        info["jffs2_reader"] = JFFS2_READER
         info["built_at"] = str(int(time.time()))
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
@@ -1279,9 +1288,13 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         # UDF named streams and HFS+/APFS extended attributes, as NTFS alternate data streams are kept: {name: size}
         # (deleted ones are not readable)
         streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
-        rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(getattr(e, "deleted", False)), e.btime,
+        deleted = bool(getattr(e, "deleted", False))
+        # a deleted entry's note (JFFS2: what it was read from), in the extra column as `recovery_note`
+        note = getattr(e, "note", None) if deleted and volume.fs_type in RECOVERY_NOTE_FS else None
+        rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(deleted), e.btime,
                      e.mtime, e.ctime, e.atime, None, None, e.link, json.dumps(streams) if streams else None,
-                     e.attributes, None, None, None, None, getattr(e, "added", None)))
+                     e.attributes, None, json.dumps({"recovery_note": note}) if note else None, None, None,
+                     getattr(e, "added", None)))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")
     if escaped:

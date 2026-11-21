@@ -306,8 +306,13 @@ six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragment
 back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
 6.12 read back, every file identical; not read: extra devices (a file using one says so). JFFS2 and CramFS, the flash
 file systems of older embedded devices, are read by cdexp's own readers, in either byte order: JFFS2's nodes resolved
-as the kernel does (the newest version of each name and each byte range; a name whose newest entry deletes it listed
-as deleted), its CRCs checked (indexing reports how many nodes there are, how many are obsolete and how many have a wrong CRC); CramFS with its CRC (no times: it
+as the kernel does (the newest version of each name and each byte range), its CRCs checked, and deleted files listed
+from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
+`recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
+under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
+`(inode N)`; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
+obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
 units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
 folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,

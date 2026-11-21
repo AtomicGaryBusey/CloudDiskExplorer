@@ -275,6 +275,14 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), offsets))
     if fs_type == "fat":   # FAT records local times with no zone: the times above are that wall clock, not UTC
         found["local_times"] = True
+    from ..index import RECOVERY_NOTE_FS
+
+    if row["deleted"] and fs_type in RECOVERY_NOTE_FS:   # what a deleted entry was read from, as its reader says
+        from ..cli import _ntfs_extra
+
+        note = _ntfs_extra(row).get("recovery_note")
+        if note:
+            found["recovery_note"] = note
     if fs_type == "exfat" and row["deleted"]:   # a deleted exFAT entry: what can be said of its contents
         from ..cli import _ntfs_extra
 
@@ -353,8 +361,8 @@ def _column(row, name):
 
 
 def _attributes(row, fs_type: str | None = None) -> list[str] | None:
-    """The attributes column as words (Windows file attributes; the POSIX mode on HFS+ and APFS; ISO 9660 and UDF
-    flags), or None if the filesystem has none."""
+    """The attributes column as words (Windows file attributes; the POSIX mode on HFS+, APFS and the other Unix file
+    systems in cli.POSIX_MODE_FS; ISO 9660 and UDF flags), or None if the filesystem has none."""
     from ..cli import attribute_names
 
     value = _column(row, "attributes")

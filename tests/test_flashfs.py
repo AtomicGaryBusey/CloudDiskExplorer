@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, cramfs as C, disk, files, jffs2 as J
+from cdexp import cli, cramfs as C, disk, files, index, jffs2 as J
+from cdexp.gui.state import entry_json
 
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "flashfs.json").read_text(encoding="utf-8"))
@@ -187,10 +188,57 @@ def test_a_deletion_stored_before_the_name_it_deletes():
              _dirent(o, 1, 5, 3, b"b"), _inode(o, 3, 1, 4, 0, b"gone"),
              _dirent(o, 1, 7, 0, b"c"), _dirent(o, 1, 8, 4, b"c"),     # deleted, then made again
              _inode(o, 4, 1, 3, 0, b"new"))
-    entries = {e.path: e for e in fs.entries()}
-    assert entries["/b"].deleted and fs.open(entries["/b"]).read() == b""
-    assert not entries["/c"].deleted and fs.open(entries["/c"]).read() == b"new"
-    assert any("1 inode(s) no live name points at" in p for p in fs.problems)
+    entries = {(e.path, e.deleted): e for e in fs.entries()}
+    gone = entries[("/b", True)]
+    assert gone.ino == 3 and gone.size == 4 and fs.open(gone).read() == b"gone"       # its inode's nodes are left
+    assert "deleted by entry version 6 at 2023-11-14T22:13:26Z: inode 3" in gone.note
+    assert not entries[("/c", False)].deleted and fs.open(entries[("/c", False)]).read() == b"new"
+    assert not fs.problems
+
+
+def test_deleted_files_folders_and_nameless_inodes():
+    """What `rm` leaves on the flash until garbage collection: the deleting entry (inode 0) and the inode's nodes."""
+    o = "<"
+    fs = _fs(o,
+             _dirent(o, 1, 1, 2, b"kept"), _inode(o, 2, 1, 2, 0, b"ok"),
+             # a folder with a file in it, both deleted (rm -r: the file's name first, then the folder's)
+             _dirent(o, 1, 2, 3, b"dir", dtype=4), _inode(o, 3, 1, 0, 0, b"", mode=0o40755),
+             _dirent(o, 3, 3, 4, b"inner"), _inode(o, 4, 1, 5, 0, b"inner"),
+             _dirent(o, 3, 4, 0, b"inner"), _dirent(o, 1, 5, 0, b"dir", dtype=4),
+             # a name given to a second file: the first one is listed as well
+             _dirent(o, 1, 6, 5, b"reused"), _inode(o, 5, 1, 3, 0, b"one"),
+             _dirent(o, 1, 7, 0, b"reused"), _dirent(o, 1, 8, 6, b"reused"), _inode(o, 6, 1, 3, 0, b"two"),
+             # a deleted name whose inode has no node left
+             _dirent(o, 1, 9, 7, b"erased"), _dirent(o, 1, 10, 0, b"erased"),
+             # nodes no entry names any more
+             _inode(o, 9, 1, 6, 0, b"orphan"),
+             # a hard link with both names deleted
+             _dirent(o, 1, 11, 8, b"l1"), _dirent(o, 1, 12, 8, b"l2"), _inode(o, 8, 1, 4, 0, b"link"),
+             _dirent(o, 1, 13, 0, b"l1"), _dirent(o, 1, 14, 0, b"l2"))
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert not fs.problems
+    assert set(got) == {("/kept", False), ("/dir", True), ("/dir/inner", True), ("/reused", False),
+                        ("/reused", True), ("/erased", True), ("/(inode 9)", True), ("/l1", True), ("/l2", True)}
+    assert got[("/dir", True)].kind == "dir" and fs.open(got[("/dir/inner", True)]).read() == b"inner"
+    assert fs.open(got[("/reused", True)]).read() == b"one" and fs.open(got[("/reused", False)]).read() == b"two"
+    assert "an earlier file of this name (entry version 6); the name is inode 6's now" in got[("/reused", True)].note
+    erased = got[("/erased", True)]
+    assert erased.ino == 0 and fs.open(erased).read() == b""
+    assert erased.note == "deleted (entry version 10): the name only; it named inode 7, which has no node left"
+    assert fs.open(got[("/(inode 9)", True)]).read() == b"orphan"
+    assert "no directory entry left names it" in got[("/(inode 9)", True)].note
+    assert fs.open(got[("/l1", True)]).read() == fs.open(got[("/l2", True)]).read() == b"link"
+    refs = [e.ref for e in fs.entries()]
+    assert len(refs) == len(set(refs)) and all(fs.entry(r).ref == r for r in refs)
+
+
+def test_a_deleted_folder_that_names_itself_is_listed_once():
+    o = "<"
+    fs = _fs(o, _dirent(o, 1, 1, 3, b"d", dtype=4), _inode(o, 3, 1, 0, 0, b"", mode=0o40755),
+             _dirent(o, 3, 2, 3, b"loop", dtype=4), _dirent(o, 3, 3, 0, b"loop", dtype=4),
+             _dirent(o, 1, 4, 0, b"d", dtype=4))
+    paths = sorted(e.path for e in fs.entries())
+    assert paths == ["/d", "/d/loop"]
 
 
 def test_bad_crcs_obsolete_nodes_and_compressions():
@@ -304,3 +352,51 @@ def test_a_jffs2_that_linux_wrote_and_used():
     assert {J.COMPR_LZO, J.COMPR_ZERO, J.COMPR_NONE} <= compressions
     counter = fs.data[got["/counter.txt"].ref]
     assert min(n.version for n in counter) > 300                     # the first rewrites' blocks were erased
+
+
+def test_deleted_jffs2_files_through_the_index_ls_and_cat(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    o = "<"
+    image = (_node(o, 0x2003, b"") + _dirent(o, 1, 1, 2, b"gone.txt") + _inode(o, 2, 1, 10, 0, b"soon gone\n")
+             + _dirent(o, 1, 2, 3, b"d", dtype=4) + _inode(o, 3, 1, 0, 0, b"", mode=0o40755)
+             + _dirent(o, 3, 3, 4, b"f") + _inode(o, 4, 1, 6, 0, b"inner\n")
+             + _dirent(o, 3, 4, 0, b"f") + _dirent(o, 1, 5, 0, b"d", dtype=4)
+             + _dirent(o, 1, 6, 0, b"gone.txt"))
+    image += b"\xff" * (-len(image) % 0x10000)
+    path = tmp_path / "jffs2-deleted.img"
+    path.write_bytes(image)
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    assert session.volume.fs_type == "jffs2"
+    for want, data in (("/gone.txt", b"soon gone\n"), ("/d/f", b"inner\n")):
+        row = next(r for r in session.index.lookup_all(want) if r["deleted"])
+        assert row["ref"] >= J.DELETED_REF and b"".join(files.stream(session.volume, session.disk, row)) == data
+        found = entry_json(row, "jffs2")
+        assert found["deleted"] and "read from its 1 node(s) still on the flash" in found["recovery_note"]
+        assert found["attributes"] == ["mode -rw-r--r-- (0644)"]       # the POSIX mode, not Windows attributes
+    assert session.index.meta()["jffs2_reader"] == index.JFFS2_READER
+    session.close()
+    capsys.readouterr()
+    cli.main(["stat", str(path), "/gone.txt"])
+    out = capsys.readouterr().out
+    assert "recovered           deleted by entry version 6" in out and "mode                -rw-r--r-- (0644)" in out
+
+
+def test_a_jffs2_index_from_before_deleted_files_is_built_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    path = tmp_path / "j.img"
+    path.write_bytes(_image("jffs2"))
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    assert session.index.complete
+    session.index.db.execute("DELETE FROM meta WHERE key = 'jffs2_reader'")
+    assert not session.index.complete
+    session.close()
+
+
+@pytest.mark.parametrize("fs_type", sorted(cli.POSIX_MODE_FS))
+def test_a_posix_mode_is_shown_as_a_mode(fs_type):
+    """Every reader that keeps the POSIX mode in `attributes` (before 2026-11-21 only HFS+ and APFS were read so:
+    0o100644 elsewhere showed as Windows' system, archive and temporary flags)."""
+    assert cli.attribute_names(0o100644, fs_type) == ["mode -rw-r--r-- (0644)"]
+    assert cli.attribute_names(0x20, "ntfs") == ["archive"]

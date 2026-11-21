@@ -743,8 +743,15 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
 - ~~**JFFS2**~~ (done 2026-11-01: cdexp's own reader, `cdexp/jffs2.py`; research log 88. dissect.jffs was tried
   first and set aside: see Upstream reports to consider. Checked 2026-11-03 on a JFFS2 that Linux wrote and used
   (Alpine's linux-lts 6.6 in QEMU on block2mtd: LZO, a ZERO hole, truncation, garbage collection; every entry as
-  the kernel lists it; `make-jffs2-kernel.sh`; Debian's kernel has no block2mtd, mtdram or phram). Left: deleted files whose
-  inode nodes are still on the flash (counted, not listed yet); xattr nodes; NAND images with out-of-band data.)
+  the kernel lists it; `make-jffs2-kernel.sh`; Debian's kernel has no block2mtd, mtdram or phram). (Done 2026-11-21:
+  deleted files whose inode nodes are still on the flash, listed with their contents, a deleted folder's names under
+  it, an inode no entry names at the root as `(inode N)`; `stat`'s `recovered`, the API's `recovery_note`.) Not yet
+  checked on a volume Linux wrote: none of the three test images keeps a deleted file's nodes (the kernel image's
+  300 rewrites made garbage collection erase them), so the deletion tests are hand-made nodes. NEXT: a second
+  Linux-written image, the same workload without the rewrites and with deletions after the last sync (`rm` of a
+  file, a folder with files, a hard link's one name, a name made again), and the kernel's own listing before and
+  after: needs the owner's OK for its downloads (Alpine's packages, about 118 MB, in Docker). Left: xattr nodes;
+  NAND images with out-of-band data.)
 - **YAFFS2 / UBIFS** — corrected 2026-11-01: `dissect.yaffs` and `dissect.ubifs` are empty placeholders on PyPI
   (0.0, 2022, "Placeholder for future Dissect project"), not readers: both would be from scratch. UBI and UBIFS
   are now named ("recognised"), not read. Embedded/IoT flash, off the cloud-disk mission — add if casework turns

@@ -77,6 +77,18 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** deleted JFFS2 files whose nodes are still on the flash are listed with their size, times, mode and
+  contents (before, a deleted name was listed alone, and inodes no name reached were only counted). Each name keeps
+  the inodes its older entries named, so a deleted name is read from the inode it named, a name given to another
+  file lists the earlier file too, a deleted folder's names are listed under it, and an inode no entry names any
+  more is listed at the root as `(inode N)`. `stat` shows `recovered`, and the API's `recovery_note` (feature
+  `jffs2-deleted`), what each was read from: the inode, its nodes, the deleting entry's version and time. JFFS2
+  indexes are built again. Tested on hand-made nodes only: none of the three JFFS2 test images holds a deleted file's
+  nodes (the kernel's garbage collection erased them in the one Linux wrote), so a new Linux-written image is to be
+  made (TODO).
+- **Fixed:** on ReiserFS, F2FS, EROFS, SquashFS, Btrfs, VMFS, UFS, QNX, CramFS and JFFS2, `stat` and the GUI read a
+  file's POSIX mode as Windows attributes: a `0644` file showed as "system, archive, temporary". It is shown as a
+  mode (`-rw-r--r-- (0644)`), as on HFS+ and APFS (feature `posix-mode`).
 - **Added:** Btrfs, UFS and VMFS files' places on the volume, so `allocated`, `owner` and `nonzero-map --live`
   cover them (none before). Btrfs: each file extent mapped through the chunk tree as dissect.btrfs reads it (a
   compressed extent is its whole extent on disk; inline files have none). UFS: the file's fragments, cut to its size.

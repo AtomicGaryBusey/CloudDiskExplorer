@@ -1969,7 +1969,10 @@ def _attribute_names(value: int) -> list[str]:
 
 
 # What the index's `attributes` column holds besides Windows file attributes (NTFS, ReFS, FAT, exFAT, archives): ISO 9660
-# file flags, UDF file characteristics, and on HFS+ and APFS the POSIX mode.
+# file flags, UDF file characteristics, and on the Unix file systems below the POSIX mode (all but HFS+ and APFS were
+# read as Windows attributes before 2026-11-21: a 0o100644 file showed as "system, archive, temporary").
+POSIX_MODE_FS = frozenset({"hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx",
+                           "cramfs", "jffs2"})
 _ISO_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "associated file"), (0x08, "record format"),
               (0x10, "permissions in its extended attribute record"), (0x80, "more extents follow")]
 _UDF_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "deleted"), (0x08, "parent")]
@@ -1977,7 +1980,7 @@ _UDF_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "deleted"), (0x08, "
 
 def attribute_names(value: int, fs_type: str | None) -> list[str]:
     """The `attributes` column as words, read as the file system that wrote it means it."""
-    if fs_type in ("hfs", "apfs"):
+    if fs_type in POSIX_MODE_FS:
         import stat
 
         return [f"mode {stat.filemode(value)} ({value & 0o7777:04o})"]
@@ -2612,8 +2615,10 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
+    if row["deleted"] and _ntfs_extra(row).get("recovery_note"):     # JFFS2: what a deleted entry was read from
+        fields.append(("recovered", _ntfs_extra(row)["recovery_note"]))
     attributes = row["attributes"] if "attributes" in row.keys() else None
-    if attributes and session.volume.fs_type in ("hfs", "apfs"):
+    if attributes and session.volume.fs_type in POSIX_MODE_FS:
         fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))
     elif attributes:
         fields.append(("attributes", f"{attributes:#x} "
