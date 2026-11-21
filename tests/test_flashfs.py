@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import lzma
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -511,3 +512,26 @@ def test_attribute_nodes_with_a_wrong_crc_or_too_many_references_are_not_used():
     assert [(s.name, s.value) for s in entry.streams] == [("user.good", b"value")]
     assert fs.counts["bad_crc"] == 2
     assert entry.attribute_history[-1]["state"].startswith("2 reference(s) to an attribute whose node is not")
+
+
+def test_a_deleted_file_garbage_collection_partly_erased():
+    """jffs2-gc (make-jffs2-gc.sh): Linux deleted a 60-page file on 1 MiB of flash, then rewrote another file until
+    garbage collection had erased 50 of its 64 nodes, and the entry naming it. Its 14 nodes left are listed as
+    "(inode N)", the name as a name only; every page those nodes cover reads as the kernel had it, and the note gives
+    the bytes no node left covers, which read as zeros: nothing is made up where the flash holds nothing."""
+    want = json.loads((FIX / "jffs2-gc.json").read_text(encoding="utf-8"))
+    gone = want["deleted"]
+    assert (want["nodes_after_deletion"], want["nodes_left"]) == (64, 14)
+    fs = J.JFFS2(io.BytesIO(_image("jffs2-gc")))
+    deleted = {e.path: e for e in fs.entries() if e.deleted}
+    assert deleted[gone["path"]].note.endswith("the name only") and not deleted[gone["path"]].ino
+    entry = deleted[f"/(inode {gone['inode']})"]
+    data = fs.open(entry).read()
+    assert len(data) == gone["size"] and len(fs.data[gone["inode"]]) == want["nodes_left"]
+    m = re.search(r"(\d+) of its (\d+) bytes are in no node left .* bytes 0-(\d+)$", entry.note)
+    assert m and int(m[1]) == int(m[3]) + 1 and int(m[2]) == gone["size"]
+    first = int(m[1])                                       # the first byte a node left covers
+    assert not any(data[:first])
+    whole = [i for i in range(len(gone["pages"])) if i * 4096 >= first]
+    assert len(whole) == 13 and all(
+        hashlib.sha256(data[i * 4096:(i + 1) * 4096]).hexdigest() == gone["pages"][i] for i in whole)

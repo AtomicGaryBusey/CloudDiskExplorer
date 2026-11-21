@@ -25,7 +25,9 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   given to another file lists the earlier file too; a deleted folder's names are listed the same way. A deleted
   name with no node of its inode left is the name only, and an inode with nodes left that no entry names any more is
   listed at the root as "(inode N)". Its data is the nodes the flash still holds, so where garbage collection erased
-  some, part of it is older or missing.
+  some, part of it is older or missing: the note gives the byte ranges no node left covers, which read as zeros
+  (checked on a file Linux deleted and then partly erased, tests/fixtures/make-jffs2-gc.sh: every page a node left
+  holds as the kernel gave it).
 
 - Extended attributes (CONFIG_JFFS2_FS_XATTR; fs/jffs2/xattr.c): an attribute node (0xE008) holds an attribute ID,
   a version, the name's prefix (user, security, trusted, the two POSIX ACLs), the name, a NUL and the value, with
@@ -464,7 +466,8 @@ class JFFS2:
                            else f"an earlier file of this name (entry version {version}); the name is inode "
                                 f"{newest_ino}'s now")
                     entry.note = (f"{how}: inode {ino}, read from its {len(self.data.get(ino, ()))} node(s) still on "
-                                  "the flash (a deleted file's nodes are obsolete, and garbage collection erases them)")
+                                  "the flash (a deleted file's nodes are obsolete, and garbage collection erases them)"
+                                  + self._missing(entry, ino))
                     self._add(out, entry)
                     ref += 1
                     if kind == "dir" and ino not in listed and ino not in walked:
@@ -481,12 +484,37 @@ class JFFS2:
             entry = Entry(f"/(inode {ino})", f"(inode {ino})", kind, 0, ref, deleted=True, ino=ino)
             self._fill(entry, ino)
             entry.note = (f"deleted: inode {ino}'s {len(self.data.get(ino, ()))} node(s) are still on the flash, but "
-                          "no directory entry left names it (its name and folder are unknown; listed at the root)")
+                          "no directory entry left names it (its name and folder are unknown; listed at the root)"
+                          + self._missing(entry, ino))
             self._add(out, entry)
             ref += 1
             if len(out) > MAX_ENTRIES:
                 self.problems.append(f"more than {MAX_ENTRIES} entries: the rest of the deleted ones not listed")
                 return
+
+    def _missing(self, entry: Entry, ino: int) -> str:
+        """For a deleted file: the byte ranges of its size that no node left covers (garbage collection erased
+        them), which read as zeros. The kernel writes a node for a hole too (ZERO), so a file whole on the flash
+        has none."""
+        if entry.kind != "file" or not entry.size:
+            return ""
+        covered = sorted((n.offset, n.offset + n.dsize) for n in self.data.get(ino, ()) if n.dsize)
+        gaps, at = [], 0
+        for start, end in covered:
+            if start > at:
+                gaps.append((at, start))
+            at = max(at, end)
+            if at >= entry.size:
+                break
+        if at < entry.size:
+            gaps.append((at, entry.size))
+        gaps = [(a, min(b, entry.size)) for a, b in gaps if a < entry.size]
+        if not gaps:
+            return ""
+        missing = sum(b - a for a, b in gaps)
+        shown = ", ".join(f"{a}-{b - 1}" for a, b in gaps[:8]) + (", ..." if len(gaps) > 8 else "")
+        return (f"; {missing} of its {entry.size} bytes are in no node left (garbage collection erased them) and "
+                f"read as zeros: bytes {shown}")
 
     def _add(self, out: list[Entry], entry: Entry) -> None:
         out.append(entry)

@@ -314,7 +314,8 @@ under it, an earlier file of a name now another file's, and an inode no entry na
 listed as a name whose note gives the live file's path; extended attributes are listed as the file's streams
 (`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
 since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
-(the API's `attribute_history`); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+(the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
+zeros); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head

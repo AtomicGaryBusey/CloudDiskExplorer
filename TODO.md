@@ -752,8 +752,7 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   It found two things the hand-made nodes could not: the volume did not open at all, as Linux's first mount begins
   at a pseudo-random erase block and left 1.9 MiB erased before its first node, past the 1 MiB looked into (now any
   erased run is skipped); and a hard link's removed name and a renamed file's old name said "the name only" with no
-  word that the file lives on (now they name its path).) (Done 2026-11-21: extended attributes, checked on ones Linux 6.6 set, `make-jffs2-xattr.sh`: every attribute as getfattr gave it, a deleted file's too, and a changed value's earlier one and a removed one kept as `attribute_history`.) Left: NAND images with out-of-band data;
-  garbage collection having erased part of a deleted file (not made on purpose yet).)
+  word that the file lives on (now they name its path).) (Done 2026-11-21: extended attributes, checked on ones Linux 6.6 set, `make-jffs2-xattr.sh`: every attribute as getfattr gave it, a deleted file's too, and a changed value's earlier one and a removed one kept as `attribute_history`.) (Done 2026-11-21: a deleted file garbage collection partly erased, `make-jffs2-gc.sh`: the pages its nodes left cover as the kernel had them, and the note now gives the bytes no node covers, which read as zeros.) Left: NAND images with out-of-band data;)
 - **YAFFS2 / UBIFS** — corrected 2026-11-01: `dissect.yaffs` and `dissect.ubifs` are empty placeholders on PyPI
   (0.0, 2022, "Placeholder for future Dissect project"), not readers: both would be from scratch. UBI and UBIFS
   are now named ("recognised"), not read. Embedded/IoT flash, off the cloud-disk mission — add if casework turns

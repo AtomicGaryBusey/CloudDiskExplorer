@@ -77,6 +77,10 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** a deleted JFFS2 file whose nodes garbage collection partly erased says, in its note (`stat`'s
+  `recovered`, the API's `recovery_note`), which bytes no node left covers: they read as zeros, which before was
+  not said. Checked on a 60-page file Linux deleted and then erased 50 of 64 nodes of
+  (`tests/fixtures/jffs2-gc.img.xz`, `make-jffs2-gc.sh`): every page a node left covers as the kernel had it.
 - **Added:** `xfs-log --log-volume LABEL` (API `log_volume`, the dialog's "Log on another volume"): an XFS log
   on a device of its own (`mkfs.xfs -l logdev=`), read from the volume of the same disk that holds it; each record
   is checked to name this file system's UUID. Attribute forks whose extents are a B+tree are read too. Checked on a
