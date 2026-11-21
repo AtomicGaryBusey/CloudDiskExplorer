@@ -40,8 +40,13 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   were (the kernel drops them only in memory), so its attributes are read too. Checked on extended attributes
   Linux 6.6 set (tests/fixtures/make-jffs2-xattr.sh): every attribute as getfattr gave it.
 
-Not read: summary nodes (only an index of the others), NAND images with their out-of-band areas interleaved (take
-them out first). An ACL's value is JFFS2's own form of it, given as it is.
+- NAND: a dump with each page's out-of-band bytes after it (nanddump --oob, a chip-off read) is read without them,
+  when its size is a whole number of one of NAND_LAYOUTS's pages and that layout's data holds more nodes whose
+  CRCs hold than the dump as it is (a node across pages is cut by them). Checked on a JFFS2 Linux wrote on nandsim
+  as a 128 MiB chip of 2 KiB pages and 64 bytes out of band (tests/fixtures/make-jffs2-nand.sh). The out-of-band
+  bytes themselves (cleanmarkers, ECC, bad block marks) are not read.
+
+Not read: summary nodes (only an index of the others). An ACL's value is JFFS2's own form of it, given as it is.
 """
 
 from __future__ import annotations
@@ -84,6 +89,9 @@ def crc(data: bytes) -> int:
 
 
 FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
+# NAND page sizes and their out-of-band areas, as a dump with them (nanddump --oob, a chip-off read) interleaves them
+NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
+NAND_SAMPLE = 4096                  # nodes looked at to choose a layout
 
 
 def byte_order(fh) -> str | None:
@@ -112,6 +120,7 @@ def byte_order(fh) -> str | None:
             if lead == len(chunk):
                 at += len(chunk)
                 continue
+            first = at + lead                        # the first byte that is not erased
             fh.seek(at + (lead & ~3))
             window = fh.read(FIND_IN)
             break
@@ -119,6 +128,13 @@ def byte_order(fh) -> str | None:
             return None
     except (OSError, ValueError):
         return None
+    found = _order_in(window)
+    if found is None:
+        found = _nand_probe(fh, first)
+    return found
+
+
+def _order_in(window: bytes) -> str | None:
     for order in ("<", ">"):
         magic = struct.pack(order + "H", MAGIC)
         at = window.find(magic)
@@ -127,6 +143,75 @@ def byte_order(fh) -> str | None:
                 return order
             at = window.find(magic, at + 1)
     return None
+
+
+def nand_strip(raw: bytes, page: int, oob: int) -> bytes:
+    """A NAND dump's data: each page without the out-of-band bytes that follow it."""
+    return b"".join(raw[i:i + page] for i in range(0, len(raw) - page + 1, page + oob))
+
+
+def _nand_probe(fh, first: int) -> str | None:
+    """The byte order of a NAND dump with its out-of-band areas interleaved, for a volume whose first MiB holds no
+    node: for each layout, the data of the pages read on past their erased start (to MAX_IMAGE), and a node looked
+    for in the FIND_IN bytes after it. On NAND the out-of-band areas hold JFFS2's cleanmarkers and ECC, so the
+    volume is not erased where its data is. Only a layout that puts `first`, the first byte not erased, in an
+    out-of-band area of one of the first 64 pages is tried (JFFS2 writes a cleanmarker there on every erased block),
+    so a volume that is not one costs no more reads."""
+    for page, oob in NAND_LAYOUTS:
+        if first % (page + oob) < page or first >= 64 * (page + oob):
+            continue
+        step = (FIND_IN // page) * (page + oob)
+        at = 0
+        try:
+            while at < MAX_IMAGE:
+                fh.seek(at)
+                data = nand_strip(fh.read(step), page, oob)
+                if not data:
+                    break
+                lead = len(data) - len(data.lstrip(b"\xff"))
+                if lead < len(data):
+                    fh.seek(at + (lead // page) * (page + oob))
+                    found = _order_in(nand_strip(fh.read(2 * step), page, oob)[lead % page & ~3:])
+                    if found:
+                        return found
+                    break
+                at += step
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def _valid_nodes(image: bytes, limit: int = NAND_SAMPLE) -> int:
+    """Of the first `limit` directory entries and inodes whose header CRC holds, how many more have a node CRC that
+    holds than not: what tells a NAND dump's layout (a node across a page is cut by the out-of-band bytes in it)."""
+    score = seen = 0
+    for order in ("<", ">"):
+        magic = struct.pack(order + "H", MAGIC)
+        at = image.find(magic)
+        while 0 <= at <= len(image) - 68 and seen < limit:
+            if at % 4 == 0 and _order_at(image[at:at + 12]) == order:
+                kind = struct.unpack_from(order + "H", image, at + 2)[0] | ACCURATE
+                if kind in (DIRENT, INODE):
+                    seen += 1
+                    end, stored = (32, 32) if kind == DIRENT else (60, 64)     # the CRC's span, where it is kept
+                    score += 1 if crc(image[at:at + end]) == struct.unpack_from(order + "I", image, at + stored)[0] \
+                        else -1
+            at = image.find(magic, at + 1)
+    return score
+
+
+def nand_layout(image: bytes) -> tuple[int, int] | None:
+    """(page, out-of-band size) when the image is a NAND dump with its out-of-band areas interleaved: of the layouts
+    its size is a whole number of pages of, the one whose data scores best (_valid_nodes), if better than the image
+    as it is."""
+    best, layout = _valid_nodes(image), None
+    for page, oob in NAND_LAYOUTS:
+        if len(image) % (page + oob) or len(image) < page + oob:
+            continue
+        found = _valid_nodes(nand_strip(image, page, oob))
+        if found > best:
+            best, layout = found, (page, oob)
+    return layout
 
 
 def _order_at(head: bytes) -> str | None:
@@ -199,6 +284,11 @@ class JFFS2:
             size = MAX_IMAGE
         fh.seek(0)
         self.image = fh.read(size)
+        self.nand = nand_layout(self.image)          # (page, out-of-band bytes) of a NAND dump with them interleaved
+        if self.nand is not None:
+            self.image = nand_strip(self.image, *self.nand)
+            self.order = _order_in(self.image[len(self.image) - len(self.image.lstrip(b"\xff")):][:FIND_IN]) \
+                or self.order
         self.counts = {"nodes": 0, "obsolete": 0, "bad_crc": 0, "other": 0}
         self.dirents: dict[tuple[int, bytes], tuple[int, int, int, int]] = {}   # (pino, name) -> (version, ino, type, mctime)
         self.named: dict[tuple[int, bytes], dict[int, tuple[int, int, int]]] = {}  # (pino, name) -> {ino: (version, type, mctime)}
@@ -213,6 +303,9 @@ class JFFS2:
 
     def describe(self) -> str:
         endian = "big-endian" if self.order == ">" else "little-endian"
+        if self.nand is not None:
+            endian += (f"; a NAND dump: {self.nand[0]}-byte pages, each followed by {self.nand[1]} bytes out of band, "
+                       "taken out")
         return (f"JFFS2 file system ({endian}; {self.counts['nodes']} nodes, {self.counts['obsolete']} obsolete, "
                 f"{self.counts['bad_crc']} with a wrong CRC)")
 

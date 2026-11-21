@@ -51,7 +51,7 @@ FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industri
 files from QNX6's earlier snapshot and QNX4's entries not in use), the
 read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
 compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded devices, by cdexp's own readers:
-JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nodes are still on the flash; extended attributes, with removed and replaced values) and CramFS (both byte orders,
+JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nodes are still on the flash; extended attributes, with removed and replaced values; NAND dumps with their out-of-band areas) and CramFS (both byte orders,
 padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
 
 ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
@@ -951,7 +951,7 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   the JFFS2 images by `mkfs.jffs2` ([mtd-utils](http://www.linux-mtd.infradead.org/); **David Woodhouse** and
   others, GPL-2.0) and the CramFS images by `mkfs.cramfs` ([util-linux](https://github.com/util-linux/util-linux);
   GPL-2.0), in a Debian container; the JFFS2 that Linux wrote and used (`jffs2-kernel.img.xz`) by the Linux kernel
-  itself (Alpine Linux's linux-lts package, GPL-2.0), as are the one it deleted files on (`jffs2-deleted.img.xz`) the one it partly erased a deleted file on (`jffs2-gc.img.xz`), and the one it set extended attributes on (`jffs2-xattr.img.xz`, with getfattr and setfattr from [attr](https://savannah.nongnu.org/projects/attr), GPL-2.0), in [QEMU](https://www.qemu.org/) (GPL-2.0), with
+  itself (Alpine Linux's linux-lts package, GPL-2.0), as are the one it deleted files on (`jffs2-deleted.img.xz`) the one it partly erased a deleted file on (`jffs2-gc.img.xz`), the one it wrote on simulated NAND (`jffs2-nand.img.xz`: [Ubuntu](https://ubuntu.com/) 24.04's kernel with nandsim, dumped by `nanddump` from [mtd-utils](http://www.linux-mtd.infradead.org/), GPL-2.0), and the one it set extended attributes on (`jffs2-xattr.img.xz`, with getfattr and setfattr from [attr](https://savannah.nongnu.org/projects/attr), GPL-2.0), in [QEMU](https://www.qemu.org/) (GPL-2.0), with
   [BusyBox](https://busybox.net/) (GPL-2.0) as its userland, in an Alpine container. The JFFS2 and CramFS readers (`cdexp/jffs2.py`, `cdexp/cramfs.py`) are written
   from the Linux kernel's `include/uapi/linux/jffs2.h`, `cramfs_fs.h` and `fs/jffs2`, `fs/cramfs` (GPL-2.0; read,
   not copied).

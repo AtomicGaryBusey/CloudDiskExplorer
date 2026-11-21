@@ -305,7 +305,9 @@ inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 
 six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
 back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
 6.12 read back, every file identical; not read: extra devices (a file using one says so). JFFS2 and CramFS, the flash
-file systems of older embedded devices, are read by cdexp's own readers, in either byte order: JFFS2's nodes resolved
+file systems of older embedded devices, are read by cdexp's own readers, in either byte order (a JFFS2 NAND
+dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-off read gives it, is found and read
+without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved
 as the kernel does (the newest version of each name and each byte range), its CRCs checked, and deleted files listed
 from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
 `recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names

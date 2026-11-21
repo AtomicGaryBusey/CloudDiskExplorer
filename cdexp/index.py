@@ -69,7 +69,7 @@ UDF_READER = "1"
 # JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
-JFFS2_READER = "2"                      # 2: extended attributes
+JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"

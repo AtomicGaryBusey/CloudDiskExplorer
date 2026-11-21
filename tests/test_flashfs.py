@@ -535,3 +535,49 @@ def test_a_deleted_file_garbage_collection_partly_erased():
     whole = [i for i in range(len(gone["pages"])) if i * 4096 >= first]
     assert len(whole) == 13 and all(
         hashlib.sha256(data[i * 4096:(i + 1) * 4096]).hexdigest() == gone["pages"][i] for i in whole)
+
+
+def test_a_nand_dump_with_its_out_of_band_areas():
+    """jffs2-nand (make-jffs2-nand.sh): JFFS2 Linux (Ubuntu 24.04's 6.8) wrote on nandsim as a 128 MiB chip of 2 KiB
+    pages and 64 bytes out of band, dumped with nanddump --oob, as a chip-off read gives it. Found and read without
+    the out-of-band bytes: every file as the kernel listed it, the deleted one as it was, no node's CRC wrong. As it
+    is, the dump's first MiB holds no node (only cleanmarkers in the out-of-band areas), and nodes across pages are
+    cut by the out-of-band bytes in them."""
+    want = json.loads((FIX / "jffs2-nand.json").read_text(encoding="utf-8"))
+    image = _image("jffs2-nand")
+    assert (want["page"], want["oob"]) == (2048, 64) and len(image) == want["size"] // 2048 * 2112
+    assert J._order_in(image[:J.FIND_IN]) is None and J.byte_order(io.BytesIO(image)) == "<"
+    fs = J.JFFS2(io.BytesIO(image))
+    assert fs.nand == (2048, 64) and "a NAND dump: 2048-byte pages" in fs.describe()
+    assert not fs.problems and fs.counts["bad_crc"] == 0
+    entries = fs.entries()
+    live = {e.path: e for e in entries if not e.deleted}
+    assert set(live) == set(want["entries"]) - {"/"}
+    for path, w in want["entries"].items():
+        if "sha256" in w:
+            data = fs.open(live[path]).read()
+            assert (len(data), hashlib.sha256(data).hexdigest()) == (w["size"], w["sha256"]), path
+    for path, w in want["deleted"].items():
+        gone = next(e for e in entries if e.path == path and e.deleted)
+        assert hashlib.sha256(fs.open(gone).read()).hexdigest() == w["sha256"]
+    assert J._valid_nodes(image) < J._valid_nodes(J.nand_strip(image, 2048, 64))
+
+
+def test_an_image_that_is_not_nand_is_read_as_it_is():
+    """No layout is taken where taking the out-of-band bytes out does not make more nodes whole: an image a NAND
+    layout divides is still read as it is when its nodes are whole."""
+    o = "<"
+    nodes = _node(o, 0x2003, b"") + _dirent(o, 1, 1, 2, b"f") + _inode(o, 2, 1, 5, 0, b"hello")
+    image = nodes + b"\xff" * (2112 * 8 - len(nodes))
+    fs = J.JFFS2(io.BytesIO(image))
+    assert fs.nand is None and fs.open(fs.entries()[0]).read() == b"hello"
+
+
+def test_a_volume_that_starts_erased_costs_no_nand_reads(monkeypatch):
+    """The NAND probe tries only a layout that puts the first byte not erased in an out-of-band area of one of the
+    first 64 pages: an erased volume with something else after it is not read again for each layout."""
+    stripped = []
+    monkeypatch.setattr(J, "nand_strip", lambda raw, page, oob: stripped.append(page) or b"")
+    assert J.byte_order(io.BytesIO(b"\xff" * (3 << 20) + b"\x01" * 100)) is None and stripped == []
+    assert J.byte_order(io.BytesIO(b"\xff" * 2050 + b"\x85\x19\x03\x20" + b"\xff" * 4096)) is None
+    assert 2048 in stripped                                  # a cleanmarker where 2 KiB pages keep it: tried

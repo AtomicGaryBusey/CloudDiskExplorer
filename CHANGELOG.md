@@ -77,6 +77,13 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** JFFS2 NAND dumps with each page's out-of-band bytes after it (`nanddump --oob`, a chip-off read): found
+  (their first MiB holds only cleanmarkers in the out-of-band areas) and read without those bytes, which cut every
+  node across a page. The layout is the one whose data holds the most nodes with CRCs that hold; `volinfo`'s
+  description says it. JFFS2 indexes are built again (also for the note below). Checked on JFFS2 Linux wrote on
+  nandsim as a 128 MiB chip of 2 KiB pages and 64 bytes out of band (`tests/fixtures/jffs2-nand.img.xz`,
+  `make-jffs2-nand.sh`; Ubuntu 24.04's kernel, as Alpine's has no NAND): every file as the kernel listed it, the
+  deleted one as it was, no node's CRC wrong.
 - **Added:** a deleted JFFS2 file whose nodes garbage collection partly erased says, in its note (`stat`'s
   `recovered`, the API's `recovery_note`), which bytes no node left covers: they read as zeros, which before was
   not said. Checked on a 60-page file Linux deleted and then erased 50 of 64 nodes of

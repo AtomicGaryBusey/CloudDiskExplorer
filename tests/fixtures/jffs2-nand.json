@@ -1,0 +1,83 @@
+{
+ "deleted": {
+  "/etc/gone.bin": {
+   "sha256": "6faa406223a08cfa1553938ddc87463b231bb14eeedaa7f1e6b3f083d9e3ee1c",
+   "size": 12000
+  }
+ },
+ "entries": {
+  "/": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 0,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795302053,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/hosts": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795302053,
+   "sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+   "size": 18,
+   "uid": 0
+  },
+  "/etc/middle.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795302053,
+   "sha256": "3ceaf65e2d86704d2f22f6b03d1c030cd39751ea174349ef576fdb8bf432d691",
+   "size": 20000,
+   "uid": 0
+  },
+  "/etc/random.bin": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795302053,
+   "sha256": "b36d6d078380698a28ea93cd7578bc64000f44a64be865581d89a1d9a733f5e7",
+   "size": 30000,
+   "uid": 0
+  },
+  "/var": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795302053,
+   "size": 0,
+   "uid": 0
+  },
+  "/var/log": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795302053,
+   "size": 0,
+   "uid": 0
+  },
+  "/var/log/big.log": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795302053,
+   "sha256": "08e7226bb06758e08e20acd39b342350fb999d1af5fdbc9a6e6bdd184e3cfde9",
+   "size": 50000,
+   "uid": 0
+  }
+ },
+ "erase_block": 131072,
+ "kernel": "6.8.0-151-generic",
+ "oob": 64,
+ "page": 2048,
+ "size": 134217728
+}
