@@ -26,6 +26,7 @@ dependencies = [
     "dissect-btrfs>=1",
     "dissect-vmfs>=3",
     "dissect-ffs>=3",
+    "dissect-qnxfs>=1.2",
     # zoneinfo's fallback database: Windows has no system tz database, nor do some slim Linux images. zoneinfo
     # still prefers the system's where there is one.
     "tzdata>=2024.1",

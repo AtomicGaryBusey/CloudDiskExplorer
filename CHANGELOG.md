@@ -84,6 +84,16 @@ program a hook runs is always shown, only its arguments withheld.
   extents (none for a file kept in its descriptor, on another LVM device, or of more than 65,536 blocks). Checked on
   the test images: every file's runs, read from the volume, are its bytes (1 Btrfs, 8 UFS, 18 VMFS files), and
   `owner` names the file at a byte of its runs.
+- **Tested:** the full suite with QNX in (on 46694c44 and this change): 192 files, 3,337 passed, 27 skipped, none
+  failed; no warning of cdexp's own (regipy's DeprecationWarning only).
+- **Added:** QNX4 and QNX6 (Power-Safe) volumes, the file systems of QNX devices (car head units and instrument
+  clusters, industrial and medical controllers): files and folders, times, owner, mode, symlinks, long names, both
+  QNX6 byte orders, with `allocated`, `owner` and `nonzero-map --live`. cdexp uses `dissect.qnxfs`'s structures and
+  walks extent chains, block trees and directories itself, with limits, as dissect.qnxfs 1.2 reads no QNX4 file of
+  more than one extent, ends a QNX6 listing at a cleared slot (Linux reads on), and walks a crafted block tree to
+  any depth (in TODO's upstream table, not filed). Tested on Fox-IT's dissect.qnxfs test images, with the owner's
+  approval to download them: every name, file and link as its own test gives them, and crafted copies (two
+  extents, a cleared slot, loops, 99 levels, damaged bytes).
 - **Tested:** the full suite on 150531d0, all 191 files in four parts: 3,301 passed, 27 skipped, none failed (macOS,
   23 minutes; temp at most 7.1 GB, free never under 78 GiB).
 - **Fixed:** `VmdkComposite` and `VdiDisk` raised from `close()` when Python closed one whose opening had failed

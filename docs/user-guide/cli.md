@@ -308,9 +308,14 @@ back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with z
 file systems of older embedded devices, are read by cdexp's own readers, in either byte order: JFFS2's nodes resolved
 as the kernel does (the newest version of each name and each byte range; a name whose newest entry deletes it listed
 as deleted), its CRCs checked (indexing reports how many nodes there are, how many are obsolete and how many have a wrong CRC); CramFS with its CRC (no times: it
-keeps none; group IDs only to 8 bits). UBI and UBIFS are named but not read. Reiser4, SquashFS and Btrfs are
-named,
-"recognised by its superblock", but not read. A volume that is
+keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
+units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
+folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,
+block trees and directories itself, as dissect.qnxfs 1.2 reads no QNX4 file of more than one extent and ends a QNX6
+listing at a cleared slot; deleted files are not recovered. Checked on Fox-IT's dissect.qnxfs test images only, not
+yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (its default subvolume), VMFS 5 and 6, and
+UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
+UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be

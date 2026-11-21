@@ -1,0 +1,17 @@
+QNX test images (qnx4.bin.gz, qnx6-le.bin.gz, qnx6-be.bin.gz)
+============================================================
+
+QNX file systems are made by QNX's own tools (mkqnx6fs, dinit); no common open tool creates them, so unlike the
+other file-system fixtures these are not built by a make-*.sh script. They are the test images from Fox-IT's
+dissect.qnxfs project, reused here to test cdexp's reader (cdexp/qnxfs.py), which uses that project's structures:
+
+  https://github.com/fox-it/dissect.qnxfs  (AGPL-3.0, (c) Fox-IT and contributors), commit b3a0f3e2be75
+  tests/_data/qnx4.bin.gz     sha256 eae2cd6f37d105fe4b8e79b181d31236a05e46a777cf07e37165c0eb2d0222fd
+  tests/_data/qnx6-le.bin.gz  sha256 4ae2aac5820c8f78c3993442d218b9336a0f0ef21d4ab36999a0a5a343d7ab30
+  tests/_data/qnx6-be.bin.gz  sha256 f3d15f437b4f6cac7f3a55688750823ce0ef44f828301765cce90cdfbd8b3832
+
+Downloaded 2026-11-20 with the owner's approval. Each is a 512 KiB volume: QNX4, and QNX6 in little- and big-endian
+byte order, holding the same tree (from dissect.qnxfs's tests/test_qnx.py): file.txt ("wow much qnx"), a folder
+`directory` with another.txt ("very realtime"), two symlinks (dir -> directory, symlink.txt ->
+directory/another.txt), two files with long names, and .boot (QNX4 also .altboot, .bitmap, .inodes,
+.longfilenames). Credited in the README. A first-party fixture from a real QNX device is a follow-up (see TODO.md).

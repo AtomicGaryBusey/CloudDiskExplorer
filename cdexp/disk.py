@@ -313,6 +313,14 @@ def detect_filesystem(fh, tree: str | None = None):
         except (UfsError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"UFS/FFS, recognised by its superblock but not read: {exc}"
             return None, None
+    from .qnxfs import QnxError, QnxFS, is_qnxfs
+
+    if is_qnxfs(fh):
+        try:
+            return "qnx", QnxFS(fh)
+        except (QnxError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"QNX4 or QNX6, recognised by its root entry or superblock but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known

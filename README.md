@@ -46,7 +46,9 @@ only when a read needs them.
 
 Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume), VMFS 5 and 6 (VMware
 datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), UFS1 and UFS2 (BSD and Solaris
-FFS, through `dissect.ffs`), the read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
+FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industrial and medical devices: with
+`dissect.qnxfs`'s structures, its extent chains, block trees and directories walked by cdexp with limits), the
+read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
 compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded devices, by cdexp's own readers:
 JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; names a later entry deleted) and CramFS (both byte orders,
 padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
@@ -566,7 +568,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs`, `dissect.ffs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Linux MD RAID, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS, Btrfs, VMFS and UFS/FFS parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, `dissect.database`, `dissect.shellitem`, `dissect.ole`, `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs`, `dissect.ffs`, `dissect.qnxfs`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Linux MD RAID, Volume Shadow Copies, the NTFS, ext2/3/4, XFS, FAT, SquashFS, Btrfs, VMFS and UFS/FFS parsers, the QNX4 and QNX6 structures, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX), SQLite with its WAL and ESE databases (browser history), LNK files and shell items, OLE compound files (jump lists). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`, `database`: Apache-2.0) |
 | Lifted from [dissect.target](https://github.com/fox-it/dissect.target) by Fox-IT (`cdexp/shellitems.py`, the BagMRU walk and the customDestinations reader in `cdexp/shortcuts.py`, and ported into `cdexp/prefetch.py` and `cdexp/execution.py`; the commit is recorded in each) | Shell items (also those of `explorer`'s Open and Save dialog lists), shellbags, jump lists, Prefetch, Shimcache | AGPL-3.0 |
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |
@@ -956,6 +958,10 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   `cdexp/mp4meta.py` against. That reader is written from ISO/IEC 14496-12 (the ISO base media file format), Apple's
   QuickTime File Format documentation (user data, and the `keys` and `ilst` metadata), and 3GPP TS 26.244 (the
   `loci` box).
+- The QNX test images (`tests/fixtures/qnx4.bin.gz`, `qnx6-le.bin.gz`, `qnx6-be.bin.gz`) are Fox-IT's own, from
+  [dissect.qnxfs](https://github.com/fox-it/dissect.qnxfs) (AGPL-3.0): QNX file systems are made by QNX's own
+  tools, with no common open one. Where they come from, at which commit, and their hashes:
+  `tests/fixtures/qnx-SOURCE.txt`.
 - The VMFS test images (`tests/fixtures/vmfs5.bin.gz`, `vmfs6.bin.gz`) are Fox-IT's own, from
   [dissect.vmfs](https://github.com/fox-it/dissect.vmfs) (AGPL-3.0): VMFS is proprietary and cannot be made without
   an ESXi host, so these small datastores are reused to test cdexp's integration of that reader, with thanks. See
