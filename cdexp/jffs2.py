@@ -91,7 +91,8 @@ def crc(data: bytes) -> int:
 FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
 # NAND page sizes and their out-of-band areas, as a dump with them (nanddump --oob, a chip-off read) interleaves them
 NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
-NAND_SAMPLE = 4096                  # nodes looked at to choose a layout
+NAND_SAMPLE = 4096                  # nodes looked at to choose a layout (and 4 times as many magic numbers at most)
+NAND_SAMPLE_PAGES = 4096            # pages of a layout read to choose it: 8 MiB of 2 KiB pages
 
 
 def byte_order(fh) -> str | None:
@@ -145,9 +146,19 @@ def _order_in(window: bytes) -> str | None:
     return None
 
 
-def nand_strip(raw: bytes, page: int, oob: int) -> bytes:
-    """A NAND dump's data: each page without the out-of-band bytes that follow it."""
-    return b"".join(raw[i:i + page] for i in range(0, len(raw) - page + 1, page + oob))
+def nand_strip(raw, page: int, oob: int) -> bytearray:
+    """A NAND dump's data: each page without the out-of-band bytes that follow it (a last page cut short as it is),
+    copied once into a buffer made for it."""
+    view, unit = memoryview(raw), page + oob
+    count = -(-len(raw) // unit)
+    out = bytearray(count * page)
+    end = 0
+    for k in range(count):
+        chunk = view[k * unit:k * unit + page]
+        out[k * page:k * page + len(chunk)] = chunk
+        end = k * page + len(chunk)
+    del out[end:]
+    return out
 
 
 def _nand_probe(fh, first: int) -> str | None:
@@ -181,15 +192,17 @@ def _nand_probe(fh, first: int) -> str | None:
     return None
 
 
-def _valid_nodes(image: bytes, limit: int = NAND_SAMPLE) -> int:
-    """Of the first `limit` directory entries and inodes whose header CRC holds, how many more have a node CRC that
-    holds than not: what tells a NAND dump's layout (a node across a page is cut by the out-of-band bytes in it)."""
-    score = seen = 0
+def _valid_nodes(image, limit: int = NAND_SAMPLE) -> tuple[int, int]:
+    """(score, seen): of the first `limit` directory entries and inodes whose header CRC holds, how many more have a
+    node CRC that holds than not, and how many were looked at. At most 4 * limit magic numbers are looked at, nodes
+    or not, so a sample full of them costs no more."""
+    score = seen = hits = 0
     for order in ("<", ">"):
         magic = struct.pack(order + "H", MAGIC)
         at = image.find(magic)
-        while 0 <= at <= len(image) - 68 and seen < limit:
-            if at % 4 == 0 and _order_at(image[at:at + 12]) == order:
+        while 0 <= at <= len(image) - 68 and seen < limit and hits < 4 * limit:
+            hits += 1
+            if at % 4 == 0 and _order_at(bytes(image[at:at + 12])) == order:
                 kind = struct.unpack_from(order + "H", image, at + 2)[0] | ACCURATE
                 if kind in (DIRENT, INODE):
                     seen += 1
@@ -197,21 +210,52 @@ def _valid_nodes(image: bytes, limit: int = NAND_SAMPLE) -> int:
                     score += 1 if crc(image[at:at + end]) == struct.unpack_from(order + "I", image, at + stored)[0] \
                         else -1
             at = image.find(magic, at + 1)
-    return score
+    return score, seen
 
 
-def nand_layout(image: bytes) -> tuple[int, int] | None:
-    """(page, out-of-band size) when the image is a NAND dump with its out-of-band areas interleaved: of the layouts
-    its size is a whole number of pages of, the one whose data scores best (_valid_nodes), if better than the image
-    as it is."""
-    best, layout = _valid_nodes(image), None
+def _first_node(image, limit: int = 1 << 16) -> int | None:
+    """Where the first directory entry or inode whose header CRC holds is, among the first `limit` magic numbers
+    (on NAND every erased block's out-of-band area has a cleanmarker's before the data)."""
+    found = None
+    for order in ("<", ">"):
+        magic = struct.pack(order + "H", MAGIC)
+        at, hits = image.find(magic), 0
+        while 0 <= at <= len(image) - 12 and hits < limit and (found is None or at < found):
+            hits += 1
+            if at % 4 == 0 and _order_at(bytes(image[at:at + 12])) == order and \
+                    struct.unpack_from(order + "H", image, at + 2)[0] | ACCURATE in (DIRENT, INODE):
+                found = at
+                break
+            at = image.find(magic, at + 1)
+    return found
+
+
+def nand_layout(image) -> tuple[tuple[int, int] | None, tuple[int, int]]:
+    """((page, out-of-band size) or None, the image's own (score, seen)): a NAND dump with its out-of-band areas
+    interleaved is told by a sample of NAND_SAMPLE_PAGES pages from its first magic number on. A layout is taken
+    only when the image as it is has a node whose CRC fails there (one cut by out-of-band bytes), and only the
+    layout whose data scores best (_valid_nodes), better than the image as it is: an image whose nodes are whole
+    is never read another way (the commit security review of 120da3fc: nodes only the image as it is holds would
+    have been dropped unsaid)."""
+    first = _first_node(image)
+    if first is None:
+        return None, (0, 0)
+    plain = None
+    best, layout = None, None
     for page, oob in NAND_LAYOUTS:
-        if len(image) % (page + oob) or len(image) < page + oob:
+        unit = page + oob
+        if len(image) % unit or len(image) < unit:
             continue
-        found = _valid_nodes(nand_strip(image, page, oob))
-        if found > best:
+        base = first - first % unit
+        window = image[base:base + NAND_SAMPLE_PAGES * unit]
+        if plain is None:
+            plain = _valid_nodes(window)
+            if plain[0] == plain[1]:                 # every node there whole as it is: not NAND, or nothing to mend
+                return None, plain
+        found = _valid_nodes(nand_strip(window, page, oob))[0]
+        if found > plain[0] and (best is None or found > best):
             best, layout = found, (page, oob)
-    return layout
+    return layout, plain or (0, 0)
 
 
 def _order_at(head: bytes) -> str | None:
@@ -284,9 +328,17 @@ class JFFS2:
             size = MAX_IMAGE
         fh.seek(0)
         self.image = fh.read(size)
-        self.nand = nand_layout(self.image)          # (page, out-of-band bytes) of a NAND dump with them interleaved
+        self.nand, plain = nand_layout(self.image)   # (page, out-of-band bytes) of a NAND dump with them interleaved
         if self.nand is not None:
-            self.image = nand_strip(self.image, *self.nand)
+            data = nand_strip(self.image, *self.nand)
+            self.image = None                        # the dump let go first: never more than two copies held
+            self.image = bytes(data)
+            del data
+            whole = (plain[0] + plain[1]) // 2
+            self.problems.append(
+                f"read as a NAND dump: {self.nand[0]}-byte pages, each followed by {self.nand[1]} bytes out of band, "
+                f"taken out (in the sample that chose it, read as it is, {whole} of {plain[1]} directory entries and "
+                "inodes had CRCs that hold and the rest did not; those nodes are read as the NAND data has them)")
             self.order = _order_in(self.image[len(self.image) - len(self.image.lstrip(b"\xff")):][:FIND_IN]) \
                 or self.order
         self.counts = {"nodes": 0, "obsolete": 0, "bad_crc": 0, "other": 0}

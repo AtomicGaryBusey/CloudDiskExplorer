@@ -549,7 +549,10 @@ def test_a_nand_dump_with_its_out_of_band_areas():
     assert J._order_in(image[:J.FIND_IN]) is None and J.byte_order(io.BytesIO(image)) == "<"
     fs = J.JFFS2(io.BytesIO(image))
     assert fs.nand == (2048, 64) and "a NAND dump: 2048-byte pages" in fs.describe()
-    assert not fs.problems and fs.counts["bad_crc"] == 0
+    # the choice is said, with what the dump as it is held (the commit security review of 120da3fc)
+    assert len(fs.problems) == 1 and fs.problems[0].startswith("read as a NAND dump: 2048-byte pages")
+    assert re.search(r"read as it is, (\d+) of (\d+) directory entries", fs.problems[0])
+    assert fs.counts["bad_crc"] == 0
     entries = fs.entries()
     live = {e.path: e for e in entries if not e.deleted}
     assert set(live) == set(want["entries"]) - {"/"}
@@ -560,7 +563,7 @@ def test_a_nand_dump_with_its_out_of_band_areas():
     for path, w in want["deleted"].items():
         gone = next(e for e in entries if e.path == path and e.deleted)
         assert hashlib.sha256(fs.open(gone).read()).hexdigest() == w["sha256"]
-    assert J._valid_nodes(image) < J._valid_nodes(J.nand_strip(image, 2048, 64))
+    assert J._valid_nodes(image)[0] < J._valid_nodes(J.nand_strip(image, 2048, 64))[0]
 
 
 def test_an_image_that_is_not_nand_is_read_as_it_is():
@@ -581,3 +584,22 @@ def test_a_volume_that_starts_erased_costs_no_nand_reads(monkeypatch):
     assert J.byte_order(io.BytesIO(b"\xff" * (3 << 20) + b"\x01" * 100)) is None and stripped == []
     assert J.byte_order(io.BytesIO(b"\xff" * 2050 + b"\x85\x19\x03\x20" + b"\xff" * 4096)) is None
     assert 2048 in stripped                                  # a cleanmarker where 2 KiB pages keep it: tried
+
+
+def test_nand_layouts_are_chosen_from_a_bounded_sample(monkeypatch):
+    """The layout is chosen from NAND_SAMPLE_PAGES pages from the first node on, and the whole dump is stripped once
+    (the commit security review of 120da3fc: each layout stripped the whole image, several copies of up to 1 GiB);
+    an image whose nodes are whole there is not stripped at all."""
+    image = _image("jffs2-nand")
+    stripped = []
+    real = J.nand_strip
+    monkeypatch.setattr(J, "nand_strip", lambda raw, page, oob: stripped.append(len(raw)) or real(raw, page, oob))
+    fs = J.JFFS2(io.BytesIO(image))
+    assert fs.nand == (2048, 64)
+    assert sorted(stripped)[:-1] == [n for n in sorted(stripped)[:-1] if n <= J.NAND_SAMPLE_PAGES * (16384 + 1280)]
+    assert stripped.count(len(image)) == 1                 # the whole dump, once
+    stripped.clear()
+    o = "<"
+    nodes = _node(o, 0x2003, b"") + _dirent(o, 1, 1, 2, b"f") + _inode(o, 2, 1, 5, 0, b"hello")
+    J.JFFS2(io.BytesIO(nodes + b"\xff" * (2112 * 8 - len(nodes))))
+    assert stripped == []
