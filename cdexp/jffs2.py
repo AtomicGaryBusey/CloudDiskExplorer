@@ -314,10 +314,12 @@ class JFFS2:
         by_pino: dict[int, list[bytes]] = {}
         for pino, name in self.dirents:
             by_pino.setdefault(pino, []).append(name)
-        folders = [e for e in [self.root_entry, *out] if e.kind == "dir"]
-        listed = {f.ino or 1 for f in folders}
+        # (folder, depth): a live folder at its depth in the tree, a deleted one a level below its parent, so a chain
+        # of deleted folders stops at MAX_DEPTH as the live walk does (the commit security review of b1962f48)
+        folders = [(e, e.path.count("/") if e.path != "/" else 0) for e in [self.root_entry, *out] if e.kind == "dir"]
+        listed = {f.ino or 1 for f, _depth in folders}
         while folders:
-            folder = folders.pop()
+            folder, depth = folders.pop()
             for name in sorted(by_pino.get(folder.ino or 1, ())):
                 key = (folder.ino or 1, name)
                 newest_version, newest_ino, newest_type, deleted_at = self.dirents[key]
@@ -350,7 +352,10 @@ class JFFS2:
                     ref += 1
                     if kind == "dir" and ino not in listed and ino not in walked:
                         listed.add(ino)
-                        folders.append(entry)
+                        if depth + 1 >= MAX_DEPTH:
+                            self.problems.append(f"{path}: folders nested deeper than {MAX_DEPTH}; not listed")
+                        else:
+                            folders.append((entry, depth + 1))
                     if len(out) > MAX_ENTRIES:
                         self.problems.append(f"more than {MAX_ENTRIES} entries: the rest of the deleted ones not listed")
                         return

@@ -86,6 +86,8 @@ program a hook runs is always shown, only its arguments withheld.
   indexes are built again. Tested on hand-made nodes only: none of the three JFFS2 test images holds a deleted file's
   nodes (the kernel's garbage collection erased them in the one Linux wrote), so a new Linux-written image is to be
   made (TODO).
+- **Fixed (the commit security review of b1962f48):** deleted JFFS2 folders nested in deleted folders were walked
+  to any depth, each path longer than the last; they now stop at the same 256 levels as the live tree, and say so.
 - **Fixed:** on ReiserFS, F2FS, EROFS, SquashFS, Btrfs, VMFS, UFS, QNX, CramFS and JFFS2, `stat` and the GUI read a
   file's POSIX mode as Windows attributes: a `0644` file showed as "system, archive, temporary". It is shown as a
   mode (`-rw-r--r-- (0644)`), as on HFS+ and APFS (feature `posix-mode`).

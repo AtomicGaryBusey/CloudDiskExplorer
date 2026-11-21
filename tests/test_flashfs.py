@@ -400,3 +400,17 @@ def test_a_posix_mode_is_shown_as_a_mode(fs_type):
     0o100644 elsewhere showed as Windows' system, archive and temporary flags)."""
     assert cli.attribute_names(0o100644, fs_type) == ["mode -rw-r--r-- (0644)"]
     assert cli.attribute_names(0x20, "ntfs") == ["archive"]
+
+
+def test_a_chain_of_deleted_folders_stops_at_the_depth_limit(monkeypatch):
+    """The commit security review of b1962f48: deleted folders nested in deleted folders were walked to any depth, each
+    path longer than the last."""
+    monkeypatch.setattr(J, "MAX_DEPTH", 5)
+    o = "<"
+    nodes = []
+    for n in range(2, 12):                       # inode n is a deleted folder inside inode n - 1 (1: the root)
+        nodes += [_dirent(o, n - 1, 2 * n, n, b"d", dtype=4), _dirent(o, n - 1, 2 * n + 1, 0, b"d", dtype=4),
+                  _inode(o, n, 1, 0, 0, b"", mode=0o40755)]
+    fs = _fs(o, *nodes)
+    depths = [e.path.count("/") for e in fs.entries()]
+    assert max(depths) == 5 and any("nested deeper than 5" in p for p in fs.problems)
