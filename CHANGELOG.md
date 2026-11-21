@@ -77,6 +77,14 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** `xfs-log --log-volume LABEL` (API `log_volume`, the dialog's "Log on another volume"): an XFS log
+  on a device of its own (`mkfs.xfs -l logdev=`), read from the volume of the same disk that holds it; each record
+  is checked to name this file system's UUID. Attribute forks whose extents are a B+tree are read too. Checked on a
+  version 4 volume (`mkfs.xfs -m crc=0`) and an external log, made by Linux with xfsprogs 6.1
+  (`tests/fixtures/make-xfs-log-older.sh`): every item and inode core as `xfs_logprint` gives it, deleted files'
+  SHA-256 and attributes as the kernel had them, 400 attributes from an attribute fork B+tree.
+- **Fixed:** a remote attribute value's block was checked for its owner at the wrong offset (16, where its header
+  has the volume's UUID; the owner is at 32), so on a real volume no remote value was read, only named.
 - **Added:** JFFS2 extended attributes (attribute nodes and the references tying them to inodes, as
   `fs/jffs2/xattr.c` writes them): listed as each file's streams, read with `cat PATH:NAME` (API feature
   `jffs2-xattr`), a deleted file's too (the kernel leaves its references as they were). A changed value's earlier

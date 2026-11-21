@@ -6372,6 +6372,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                              "oldest first, the records the volume no longer needs too: files "
                                              "made and deleted before their inodes were written in place")
     p.add_argument("--no-hash", action="store_true", help="do not read the free blocks of files no longer there")
+    p.add_argument("--log-volume", metavar="LABEL", help="an external log (mkfs.xfs -l logdev=): the volume of this "
+                                                         "disk that holds it, checked by the UUID in its records")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("grep", cmd_grep, "search the contents of the volume's files (by name, folder and deleted "

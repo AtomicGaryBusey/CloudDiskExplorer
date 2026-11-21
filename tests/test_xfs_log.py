@@ -5,6 +5,7 @@ with their extents), unmounted cleanly (xfs-log-clean), then made dirty.txt and 
 deletion; xfs-log-*.logprint.txt.xz is xfs_logprint's transactional view of the whole log (-t -i -b -o -s 0)."""
 
 import argparse
+import hashlib
 import io
 import json
 import lzma
@@ -26,7 +27,7 @@ BLOCK = 4096
 @pytest.fixture(scope="module")
 def images(tmp_path_factory):
     out = {}
-    for name in ("clean", "dirty", "forks"):
+    for name in ("clean", "dirty", "forks", "v4", "extlog"):
         path = tmp_path_factory.mktemp("xfs-log") / f"{name}.img"
         with lzma.open(FIX / f"xfs-log-{name}.img.xz") as src, open(path, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
@@ -34,13 +35,19 @@ def images(tmp_path_factory):
     return out
 
 
+EXTLOG_DATA, EXTLOG_LOG = 2048 * 512, 657408 * 512      # xfs-log-extlog: its two partitions (make-xfs-log-older.sh)
+
+
 def _log_of(path):
     from dissect.xfs import XFS
 
+    from cdexp.disk import SubFile
+
     fh = open(path, "rb")
-    fs = XFS(fh)
+    extlog = Path(path).name == "extlog.img"
+    fs = XFS(SubFile(fh, EXTLOG_DATA, 320 << 20) if extlog else fh)
     geo = X.Geometry(fs.sb)
-    at = geo.fsb_to_byte(fs.sb.sb_logstart)
+    at = EXTLOG_LOG if extlog else geo.fsb_to_byte(fs.sb.sb_logstart)
 
     def read(offset, length):
         fh.seek(at + offset)
@@ -68,6 +75,7 @@ def _logprint(name):
             core.update(mode=int(m.group(1), 16), format=int(m.group(2)))
         elif core is not None and (m := re.search(r"size:0x([0-9a-f]+)\s+nblks:0x([0-9a-f]+).*?\snextents:(\d+)", line)):
             core.update(size=int(m.group(1), 16), nblocks=int(m.group(2), 16), nextents=int(m.group(3)))
+            core["anextents"] = int(re.search(r"anextents:(\d+)", line).group(1))
         elif core is not None and (m := re.search(r"nlink:(\d+)", line)):
             core["links"] = int(m.group(1))
         if core is not None and (m := re.search(r"\sgen:(\d+)", line)):
@@ -77,10 +85,10 @@ def _logprint(name):
     return items, cores
 
 
-@pytest.mark.parametrize("name", ["clean", "dirty", "forks"])
+@pytest.mark.parametrize("name", ["clean", "dirty", "forks", "v4", "extlog"])
 def test_every_item_and_inode_core_as_xfs_logprint(images, name):
     xlog, geo, notes, fh = _log_of(images[name])
-    items, cores = [], []
+    items, cores, misread = [], [], []
     for trans in L.transactions(xlog, list(xlog.records()), notes):
         if not trans.items:
             continue
@@ -105,6 +113,12 @@ def test_every_item_and_inode_core_as_xfs_logprint(images, name):
                     core["attr_fork"] = "LOCAL"
                 elif "attribute_extents" in found:
                     core["attr_fork"] = "EXTENTS"
+                elif found.get("attribute_btree"):
+                    core["attr_fork"] = "BTREE"
+                core["anextents"] = struct.unpack_from("<H", regions[1], 80)[0]
+                # what the 64-bit counter layout (di_big_nextents at 24, di_big_anextents at 76) makes of the bytes
+                misread.append((found["version"], struct.unpack_from("<Q", regions[1], 24)[0],
+                                struct.unpack_from("<I", regions[1], 76)[0]))
                 cores.append(core)
             elif kind == L.LI_BUF:
                 found = L.buffer_item(regions, order)
@@ -113,14 +127,26 @@ def test_every_item_and_inode_core_as_xfs_logprint(images, name):
                 items.append(("O", {L.LI_ICREATE: "ICR", L.LI_EFI: "EFI", L.LI_EFD: "EFD"}[kind]))
     fh.close()
     want_items, want_cores = _logprint(name)
+    # xfs_logprint 6.1 prints some version 2 cores with the 64-bit extent counter layout (di_big_nextents at 24,
+    # where a v2 core has padding and di_flushiter; di_big_anextents at 76, where it has di_nextents), though a copy
+    # with the same bytes there is printed right: it seems to decide by bytes past the 96-byte core, where a v2
+    # inode has no di_flags2. A copy is taken as its bytes say only where logprint's two numbers are exactly that
+    # layout's reading of them.
+    fixed = 0
+    for ours, theirs, (version, big, big_a) in zip(cores, want_cores, misread):
+        if version == 2 and (theirs.get("nextents"), theirs.get("anextents")) == (big, big_a) != (
+                ours.get("nextents"), ours.get("anextents")):
+            theirs.update(nextents=ours["nextents"], anextents=ours["anextents"])
+            fixed += 1
+    assert fixed == 0 or name == "v4"
     assert items == want_items and cores == want_cores
-    assert len(items) > 100 and not notes
+    assert len(items) > (50 if name == "v4" else 100) and not notes
 
 
 def _rows(image, tmp_path, monkeypatch, **opts):
     monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
-    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    session = cli.Session(argparse.Namespace(disk=str(image), volume=opts.pop("volume", "auto")))
     result = ops.run_xfs_log(session, argparse.Namespace(**opts), lambda m: None)
     rows = list(result.rows)
     session.close()
@@ -371,11 +397,13 @@ def test_one_long_claim_does_not_make_every_lookup_read_the_short_ones():
 
 
 def test_cli_and_gui_options():
-    args = cli.build_parser().parse_args(["xfs-log", "disk", "--no-hash", "--format", "json"])
-    assert args.no_hash and args.func is cli.cmd_xfs_log
+    args = cli.build_parser().parse_args(["xfs-log", "disk", "--no-hash", "--log-volume", "1", "--format", "json"])
+    assert args.no_hash and args.log_volume == "1" and args.func is cli.cmd_xfs_log
     from cdexp.gui import analysis
 
-    assert analysis.KINDS["xfs-log"][0] == ("xfs",)
+    assert analysis.KINDS["xfs-log"][0] == ("xfs",) and "log_volume" in analysis.KINDS["xfs-log"][1]
+    assert analysis.Analyses._options("xfs-log", {"log_volume": "1"}).log_volume == "1"
+    assert analysis.Analyses._options("xfs-log", {}).log_volume is None
 
 
 def test_a_short_record_checksums_only_the_extension_headers_its_data_needs():
@@ -617,6 +645,62 @@ def test_logged_blocks_and_remote_values_are_bounded(monkeypatch):
         reads.append(blk)
         raw = bytearray(BLOCK)
         raw[:4] = b"XARM"
-        struct.pack_into(">IIIQ", raw, 4, 0, 1, 0, 7)
+        struct.pack_into(">III", raw, 4, 0, 1, 0)
+        struct.pack_into(">Q", raw, 32, 7)                    # the owner, after the CRC and the volume's UUID
         return bytes(raw)
     assert L.remote_value(one_byte, 0, 10000, 7, True, BLOCK) is None and len(reads) <= 10000 // (BLOCK - 56) + 2
+
+
+def _attribute_values(row):
+    """A row's attributes as make-xfs-log-older.sh records them: hex, or sha256: for a long value; None where the
+    row's 1 MiB of values was spent."""
+    out = {}
+    for a in json.loads(row["attributes_json"] or "[]"):
+        if a["value"] is None:
+            out[a["name"]] = None
+            continue
+        raw = _value(a["value"])
+        out[a["name"]] = ("sha256:" + hashlib.sha256(raw).hexdigest()) if len(raw) > 128 else raw.hex()
+    return out
+
+
+def test_a_version_4_volume(images, tmp_path, monkeypatch):
+    """xfs-log-v4 (make-xfs-log-older.sh, mkfs.xfs -m crc=0, 256-byte inodes): files made and deleted in one mount,
+    as the kernel recorded them: a plain file, a B+tree of 230 extents, attributes in the inode, and attributes in
+    blocks whose three extents already make a B+tree in so small an inode."""
+    want = json.loads((FIX / "xfs-log-v4.json").read_text(encoding="utf-8"))
+    rows, result = _rows(images["v4"], tmp_path, monkeypatch)
+    for path, w in want.items():
+        copies = [r for r in _copies(rows, w["inode"]) if r["kind"] == "file" and r["size"] == w["size"]]
+        assert copies and all(r["names"] == path for r in copies), path
+        assert {(r["blocks_state"], r["sha256"]) for r in copies} == {("free", w["sha256"])}, path
+        assert all(_attribute_values(r) == w["attributes"] for r in copies), path
+    leaf = _copies(rows, want["/fresh/leaf.txt"]["inode"])[0]
+    assert leaf["attributes_from"] == "its attribute blocks and B+tree as logged"
+    assert result.summary["clean"] is True and not any(n.startswith("inode ") for n in result.notes)
+
+
+def test_a_log_on_another_volume(images, tmp_path, monkeypatch):
+    """xfs-log-extlog: a v5 XFS whose log is its disk's second partition (mkfs.xfs -l logdev=). --log-volume names
+    it, checked by the UUID each record carries; a file made and deleted comes back from it, and one with 400
+    attributes in an attribute fork B+tree (xfs_db: aformat 3) has them all, each value read as getfattr gave it
+    until the row's 1 MiB of values is spent."""
+    want = json.loads((FIX / "xfs-log-extlog.json").read_text(encoding="utf-8"))
+    assert want["/work/many.txt"]["attribute_format"] == "3 (btree)"
+    with pytest.raises(SystemExit, match="external log.*--log-volume LABEL"):
+        _rows(images["extlog"], tmp_path, monkeypatch, volume="0")
+    with pytest.raises(SystemExit, match="that is this volume"):
+        _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="0")
+    rows, result = _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="1")
+    gone = want["/work/gone.txt"]
+    used = [r for r in _copies(rows, gone["inode"]) if r["kind"] == "file" and r["size"] == gone["size"]]
+    assert used and {(r["blocks_state"], r["sha256"]) for r in used} == {("free", gone["sha256"])}
+    many = want["/work/many.txt"]
+    for r in [r for r in _copies(rows, many["inode"]) if r["kind"] == "file"]:
+        got = _attribute_values(r)
+        assert set(got) == set(many["attributes"]) and len(got) == 400
+        read = {k: v for k, v in got.items() if v is not None}
+        assert len(read) > 300 and read == {k: many["attributes"][k] for k in read}
+        assert r["attributes_from"] == "its attribute blocks and B+tree as logged, and on the volume where the log " \
+                                       "has no copy"            # remote values are written in place, not logged
+    assert any("an external log device" in n for n in result.notes)

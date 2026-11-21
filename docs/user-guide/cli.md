@@ -4642,7 +4642,7 @@ file made and deleted within one mount left nothing.
 XFS: the log (journal) as a history of metadata changes. No file is extracted.
 
 ```
-cdexp xfs-log [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
+cdexp xfs-log [-v LABEL] [--no-hash] [--log-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 XFS writes each metadata change to its log before it writes it in place, and the log is a ring: a record stays until
@@ -4675,14 +4675,22 @@ place, which `xfs-deleted` cannot find, comes back with its name, size, times an
 record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is
 not known. When the log does not end with an unmount record, the transactions from its tail on are `in the active
 log: replayed on the next mount`: the volume may not hold them yet, so the log is newer than the volume there. An
-external log device, an attribute fork in B+tree form (only noted) and quota items are not read.
+external log (`mkfs.xfs -l logdev=`, mounted with `-o logdev=`) is read from the volume of the same disk that
+`--log-volume LABEL` names: the device has no superblock, so each record is checked to name this file system's
+UUID. Attribute forks whose extents are a B+tree are read as data forks are (on a version 4 volume's 256-byte
+inodes, three attribute blocks are enough). Quota items are not read. Version 4 volumes (`mkfs.xfs -m crc=0`, as
+RHEL 7 and older made them) are read as version 5 ones are.
 
 Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
 transaction, item and inode core, and the records before the tail; and on a busy volume whose log had wrapped
 (research log 86). B+tree extent lists and attributes (`tests/fixtures/make-xfs-log-forks.sh`): each fork read as the
 kind `xfs_logprint` labels it; one- and two-level trees (230 and 11,990 extents) read as `xfs_bmap` gave them before
 deletion, the two-level tree's node block only in the log; the deleted files' SHA-256 as before; every attribute as
-`getfattr` gave it, in the inode and in attribute blocks.
+`getfattr` gave it, in the inode and in attribute blocks. A version 4 volume and an external log on a second
+partition, with 400 attributes in an attribute fork B+tree (`tests/fixtures/make-xfs-log-older.sh`): the same
+checks, against `xfs_logprint -l` for the external log. On the version 4 log, `xfs_logprint` 6.1 prints some
+inode cores with 64-bit extent counters, which version 2 inodes do not have (a directory with 2^48 extents): those
+copies are taken as their bytes say.
 
 ### ext-deleted
 

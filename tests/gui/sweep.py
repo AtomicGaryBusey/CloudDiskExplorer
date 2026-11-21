@@ -747,6 +747,8 @@ class Sweep:
         dialog = page.get_by_role("dialog")
         self.shot(page, "xfs-log-dialog")
         has_hash = dialog.get_by_role("checkbox", name=re.compile("SHA-256")).count() > 0
+        self.record("xfs-log", "XFS log offers a log on another volume (--log-volume)",
+                    dialog.get_by_text("Log on another volume (--log-volume)").count() > 0)
         dialog.get_by_role("button", name="Run").first.click()
         page.wait_for_timeout(5000)
         self.shot(page, "xfs-log-results")

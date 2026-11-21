@@ -97,7 +97,7 @@ KINDS = {
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
     "recent": (None, {"format": "csv", "output": None}),
     "xfs-deleted": (("xfs",), {"no_hash": False, "format": "csv", "output": None}),
-    "xfs-log": (("xfs",), {"no_hash": False, "format": "csv", "output": None}),
+    "xfs-log": (("xfs",), {"no_hash": False, "log_volume": None, "format": "csv", "output": None}),
     "yara": (None, {"rules": None, "rules_text": None, "name": None, "under": None, "exclude": None,
                     "deleted": "include", "max_size": None, "max_bytes": None, "timeout": None, "format": "csv",
                     "output": None}),
@@ -584,6 +584,8 @@ class Analyses:
             if not isinstance(body.get("no_hash", False), bool):
                 raise ApiError(400, "no_hash must be true or false", "bad_request")
             opts["no_hash"] = body.get("no_hash") is True
+            if kind == "xfs-log":
+                opts["log_volume"] = text("log_volume") or None      # an external log's volume, this disk's
         elif kind == "grep":
             from .. import grep
 

@@ -21,6 +21,7 @@ import json
 import re
 import time
 import struct
+import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -3194,17 +3195,43 @@ def run_xfs_log(session, opts, log) -> Result:
     geo = X.Geometry(sb)
     hashing = not getattr(opts, "no_hash", False)
     notes: list = []
-    if not sb.sb_logstart:
-        raise SystemExit("this XFS volume's log is on another device (an external log), which is not read")
-    log_at = geo.fsb_to_byte(sb.sb_logstart)
+    log_fh, log_at, label = fs.fh, None, getattr(opts, "log_volume", None)
+    if sb.sb_logstart:
+        if label:
+            raise SystemExit("--log-volume: this XFS volume's log is inside it, not on another device")
+        log_at = geo.fsb_to_byte(sb.sb_logstart)
+    elif not label:
+        raise SystemExit("this XFS volume's log is on another device (an external log, mounted with -o logdev=): "
+                         "name the volume of this disk that holds it with --log-volume LABEL (API log_volume)")
+    else:
+        # the log device has no superblock: the log is its first sb_logblocks blocks, and each record says which
+        # file system it is of (h_fs_uuid), checked against this one's for every record
+        from .disk import get_volume
+
+        try:
+            other = get_volume(session.disk, label, getattr(session, "keys", None) or {})
+        except Exception as exc:
+            raise SystemExit(f"--log-volume {label}: {cli._printable(str(exc))[:200]}")
+        if other.offset == volume.offset:
+            raise SystemExit(f"--log-volume {label}: that is this volume")
+        if other.size < sb.sb_logblocks * sb.sb_blocksize:
+            raise SystemExit(f"--log-volume {label}: {other.size} bytes, smaller than the log this file system has "
+                             f"({sb.sb_logblocks * sb.sb_blocksize} bytes)")
+        log_fh, log_at = other.fh, 0
 
     def read(offset, length):
-        fs.fh.seek(log_at + offset)
-        return fs.fh.read(length)
+        log_fh.seek(log_at + offset)
+        return log_fh.read(length)
 
     xlog = L.Log(read, sb.sb_logblocks * sb.sb_blocksize, bytes(sb.sb_uuid), notes)
     log("finding the log's records")
     recs = list(xlog.records())
+    if label:
+        if not recs:
+            raise SystemExit(f"--log-volume {label}: no log record of this file system there (its UUID "
+                             f"{uuid.UUID(bytes=bytes(sb.sb_uuid))})")
+        notes.append(f"the log read from volume {cli._printable(label)}, an external log device; each record names "
+                     f"this file system's UUID")
     newest = max(recs, key=lambda r: r.lsn, default=None)
     clean = newest is not None and L.unmounted(xlog, newest)
     active_from = newest.tail if newest is not None and not clean else None
@@ -3264,7 +3291,8 @@ def run_xfs_log(session, opts, log) -> Result:
     def forks(found, ordinal):
         """The B+tree's extents and the attributes of an inode copy, from the blocks as of its transaction."""
         ino = found["inode"]
-        key = (ino, found["generation"], ordinal, found.get("btree_root") and tuple(found["btree_root"][1]))
+        key = (ino, found["generation"], ordinal, found.get("btree_root") and tuple(found["btree_root"][1]),
+               found.get("attribute_btree_root") and tuple(found["attribute_btree_root"][1]))
         if key in resolved:
             return resolved[key]
         out: dict = {}
@@ -3282,8 +3310,13 @@ def run_xfs_log(session, opts, log) -> Result:
         elif found.get("btree_fork"):
             out["problems"] = ["its B+tree root not read"]
         attributes = found.get("attributes")
-        if "attribute_extents" in found:
+        if "attribute_btree_root" in found:
             sources = set()
+            attribute_extents, problems = L.btree_extents(found["attribute_btree_root"], block, ino, geo, geo.v5)
+            found = {**found, "attribute_extents": attribute_extents}
+            out.setdefault("problems", []).extend(f"its attribute fork's B+tree: {p}" for p in problems)
+        if "attribute_extents" in found:
+            sources = set() if "attribute_btree_root" not in found else sources
             fork_blocks: dict = {}
             for fb, fsb, count, _u in found["attribute_extents"]:
                 for k in range(min(count, L.MAX_ATTRS - len(fork_blocks))):      # MAX_ATTRS blocks in all
@@ -3300,9 +3333,10 @@ def run_xfs_log(session, opts, log) -> Result:
                             valueblk, valuelen, ino, geo.v5, geo.block_size)
                         attribute["size"] = valuelen
                     attributes.append(attribute)
-            out["attributes_from"] = _xfs_blocks_from("its attribute blocks", sources)
+            out["attributes_from"] = _xfs_blocks_from(
+                "its attribute blocks" + (" and B+tree" if "attribute_btree_root" in found else ""), sources)
         elif found.get("attribute_btree"):
-            out["attributes_from"] = "an attribute fork in B+tree form: not read"
+            out["attributes_from"] = "an attribute fork in B+tree form whose root was not read"
         out["attributes"] = attributes
         resolved[key] = out
         return out
@@ -3495,8 +3529,9 @@ def run_xfs_log(session, opts, log) -> Result:
                     row["extents_from"] = fork.get("from")
                     if not extents:
                         row["extents"] = "(a B+tree of extents: not read)"
-                    for problem in fork.get("problems", ())[:4]:
-                        notes.append(f"inode {ino} at {row['lsn']}: its B+tree of extents: {problem}")
+                for problem in fork.get("problems", ())[:4]:
+                    notes.append(f"inode {ino} at {row['lsn']}: " + (problem if problem.startswith("its ") else
+                                                                       f"its B+tree of extents: {problem}"))
                 attributes = fork.get("attributes", found.get("attributes"))
                 if attributes is not None:
                     row["attributes"] = " | ".join(f"{cli._printable(a['name'])}={_xfs_value_text(a['value'])}"
@@ -3694,8 +3729,8 @@ def _xfs_owned(raw: bytes, ino: int, v5: bool) -> bool:
 
     if raw[:4] in L.BMAP_MAGICS:
         return not v5 or struct.unpack_from(">Q", raw, 56)[0] == ino
-    if raw[:4] == b"XARM":
-        return struct.unpack_from(">Q", raw, 16)[0] == ino
+    if raw[:4] == b"XARM":                        # xfs_attr3_rmt_hdr: the owner after the CRC and the UUID
+        return struct.unpack_from(">Q", raw, 32)[0] == ino
     if struct.unpack_from(">H", raw, 8)[0] in L.ATTR_LEAF_MAGICS:
         return not v5 or struct.unpack_from(">Q", raw, 48)[0] == ino
     return False

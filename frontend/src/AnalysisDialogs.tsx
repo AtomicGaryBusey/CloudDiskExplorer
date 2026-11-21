@@ -684,8 +684,9 @@ export function AnalysisDialog({
       case "recent":
         return {};
       case "xfs-deleted":
-      case "xfs-log":
         return hashing ? {} : { no_hash: true };
+      case "xfs-log":
+        return { ...(hashing ? {} : { no_hash: true }), ...(journalVolume.trim() ? { log_volume: journalVolume.trim() } : {}) };
       case "spotlight":
         return { ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { deleted_only: true } : {}),
                  ...(wholeText ? { attributes: true } : {}) };
@@ -1381,6 +1382,12 @@ export function AnalysisDialog({
               )}
               {kind === "ext-journal" && (
                 <span>Lists the jbd2 journal's transactions, the blocks each logged and what they held.</span>
+              )}
+              {kind === "xfs-log" && (
+                <Field label="Log on another volume (--log-volume)"
+                       hint="Only for an external log (mounted with -o logdev=): the label of this disk's volume that holds it. Leave empty otherwise">
+                  <Input className="mono" value={journalVolume} onChange={(_, d) => setJournalVolume(d.value)} />
+                </Field>
               )}
               {(kind === "ext-deleted" || kind === "ext-journal") && (
                 <Field label="Journal on another volume (--journal-volume)"

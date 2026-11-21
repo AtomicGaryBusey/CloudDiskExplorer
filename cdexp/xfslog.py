@@ -32,9 +32,11 @@ Read as the Linux kernel's xfs_log_format.h and xfs_log_recover.c describe it, a
 - An attribute fork follows the data fork's region: in short form (a header, then name length, value length,
   namespace flags, name and value of each), or extents (or a B+tree) of attribute blocks: leaves (0x3BEE on v5,
   0xFBEE on v4) with each name and either its value or the attribute block of a remote value ("XARM" blocks on v5),
-  and node blocks above them, which need not be walked: every leaf of the fork is read.
+  and node blocks above them, which need not be walked: every leaf of the fork is read. When the fork's extents
+  are a B+tree (on v4's 256-byte inodes, three attribute blocks are enough), its root is logged as a data fork's is,
+  and its extents are read from the B+tree blocks the same way.
 
-Not read: an external log device, quota and realtime items, attribute forks in B+tree form (only noted).
+Not read: quota and realtime items. A log on a device of its own is read by the caller, from the volume it names.
 """
 
 from __future__ import annotations
@@ -406,6 +408,9 @@ def _attr_fork(fork: bytes, fields: int, geo, out: dict) -> None:
         out["attribute_extents"] = extents
     else:
         out["attribute_btree"] = True
+        root = btree_root(fork)
+        if root is not None:
+            out["attribute_btree_root"] = root
 
 
 def btree_root(fork: bytes) -> tuple[int, list[int]] | None:
@@ -525,7 +530,8 @@ def attribute_leaf(raw: bytes, ino: int, v5: bool) -> list[dict] | None:
 
 def remote_value(read_block, valueblk: int, valuelen: int, ino: int, v5: bool, block_size: int) -> bytes | None:
     """A remote attribute value from its attribute blocks, read_block(attribute block) giving bytes or None: on v5
-    each block has its own header ("XARM", this inode as owner, the byte count it holds)."""
+    each block has its own 56-byte header (xfs_attr3_rmt_hdr: "XARM", the value's offset, the bytes this block
+    holds, a CRC, the volume's UUID, this inode as owner at 32, the block number, an LSN)."""
     if not 0 <= valuelen <= MAX_ATTR_VALUE:
         return None
     out = bytearray()
@@ -537,7 +543,7 @@ def remote_value(read_block, valueblk: int, valuelen: int, ino: int, v5: bool, b
         if raw is None:
             return None
         if v5:
-            if raw[:4] != b"XARM" or struct.unpack_from(">Q", raw, 16)[0] != ino:
+            if raw[:4] != b"XARM" or struct.unpack_from(">Q", raw, 32)[0] != ino:     # magic, offset, bytes, crc, uuid
                 return None
             count, = struct.unpack_from(">I", raw, 8)
             out += raw[56:56 + min(count, block_size - 56, valuelen - len(out))]
