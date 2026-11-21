@@ -77,6 +77,15 @@ After that: a hook naming a secret by a longer word (`api_key=`, `--auth-token`,
 by the narrowed word list; and withholding a hook's whole command let a planted one hide by naming a key: the
 program a hook runs is always shown, only its arguments withheld.
 
+- **Added:** Btrfs, UFS and VMFS files' places on the volume, so `allocated`, `owner` and `nonzero-map --live`
+  cover them (none before). Btrfs: each file extent mapped through the chunk tree as dissect.btrfs reads it (a
+  compressed extent is its whole extent on disk; inline files have none). UFS: the file's fragments, cut to its size.
+  VMFS: each file block resolved as dissect.vmfs reads it, a to-be-zeroed block a hole, mapped through the LVM's
+  extents (none for a file kept in its descriptor, on another LVM device, or of more than 65,536 blocks). Checked on
+  the test images: every file's runs, read from the volume, are its bytes (1 Btrfs, 8 UFS, 18 VMFS files), and
+  `owner` names the file at a byte of its runs.
+- **Fixed:** UFS files that end in a hole (truncated past their data) read the volume's first fragment, the boot
+  area, there: dissect.ffs gives such a hole as fragment 0. They read zeros now.
 - **Fixed:** `allocated` (`find`, `ls`, `diff-root`) was null for every FAT file: a FAT file's clusters are its
   stream's runlist, not volume runs. It is now the bytes of its FAT chain, checked against dissect.fat's walk on
   three FAT images. Found by checking `allocated` against each file's bytes on every file system with a test image:

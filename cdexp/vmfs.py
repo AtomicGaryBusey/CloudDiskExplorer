@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from dissect.vmfs import lvm, vmfs
+from dissect.vmfs.c_vmfs import FS3_ZeroLevelAddrType
 from dissect.vmfs.exception import Error as _DissectVmfsError
 
 from .names import escape_component
@@ -34,6 +35,7 @@ LVM_HEADER_OFFSET = 0x100000     # VMware's LVM device header sits 1 MiB into th
 MAGIC = 0xC001D00D               # its little-endian magic there
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
+MAX_RUN_BLOCKS = 65_536        # a file's blocks resolved for its place on the volume (64 GiB at 1 MiB blocks)
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 _READ_ERRORS = (_DissectVmfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
@@ -85,6 +87,8 @@ class VmfsFS:
         self.unreadable: dict[str, str] = {}
         try:
             fh.seek(0)
+            self._fh = fh
+            self.run_unit = 512                     # files.open_entry: runs in 512-byte units from the volume's start
             volumes = lvm.LVM(fh).volumes
             if not volumes:
                 raise VmfsError("no VMFS volume in the VMware LVM")
@@ -198,9 +202,53 @@ class VmfsFS:
         if fd is None:
             raise VmfsError(f"no descriptor {entry.ref} in the VMFS tree")
         try:
-            return _Reader(fd.open())
+            stream = fd.open()
         except _READ_ERRORS as exc:
             raise VmfsError(str(exc)) from exc
+        entry.runs = self._runs(fd)
+        return _Reader(stream)
+
+    def _runs(self, fd) -> list:
+        """Where a file's data lies on this volume, as (byte offset or None, length) in its order, for
+        files.open_entry (allocated, owner, nonzero-map --live: none on VMFS before 2026-11-20). Each of the file's
+        blocks is resolved as dissect.vmfs reads it (_resolve_offset); a block to be zeroed (TBZ) or not allocated
+        reads as zeros and is a hole, as its BlockStream reads it. The VMFS offset is mapped to this volume through
+        the LVM's extents. [] where that cannot be done exactly: data inside the descriptor (resident), an extent on
+        another device, a raw device mapping, or more than MAX_RUN_BLOCKS blocks (each would be resolved on every
+        open of the file: a large flat VMDK's runs are not given)."""
+        try:
+            size, block = fd.size or 0, fd.block_size
+            if not size or not block or -(-size // block) > MAX_RUN_BLOCKS:
+                return []
+            if fd.zla == FS3_ZeroLevelAddrType.FILE_DESCRIPTOR_RESIDENT or fd.is_rdm():
+                return []
+            extents = getattr(self.fs.fh, "runs", None)       # the LVM volume's (logical, physical, size, device)
+            if not extents:
+                return []
+            out = []
+            for at in range(0, size, block):
+                take = min(block, size - at)
+                place, tbz = fd._resolve_offset(at)
+                if tbz:
+                    where = None
+                else:
+                    where = None
+                    for logical, physical, length, device in extents:
+                        if logical <= place and place + take <= logical + length:
+                            if getattr(device, "fh", None) is not getattr(self, "_fh", None):
+                                return []           # on another device of the LVM
+                            where = physical + place - logical
+                            break
+                    else:
+                        return []                   # across an extent boundary, or outside the LVM's extents
+                if out and (out[-1][0] is None) == (where is None) and (
+                        where is None or out[-1][0] + out[-1][1] == where):
+                    out[-1] = (out[-1][0], out[-1][1] + take)
+                else:
+                    out.append((where, take))
+            return out
+        except (*_READ_ERRORS, AttributeError, TypeError):
+            return []           # where the file is, not its contents: never a reason the read fails
 
 
 class _Reader(io.RawIOBase):

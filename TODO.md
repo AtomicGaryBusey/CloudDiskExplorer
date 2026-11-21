@@ -93,6 +93,7 @@ case), and the messages and docs on private files say what each platform does (p
 | [dissect.evidence](https://github.com/fox-it/dissect.evidence) | EWF: a stored chunk's Adler-32 is cut off unread, so a damaged stored chunk is returned as other bytes with no error; chunks inflate with no limit. Reproduced on main (435ad94, after the EWF rewrite) | `tests/test_ewf_crosscheck.py`; `ewf.py` checks both | [Filed as #63](https://github.com/fox-it/dissect.evidence/issues/63) (2026-10-24); fix offered as [PR #64](https://github.com/fox-it/dissect.evidence/pull/64) (2026-10-24; security review in docs/upstream/security-reviews/) |
 | [dissect.evidence](https://github.com/fox-it/dissect.evidence) | AD1: an empty file cannot be read ("total struct size too long"): no chunk table, its offset 0 parsed as one | FTK Imager 3.1.1.8, 4.2.2.0, 8.3.0.27 images; `cdexp/ad1.py` reads them | [Filed as #62](https://github.com/fox-it/dissect.evidence/issues/62) (2026-10-24) |
 | [dissect.ntfs](https://github.com/fox-it/dissect.ntfs), [dissect.volume](https://github.com/fox-it/dissect.volume), [dissect.xfs](https://github.com/fox-it/dissect.xfs), [dissect.util](https://github.com/fox-it/dissect.util) | Pull requests for the issues already filed (#60, #67, #55, #144; evidence on dissect.ntfs#59) | Our workarounds in `cdexp/*fix.py` | Issues filed; pull requests need Fox-IT's CLA |
+| [dissect.ffs](https://github.com/fox-it/dissect.ffs) | `INode.dataruns` gives a hole at a file's end as fragment 0 (a hole is `None` only when data follows it), so the end of a file truncated past its data reads the volume's first fragment (the boot area) instead of zeros | `tests/test_ufs.py::test_a_file_ending_in_a_hole_reads_zeros_there`; workaround `cdexp/ufs.py` (`UfsFS._placed`) | Not filed: the owner's decision. Found 2026-11-20 |
 | [dissect.regf](https://github.com/fox-it/dissect.regf) | Subkeys listed but not openable by name: `hashname` with `str.upper()` (`ß` to `SS`) misses `Straße` in an `lh` list; a wrong `lf` hint or `lh` hash hides a key Windows opens; `li` lists compare case-sensitively, and with the lower-cased cache the key returned depends on lookup order | Windows 11 (build 26200), 2026-11-08: a key added to a copy of the Default NTUSER.DAT (hash 0x60b1bf06 stored, dissect computes 0xf9adb17d) and a saved hive with `Run`'s hint changed (`reg query` still opens it); `docs/upstream/issue-drafts/dissect.regf-subkey-lookup.md` | [Filed as #42](https://github.com/fox-it/dissect.regf/issues/42) (2026-11-08; reproduced on main 420d593); the hash fix staged on `fix/hashname-per-character` (tox lint and py3 pass), PR not opened: its security review comes before it is |
 
 ## Feature candidates
@@ -243,9 +244,10 @@ case), and the messages and docs on private files say what each platform does (p
     `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS
     clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:
     (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
-    Checked on every file system 2026-11-20 (FAT's null fixed). Left: Btrfs, UFS and VMFS give no runs, so no
-    `allocated`, `owner` or `--live` for their files (their readers would have to give extents); F2FS, EROFS and
-    ReiserFS runs are rounded to 2 KiB, not the block (a partly filled last block counts short).
+    Checked on every file system 2026-11-20 (FAT's null fixed). (Done 2026-11-20: Btrfs, UFS and VMFS files'
+    runs.) Left: F2FS, EROFS and ReiserFS runs are rounded to 2 KiB, not the block (a partly filled last block counts
+    short); Btrfs runs not tried on a compressed or multi-device image (none to hand); VMFS files over 65,536 blocks
+    have none.
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS
     gives file extents since 2026-11-19; APFS and HFS+ folders have no blocks of their own. HFS+ files: checked 2026-11-20 on three images

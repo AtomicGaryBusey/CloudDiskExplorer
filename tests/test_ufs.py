@@ -196,3 +196,38 @@ def test_depth_cap_stops_a_very_deep_chain():
     fs = _fs_over(root)
     fs.entries()
     assert any(f"deeper than {MAX_DEPTH}" in p for p in fs.problems)
+
+
+@pytest.mark.parametrize("name", ["ufs1", "ufs2"])
+def test_files_have_their_place_on_the_volume(name, env, capsys):
+    """UFS files had no runs (allocated null, no owner, nonzero-map --live left them out; found 2026-11-20). Each
+    file's fragments now, cut to its size: a run counts whole blocks, and a small file's last block only the
+    fragments it uses."""
+    import runscheck
+
+    path = env / f"{name}.img"
+    path.write_bytes(_image(name))
+    found = runscheck.check(str(path), "0", capsys, {"/big.bin", "/hello.txt"})
+    fs = UfsFS(io.BytesIO(_image(name)))
+    assert found["/hello.txt"] == fs.fs.fragment_size                      # one fragment, not a whole block
+
+
+def test_a_file_ending_in_a_hole_reads_zeros_there():
+    """dissect.ffs gives a hole at a file's end as fragment 0 (a hole stays None only when data follows it), so the
+    end of a file truncated past its data read the volume's first fragment. Read with the holes as holes."""
+    import types
+
+    fs = UfsFS.__new__(UfsFS)
+    data = bytearray(b"BOOT" * 256) + bytes(1024 * 7) + b"DATA" * 256      # fragment 0 is not zeros
+    fs.fs = types.SimpleNamespace(fh=io.BytesIO(bytes(data)), fragment_size=1024)
+    fs._entries = []
+    inode = types.SimpleNamespace(size=3072, dataruns=lambda: [(8, 1), (0, 2)], open=lambda: None)
+    from dissect.util.stream import RunlistStream
+
+    inode.open = lambda: RunlistStream(fs.fs.fh, inode.dataruns(), inode.size, 1024)
+    assert inode.open().read()[1024:1028] == b"BOOT"                        # dissect.ffs's own read
+    fs._inodes = {5: inode}
+    entry = Entry("/x", "x", "file", 3072, 5)
+    got = fs.open(entry).read()
+    assert got == b"DATA" * 256 + bytes(2048)
+    assert entry.runs == [(8 * 1024, 1024), (None, 2048)]

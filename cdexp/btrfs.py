@@ -16,6 +16,7 @@ never returns another inode's bytes; the walked inodes are kept for the read.
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import io
 import lzma
@@ -38,6 +39,7 @@ SB_OFFSET = 0x10000
 MAGIC = b"_BHRfS_M"           # at offset 0x40 of the superblock (0x10040 on the volume)
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
+MAX_RUNS = 1_000_000          # runs of one file given for its place on the volume; past it, none
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
@@ -93,7 +95,9 @@ class BtrfsFS:
         self.unreadable: dict[str, str] = {}
         try:
             fh.seek(0)
+            self._fh = fh
             self.fs = Btrfs(fh)
+            self.run_unit = self.fs.sector_size     # files.open_entry: runs in sectors from the volume's start
             root = self.fs.root
             self.root_entry = Entry("/", "", "dir", 0, 0, btime=_ns(root.otime), mtime=_ns(root.mtime),
                                     ctime=_ns(root.ctime), atime=_ns(root.atime), attributes=root.mode,
@@ -194,9 +198,64 @@ class BtrfsFS:
         if inode is None:
             raise BtrfsError(f"no entry {entry.ref} in the Btrfs tree")
         try:
-            return _Reader(inode.open())
+            stream = inode.open()
         except _READ_ERRORS as exc:
             raise BtrfsError(str(exc)) from exc
+        entry.runs = self._runs(stream)
+        return _Reader(stream)
+
+    def _runs(self, stream) -> list:
+        """Where a file's data lies on this volume, as (byte offset or None for a hole, length) in its order, for
+        files.open_entry (allocated, owner, nonzero-map --live: none on Btrfs before 2026-11-20). Each extent's logical
+        range is mapped through the chunk tree as dissect.btrfs reads it (the stripe it reads from: the first copy of
+        DUP and RAID1); a compressed or encrypted extent is its whole extent on disk, an uncompressed one the part the
+        file refers to. [] when any piece cannot be placed on this volume (inline data, a chunk on another device or
+        missing, a chunk not found): no runs rather than wrong ones."""
+        from dissect.btrfs.stream import ExtentStream, _get_stripe_read_info
+
+        if not isinstance(stream, ExtentStream):
+            return []           # inline in the tree: no extent of its own
+        chunks = getattr(self.fs, "_logical_fh", None)
+        starts = getattr(chunks, "_chunk_offsets", None)
+        if starts is None:
+            return []
+        out = []
+        try:
+            for extent in stream.extents:
+                if (extent.disk_offset, extent.disk_length) == (0, 0):
+                    out.append((None, extent.length))
+                    continue
+                if extent.compression or extent.encryption:
+                    logical, length = extent.disk_offset, extent.disk_length
+                else:
+                    logical, length = extent.disk_offset + extent.offset, extent.length
+                while length > 0:
+                    k = bisect.bisect_right(starts, logical) - 1
+                    if k < 0:
+                        return []
+                    chunk = chunks.chunks[k]
+                    if not chunk.offset <= logical < chunk.offset + chunk.length:
+                        return []
+                    stripe_num, stripe_idx, stripe_offset, remaining = _get_stripe_read_info(chunk,
+                                                                                            logical - chunk.offset)
+                    stripe = chunk.stripes[stripe_idx % chunk.num_stripes]
+                    if stripe.fh is not getattr(self, "_fh", None):
+                        return []       # another device's, or missing: not on this volume
+                    take = min(length, remaining, chunk.offset + chunk.length - logical)
+                    if take <= 0:
+                        return []
+                    place = stripe.offset + stripe_offset + stripe_num * chunk.stripe_length
+                    if out and out[-1][0] is not None and out[-1][0] + out[-1][1] == place:
+                        out[-1] = (out[-1][0], out[-1][1] + take)
+                    else:
+                        out.append((place, take))
+                    logical += take
+                    length -= take
+                if len(out) > MAX_RUNS:
+                    return []
+        except (*_READ_ERRORS, AttributeError, TypeError):
+            return []           # where the file is, not its contents: never a reason the read fails
+        return out
 
 
 class _Reader(io.RawIOBase):

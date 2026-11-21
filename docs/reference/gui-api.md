@@ -986,8 +986,11 @@ for an empty file; null for a directory, and where it is not known: contents kep
 resident data, ext inline data, an APFS file compressed into its own attribute), a reader that gives no runs, or contents
 that cannot be opened. Each file's runs are
 read for it. Checked on 2026-11-20 against each file's bytes on NTFS, ext, XFS, FAT (its cluster chain: null for
-every FAT file before then), exFAT, ISO 9660, UDF, HFS+, APFS, ReFS, F2FS, EROFS and ReiserFS. Btrfs, UFS and VMFS
-give no runs, so null there; SquashFS, CramFS and JFFS2 files are compressed or scattered in nodes, null too. On
+every FAT file before then), exFAT, ISO 9660, UDF, HFS+, APFS, ReFS, F2FS, EROFS, ReiserFS, and since then Btrfs
+(each extent mapped through the chunk tree; a compressed extent is its whole extent on disk; an inline file has
+none), UFS (its fragments, cut to its size) and VMFS (each block resolved and mapped through the LVM; null for a file
+kept in its descriptor, one on another LVM device, or one of more than 65,536 blocks, such as a large flat VMDK).
+SquashFS, CramFS and JFFS2 files are compressed or scattered in nodes: null. On
 F2FS, EROFS and ReiserFS a run is the bytes recorded rounded up to 2 KiB, not the file system's block: a last
 block a file fills only in part, or a tail kept in the inode (EROFS), counts short by up to a block. `ls` takes it too (feature `find-allocated`).
 

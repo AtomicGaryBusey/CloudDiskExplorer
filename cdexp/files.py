@@ -263,7 +263,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume; on UDF in its own
         # logical blocks, which are 512 bytes on a hard disk Windows formatted: every run of those was left out as
         # not on a 2 KiB boundary, and allocated was null for each such file (TODO, 2026-11-12)
-        unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else SECTOR
+        # Btrfs, UFS and VMFS give their runs in their own unit (run_unit: a sector, a fragment, 512 bytes), so a
+        # run is not rounded to 2 KiB, nor left out for not starting on a 2 KiB boundary (none before 2026-11-20)
+        unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else getattr(fs, "run_unit", None) or SECTOR
         runs = [(offset // unit, -(-length // unit)) for offset, length in found.runs
                 if offset is not None and offset % unit == 0]
         return fh, runs, unit

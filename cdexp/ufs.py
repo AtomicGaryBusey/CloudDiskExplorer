@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from dissect.ffs.exceptions import Error as _DissectFfsError
 from dissect.ffs.ffs import FFS, SBLOCKSEARCH
+from dissect.util.stream import RunlistStream
 
 from .names import escape_component
 
@@ -84,6 +85,7 @@ class UfsFS:
         try:
             fh.seek(0)
             self.fs = FFS(fh)
+            self.run_unit = self.fs.fragment_size   # files.open_entry: runs in fragments from the volume's start
             root = self.fs.root
             self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_ns(root.btime), mtime=_ns(root.mtime),
                                     ctime=_ns(root.ctime), atime=_ns(root.atime), attributes=root.mode,
@@ -190,9 +192,33 @@ class UfsFS:
         if inode is None:
             raise UfsError(f"no inode {entry.ref} in the UFS tree")
         try:
-            return _Reader(inode.open())
+            stream = inode.open()
+            if isinstance(stream, RunlistStream):
+                placed = self._placed(inode)
+                entry.runs = [(None if start is None else start * self.fs.fragment_size,
+                               count * self.fs.fragment_size) for start, count in placed]
+                # dissect.ffs gives a hole at the file's end as fragment 0 (its run list keeps a hole as None only
+                # when data follows it), so the end of a file truncated past its data read the boot area: read with
+                # the holes as holes
+                stream = RunlistStream(self.fs.fh, placed, inode.size, self.fs.fragment_size)
+            return _Reader(stream)
         except _READ_ERRORS as exc:
             raise UfsError(str(exc)) from exc
+
+    def _placed(self, inode) -> list:
+        """The file's runs in fragments, as dissect.ffs gives them, with fragment 0 (the boot area, never a file's) a
+        hole, and cut to the fragments the file's size needs: a run counts whole blocks, and a small file's last block
+        is only the fragments it uses (none on UFS before 2026-11-20: allocated, owner and nonzero-map --live)."""
+        frag = self.fs.fragment_size
+        left = -(-(inode.size or 0) // frag)
+        out = []
+        for start, count in inode.dataruns():
+            if left <= 0:
+                break
+            count = min(count, left)
+            left -= count
+            out.append((None if not start else start, count))
+        return out
 
 
 class _Reader(io.RawIOBase):

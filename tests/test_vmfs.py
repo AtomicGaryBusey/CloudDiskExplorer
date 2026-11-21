@@ -198,3 +198,22 @@ def test_unreadable_entry_gets_a_safe_ref_not_another_files_bytes():
     with pytest.raises(VmfsError):                 # the stand-in has no descriptor, so open refuses
         fs.open(fs.entry(got["/bad"].ref))
     assert any("not read" in p for p in fs.problems)
+
+
+@pytest.mark.parametrize("comp", ["vmfs5", "vmfs6"])
+def test_files_have_their_place_on_the_volume(comp, images, env, capsys):
+    """VMFS files had no runs (allocated null, no owner, nonzero-map --live left them out; found 2026-11-20). Each
+    block is resolved as dissect.vmfs reads it and mapped through the LVM's extents to this volume. Files kept in
+    their descriptor (resident) have none, nor a flat VMDK of more than MAX_RUN_BLOCKS blocks."""
+    import runscheck
+
+    from cdexp import files
+
+    found = runscheck.check(images[comp], "0", capsys, {"/big"})
+    assert found["/big"] >= len(BIG)
+    import types
+
+    session = cli.Session(types.SimpleNamespace(disk=images[comp], volume="0", rebuild=False))
+    for path in ("/small", "/large-flat.vmdk"):
+        assert files.open_entry(session.volume, session.index.lookup(path))[1] == [], path
+    session.close()

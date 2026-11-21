@@ -219,3 +219,15 @@ def test_symlink_target_is_capped():
     assert fs._link(Big(), "/s") is None
     assert any("symlink target is 50000 bytes" in p for p in fs.problems)
     assert fs._link(Small(), "/s2") == "target.txt"
+
+
+def test_files_have_their_place_on_the_volume(env, capsys):
+    """Btrfs files had no runs (allocated null, no owner, nonzero-map --live left them out; found 2026-11-20): each
+    extent is now mapped through the chunk tree to this volume. The runs hold the file's bytes; inline files have
+    none (their data is in the tree)."""
+    import runscheck
+
+    path = env / "btrfs.img"
+    path.write_bytes(_image())
+    found = runscheck.check(str(path), "0", capsys, {"/big.bin"})
+    assert found["/big.bin"] == 1048576
