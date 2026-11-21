@@ -47,7 +47,8 @@ only when a read needs them.
 Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume), VMFS 5 and 6 (VMware
 datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), UFS1 and UFS2 (BSD and Solaris
 FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industrial and medical devices: with
-`dissect.qnxfs`'s structures, its extent chains, block trees and directories walked by cdexp with limits), the
+`dissect.qnxfs`'s structures, its extent chains, block trees and directories walked by cdexp with limits; deleted
+files from QNX6's earlier snapshot and QNX4's entries not in use), the
 read-only Linux file systems SquashFS (through `dissect.squashfs`; gzip and XZ
 compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded devices, by cdexp's own readers:
 JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nodes are still on the flash) and CramFS (both byte orders,

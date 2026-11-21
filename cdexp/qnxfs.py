@@ -19,7 +19,22 @@ not (found 2026-11-20, reading its source):
 cdexp adapts the volume to the reader interface ``index._build_optical`` and ``files.open_entry`` share with the
 other directory-walk file systems (``entries()``, ``entry(ref)``, ``open(entry)``). ``ref`` is the inode number:
 QNX4's is the place of the file's directory entry (a block and slot), QNX6's its index in the inode table; each is
-unique per inode, so a read never returns another inode's bytes. Deleted files are not recovered.
+unique per inode, so a read never returns another inode's bytes. Deleted entries have refs from DELETED_REF.
+
+Deleted files (2026-11-21):
+
+- QNX6: Power-Safe writes each change beside the live tree and then switches to the other superblock, so the
+  superblock not in use names the tree one snapshot back. When its checksum holds (crc32_be, as fs/qnx6 checks it)
+  and its serial is lower, that tree is read too, and what it holds that the current one does not is listed as
+  deleted (or renamed: the note names where the inode is now), with how many of its blocks the current snapshot's
+  bitmap uses again. Seen on the test images: their earlier snapshot is the volume as formatted (only .boot). An
+  inode whose status is QNX6_FILE_DELETED and that no name reaches is listed at the root as "(inode N)"; none of the
+  test images holds one, so whether QNX leaves such inodes is not known.
+- QNX4: a slot not in use (none of QNX4_FILE_USED, QNX4_FILE_LINK and QNX4_FILE_BUSY: the test image's /lost+found,
+  which QNX's dinit made, is BUSY with no mode, a reserved entry) that still holds a name is listed as deleted,
+  with the size, times and extents it holds, and its folder's names under it. Linux's old QNX4 write support cleared
+  the name, mode and status on unlink; what QNX itself leaves was not seen on a volume it wrote, and the blocks are
+  not checked against the bitmap.
 """
 
 from __future__ import annotations
@@ -75,6 +90,11 @@ class Entry:
     attributes: int | None = None  # the POSIX mode
     uid: int | None = None
     gid: int | None = None
+    deleted: bool = False
+    note: str | None = None
+
+
+DELETED_REF = 1 << 40           # deleted entries' refs start here: an inode number is 32 bits
 
 
 def is_qnxfs(fh: BinaryIO) -> bool:
@@ -161,37 +181,90 @@ def _qnx6_runs(fs: QNX6, size: int, pointers, levels: int) -> list[tuple[int, in
     return runs
 
 
+def crc32_be(data: bytes, crc: int = 0) -> int:
+    """Linux's crc32_be (MSB first, polynomial 0x04C11DB7, no inversion), with which fs/qnx6 checks a superblock."""
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+def _superblock_ok(fh, offset: int, endian: str) -> bool:
+    """The superblock at `offset` has QNX6's magic and its checksum (crc32_be of the 504 bytes from sb_serial, as
+    fs/qnx6/inode.c checks it) holds: written whole."""
+    fh.seek(offset)
+    raw = fh.read(512)
+    if len(raw) < 512:
+        return False
+    magic, stored = struct.unpack_from(endian + "II", raw)
+    return magic == c_qnx6.QNX6_SUPER_MAGIC and crc32_be(raw[8:512]) == stored
+
+
 def _open_qnx6(fh) -> QNX6:
     """dissect.qnxfs's QNX6, set up as its __init__ does but with the inode table and long-name file read through
-    _qnx6_runs (its own walk of them is unbounded on a crafted superblock)."""
+    _qnx6_runs (its own walk of them is unbounded on a crafted superblock). The other superblock, when its checksum
+    holds and its serial is lower, is kept as `older` (the snapshot before the current one: _qnx6_view)."""
     fs = QNX6.__new__(QNX6)
     fs.fh = fh
     sb_offset, fs.sb1, fs._c_qnx = _find_sb(fh)
     bs = fs.sb1.sb_blocksize
     if bs not in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
         raise QnxError(f"block size {bs} is not one QNX6 uses")
-    fh.seek(fs.sb1.sb_num_blocks * bs + sb_offset + c_qnx6.QNX6_SUPERBLOCK_AREA)
+    sb2_offset = fs.sb1.sb_num_blocks * bs + sb_offset + c_qnx6.QNX6_SUPERBLOCK_AREA
+    fh.seek(sb2_offset)
     fs.sb2 = fs._c_qnx.qnx6_super_block(fh)
+    fs.older = None
     if fs.sb2.sb_magic == c_qnx6.QNX6_SUPER_MAGIC and fs.sb2.sb_blocksize == bs:
-        fs.sb = fs.sb1 if fs.sb1.sb_serial >= fs.sb2.sb_serial else fs.sb2
+        newer_first = fs.sb1.sb_serial >= fs.sb2.sb_serial
+        fs.sb = fs.sb1 if newer_first else fs.sb2
+        other, other_at = (fs.sb2, sb2_offset) if newer_first else (fs.sb1, sb_offset)
+        if (other.sb_serial < fs.sb.sb_serial and other.sb_num_blocks == fs.sb.sb_num_blocks
+                and _superblock_ok(fh, other_at, fs._c_qnx.endian)):
+            fs.older = other
     else:
         fs.sb, fs.sb2 = fs.sb1, None        # the second copy is not there: the first is read (said in describe)
-    fs.ctime = datetime.datetime.fromtimestamp(fs.sb.sb_ctime, datetime.timezone.utc)
-    fs.atime = datetime.datetime.fromtimestamp(fs.sb.sb_atime, datetime.timezone.utc)
-    fs.volume_id = UUID(bytes_le=fs.sb.sb_volumeid)
     fs.block_size = bs
     size = _volume_size(fh)
     fs._volume_blocks = size // bs if size else None    # pointers past the volume are refused (_qnx6_runs)
-    fs.num_inodes = fs.sb.sb_num_inodes
-    fs.num_blocks = fs.sb.sb_num_blocks
     fs._blocks_offset = (sb_offset + c_qnx6.QNX6_SUPERBLOCK_AREA) // bs
-    fs._inodes = RunlistStream(fh, _qnx6_runs(fs, fs.sb.Inode.size, fs.sb.Inode.ptr, fs.sb.Inode.levels),
-                               fs.sb.Inode.size, bs)
-    fs._long_file = RunlistStream(fh, _qnx6_runs(fs, fs.sb.Longfile.size, fs.sb.Longfile.ptr,
-                                                 fs.sb.Longfile.levels), fs.sb.Longfile.size, bs)
-    fs.inode = lru_cache(1024)(fs.inode)
+    _qnx6_view(fs, fs.sb)
+    return fs
+
+
+def _qnx6_view(fs: QNX6, sb) -> QNX6:
+    """Set `fs` to read the tree superblock `sb` names: its inode table, long-name file and root."""
+    fs.sb = sb
+    fs.ctime = datetime.datetime.fromtimestamp(sb.sb_ctime, datetime.timezone.utc)
+    fs.atime = datetime.datetime.fromtimestamp(sb.sb_atime, datetime.timezone.utc)
+    fs.volume_id = UUID(bytes_le=sb.sb_volumeid)
+    fs.num_inodes = sb.sb_num_inodes
+    fs.num_blocks = sb.sb_num_blocks
+    bs = fs.block_size
+    fs._inodes = RunlistStream(fs.fh, _qnx6_runs(fs, sb.Inode.size, sb.Inode.ptr, sb.Inode.levels), sb.Inode.size, bs)
+    fs._long_file = RunlistStream(fs.fh, _qnx6_runs(fs, sb.Longfile.size, sb.Longfile.ptr, sb.Longfile.levels),
+                                  sb.Longfile.size, bs)
+    fs.inode = lru_cache(1024)(QNX6.inode.__get__(fs))
     fs.root = fs.inode(c_qnx6.QNX6_ROOT_INO)
     return fs
+
+
+def _qnx6_older(fs: QNX6) -> QNX6 | None:
+    """A second QNX6 reading the earlier snapshot's tree (fs.older), or None when there is none."""
+    if getattr(fs, "older", None) is None:
+        return None
+    view = QNX6.__new__(QNX6)
+    view.__dict__.update({k: v for k, v in fs.__dict__.items() if k != "inode"})
+    return _qnx6_view(view, fs.older)
+
+
+def _qnx6_bitmap(fs: QNX6) -> bytes:
+    """The current snapshot's block bitmap: bit b (least significant first in each byte, in both byte orders) is
+    block b of the file system, set while in use. Checked on the test images: the zero bits are sb_free_blocks, and
+    every live file's blocks are set."""
+    sb = fs.sb
+    return RunlistStream(fs.fh, _qnx6_runs(fs, sb.Bitmap.size, sb.Bitmap.ptr, sb.Bitmap.levels), sb.Bitmap.size,
+                         fs.block_size).read()
 
 
 # -- QNX4 --------------------------------------------------------------------------------------------------------
@@ -274,6 +347,9 @@ class QnxFS:
         self._by_ref: dict[int, Entry] = {root.inum: self.root_entry}
         self._inodes: dict[int, object] = {root.inum: root}
         self._entries: list[Entry] | None = None
+        self._slots: dict[int, list] = {}        # QNX4: a folder's slots that hold a name but are not in use
+        self._deleted_from: dict[int, tuple] = {}  # a deleted entry's ref: (the reader to read it with, its inode)
+        self._view = False                       # a reader of the earlier QNX6 snapshot (no deleted pass of its own)
 
     def describe(self) -> str:
         if self.version == 4:
@@ -317,6 +393,13 @@ class QnxFS:
                     if len(raw) != c_qnx4.QNX4_DIR_ENTRY_SIZE:
                         raise QnxError("a directory entry is cut short")
                     status = raw[-1]
+                    if raw[0] and not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK | c_qnx4.QNX4_FILE_BUSY):
+                        # a name left in a slot that is not in use: a deleted file's entry (_deleted_slots). Not a
+                        # BUSY one: QNX's dinit leaves /lost+found BUSY (0x04) with no mode, as the test image shows
+                        self._slots.setdefault(node.inum, []).append(
+                            (raw[:c_qnx4.QNX4_SHORT_NAME_MAX].split(b"\x00")[0].decode(errors="surrogateescape"),
+                             block * c_qnx4.QNX4_INODES_PER_BLOCK + i, status))
+                        continue
                     if not raw[0] or not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK):
                         continue
                     if status & c_qnx4.QNX4_FILE_LINK:
@@ -384,21 +467,27 @@ class QnxFS:
             return self._entries
         out: list[Entry] = []
         walked: set[int] = {self._root_inode.inum}
-        stack: list[tuple[str, object, int]] = [("", self._root_inode, 0)]
+        stack: list[tuple[str, object, int, bool]] = [("", self._root_inode, 0, False)]
         count = 0
+        self._next_ref = DELETED_REF
         while stack:
-            parent_path, node, depth = stack.pop()
+            parent_path, node, depth, gone = stack.pop()
             try:
                 listing = self._listdir(node)
             except (QnxError, *_READ_ERRORS) as exc:
                 self.unreadable[parent_path or "/"] = str(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
+            if self.version == 4:
+                listing = [(n, c, False) for n, c in listing] + self._deleted_slots(node, parent_path)
+            else:
+                listing = [(n, c, False) for n, c in listing]
             seen_names: set[str] = set()
-            for name, child in listing:
-                if name in (".", "..") or name in seen_names:
+            for name, child, slot_deleted in listing:
+                if name in (".", "..") or (name, slot_deleted) in seen_names:
                     continue
-                seen_names.add(name)
+                seen_names.add((name, slot_deleted))
+                deleted = gone or slot_deleted
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
                 try:
@@ -412,9 +501,21 @@ class QnxFS:
                     self.problems.append(f"{path}: not read ({exc})")
                     out.append(Entry(path, text, "other", 0, -(len(out) + 1)))
                     continue
+                if deleted:
+                    entry.deleted = True
+                    entry.note = ("deleted: its QNX4 directory entry is not in use (status "
+                                  f"{child.inode.di_status:#04x}) but still holds its name and extents"
+                                  + ("" if slot_deleted else ", in a deleted folder")
+                                  + "; its blocks may be another file's now (not checked against the bitmap). How "
+                                  "QNX itself clears an entry was not seen on a volume it wrote")
+                    self._deleted_from[self._next_ref] = (self, child)
+                    entry.ref = self._next_ref
+                    self._next_ref += 1
+                    self._by_ref[entry.ref] = entry
+                else:
+                    self._by_ref.setdefault(entry.ref, entry)
+                    self._inodes.setdefault(entry.ref, child)
                 out.append(entry)
-                self._by_ref.setdefault(entry.ref, entry)
-                self._inodes.setdefault(entry.ref, child)
                 count += 1
                 if count > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
@@ -428,9 +529,120 @@ class QnxFS:
                         self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
                     else:
                         walked.add(ref)
-                        stack.append((path, child, depth + 1))
+                        stack.append((path, child, depth + 1, deleted))
+        if self.version == 6 and not self._view:
+            self._qnx6_deleted(out)
         self._entries = out
         return out
+
+    def _deleted_slots(self, node, parent_path: str) -> list:
+        """QNX4: the slots of this folder that hold a name but are not in use, as (name, inode, True)."""
+        found = []
+        for name, inum, _status in self._slots.pop(node.inum, []):
+            try:
+                found.append((name, self.fs.inode(inum), True))
+            except _READ_ERRORS as exc:
+                self.problems.append(f"{parent_path or '/'}/{escape_component(name)}: a deleted entry not read ({exc})")
+        return found
+
+    def _qnx6_deleted(self, out: list[Entry]) -> None:
+        """QNX6: what the earlier snapshot holds that the current one does not, then inodes the table marks deleted
+        that no name reaches. Power-Safe writes each change beside the tree, then switches superblocks: the other
+        superblock (its checksum holding, its serial lower) names the tree as it was one snapshot before."""
+        live_path = {e.path: e.ref for e in out}
+        live_ref = {}
+        for e in out:
+            live_ref.setdefault(e.ref, e.path)
+        try:
+            bitmap = _qnx6_bitmap(self.fs)
+        except (QnxError, *_READ_ERRORS) as exc:
+            bitmap = None
+            self.problems.append(f"the block bitmap was not read ({exc}): deleted files' blocks not checked")
+        shown: set[int] = set()
+        try:
+            older = _qnx6_older(self.fs)
+        except (QnxError, *_READ_ERRORS) as exc:
+            older = None
+            self.problems.append(f"the earlier snapshot was not read ({exc})")
+        if older is not None:
+            view = QnxFS.__new__(QnxFS)
+            view.__dict__.update(self.__dict__)
+            view.fs, view._root_inode, view._view = older, older.root, True
+            view._entries, view.problems, view.unreadable = None, [], {}
+            view._by_ref, view._inodes, view._slots, view._deleted_from = {}, {}, {}, {}
+            then, now = older.sb.sb_serial, self.fs.sb.sb_serial
+            for e in view.entries():
+                if live_path.get(e.path) == e.ref or e.ref < 0:
+                    continue                    # the same inode at the same path: not deleted
+                node = view._inodes.get(e.ref)
+                if node is None:
+                    continue
+                where = live_ref.get(e.ref)
+                how = (f"inode {e.ref} is at {where} now (moved, renamed, or its number given again)" if where
+                       else "deleted, or renamed and deleted, since")
+                e.note = (f"in the earlier snapshot (superblock serial {then}), not in the current one ({now}): "
+                          f"{how}; read from the earlier snapshot's tree"
+                          + self._blocks_note(view, node, e, bitmap))
+                shown.add(e.ref)                # the inode number (before _add_deleted gives the entry its ref)
+                self._add_deleted(out, e, view, node)
+            for problem in view.problems:
+                self.problems.append(f"the earlier snapshot: {problem}")
+        self._marked_deleted(out, set(live_ref) | shown, bitmap)
+
+    def _marked_deleted(self, out: list[Entry], named: set[int], bitmap) -> None:
+        """QNX6 inodes whose status is QNX6_FILE_DELETED (2, as Linux's qnx6_fs.h names it) and that no name reaches,
+        at the root as "(inode N)". None of the test images holds one: whether QNX keeps them is not known."""
+        size = self.fs.sb.Inode.size
+        per = c_qnx6.QNX6_INODE_SIZE if hasattr(c_qnx6, "QNX6_INODE_SIZE") else 128
+        try:
+            self.fs._inodes.seek(0)
+            table = self.fs._inodes.read(min(size, self.fs.num_inodes * per))
+        except _READ_ERRORS as exc:
+            self.problems.append(f"the inode table was not read for deleted inodes ({exc})")
+            return
+        status_at = 8 + 6 * 4 + 2 * 2 + 16 * 4 + 1   # di_status: after di_filelevels (offset 100)
+        for n in range(len(table) // per):
+            inum = n + 1
+            if table[n * per + status_at] != c_qnx6.QNX6_FILE_DELETED or inum in named:
+                continue
+            try:
+                node = self.fs.inode(inum)
+                kind = self._kind(node)
+                e = Entry(f"/(inode {inum})", f"(inode {inum})", kind, 0 if kind == "dir" else (node.size or 0), inum,
+                          btime=_ns(node.ftime), mtime=_ns(node.mtime), ctime=_ns(node.ctime), atime=_ns(node.atime),
+                          attributes=node.mode, uid=node.uid, gid=node.gid)
+            except (QnxError, *_READ_ERRORS) as exc:
+                self.problems.append(f"inode {inum}, marked deleted, not read ({exc})")
+                continue
+            e.note = (f"inode {inum}'s status is deleted (QNX6_FILE_DELETED) and no name reaches it (its name and "
+                      "folder are unknown; listed at the root)" + self._blocks_note(self, node, e, bitmap))
+            self._add_deleted(out, e, self, node)
+
+    def _blocks_note(self, reader, node, entry: Entry, bitmap) -> str:
+        """How many of the file's blocks the current snapshot uses again (they may hold another file's data)."""
+        if entry.kind == "dir" or not entry.size or bitmap is None:
+            return ""
+        try:
+            runs = reader._runs(node)
+        except (QnxError, *_READ_ERRORS) as exc:
+            return f"; its blocks were not mapped ({exc})"
+        base = self.fs._blocks_offset
+        total = used = 0
+        for start, count in runs:
+            for b in range(start - base, start - base + count):
+                total += 1
+                used += 0 <= b < len(bitmap) * 8 and bitmap[b >> 3] >> (b & 7) & 1
+        if not used:
+            return f"; its {total} block(s) are free in the current snapshot"
+        return (f"; {used} of its {total} block(s) are in use in the current snapshot: they may hold other data now")
+
+    def _add_deleted(self, out: list[Entry], entry: Entry, reader, node) -> None:
+        entry.deleted = True
+        entry.ref = self._next_ref
+        self._next_ref += 1
+        self._deleted_from[entry.ref] = (reader, node)
+        self._by_ref[entry.ref] = entry
+        out.append(entry)
 
     def entry(self, ref: int) -> Entry:
         if self._entries is None:
@@ -447,11 +659,11 @@ class QnxFS:
             return io.BytesIO((entry.link or "").encode("utf-8", "surrogateescape"))
         if self._entries is None:
             self.entries()
-        node = self._inodes.get(entry.ref)
+        reader, node = self._deleted_from.get(entry.ref) or (self, self._inodes.get(entry.ref))
         if node is None:
             raise QnxError(f"no inode {entry.ref} in the QNX tree")
         try:
-            runs = self._runs(node)
+            runs = reader._runs(node)
             entry.runs = [(start * self.fs.block_size, count * self.fs.block_size) for start, count in runs]
             return _Reader(RunlistStream(self.fs.fh, runs, node.size, self.fs.block_size))
         except QnxError:

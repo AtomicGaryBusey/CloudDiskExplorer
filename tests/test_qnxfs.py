@@ -275,3 +275,141 @@ def test_a_qnx6_tree_of_indirect_blocks_naming_themselves_is_refused():
     began = time.monotonic()
     fs.open(entry)
     assert entry.runs == [] and time.monotonic() - began < 2
+
+
+# -- deleted files ---------------------------------------------------------------------------------------------------
+
+from cdexp.qnxfs import DELETED_REF, crc32_be  # noqa: E402
+
+SB1, SB_AREA = 0x2000, 0x1000
+
+
+def _superblocks(data, endian: str) -> tuple[int, int]:
+    blocks, size = struct.unpack_from(endian + "I", data, SB1 + 60)[0], struct.unpack_from(endian + "I", data, SB1 + 48)[0]
+    return SB1, SB1 + SB_AREA + blocks * size
+
+
+def _set_serial(data: bytearray, at: int, serial: int, endian: str) -> None:
+    struct.pack_into(endian + "Q", data, at + 8, serial)
+    struct.pack_into(endian + "I", data, at + 4, crc32_be(bytes(data[at + 8:at + 512])))
+
+
+@pytest.mark.parametrize("name", IMAGES)
+def test_the_test_images_hold_nothing_deleted(name):
+    """Fox-IT's images as QNX wrote them: nothing listed as deleted. The QNX6 ones keep an earlier snapshot (the
+    volume as formatted: only .boot, at the same inode), and both superblocks' checksums hold."""
+    fs = QnxFS(io.BytesIO(_image(name)))
+    assert not any(e.deleted for e in fs.entries()) and not fs.problems
+    if name == "qnx4":     # dinit's /lost+found: BUSY (0x04), no mode, a name: reserved, not a deleted file
+        assert QnxFS(io.BytesIO(_image(name))).fs.inode(3 * 8 + 6).inode.di_status == 0x04
+    else:
+        assert fs.fs.older is not None and fs.fs.older.sb_serial == 1 and fs.fs.sb.sb_serial == 2
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_files_only_in_the_earlier_qnx6_snapshot_are_listed_as_deleted(name):
+    """The superblocks' serials swapped (each checksum made again): the formatted volume becomes the current snapshot
+    and the full tree the earlier one, as when everything was deleted since the last snapshot."""
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    first, second = _superblocks(data, endian)
+    _set_serial(data, first, 3, endian)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert not fs.problems and ("/.boot", False) in got and ("/.boot", True) not in got
+    for path, body in FILES.items():
+        e = got[(path, True)]
+        assert e.ref >= DELETED_REF and fs.open(fs.entry(e.ref)).read() == body, path
+        assert e.note.startswith("in the earlier snapshot (superblock serial 2), not in the current one (3): deleted")
+        assert "block(s) are free in the current snapshot" in e.note
+    assert got[("/directory", True)].kind == "dir" and got[("/dir", True)].link == "directory"
+    # an earlier snapshot whose checksum fails is not read
+    struct.pack_into(endian + "I", data, second + 4, 0)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert fs.fs.older is None and not any(e.deleted for e in fs.entries())
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_a_qnx6_inode_named_elsewhere_now_says_where(name):
+    """Serials swapped as above, and the current root given a name for file.txt's inode: the earlier snapshot's
+    file.txt says where its inode is now."""
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    inum = next(e.ref for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt")
+    first, _second = _superblocks(data, endian)
+    _set_serial(data, first, 3, endian)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    (block, count), = fs._runs(fs._root_inode)
+    free = next(at for at in range(block * 1024, (block + count) * 1024, 32) if not any(data[at:at + 32]))
+    struct.pack_into(endian + "IB", data, free, inum, 9)
+    data[free + 5:free + 14] = b"moved.txt"
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert ("/moved.txt", False) in got
+    assert f"inode {inum} is at /moved.txt now (moved, renamed, or its number given again)" in \
+        got[("/file.txt", True)].note
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_a_qnx6_inode_marked_deleted_that_no_name_reaches(name):
+    """file.txt's slot cleared and its inode's status set to QNX6_FILE_DELETED (2): listed at the root."""
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    inum = next(e.ref for e in fs.entries() if e.path == "/file.txt")
+    at = _root_slot(bytes(data), name, b"file.txt")
+    struct.pack_into(endian + "I", data, at, 0)
+    (table, _count), *_ = fs.fs._inodes.runlist
+    data[table * 1024 + (inum - 1) * 128 + 101] = 2                     # di_status
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    e = next(e for e in fs.entries() if e.deleted)
+    assert e.path == f"/(inode {inum})" and fs.open(fs.entry(e.ref)).read() == FILES["/file.txt"]
+    assert "status is deleted (QNX6_FILE_DELETED)" in e.note and "in use in the current snapshot" in e.note
+
+
+def _qnx4_slot(data: bytes, wanted: bytes) -> int:
+    fs = QnxFS(io.BytesIO(data))
+    for block, count in fs._runs(fs._root_inode):
+        for at in range(block * 512, (block + count) * 512, 64):
+            if data[at:at + len(wanted) + 1] == wanted + b"\x00":
+                return at
+    raise AssertionError(wanted)
+
+
+def test_qnx4_entries_not_in_use_that_keep_their_names():
+    """file.txt's and directory's status bytes cleared, the rest of each entry kept: both listed as deleted, the
+    folder's file under it, with their contents."""
+    data = bytearray(_image("qnx4"))
+    for name in (b"file.txt", b"directory"):
+        data[_qnx4_slot(bytes(data), name) + 63] = 0                    # di_status
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert ("/file.txt", False) not in got and ("/directory", False) not in got
+    gone = got[("/file.txt", True)]
+    assert fs.open(fs.entry(gone.ref)).read() == FILES["/file.txt"] and "status 0x00" in gone.note
+    assert got[("/directory", True)].kind == "dir"
+    inner = got[("/directory/another.txt", True)]
+    assert fs.open(inner).read() == FILES["/directory/another.txt"] and "in a deleted folder" in inner.note
+    refs = [e.ref for e in fs.entries()]
+    assert len(refs) == len(set(refs))
+
+
+@pytest.mark.parametrize("name", IMAGES)
+def test_deleted_qnx_entries_through_the_index(name, env):
+    """Through the index: the deleted entries' notes kept as recovery_note, their contents read by ref."""
+    from cdexp import files
+    from cdexp.gui.state import entry_json
+
+    data = bytearray(_image(name))
+    if name == "qnx4":
+        data[_qnx4_slot(bytes(data), b"file.txt") + 63] = 0
+    else:
+        endian = "<" if name.endswith("le") else ">"
+        _set_serial(data, _superblocks(data, endian)[0], 3, endian)
+    path = env / f"{name}-deleted.img"
+    path.write_bytes(bytes(data))
+    session = cli.Session(__import__("argparse").Namespace(disk=str(path), volume="auto"))
+    row = next(r for r in session.index.lookup_all("/file.txt") if r["deleted"])
+    assert b"".join(files.stream(session.volume, session.disk, row)) == FILES["/file.txt"]
+    assert entry_json(row, "qnx")["recovery_note"]
+    session.close()

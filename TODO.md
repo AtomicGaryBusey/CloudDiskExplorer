@@ -758,8 +758,13 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   toward device/firmware images. *Fixture:* `mkfs.ubifs` + `ubinize` (mtd-utils); YAFFS2 via `mkyaffs2image`.
 - **QNX4 / QNX6 (Power-Safe)** — **done 2026-11-20** (`cdexp/qnxfs.py`, with `dissect.qnxfs` 1.2's structures;
   `tests/test_qnxfs.py` on Fox-IT's three test images, `tests/fixtures/qnx-SOURCE.txt`). cdexp walks the extent
-  chains, block trees and directories itself (three dissect.qnxfs bugs, in the upstream table). Left: deleted files
-  (QNX6 keeps deleted inodes, `QNX6_FILE_DELETED`, and cleared directory slots; QNX4 clears a slot's status); the Audi
+  chains, block trees and directories itself (three dissect.qnxfs bugs, in the upstream table). (Done 2026-11-21:
+  deleted files: QNX6's earlier snapshot, read under its other superblock when its checksum holds, and inodes marked
+  `QNX6_FILE_DELETED` that no name reaches; QNX4's entries not in use that keep their names, BUSY ones left out as
+  dinit's /lost+found showed. Tested on edited copies: the images hold no deleted file. Not done: QNX6 directory
+  slots cleared with a name left (no name to tie to an inode), and QNX4's bitmap check of a deleted file's blocks.)
+  To check on a volume QNX wrote: what its rm leaves (a QNX4 slot's status and name, a QNX6 inode's status), from a
+  QNX SDK or device image. Left: the Audi
   MMI 3G superblock layout (`qnx6_mmi_super_block`, mounted by Linux with `mmi_fs`) is not tried; a fixture from a
   real QNX device or SDK (the three images are small and made by QNX, but hold no fragmented file: the two-extent
   QNX4 file and the cleared QNX6 slot of the tests are made by editing them).

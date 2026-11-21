@@ -86,7 +86,17 @@ program a hook runs is always shown, only its arguments withheld.
   indexes are built again. Tested on hand-made nodes only: none of the three JFFS2 test images holds a deleted file's
   nodes (the kernel's garbage collection erased them in the one Linux wrote), so a new Linux-written image is to be
   made (TODO).
-- **Fixed (the commit security review of b1962f48):** deleted JFFS2 folders nested in deleted folders were walked
+- **Added:** deleted QNX files. QNX6 (Power-Safe) keeps the tree one snapshot back under its other superblock: when
+  that superblock's checksum holds (crc32_be, as Linux checks it) and its serial is lower, its tree is read too, and
+  what it holds that the current one does not is listed as deleted, with its contents, where its inode is now when
+  it was moved, and how many of its blocks the current snapshot's bitmap uses again (the bitmap's bit order and the
+  checksum checked on the test images: the zero bits are `sb_free_blocks`). An inode marked `QNX6_FILE_DELETED`
+  that no name reaches is listed at the root as `(inode N)`. QNX4: an entry not in use that still holds its name and
+  extents is listed as deleted, with its folder's names; a BUSY entry is not (dinit leaves `/lost+found` BUSY with
+  no mode on the test image, which a first try listed as deleted). `stat`'s `recovered`, the API's `recovery_note`
+  (feature `qnx-deleted`); QNX indexes are built again. The test images hold no deleted file (their earlier
+  snapshot is the volume as formatted), so this is tested on edited copies; what QNX's own `rm` leaves is not seen.
+ deleted JFFS2 folders nested in deleted folders were walked
   to any depth, each path longer than the last; they now stop at the same 256 levels as the live tree, and say so.
 - **Fixed:** on ReiserFS, F2FS, EROFS, SquashFS, Btrfs, VMFS, UFS, QNX, CramFS and JFFS2, `stat` and the GUI read a
   file's POSIX mode as Windows attributes: a `0644` file showed as "system, archive, temporary". It is shown as a

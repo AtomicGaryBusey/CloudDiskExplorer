@@ -70,7 +70,10 @@ UDF_READER = "1"
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
 JFFS2_READER = "1"
-RECOVERY_NOTE_FS = ("jffs2",)   # readers whose deleted entries' notes are indexed (`recovery_note`)
+# QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
+# deleted, QNX4's entries not in use) listed, with their notes.
+QNX_READER = "1"
+RECOVERY_NOTE_FS = ("jffs2", "qnx")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -158,7 +161,7 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader')"))
+                                    "'jffs2_reader', 'qnx_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -169,6 +172,8 @@ class Index:
             return False   # deleted identifiers given another entry's times: built again (UDF volumes only)
         if meta.get("fs_type") == "jffs2" and meta.get("jffs2_reader") != JFFS2_READER:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
+        if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
+            return False   # deleted files not listed: built again (QNX volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -314,6 +319,7 @@ class Index:
         info["fat_reader"] = FAT_READER
         info["udf_reader"] = UDF_READER
         info["jffs2_reader"] = JFFS2_READER
+        info["qnx_reader"] = QNX_READER
         info["built_at"] = str(int(time.time()))
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()

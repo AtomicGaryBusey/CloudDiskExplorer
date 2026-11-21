@@ -317,8 +317,14 @@ keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file syst
 units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
 folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,
 block trees and directories itself, as dissect.qnxfs 1.2 reads no QNX4 file of more than one extent and ends a QNX6
-listing at a cleared slot; deleted files are not recovered. Checked on Fox-IT's dissect.qnxfs test images only, not
-yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (its default subvolume), VMFS 5 and 6, and
+listing at a cleared slot. Deleted files: on QNX6, Power-Safe keeps the tree one snapshot back under its other
+superblock, and what that tree holds that the current one does not is listed as deleted (with its contents, read
+from that tree; `stat`'s `recovered` says how many of its blocks the current snapshot uses again, and where its inode
+is now when it was moved), as is an inode marked deleted that no name reaches, at the root as `(inode N)`; on QNX4, an
+entry not in use that still holds its name and extents. Only one snapshot back is kept, so a file made and deleted
+before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
+the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
+edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (its default subvolume), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
 UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
