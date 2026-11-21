@@ -84,6 +84,10 @@ program a hook runs is always shown, only its arguments withheld.
   extents (none for a file kept in its descriptor, on another LVM device, or of more than 65,536 blocks). Checked on
   the test images: every file's runs, read from the volume, are its bytes (1 Btrfs, 8 UFS, 18 VMFS files), and
   `owner` names the file at a byte of its runs.
+- **Fixed (the commit security review of 6b8ee84):** a crafted QNX6 block tree whose leaves never came (indirect
+  blocks naming one another, five levels) was read with no end, as only leaf blocks were counted; and a directory's
+  tree was walked for its whole stated size, not the 64 MiB read of it. Now no indirect block is read twice nor
+  more of them than the size needs, the first unused pointer ends the tree, and pointers past the volume are refused.
 - **Tested:** the full suite with QNX in (on 46694c44 and this change): 192 files, 3,337 passed, 27 skipped, none
   failed; no warning of cdexp's own (regipy's DeprecationWarning only).
 - **Added:** QNX4 and QNX6 (Power-Safe) volumes, the file systems of QNX devices (car head units and instrument

@@ -239,3 +239,39 @@ def test_a_crafted_superblock_tree_is_named_not_walked(env):
     vol, = volumes(cli.open_any(str(path)))
     assert vol.fs_type is None and "QNX4 or QNX6" in (getattr(vol, "unreadable", None) or str(vars(vol)))
     assert time.monotonic() - began < 5
+
+
+def test_a_qnx6_tree_of_indirect_blocks_naming_themselves_is_refused():
+    """The commit security review of 6b8ee84: only leaf blocks were counted, so a tree of indirect blocks whose
+    leaves never came (pointers back to the indirect blocks, five levels) read blocks with no end. An indirect
+    block is read once at most, the first unused pointer ends the tree, and a directory's tree is walked only as
+    far as the bytes read of it."""
+    data = bytearray(_image("qnx6-le"))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    node = fs._inodes[next(e.ref for e in fs.entries() if e.path == "/file.txt")]
+    offset, place = (node.inum - 1) * 128, None
+    for block, count in fs.fs._inodes.runlist:
+        if offset < count * 1024:
+            place = block * 1024 + offset
+            break
+        offset -= count * 1024
+    free = 400                                                          # a block of the file system holding zeros
+    at = (fs.fs._blocks_offset + free) * 1024
+    assert not any(data[at:at + 1024])
+    struct.pack_into("<256I", data, at, *([free] * 256))               # every pointer names this block again
+    struct.pack_into("<16I", data, place + 36, *([free] + [0xFFFFFFFF] * 15))
+    data[place + 100] = 5                                               # five levels
+    struct.pack_into("<Q", data, place, 1 << 40)                       # and a terabyte to read
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    entry = next(e for e in fs.entries() if e.path == "/file.txt")
+    began = time.monotonic()
+    with pytest.raises(QnxError, match="named twice"):
+        fs.open(entry).read(10)
+    assert time.monotonic() - began < 2
+    # the same tree full of unused pointers ends at the first
+    struct.pack_into("<256I", data, at, *([0xFFFFFFFF] * 256))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    entry = next(e for e in fs.entries() if e.path == "/file.txt")
+    began = time.monotonic()
+    fs.open(entry)
+    assert entry.runs == [] and time.monotonic() - began < 2

@@ -114,32 +114,48 @@ def _volume_size(fh) -> int | None:
 
 def _qnx6_runs(fs: QNX6, size: int, pointers, levels: int) -> list[tuple[int, int]]:
     """A QNX6 block tree's runs, in blocks from the volume's start: only the blocks `size` needs, at most
-    QNX6_PTR_MAX_LEVELS levels, each pointer inside the file system's blocks."""
+    QNX6_PTR_MAX_LEVELS levels, each pointer inside the file system's blocks and the volume. The first unused pointer
+    ends the tree; no indirect block is read twice, nor more of them than `size` could need (the commit security
+    review of 6b8ee84: a tree whose leaves were all unused pointers read indirect blocks with no end)."""
     if levels > c_qnx6.QNX6_PTR_MAX_LEVELS:
         raise QnxError(f"a block tree of {levels} levels (QNX6 has at most {c_qnx6.QNX6_PTR_MAX_LEVELS})")
     bs = fs.block_size
-    left = [-(-max(size, 0) // bs)]
+    blocks = -(-max(size, 0) // bs)
+    left = [blocks]
     runs: list = []
     per_block = bs // 4
+    budget = [16 + levels * (blocks // per_block + 1)]      # indirect blocks a tree of `blocks` leaves needs, and more
+    seen: set[int] = set()
+    done = [False]
+    limit = getattr(fs, "_volume_blocks", None)
 
     def place(ptr: int) -> int:
-        if ptr >= fs.num_blocks:
-            raise QnxError(f"block pointer {ptr} past the file system's {fs.num_blocks} blocks")
+        if ptr >= fs.num_blocks or (limit is not None and fs._blocks_offset + ptr >= limit):
+            raise QnxError(f"block pointer {ptr} past the file system's blocks or the volume")
         return fs._blocks_offset + ptr
 
     def walk(ptrs, level: int) -> None:
         for ptr in ptrs:
-            if left[0] <= 0 or ptr == NO_BLOCK:
+            if done[0] or left[0] <= 0:
+                return
+            if ptr == NO_BLOCK:
+                done[0] = True              # the tree's end: no block after an unused pointer
                 return
             if level == 0:
                 _merge(runs, place(ptr), 1)
                 left[0] -= 1
-            else:
-                fs.fh.seek(place(ptr) * bs)
-                raw = fs.fh.read(bs)
-                if len(raw) < bs:
-                    raise QnxError(f"indirect block {ptr} is cut short")
-                walk(struct.unpack(f"{fs._c_qnx.endian}{per_block}I", raw), level - 1)
+                continue
+            if ptr in seen:
+                raise QnxError(f"indirect block {ptr} is named twice in one block tree")
+            seen.add(ptr)
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise QnxError(f"more indirect blocks than {blocks} blocks of data need")
+            fs.fh.seek(place(ptr) * bs)
+            raw = fs.fh.read(bs)
+            if len(raw) < bs:
+                raise QnxError(f"indirect block {ptr} is cut short")
+            walk(struct.unpack(f"{fs._c_qnx.endian}{per_block}I", raw), level - 1)
 
     walk(pointers, levels)
     return runs
@@ -164,6 +180,8 @@ def _open_qnx6(fh) -> QNX6:
     fs.atime = datetime.datetime.fromtimestamp(fs.sb.sb_atime, datetime.timezone.utc)
     fs.volume_id = UUID(bytes_le=fs.sb.sb_volumeid)
     fs.block_size = bs
+    size = _volume_size(fh)
+    fs._volume_blocks = size // bs if size else None    # pointers past the volume are refused (_qnx6_runs)
     fs.num_inodes = fs.sb.sb_num_inodes
     fs.num_blocks = fs.sb.sb_num_blocks
     fs._blocks_offset = (sb_offset + c_qnx6.QNX6_SUPERBLOCK_AREA) // bs
@@ -266,15 +284,18 @@ class QnxFS:
 
     # -- runs and streams --
 
-    def _runs(self, node) -> list:
+    def _runs(self, node, limit: int | None = None) -> list:
+        """The node's runs, for its size, or for `limit` bytes of it (a directory's MAX_DIR_BYTES)."""
         if self.version == 4:
-            return _cut(_qnx4_runs(self.fs, node, self._volume_blocks), node.size, self.fs.block_size)
+            size = node.size if limit is None else min(node.size, limit)
+            return _cut(_qnx4_runs(self.fs, node, self._volume_blocks), size, self.fs.block_size)
         inode = node.inode
-        return _qnx6_runs(self.fs, node.size, inode.di_block_ptr, inode.di_filelevels)
+        return _qnx6_runs(self.fs, node.size if limit is None else min(node.size, limit), inode.di_block_ptr,
+                          inode.di_filelevels)
 
     def _stream(self, node, limit: int | None = None):
         size = node.size if limit is None else min(node.size, limit)
-        return RunlistStream(self.fs.fh, self._runs(node), size, self.fs.block_size)
+        return RunlistStream(self.fs.fh, self._runs(node, limit), size, self.fs.block_size)
 
     # -- directories --
 
@@ -286,7 +307,7 @@ class QnxFS:
         if self.version == 4:
             remaining = min(node.size, MAX_DIR_BYTES) // c_qnx4.QNX4_DIR_ENTRY_SIZE
             fh = self.fs.fh
-            for block, count in self._runs(node):
+            for block, count in self._runs(node, MAX_DIR_BYTES):
                 for i in range(count * c_qnx4.QNX4_INODES_PER_BLOCK):
                     if remaining <= 0:
                         return out
