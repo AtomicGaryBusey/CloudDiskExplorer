@@ -230,6 +230,37 @@ def _first_node(image, limit: int = 1 << 16) -> int | None:
     return found
 
 
+def whole_across_oob(image, page: int, oob: int) -> int:
+    """How many directory entries and inodes in the whole image as it is have every CRC holding (header, node, and
+    an inode's data) and lie across one of a layout's out-of-band areas: in a NAND dump there are none (the
+    out-of-band bytes in one cut it), so any are a sign the image is not one, and stripping would drop them. At most
+    MAX_NODES magic numbers are looked at (the commit security review of 39200dd3: the layout was chosen from a
+    sample, and nodes past it were not looked at)."""
+    unit, count, hits = page + oob, 0, 0
+    for order in ("<", ">"):
+        magic = struct.pack(order + "H", MAGIC)
+        at = image.find(magic)
+        while 0 <= at <= len(image) - 68 and hits < MAX_NODES:
+            hits += 1
+            if at % 4 == 0 and _order_at(bytes(image[at:at + 12])) == order:
+                kind, total = struct.unpack_from(order + "HI", image, at + 2)
+                kind |= ACCURATE
+                inside = at % unit
+                if kind in (DIRENT, INODE) and at + total <= len(image) and (inside >= page or inside + total > page):
+                    end, stored = (32, 32) if kind == DIRENT else (60, 64)
+                    if crc(image[at:at + end]) == struct.unpack_from(order + "I", image, at + stored)[0]:
+                        if kind == DIRENT:
+                            count += 1
+                        else:
+                            csize, data_crc = struct.unpack_from(order + "I", image, at + 48)[0], \
+                                struct.unpack_from(order + "I", image, at + 60)[0]
+                            if INODE_HEAD + csize <= total and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) \
+                                    == data_crc:
+                                count += 1
+            at = image.find(magic, at + 1)
+    return count
+
+
 def nand_layout(image) -> tuple[tuple[int, int] | None, tuple[int, int]]:
     """((page, out-of-band size) or None, the image's own (score, seen)): a NAND dump with its out-of-band areas
     interleaved is told by a sample of NAND_SAMPLE_PAGES pages from its first magic number on. A layout is taken
@@ -329,6 +360,14 @@ class JFFS2:
         fh.seek(0)
         self.image = fh.read(size)
         self.nand, plain = nand_layout(self.image)   # (page, out-of-band bytes) of a NAND dump with them interleaved
+        if self.nand is not None:
+            across = whole_across_oob(self.image, *self.nand)
+            if across:
+                self.problems.append(
+                    f"the volume looks like a NAND dump of {self.nand[0]}-byte pages with {self.nand[1]} bytes out of "
+                    f"band each, but {across} directory entries and inodes with every CRC holding lie across those "
+                    "out-of-band areas, which a NAND dump cannot have: read as it is, so as not to drop them")
+                self.nand = None
         if self.nand is not None:
             data = nand_strip(self.image, *self.nand)
             self.image = None                        # the dump let go first: never more than two copies held

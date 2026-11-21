@@ -603,3 +603,18 @@ def test_nand_layouts_are_chosen_from_a_bounded_sample(monkeypatch):
     nodes = _node(o, 0x2003, b"") + _dirent(o, 1, 1, 2, b"f") + _inode(o, 2, 1, 5, 0, b"hello")
     J.JFFS2(io.BytesIO(nodes + b"\xff" * (2112 * 8 - len(nodes))))
     assert stripped == []
+
+
+def test_whole_nodes_across_out_of_band_areas_keep_a_dump_as_it_is():
+    """A crafted image that looks like a NAND dump in the sample that chooses a layout, with a whole inode past it
+    lying across an out-of-band area (which a NAND dump cannot have): read as it is, and said, so stripping does
+    not drop that node (the commit security review of 39200dd3)."""
+    image = bytearray(_image("jffs2-nand"))
+    unit = 2048 + 64
+    node = _inode("<", 77, 1, 5, 0, b"plain") + _dirent("<", 1, 1, 77, b"hidden.txt")
+    at = (len(image) // unit - 2) * unit + 2048 - 40              # near the end, across the page's out-of-band area
+    image[at:at + len(node)] = node
+    assert J.whole_across_oob(bytes(image), 2048, 64) >= 1
+    fs = J.JFFS2(io.BytesIO(bytes(image)))
+    assert fs.nand is None and any("which a NAND dump cannot have" in p for p in fs.problems)
+    assert any(e.path == "/hidden.txt" for e in fs.entries())
