@@ -413,3 +413,54 @@ def test_deleted_qnx_entries_through_the_index(name, env):
     assert b"".join(files.stream(session.volume, session.disk, row)) == FILES["/file.txt"]
     assert entry_json(row, "qnx")["recovery_note"]
     session.close()
+
+
+# -- limits on deleted files (the commit security review of 47250202) -------------------------------------------------
+
+def test_bits_set_counts_ranges_as_bit_by_bit_does():
+    import random
+
+    from cdexp.qnxfs import _bits_set
+
+    rnd = random.Random(7)
+    bitmap = bytes(rnd.randrange(256) for _ in range(64))
+    for _ in range(500):
+        start, count = rnd.randrange(0, 600), rnd.randrange(0, 200)
+        want = sum(1 for b in range(start, start + count) if b < 512 and bitmap[b >> 3] >> (b & 7) & 1)
+        assert _bits_set(bitmap, start, count) == want
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_a_crafted_bitmap_size_is_read_only_as_far_as_the_blocks_need(name):
+    from cdexp.qnxfs import _qnx6_bitmap
+
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    for copy in _superblocks(data, endian):
+        bitmap_node = copy + 72 + 80                                     # the Bitmap root node, after Inode's 80 bytes
+        struct.pack_into(endian + "Q", data, bitmap_node, 1 << 40)       # its size
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert len(_qnx6_bitmap(fs.fs)) == -(-fs.fs.num_blocks // 8)
+
+
+def test_deleted_entries_count_toward_the_entry_limit(monkeypatch):
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")                # everything deleted since the snapshot
+    monkeypatch.setattr(Q, "MAX_ENTRIES", 3)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    entries = fs.entries()
+    assert len(entries) == 3 and sum(p.startswith("more than 3 entries") for p in fs.problems) == 1
+
+
+def test_the_bitmap_check_has_a_budget_for_all_deleted_files(monkeypatch):
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")
+    monkeypatch.setattr(Q, "MAX_MAPPED_BLOCKS", 1)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    notes = [e.note for e in fs.entries() if e.deleted and e.kind == "file"]
+    assert any("not checked against the bitmap" in n for n in notes)
+    assert sum("not checked against the bitmap" in p for p in fs.problems) == 1

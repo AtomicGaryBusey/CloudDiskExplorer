@@ -86,6 +86,11 @@ program a hook runs is always shown, only its arguments withheld.
   indexes are built again. Tested on hand-made nodes only: none of the three JFFS2 test images holds a deleted file's
   nodes (the kernel's garbage collection erased them in the one Linux wrote), so a new Linux-written image is to be
   made (TODO).
+- **Fixed (the commit security review of 47250202):** on a crafted QNX6 volume, deleted-file listing read the block
+  bitmap at whatever size the superblock gave (now only as far as the volume's blocks need), read the inode table
+  whole (now 1 MiB at a time), added deleted entries past the 10,000,000-entry limit (live and deleted now count
+  together), and checked deleted files' blocks against the bitmap one by one with no total limit (now by range, and
+  at most 2^26 blocks in all, then said).
 - **Added:** deleted QNX files. QNX6 (Power-Safe) keeps the tree one snapshot back under its other superblock: when
   that superblock's checksum holds (crc32_be, as Linux checks it) and its serial is lower, its tree is read too, and
   what it holds that the current one does not is listed as deleted, with its contents, where its inode is now when

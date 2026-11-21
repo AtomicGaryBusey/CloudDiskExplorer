@@ -64,6 +64,8 @@ MAX_DEPTH = 256
 MAX_LINK = 4096                 # a symlink target longer than this (a crafted image) is not read into memory
 MAX_RUNS = 1_000_000            # runs of one file; past it the file is not read
 MAX_DIR_BYTES = 64 << 20        # bytes of one directory read for its entries
+MAX_MAPPED_BLOCKS = 1 << 26     # deleted files' blocks checked against the bitmap, in all (then the check is left out)
+TABLE_PIECE = 1 << 20           # bytes of the inode table scanned at a time for deleted inodes
 NO_BLOCK = 0xFFFFFFFF           # an unused QNX6 block pointer
 
 _READ_ERRORS = (_DissectQnxError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
@@ -263,8 +265,20 @@ def _qnx6_bitmap(fs: QNX6) -> bytes:
     block b of the file system, set while in use. Checked on the test images: the zero bits are sb_free_blocks, and
     every live file's blocks are set."""
     sb = fs.sb
-    return RunlistStream(fs.fh, _qnx6_runs(fs, sb.Bitmap.size, sb.Bitmap.ptr, sb.Bitmap.levels), sb.Bitmap.size,
-                         fs.block_size).read()
+    # only the bytes the file system's blocks need, whatever size the superblock gives (the commit security review
+    # of 47250202: a crafted size was read whole)
+    size = min(sb.Bitmap.size, -(-fs.num_blocks // 8))
+    return RunlistStream(fs.fh, _qnx6_runs(fs, size, sb.Bitmap.ptr, sb.Bitmap.levels), size, fs.block_size).read()
+
+
+def _bits_set(bitmap: bytes, start: int, count: int) -> int:
+    """How many of bits start .. start + count - 1 are set (least significant bit first); bits past the end are 0."""
+    end = min(start + count, len(bitmap) * 8)
+    if start >= end:
+        return 0
+    first, last = start >> 3, (end - 1) >> 3
+    value = int.from_bytes(bitmap[first:last + 1], "little") >> (start - first * 8)
+    return (value & ((1 << (end - start)) - 1)).bit_count()
 
 
 # -- QNX4 --------------------------------------------------------------------------------------------------------
@@ -470,6 +484,7 @@ class QnxFS:
         stack: list[tuple[str, object, int, bool]] = [("", self._root_inode, 0, False)]
         count = 0
         self._next_ref = DELETED_REF
+        self._mapped, self._said_full = 0, False
         while stack:
             parent_path, node, depth, gone = stack.pop()
             try:
@@ -520,7 +535,7 @@ class QnxFS:
                 if count > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
                     self._entries = out
-                    return out
+                    return out                  # no deleted pass: the limit is reached
                 if kind == "dir":
                     if ref in walked:
                         self.problems.append(f"{path}: a directory (inode {ref}) already walked; listed but not "
@@ -530,6 +545,7 @@ class QnxFS:
                     else:
                         walked.add(ref)
                         stack.append((path, child, depth + 1, deleted))
+        self._count, self._said_full = count, False
         if self.version == 6 and not self._view:
             self._qnx6_deleted(out)
         self._entries = out
@@ -572,6 +588,8 @@ class QnxFS:
             view._by_ref, view._inodes, view._slots, view._deleted_from = {}, {}, {}, {}
             then, now = older.sb.sb_serial, self.fs.sb.sb_serial
             for e in view.entries():
+                if self._full():
+                    break
                 if live_path.get(e.path) == e.ref or e.ref < 0:
                     continue                    # the same inode at the same path: not deleted
                 node = view._inodes.get(e.ref)
@@ -592,19 +610,26 @@ class QnxFS:
     def _marked_deleted(self, out: list[Entry], named: set[int], bitmap) -> None:
         """QNX6 inodes whose status is QNX6_FILE_DELETED (2, as Linux's qnx6_fs.h names it) and that no name reaches,
         at the root as "(inode N)". None of the test images holds one: whether QNX keeps them is not known."""
-        size = self.fs.sb.Inode.size
         per = c_qnx6.QNX6_INODE_SIZE if hasattr(c_qnx6, "QNX6_INODE_SIZE") else 128
-        try:
-            self.fs._inodes.seek(0)
-            table = self.fs._inodes.read(min(size, self.fs.num_inodes * per))
-        except _READ_ERRORS as exc:
-            self.problems.append(f"the inode table was not read for deleted inodes ({exc})")
-            return
+        size = min(self.fs.sb.Inode.size, self.fs.num_inodes * per) // per * per
         status_at = 8 + 6 * 4 + 2 * 2 + 16 * 4 + 1   # di_status: after di_filelevels (offset 100)
-        for n in range(len(table) // per):
-            inum = n + 1
-            if table[n * per + status_at] != c_qnx6.QNX6_FILE_DELETED or inum in named:
-                continue
+        marked = []
+        # read in pieces (the commit security review of 47250202: the table was read whole)
+        for piece_at in range(0, size, TABLE_PIECE):
+            try:
+                self.fs._inodes.seek(piece_at)
+                piece = self.fs._inodes.read(min(TABLE_PIECE, size - piece_at))
+            except _READ_ERRORS as exc:
+                self.problems.append(f"the inode table was not read for deleted inodes ({exc})")
+                break
+            for k in range(len(piece) // per):
+                if piece[k * per + status_at] == c_qnx6.QNX6_FILE_DELETED:
+                    inum = (piece_at // per) + k + 1
+                    if inum not in named and len(marked) < MAX_ENTRIES:
+                        marked.append(inum)
+        for inum in marked:
+            if self._full():
+                return
             try:
                 node = self.fs.inode(inum)
                 kind = self._kind(node)
@@ -627,16 +652,29 @@ class QnxFS:
         except (QnxError, *_READ_ERRORS) as exc:
             return f"; its blocks were not mapped ({exc})"
         base = self.fs._blocks_offset
-        total = used = 0
-        for start, count in runs:
-            for b in range(start - base, start - base + count):
-                total += 1
-                used += 0 <= b < len(bitmap) * 8 and bitmap[b >> 3] >> (b & 7) & 1
+        total = sum(count for _start, count in runs)
+        self._mapped += total
+        if self._mapped > MAX_MAPPED_BLOCKS:   # a total budget across all deleted files (security review of 47250202)
+            if self._mapped - total <= MAX_MAPPED_BLOCKS:
+                self.problems.append(f"deleted files' blocks past {MAX_MAPPED_BLOCKS} in all not checked against the "
+                                     "bitmap")
+            return "; its blocks were not checked against the bitmap (the limit for all deleted files was reached)"
+        used = sum(_bits_set(bitmap, start - base, count) for start, count in runs if start >= base)
         if not used:
             return f"; its {total} block(s) are free in the current snapshot"
         return (f"; {used} of its {total} block(s) are in use in the current snapshot: they may hold other data now")
 
+    def _full(self) -> bool:
+        """MAX_ENTRIES reached, live and deleted together (said once)."""
+        if self._count < MAX_ENTRIES:
+            return False
+        if not self._said_full:
+            self._said_full = True
+            self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+        return True
+
     def _add_deleted(self, out: list[Entry], entry: Entry, reader, node) -> None:
+        self._count += 1
         entry.deleted = True
         entry.ref = self._next_ref
         self._next_ref += 1
