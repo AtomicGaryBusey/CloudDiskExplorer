@@ -84,11 +84,18 @@ program a hook runs is always shown, only its arguments withheld.
   extents (none for a file kept in its descriptor, on another LVM device, or of more than 65,536 blocks). Checked on
   the test images: every file's runs, read from the volume, are its bytes (1 Btrfs, 8 UFS, 18 VMFS files), and
   `owner` names the file at a byte of its runs.
+- **Tested:** the full suite on 150531d0, all 191 files in four parts: 3,301 passed, 27 skipped, none failed (macOS,
+  23 minutes; temp at most 7.1 GB, free never under 78 GiB).
+- **Fixed:** `VmdkComposite` and `VdiDisk` raised from `close()` when Python closed one whose opening had failed
+  before its files were set (two warnings in that run); `close()` now closes only what was opened. Checked with
+  those warnings made errors.
 - **Fixed (the commit security review of efbfd4d):** a Btrfs file's runs were capped only after each extent, so a
   chunk with a crafted tiny stripe length split one extent into as many pieces as it had bytes first. Each piece
   now counts against the cap, and a stripe shorter than a sector is refused (no runs; the file still reads).
-- **Fixed:** UFS files that end in a hole (truncated past their data) read the volume's first fragment, the boot
-  area, there: dissect.ffs gives such a hole as fragment 0. They read zeros now.
+- **Fixed:** a UFS inode whose size runs past its last allocated block (a hole at its end) read the volume's first
+  block there: dissect.ffs gives such a hole as fragment 0. It reads zeros now. FreeBSD and NetBSD never write such
+  a file (`ffs_truncate` allocates the block holding a grown file's last byte), so only a crafted or damaged inode
+  has one; reproduced through dissect.ffs 3.12 on the makefs test image with an inode's size grown.
 - **Fixed:** `allocated` (`find`, `ls`, `diff-root`) was null for every FAT file: a FAT file's clusters are its
   stream's runlist, not volume runs. It is now the bytes of its FAT chain, checked against dissect.fat's walk on
   three FAT images. Found by checking `allocated` against each file's bytes on every file system with a test image:

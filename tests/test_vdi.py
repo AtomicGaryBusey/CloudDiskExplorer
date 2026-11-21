@@ -170,3 +170,15 @@ def test_a_snapshots_ranges_are_intersected_in_one_pass():
     assert time.monotonic() - began < 10
     # each even block the child's own, each odd one the parent's first 256 bytes: joined, n / 2 ranges
     assert ranges[:2] == [(0, 768), (1024, 1792)] and len(ranges) == n // 2
+
+
+def test_close_after_a_failed_open_does_not_raise():
+    """The full suite of 2026-11-20 warned twice: an object whose __init__ failed before its file handles were set
+    was closed by IOBase.__del__, and close() raised AttributeError. Nothing to close then; close() says nothing."""
+    from cdexp.vdi import VdiDisk
+    from cdexp.vmdk import VmdkComposite
+
+    for cls in (VdiDisk, VmdkComposite):
+        half = cls.__new__(cls)
+        half.close()
+        assert half.closed

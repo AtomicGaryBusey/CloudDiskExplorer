@@ -290,9 +290,13 @@ class VdiDisk(io.RawIOBase):
         return text + (f"; description {self.description[:100]!r}" if self.description else "")
 
     def close(self):
+        # also from IOBase.__del__ after an __init__ that failed before fh or parent was set (a warning in the full
+        # suite of 2026-11-20)
         try:
-            self.fh.close()
-            if self.parent is not None:
-                self.parent.close()
+            if getattr(self, "fh", None) is not None:
+                self.fh.close()
+            closing = getattr(getattr(self, "parent", None), "close", None)
+            if closing is not None:
+                closing()
         finally:
             super().close()

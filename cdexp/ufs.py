@@ -198,8 +198,8 @@ class UfsFS:
                 entry.runs = [(None if start is None else start * self.fs.fragment_size,
                                count * self.fs.fragment_size) for start, count in placed]
                 # dissect.ffs gives a hole at the file's end as fragment 0 (its run list keeps a hole as None only
-                # when data follows it), so the end of a file truncated past its data read the boot area: read with
-                # the holes as holes
+                # when data follows it), so an inode whose size runs past its last block (crafted or damaged: the
+                # BSD kernels never write one) read the volume's first block there: read with holes as holes
                 stream = RunlistStream(self.fs.fh, placed, inode.size, self.fs.fragment_size)
             return _Reader(stream)
         except _READ_ERRORS as exc:

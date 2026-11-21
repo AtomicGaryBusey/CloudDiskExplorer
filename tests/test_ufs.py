@@ -213,8 +213,9 @@ def test_files_have_their_place_on_the_volume(name, env, capsys):
 
 
 def test_a_file_ending_in_a_hole_reads_zeros_there():
-    """dissect.ffs gives a hole at a file's end as fragment 0 (a hole stays None only when data follows it), so the
-    end of a file truncated past its data read the volume's first fragment. Read with the holes as holes."""
+    """dissect.ffs gives a hole at a file's end as fragment 0 (a hole stays None only when data follows it), so an
+    inode whose size runs past its last block read the volume's first block there. FreeBSD and NetBSD never write
+    one (ffs_truncate allocates a grown file's last block): a crafted or damaged inode. Read with holes as holes."""
     import types
 
     fs = UfsFS.__new__(UfsFS)

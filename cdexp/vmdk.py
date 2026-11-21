@@ -555,12 +555,14 @@ class VmdkComposite(io.RawIOBase):
         return text
 
     def close(self):
-        for fh in self.files:
+        # also from IOBase.__del__ after an __init__ that failed before the files were opened (a warning in the
+        # full suite of 2026-11-20): nothing to close then
+        for fh in getattr(self, "files", ()):
             try:
                 fh.close()
             except Exception:
                 pass
-        if self.parent is not None:
+        if getattr(self, "parent", None) is not None:
             try:
                 self.parent.close()
             except Exception:
