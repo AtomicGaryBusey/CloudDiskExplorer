@@ -1,0 +1,95 @@
+{
+ "deleted": {
+  "/etc/big.bin": {
+   "sha256": "2e4f1f3b6e6107665f6e9b3be58c02378f3bdcdc8a355f95a580003d743974d0",
+   "size": 40000
+  },
+  "/etc/gone.txt": {
+   "sha256": "8e289a8ffd8b67b1533832cb01e212d3bc2985c51cd853d09629177a9b3575ce",
+   "size": 10
+  },
+  "/etc/reused.txt": {
+   "sha256": "2c6ec80086e405b523d963ae881ce7d99ea4b572ae3751560a5459f59188cedf",
+   "size": 28
+  },
+  "/etc/rewritten.txt": {
+   "sha256": "3ceaf65e2d86704d2f22f6b03d1c030cd39751ea174349ef576fdb8bf432d691",
+   "size": 20000
+  },
+  "/etc/truncated.txt": {
+   "sha256": "4d1cf15fddc138f02276abd3283ce3eee26b49a5c5e56848014961481c5b94c0",
+   "size": 100
+  },
+  "/gone-dir/a.txt": {
+   "sha256": "b640e840b19d378660b32fb51ae18d67dccb4a8596a29e7bd72c1b2ae5928f41",
+   "size": 6
+  },
+  "/gone-dir/b.txt": {
+   "sha256": "466bfd767032afa5d2af62b968ff8887388754394776523d6c0cc641be3d9d95",
+   "size": 9000
+  }
+ },
+ "entries": {
+  "/": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 0,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795294995,
+   "size": 0,
+   "uid": 0
+  },
+  "/etc/hosts": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795294995,
+   "sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13",
+   "size": 18,
+   "uid": 0
+  },
+  "/etc/reused.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795294995,
+   "sha256": "1804b0ddeff8ee18b78f52da6c9169ab433e61eda9d33fecf9d4acb980b311c7",
+   "size": 11,
+   "uid": 0
+  },
+  "/keep": {
+   "gid": 0,
+   "kind": "directory",
+   "mode": 493,
+   "mtime": 1795294995,
+   "size": 0,
+   "uid": 0
+  },
+  "/keep/linked.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795294995,
+   "sha256": "97512ae7c9667c4834a3536a2bf78e22c28b0f960d2adea8e71a7f5604661bbc",
+   "size": 13,
+   "uid": 0
+  },
+  "/keep/new-name.txt": {
+   "gid": 0,
+   "kind": "regular file",
+   "mode": 420,
+   "mtime": 1795294995,
+   "sha256": "9841f7cf70d5e5b5ad1f5fab17bf790857a7f03f366deba825e3daa32eebc81d",
+   "size": 8,
+   "uid": 0
+  }
+ },
+ "kernel": "6.6.142-0-lts"
+}

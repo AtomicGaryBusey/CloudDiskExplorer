@@ -65,12 +65,14 @@ def crc(data: bytes) -> int:
     return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
 
 
-FIND_IN = 1 << 20                   # how far into a volume that starts erased (0xFF) a first node is looked for
+FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
 
 
 def byte_order(fh) -> str | None:
     """"<" or ">" when the volume holds a JFFS2 node whose header CRC checks at its start, or, when it starts erased
-    (0xFF: an empty or garbage-collected first erase block), within its first MiB; None otherwise."""
+    (0xFF), within FIND_IN bytes of the end of that erased run (up to MAX_IMAGE long); None otherwise. Linux's first
+    mount of an erased flash starts writing at a pseudo-random erase block (jffs2_rotate_lists), and erases the rest
+    as it needs them, so its first node may be anywhere: on a 4 MiB flash it wrote, the first 2.4 MiB were erased."""
     try:
         fh.seek(0)
         head = fh.read(12)
@@ -81,9 +83,22 @@ def byte_order(fh) -> str | None:
     found = _order_at(head)
     if found or head[:4] != b"\xff\xff\xff\xff":
         return found
+    at = 0
     try:
-        fh.seek(0)
-        window = fh.read(FIND_IN)
+        while at < MAX_IMAGE:
+            fh.seek(at)
+            chunk = fh.read(FIND_IN)
+            if not chunk:
+                return None
+            lead = len(chunk) - len(chunk.lstrip(b"\xff"))
+            if lead == len(chunk):
+                at += len(chunk)
+                continue
+            fh.seek(at + (lead & ~3))
+            window = fh.read(FIND_IN)
+            break
+        else:
+            return None
     except (OSError, ValueError):
         return None
     for order in ("<", ">"):
@@ -329,10 +344,17 @@ class JFFS2:
                 if newest_ino == 0 and not any(i in self.meta for _v, i, _t, _m in former):
                     # the name only: no node of an inode it named is left
                     named_ino = former[0][1] if former else 0
+                    note = f"deleted (entry version {newest_version}): the name only"
+                    if named_ino:
+                        note += f"; it named inode {named_ino}, which has no node left"
+                    else:
+                        # a renamed file's old name, or one name of a hard-linked file: its file lives on
+                        alive = sorted(i for i in self.named.get(key, {}) if i in live and i in self._by_ref)
+                        if alive:
+                            note += (f"; it named inode {alive[0]}, which is not deleted: its file is "
+                                     f"{self._by_ref[alive[0]].path} (renamed, or another name of it)")
                     entry = Entry(path, path.rsplit("/", 1)[1], DT_TYPES.get(newest_type, "other"), 0, ref,
-                                  deleted=True, mtime=deleted_at * 1_000_000_000, ino=0,
-                                  note=f"deleted (entry version {newest_version}): the name only"
-                                       + (f"; it named inode {named_ino}, which has no node left" if named_ino else ""))
+                                  deleted=True, mtime=deleted_at * 1_000_000_000, ino=0, note=note)
                     self._add(out, entry)
                     ref += 1
                     continue

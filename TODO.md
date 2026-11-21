@@ -745,13 +745,15 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   (Alpine's linux-lts 6.6 in QEMU on block2mtd: LZO, a ZERO hole, truncation, garbage collection; every entry as
   the kernel lists it; `make-jffs2-kernel.sh`; Debian's kernel has no block2mtd, mtdram or phram). (Done 2026-11-21:
   deleted files whose inode nodes are still on the flash, listed with their contents, a deleted folder's names under
-  it, an inode no entry names at the root as `(inode N)`; `stat`'s `recovered`, the API's `recovery_note`.) Not yet
-  checked on a volume Linux wrote: none of the three test images keeps a deleted file's nodes (the kernel image's
-  300 rewrites made garbage collection erase them), so the deletion tests are hand-made nodes. NEXT: a second
-  Linux-written image, the same workload without the rewrites and with deletions after the last sync (`rm` of a
-  file, a folder with files, a hard link's one name, a name made again), and the kernel's own listing before and
-  after: needs the owner's OK for its downloads (Alpine's packages, about 118 MB, in Docker). Left: xattr nodes;
-  NAND images with out-of-band data.)
+  it, an inode no entry names at the root as `(inode N)`; `stat`'s `recovered`, the API's `recovery_note`.) (Done
+  2026-11-21, the owner's OK for the downloads: checked on deletions Linux made, `jffs2-deleted.img.xz` from
+  `make-jffs2-deleted.sh`, 4 MiB with no garbage collection: all 7 deleted files read with the SHA-256 the kernel
+  gave just before each `rm` (several nodes, a folder's files, rewritten, truncated, a reused name's earlier file).
+  It found two things the hand-made nodes could not: the volume did not open at all, as Linux's first mount begins
+  at a pseudo-random erase block and left 1.9 MiB erased before its first node, past the 1 MiB looked into (now any
+  erased run is skipped); and a hard link's removed name and a renamed file's old name said "the name only" with no
+  word that the file lives on (now they name its path).) Left: xattr nodes; NAND images with out-of-band data;
+  garbage collection having erased part of a deleted file (not made on purpose yet).)
 - **YAFFS2 / UBIFS** — corrected 2026-11-01: `dissect.yaffs` and `dissect.ubifs` are empty placeholders on PyPI
   (0.0, 2022, "Placeholder for future Dissect project"), not readers: both would be from scratch. UBI and UBIFS
   are now named ("recognised"), not read. Embedded/IoT flash, off the cloud-disk mission — add if casework turns

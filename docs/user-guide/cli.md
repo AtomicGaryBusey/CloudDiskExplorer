@@ -310,7 +310,8 @@ as the kernel does (the newest version of each name and each byte range), its CR
 from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
 `recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
-`(inode N)`; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+`(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
+listed as a name whose note gives the live file's path; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head

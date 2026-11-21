@@ -322,6 +322,7 @@ def test_a_volume_whose_first_erase_block_is_empty():
     fs = J.JFFS2(io.BytesIO(erased))
     assert len(fs.entries()) == len(MANIFEST)
     assert J.byte_order(io.BytesIO(b"\xff" * (2 << 20))) is None
+    assert J.byte_order(io.BytesIO(b"\xff" * (3 << 20) + b"\xff" * 0x200 + _image("jffs2"))) == "<"   # past FIND_IN
     assert J.byte_order(io.BytesIO(b"\0" * 0x10000 + _image("jffs2"))) is None     # not erased: not looked into
 
 
@@ -352,6 +353,32 @@ def test_a_jffs2_that_linux_wrote_and_used():
     assert {J.COMPR_LZO, J.COMPR_ZERO, J.COMPR_NONE} <= compressions
     counter = fs.data[got["/counter.txt"].ref]
     assert min(n.version for n in counter) > 300                     # the first rewrites' blocks were erased
+
+
+def test_files_linux_deleted_from_a_jffs2():
+    """jffs2-deleted (make-jffs2-deleted.sh): Linux deleted files on 4 MiB of flash and did not collect garbage, and
+    hashed each one just before (jffs2-deleted.json "deleted"). Each comes back as the kernel last had it: a file of
+    several nodes, a folder's files, one rewritten and one truncated before deletion, the earlier file of a reused
+    name. The hard link's removed name and a renamed file's old name are names only, pointing at the live file. Linux
+    began writing 1.9 MiB in (its first mount starts at a pseudo-random erase block): found past the erased start."""
+    want = json.loads((FIX / "jffs2-deleted.json").read_text(encoding="utf-8"))
+    image = _image("jffs2-deleted")
+    assert len(image) - len(image.lstrip(b"\xff")) > J.FIND_IN                 # the old 1 MiB window missed it
+    fs = J.JFFS2(io.BytesIO(image))
+    entries = fs.entries()
+    live = {e.path for e in entries if not e.deleted}
+    assert not fs.problems and live == set(want["entries"]) - {"/"}
+    deleted = {e.path: e for e in entries if e.deleted}
+    assert set(deleted) == set(want["deleted"]) | {"/gone-dir", "/etc/link.txt", "/etc/old-name.txt"}
+    for path, w in want["deleted"].items():
+        data = fs.open(deleted[path]).read()
+        assert (len(data), hashlib.sha256(data).hexdigest()) == (w["size"], w["sha256"]), path
+        assert deleted[path].ino and "read from its" in deleted[path].note, path
+    assert deleted["/gone-dir"].kind == "dir"
+    assert "the name is inode" in deleted["/etc/reused.txt"].note
+    for path, now in (("/etc/link.txt", "/keep/linked.txt"), ("/etc/old-name.txt", "/keep/new-name.txt")):
+        e = deleted[path]
+        assert not e.ino and fs.open(e).read() == b"" and f"which is not deleted: its file is {now}" in e.note
 
 
 def test_deleted_jffs2_files_through_the_index_ls_and_cat(tmp_path, monkeypatch, capsys):

@@ -83,9 +83,14 @@ program a hook runs is always shown, only its arguments withheld.
   file lists the earlier file too, a deleted folder's names are listed under it, and an inode no entry names any
   more is listed at the root as `(inode N)`. `stat` shows `recovered`, and the API's `recovery_note` (feature
   `jffs2-deleted`), what each was read from: the inode, its nodes, the deleting entry's version and time. JFFS2
-  indexes are built again. Tested on hand-made nodes only: none of the three JFFS2 test images holds a deleted file's
-  nodes (the kernel's garbage collection erased them in the one Linux wrote), so a new Linux-written image is to be
-  made (TODO).
+  indexes are built again. Checked on deletions Linux 6.6 made (`tests/fixtures/jffs2-deleted.img.xz`, built by
+  `make-jffs2-deleted.sh`): all 7 deleted files read with the SHA-256 the kernel gave just before each was deleted.
+- **Fixed:** a JFFS2 whose first node lies more than 1 MiB into the flash did not open ("no JFFS2 node at the start
+  of the volume"). Linux's first mount of an erased flash begins writing at a pseudo-random erase block, so it can
+  leave most of the flash erased before its first node (1.9 MiB of 4 MiB on the new test image). Any erased (0xFF)
+  start is now skipped, and the first node looked for in the 1 MiB after it.
+- **Fixed:** a JFFS2 name deleted while its file lives on (one name of a hard-linked file, a renamed file's old
+  name) was listed as "the name only" with no word of the file; its note now names the live file's path.
 - **Fixed (the commit security review of 47250202):** on a crafted QNX6 volume, deleted-file listing read the block
   bitmap at whatever size the superblock gave (now only as far as the volume's blocks need), read the inode table
   whole (now 1 MiB at a time), added deleted entries past the 10,000,000-entry limit (live and deleted now count
