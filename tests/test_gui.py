@@ -780,3 +780,43 @@ def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, r
     assert "mem" not in {d["name"] for d in server.json("GET", "/api/disks")}
     server.json("GET", "/api/disks/mem", expect=404)
     assert server.app.library.keys("mem") == {}
+
+
+def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_image):
+    """The examination record (cdexp/case.py) of a GUI session: downloads, exports and state changes are lines of
+    the case's record; browsing is not; an unlock's password is never written."""
+    from cdexp import case
+
+    folder = env / "case-gui"
+    case.open_case(cli.CONFIG, folder, "gui-case", "Warrant 26-SW-0112")
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    root = server.json("GET", vol_url("t", label, "ls", path="/"))
+    big = next(row for row in root if row["name"].lower() == "big.bin")
+    response, _ = server.request("GET", vol_url("t", label, "download", path=big["path"]))
+    assert response.status == 200
+    server.json("POST", vol_url("t", label, "export"), {"paths": [big["path"]], "output": str(env / "out")},
+                expect=202)
+    server.request("POST", vol_url("t", label, "unlock"), {"password": "hunter2-SECRET"})
+    server.request("GET", vol_url("t", label, "download", path="/missing"))
+
+    deadline = time.time() + 10         # each line is written once its response has been sent: wait for the last
+    while True:
+        found = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+        gui = [line for line in found if line["event"] == "gui"]
+        if len(gui) >= 6 or time.time() > deadline:
+            break
+        time.sleep(0.05)
+    assert [line["action"] for line in gui] == ["POST disks", "POST index", "GET download", "POST export",
+                                                "POST unlock", "GET download"]
+    download = gui[2]
+    assert (download["disk"], download["volume"], download["query"]["path"], download["status"]) == \
+        ("t", label, big["path"], "ok")
+    assert download["authority"] == "Warrant 26-SW-0112" and download["case"] == "gui-case"
+    assert gui[3]["body"]["paths"] == [big["path"]]
+    assert gui[4]["body"] == case.NOT_RECORDED and gui[5]["status"] == 404
+    assert "hunter2" not in (folder / case.RECORD).read_text(encoding="utf-8")
+    assert not any(line.get("action", "").endswith(" ls") for line in gui)      # browsing is not recorded
+    assert case.verify(folder)["problems"] == []

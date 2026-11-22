@@ -301,8 +301,8 @@ index can be rebuilt from the page cache, and the cache holds the bytes read (go
    the image and volume, the build, start and end times, and what was exported. It supports Rule 16 and Rule 26
    disclosures ("facts or data considered") and FRE 705 cross-examination. It is not the examiner's
    contemporaneous notes, which remain the examiner's own. Make it tamper-evident: each entry carries the hash of
-   the one before, so an added, changed or missing entry shows (ILAC G19 3.5). Done for the CLI on 2026-11-21
-   (`cdexp case`, `cdexp/case.py`); the GUI's actions and viewing log are next.
+   the one before, so an added, changed or missing entry shows (ILAC G19 3.5). Done on 2026-11-21 (`cdexp case`,
+   `cdexp/case.py`), for the CLI and the GUI's requests that read or export evidence (the viewing log).
 
 Acceptance: an output file alone identifies the exact build and parser versions that produced it, and a second
 run of that release reproduces it.

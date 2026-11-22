@@ -6031,10 +6031,10 @@ Each line is one JSON object:
 |---|---|
 | `seq` | The line's number, from 0 |
 | `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
-| `event` | `case opened`, `case reopened`, `command`, `authority` or `case closed` |
+| `event` | `case opened`, `case reopened`, `command`, `gui` (a GUI request, below), `authority` or `case closed` |
 | `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
 | `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
-| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. URLs lose their query strings (SAS tokens) |
+| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme, host and file name (`https://host/…/disk.vhd`), the parts of a `chain:`, `parents:` or `inner:` source too: a query can hold a SAS token, and some services put the credential in the path |
 | `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
 | `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
 
@@ -6053,8 +6053,15 @@ record does not replace your notes: it says what was run, not why.
 
 A command's line is written when the command ends. A process that is killed (rather than stopped with Ctrl+C)
 leaves no line. A record that cannot be written gives a warning on stderr, and the command's result still stands.
-The GUI's actions are not recorded one by one yet. The `gui` command gets one line when it stops, whose
-`exports` names the manifests its exports wrote to.
+A `cdexp gui` running while a case is open records what it reads and exports, and what changes state, one
+line per request (`"event": "gui"`): file downloads (the GUI's file views among them), raw byte reads, the
+registry and the accounts, network, system and USB views, analysis result downloads, and every `POST` and `DELETE`
+(adding a disk, indexing, exports, analyses, unlocking, opening and closing cloud disks). Each line has `action`
+(the route without the disk and volume: `GET download`, `POST analysis journal`), `disk`, `volume`, `query`,
+`body` and `status` (`ok`, or the HTTP error status). The body of an unlock or a storage key is written as
+`(given; not recorded)`. Browsing is not recorded: listing folders, finding files, an entry's metadata,
+and polling jobs. Each line is written after its response is sent. The `gui` command gets a line of its own when
+it stops.
 
 ## Version
 

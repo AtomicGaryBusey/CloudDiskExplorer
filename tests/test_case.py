@@ -106,6 +106,17 @@ def test_the_last_hash_anchors_the_record(tmp_path):
     assert case.verify(tmp_path)["last_hash"] == case.line_hash(last) and written["seq"] == 2
 
 
+def test_a_url_is_recorded_as_its_host_and_file_name():
+    path_token = "https://share.example.invalid/s/PATHTOKEN123/disk.vhd?dl=1"
+    assert case.text_of(path_token) == "https://share.example.invalid/…/disk.vhd"
+    chained = f"chain:{path_token}+https://u:pw@b.example.invalid/x/y/parent.vhd?sig=SIG"
+    shown = case.text_of(chained)
+    assert "PATHTOKEN123" not in shown and "pw" not in shown and "SIG" not in shown
+    assert shown == "chain:https://share.example.invalid/…/disk.vhd+https://b.example.invalid/…/parent.vhd"
+    inner = case.text_of(f"inner:{path_token}#1:/a/b.vhd")
+    assert inner == "inner:https://share.example.invalid/…/disk.vhd#1:/a/b.vhd" and case.text_of("web01") == "web01"
+
+
 def test_secrets_and_tokens_stay_out_of_the_record():
     args = argparse.Namespace(command="unlock", disk="https://example.invalid/d.vhd?sv=1&sig=SECRET",
                               recovery_password="111111-222222", passphrase="hunter2", password_file="/k.txt",

@@ -11,8 +11,11 @@ measured and validated.
 status, exact build, examiner and host, the authority set with `cdexp case authority` (a warrant and its scope,
 consent), and the manifests it wrote to with the rows added and their SHA-256. Each line carries the SHA-256 of the
 one before; `cdexp case verify` finds a line changed, removed or added, and `case close` prints the last hash for
-the examiner's notes (`cdexp/case.py`; standards backlog item 2, ILAC G19 3.5). The GUI's actions are not
-recorded yet.
+the examiner's notes (`cdexp/case.py`; standards backlog item 2, ILAC G19 3.5). A `cdexp gui` running while a
+case is open records each request that reads or exports evidence or changes state (downloads and file views, raw
+reads, the registry and system views, exports, analyses, unlocks with their bodies not recorded); browsing is not.
+URLs in the record are their scheme, host and file name only (the commit security review: a share link's token
+can be in the path).
 
 ### The exact build on every output (2026-11-21)
 The standards plan's first item (ANAB AR 3125 7.2.2.2: a change to data analysis is a change of method, so a

@@ -1,7 +1,7 @@
 """The examination record: a per-case log Cloud Disk Explorer writes as it works, one JSON line per command.
 
 An examiner opens a case (`cdexp case open DIR`); until it is closed, every cdexp command run by that user appends
-a line to DIR/examination-record.jsonl: the command and its options (secrets left out), the disk and volume, when
+a line to DIR/examination-record.jsonl: the command and its options (secrets left out, URLs as scheme, host and file name), the disk and volume, when
 it started and ended, its exit status, the exact build (build.py), the examiner and host, the authority the work
 is done under (`cdexp case authority`), and what was exported (the manifest, its rows added and its SHA-256).
 With no case open nothing is recorded: the record is opt-in, and says so (`cdexp case show`).
@@ -42,7 +42,7 @@ MAX_LINE = 1 << 20          # a line of the record cdexp reads back; options are
 TAIL_BLOCK = 64 * 1024
 NOT_RECORDED = "(given; not recorded)"
 # Options whose value is a secret: never written to the record (a file holding one is named, its contents are not).
-_SECRET = re.compile(r"(password|passphrase|secret|token|credential)(?!_file|_stdin)", re.I)
+_SECRET = re.compile(r"(password|passphrase|secret|token|credential)(?!_file|_stdin)|_base64$", re.I)
 
 
 def _now() -> str:
@@ -184,23 +184,46 @@ def verify(directory: Path) -> dict:
 # -- what a command line records ----------------------------------------------------------------------------------
 
 def options_of(args) -> dict:
-    """A command's options as recorded: secrets left out, URLs without their query strings (SAS tokens), paths and
-    other values as text."""
-    from .blob import scrub
+    """A command's options as recorded: secrets left out, each URL as scheme, host and file name (text_of), paths
+    and other values as text."""
+    return clean(vars(args))
 
-    out = {}
-    for key, value in sorted(vars(args).items()):
-        if callable(value) or key.startswith("_"):
-            continue
-        if value is not None and value is not False and _SECRET.search(key):
-            out[key] = NOT_RECORDED
-        elif isinstance(value, (bool, int, float)) or value is None:
-            out[key] = value
-        elif isinstance(value, (list, tuple)):
-            out[key] = [scrub(str(v)) for v in value]
-        else:
-            out[key] = scrub(str(value))
-    return out
+
+# A URL inside a value: up to whitespace, or the + and # that join the parts of chain:, parents:, inner:, parts: ...
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s+#]+")
+
+
+def text_of(value: str) -> str:
+    """A text value as the record keeps it. Every URL in it, the parts of a chain:, parents: or inner: source
+    included, becomes its scheme, host and file name (blob.where), as cdexp's own error messages name a source: a
+    query can hold a SAS token, and some services put the credential in the path (a share link's token), which
+    removing the query alone would keep (the commit security review of 2026-11-21). The rest is scrubbed too."""
+    from .blob import scrub, where
+
+    def short(match):
+        try:
+            return where(match.group(0))
+        except ValueError:
+            return "(a URL; not recorded)"
+    return scrub(_URL.sub(short, value))
+
+
+def clean(mapping: dict, depth: int = 0) -> dict:
+    """Values as the record keeps them (options_of; the GUI's request fields): a secret's value replaced by
+    NOT_RECORDED, URLs shortened (text_of), nested values kept to a few levels."""
+    def one(key, value, level):
+        if value is not None and value is not False and _SECRET.search(str(key)):
+            return NOT_RECORDED
+        if isinstance(value, (bool, int, float)) or value is None:
+            return value
+        if isinstance(value, dict):
+            return clean(value, level + 1) if level < 3 else "(nested; not recorded)"
+        if isinstance(value, (list, tuple)):
+            return [one(key, v, level + 1) for v in value[:1000]] if level < 3 else "(nested; not recorded)"
+        return text_of(str(value))
+
+    return {str(k): one(k, v, depth) for k, v in sorted(mapping.items(), key=lambda kv: str(kv[0]))
+            if not callable(v) and not str(k).startswith("_")}
 
 
 def command_name(args) -> str:
@@ -228,6 +251,22 @@ def record_command(config: Path, args, started: str, status: int | str, exports:
              "started": started, "ended": _now(), "status": status}
     if exports:
         entry["exports"] = exports
+    try:
+        append(Path(state["dir"]), entry)
+    except (OSError, ValueError) as exc:
+        log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
+
+
+def record_gui(config: Path, action: str, disk: str | None, volume: str | None, query: dict, body: dict | None,
+               status: int | str, log) -> None:
+    """One GUI request in the open case's record (gui/server.py picks which: what reads or exports evidence and
+    what changes state, not browsing). `body` None means its fields are not recorded (a key or password in it)."""
+    state = current(config)
+    if state is None:
+        return
+    entry = {"event": "gui", **base_entry(state), "action": action, "disk": disk, "volume": volume,
+             "query": clean({k: v for k, v in query.items() if k != "ticket"}),
+             "body": clean(body) if body is not None else NOT_RECORDED, "at": _now(), "status": status}
     try:
         append(Path(state["dir"]), entry)
     except (OSError, ValueError) as exc:

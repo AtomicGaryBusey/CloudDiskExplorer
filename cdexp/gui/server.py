@@ -1715,6 +1715,38 @@ def _azure_module():
     return azure
 
 
+# The examination record (cdexp/case.py) of a GUI session: what reads or exports evidence, and what changes state.
+# Browsing (ls, find, entry, metadata), polling and the tickets before a download are not recorded; the download is.
+_RECORDED_GETS = {"download", "bytes", "raw", "registry", "accounts", "network", "system", "usb"}
+_NOT_RECORDED_POSTS = {"download-ticket", "raw-ticket", "result-ticket"}
+_SECRET_BODIES = {"unlock", "unlock-image", "storage-key"}    # a password or key in the body: its fields not recorded
+
+
+def recorded_action(method: str, parts: list) -> tuple[str, str | None, str | None, bool] | None:
+    """(action, disk, volume, secret body) when this API request goes in an open case's record, else None. The
+    action is the route with the disk and volume taken out: "GET download", "POST analysis journal"."""
+    if method == "HEAD" or not parts:
+        return None
+    disk = volume = None
+    rest = list(parts)
+    if rest[0] == "disks" and len(rest) >= 2:
+        disk, rest = rest[1], rest[2:]
+        if len(rest) >= 2 and rest[0] == "volumes":
+            volume, rest = rest[1], rest[2:]
+    elif rest[0] in ("azure", "aws", "gcp") and len(rest) >= 3 and rest[1] == "opened":
+        disk, rest = rest[2], [rest[0], *rest[3:]]
+    elif rest[0] == "jobs" and len(rest) >= 2:
+        rest = ["jobs", *rest[2:]]
+    last = rest[-1] if rest else ""
+    if method == "GET":
+        if last not in _RECORDED_GETS and rest != ["jobs", "result", "download"]:
+            return None
+    elif last in _NOT_RECORDED_POSTS:
+        return None
+    action = " ".join([method, *rest]) if rest else f"{method} disk"
+    return action, disk, volume, last in _SECRET_BODIES
+
+
 class _Query(dict):
     """A request's query: each parameter's last value, and in `lists` every value of each."""
     lists: dict = {}
@@ -1975,7 +2007,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid JSON", "bad_json") from None
         if not isinstance(body, dict):
             raise ApiError(400, "expected a JSON object", "bad_json")
+        self._request_body = body           # for the examination record (_record)
         return body
+
+    def _record(self, method: str, parts: list, query: dict, status) -> None:
+        """This request's line in the open case's examination record, if it is one recorded (recorded_action)."""
+        found = recorded_action(method, parts)
+        if found is None:
+            return
+        from .. import case
+
+        action, disk, volume, secret_body = found
+        body = None if secret_body else getattr(self, "_request_body", {})
+        case.record_gui(cli.CONFIG, action, disk, volume, dict(query), body, status,
+                        lambda message: print(cli._printable(message), file=sys.stderr))
 
     def do_GET(self):
         self._dispatch("GET")
@@ -2016,17 +2061,23 @@ class Handler(BaseHTTPRequestHandler):
         public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
+        self._request_body = {}
+        status = "ok"
         try:
             self._api(method, parts, query)
         except ApiError as exc:
+            status = exc.status
             self._error(exc.status, exc.message, exc.code, **exc.extra)
         except (BrokenPipeError, ConnectionResetError):
-            pass
+            status = "connection closed"
         except Exception as exc:
+            status = 500
             # Escaped like the CLI's output: the text can quote evidence names (control and bidi characters).
             print(cli._printable(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}")),
                   file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}", "internal")
+        finally:
+            self._record(method, parts, query, status)
 
     def _api(self, method, parts, query):
         app = self.app
