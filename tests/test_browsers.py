@@ -789,7 +789,7 @@ def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, 
     search = next(r for r in first if r["kind"] == "search")
     assert search["search_from"] == "decoded from the visit's URL: search.msn.com's q parameter, in the query"
     assert result.summary["same_as"] == {"visit": 1, "search": 1}
-    assert any(n.startswith("2 Internet Explorer event(s) are the same visit") for n in result.notes)
+    assert any(n.startswith("2 Internet Explorer event(s) are taken as copies of the same visit") for n in result.notes)
     assert set(rows[0]) == set(ops.BROWSER_COLUMNS)
     # search_once leaves the copy of the search out (the Hacking Case's 8 search rows are its 4 searches)
     once = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)

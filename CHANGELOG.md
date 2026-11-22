@@ -5,6 +5,20 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Fact and inference kept apart (2026-11-21)
+Standards backlog item 5 (ISO/IEC 27042 8.2). An audit of the analyses' columns and notes found inferences worded as
+facts, now marked: `usb`'s label pairing was "proven" (labels are not unique: now "likely, not proven"), and its
+mount fields had no basis (new `mount_paired_by`, feature `usb-mount-paired-by`); `burns` counts "likely burns";
+the Explorer disc-writer row is a setting, not a burn; `pcap`'s `source` and `local_side` say what they rest on;
+`timeline --clock-corrected` marks a corrected time "clock-corrected estimate" and the docs warn that times copied
+from another machine are shifted too; `tasks`' `stored` is an inference, and when no task's file matches its stored
+hash a note says this Windows may hash another way (checked on Windows 11 only) rather than that all were edited;
+Explorer's and shellbags' `key_written` "probably" dates position 0; a download placeholder is not said to be
+untouched by the user; a rename out of the Recycle Bin is "restored, or moved out"; `owner`'s deleted and live
+extent no longer says the clusters were reallocated; XFS's `deleted` is its last change time (XFS records no
+deletion time); `check-disk`'s stale GPT header, resized VHD and Azure identifier are "most likely" (the
+identifier is matched by shape only). evidence-handling.md lists the derived columns.
+
 ### Analysis outputs name their source (2026-11-21)
 Standards backlog item 4 (ISO/IEC 27042 5.1, traceability to the source). Nearly every analysis's rows already
 name the file each came from (`file`, `path`, `source`, `hive`, `database` ...); those of disk structures name an

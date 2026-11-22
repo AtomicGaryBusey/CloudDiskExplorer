@@ -1695,12 +1695,13 @@ serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes 
 From SOFTWARE's `Windows Portable Devices\Devices`, the names Windows showed: a volume's label with its device's
 serial, and a phone or camera over MTP (which has no USBSTOR key) with its USB IDs, name and times from `Enum\USB`.
 
-Each EMDMgmt volume is paired with a device where the registry allows it, and `paired_by` says how. Proven: the
-EMDMgmt key names the device, or exactly one device's portable-device entry has the volume's label. Not proven: the
+Each EMDMgmt volume is paired with a device where the registry allows it, and `paired_by` says how. Recorded: the
+EMDMgmt key names the device. Likely, not proven: exactly one device's portable-device entry has the volume's label
+(labels are not unique and can be changed, and a device whose entry is gone is not counted). Not proven: the
 volume's key was written within 5 seconds of one device's install or arrival. Two devices with the label are listed
-as `candidates`. A MountPoints2 key written within 5 seconds of the volume gives its volume GUID, the user, and from
-MountedDevices its drive letter and disk (an MBR disk's signature and partition offset), which the device's own first
-sector confirms. A volume left without a device says why (`unpaired`, and `not paired:` in the text): no label or no
+as `candidates`. A MountPoints2 key written within 5 seconds of the volume gives, not proven, its volume GUID, the
+user, and from MountedDevices its drive letter and disk (an MBR disk's signature and partition offset);
+`mount_paired_by` gives the gap. The device's own first sector, if it has that signature, confirms it. A volume left without a device says why (`unpaired`, and `not paired:` in the text): no label or no
 portable-device entry with it (or several), no device installed or arriving within 5 seconds (with the nearest gap),
 no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no device for the volume mounted then.
 A label more than one volume serial number has is flagged (`label_shared_with`, and a note): two volumes, or one
@@ -2132,7 +2133,8 @@ was last written), and these findings, each in `note`:
   technique deletes it).
 - **removed**: a Tree entry whose task is gone; the task's name and `tree_written` are left.
 - **xml_changed**: the file no longer matches the SHA-256 the Task Scheduler stored of it: edited after it was
-  registered.
+  registered. The hash (of the file without its byte-order mark) was checked on Windows 11 only; when no task's file
+  matches (three or more compared), a note says this Windows may hash another way and not to read it as editing.
 - a task registered without its file, or a file never registered.
 
 Checked on a Windows 11 (build 26200) VM, against Windows' own `Get-ScheduledTask` and `Get-ScheduledTaskInfo`: all 276
@@ -2666,7 +2668,8 @@ only (the journal). The burn type is not inferred from them: see below.
 cdexp burns [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per burn: `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
+One row per likely burn (a group of staging files close in time: an inference from their names and times, not a
+record of a burn): `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
 `staging_files`, `folder`, `burn_numbers` (the FIL/POST number), `drive_events` (`TIME event 133 (record N)`) and a
 `note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
 near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
@@ -4624,8 +4627,9 @@ cdexp xfs-deleted [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
 
 When Linux deletes a file on XFS it frees the inode and clears its mode, size and extent count, but leaves its
 times and the bytes of its extent list: where its data was. `xfs-deleted` reads every free inode of every
-allocation group's inode B+tree and lists those that still hold extent records: `inode`, `deleted` (the change time,
-which XFS sets when it frees the inode), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
+allocation group's inode B+tree and lists those that still hold extent records: `inode`, `deleted` (the change time:
+XFS records no deletion time, and this is the last change it recorded, near the removal of the last name or
+the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
 `export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
 again), `partly free` or `reused`. For a free one, `file_type` and `blocks_sha256` (of its whole blocks; the
@@ -5176,7 +5180,9 @@ mactime -b web01.body -d -z UTC > web01-timeline.csv
 
 `--clock-corrected` (NTFS) corrects the times Windows wrote on a fast clock that a large clock change later set back:
 those from `clock-changes`' `wrong_since` to the change's old time, less the jump. The entry's name says which times
-and by how much (`/a.txt (clock: crtime -10800 s)`). Where the log shows the clock ran that stretch again after the
+and by how much (`/a.txt (clock-corrected estimate: crtime -10800 s)`). Every file-system time in the stretch is
+shifted, including a time that came from another machine (an archive extracted, or a copy that keeps its times),
+which was never written on the wrong clock: check such files before relying on their corrected times. Where the log shows the clock ran that stretch again after the
 change (`logged_again`), a time there may have been written either before or after it: it is left as written, and
 the name gives the corrected time as the alternative. A note lists each stretch and its counts. It rests on the
 inference that each change set the clock right; the bodyfile's times are otherwise as recorded.

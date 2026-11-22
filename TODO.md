@@ -100,8 +100,15 @@ Can be done alone, in this order (each needs the one before it only where said):
    xfs-deleted: offsets, blocks and inodes, which are their source) and the cross-file ones (burns, mail-diff);
    the disk and volume are now `read_from` in `OUTPUT.provenance.json`. Left: the GUI's result downloads carry
    no provenance file (as item 1 says).
-5. **Fact versus inference**: audit labels and messages for inferences stated as fact (C-118 15.2, 27042 8.2);
-   consider a column saying whether each field is read from disk or derived.
+5. (Done 2026-11-21.) **Fact versus inference** (C-118 15.2, 27042 8.2): an audit of the column lists and the notes
+   of usb, burns, clock-changes, pcap, browser-history, mail, journal, recycle-bin, owner, xfs-deleted, tasks,
+   explorer, shellbags and check-disk; the wording fixed, and the derived columns listed in evidence-handling.md
+   ("Recorded and derived"). Left: the notes of orphans, udf-history, f2fs/reiserfs, ext-journal, logfile, dedup,
+   sqlite, spotlight, biome, fsevents, tcc, persistence, installs, unified-log, text-log, packages, gdrive, sticky,
+   exif, doc-meta, search-index and the GUI's own strings were not audited; a per-column recorded/derived flag in
+   the output itself belongs with item 6's register. Unverified: whether Linux sets an XFS inode's ctime when it
+   frees it, or only at the last unlink (the wording now says which is not checked); whether Windows before 11
+   hashes task files the same way.
 6. **Machine-readable limitations register**: each known limit with its version and the reader's limits of
    operation (27041 5.5.1), and a test per limit showing the tool reports it when met (plan C).
 7. **Validation reports generated from the suite**: per function, requirements published with their tests

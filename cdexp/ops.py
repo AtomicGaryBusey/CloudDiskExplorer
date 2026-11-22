@@ -486,8 +486,8 @@ def _lifecycles(records, result, recycled=None):
                         f"the file as hard links, one file under more than one name at once (Windows' component "
                         f"store and driver store make many). deleted_as tells deletions apart: \"download "
                         f"placeholder\" (deleted under a browser's partial-download name, .crdownload, .part, .partial "
-                        f"or .download: a download given up, failed or finished under another name, which the user did "
-                        f"not delete as a file), \"replaced\" (its name taken by another file within "
+                        f"or .download: a download given up, failed or finished under another name, not necessarily "
+                        f"deleted by the user as a file), \"replaced\" (its name taken by another file within "
                         f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
                         f"writing a new file and swapping it in), \"recycled\" (renamed into a Recycle Bin, "
                         f"$Recycle.Bin, RECYCLER or RECYCLED, whether or not it was deleted from it after, and though "
@@ -513,7 +513,7 @@ def _deleted_as(life, recycled=None) -> str | None:
         return f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
     if recycled and life["deleted"]:        # moved out of the bin again, then deleted where it was
         return (f"deleted: not from the Recycle Bin; it had been in the bin as {recycled[0]} from {recycled[1]}, and "
-                f"was moved out of it to {recycled[3]} at {recycled[4]} (restored) before this deletion")
+                f"was moved out of it to {recycled[3]} at {recycled[4]} (restored, or moved out) before this deletion")
     if not life["deleted"]:
         if str(life.get("file_now") or "").startswith("deleted"):
             # gone from the volume, with no FILE_DELETE among the records listed (the MCP server's round r1110b,
@@ -1817,11 +1817,11 @@ def run_pcap(session, opts, log) -> Result:
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
                             f"conversation(s), {counts['names']} name(s), {counts['http_exchanges']} HTTP "
                             f"exchange(s); times are UTC as the capture recorded them; source is the side that sent a "
-                            f"conversation's first packet; names come from single packets. HTTP exchanges are "
+                            f"conversation's first packet in the capture (usually, not always, the side that opened it); names come from single packets. HTTP exchanges are "
                             f"reassembled from their TCP segments (in sequence order, each byte once, stopping at a "
                             f"gap): `http` gives each body's size, SHA-256 (gzip and deflate undone), type and, for "
                             f"text, its first {pcap.PREVIEW} characters; complete false where the capture lacks part "
-                            f"of it. local_side says which end is the capturing machine's, or this volume's machine's, "
+                            f"of it. local_side says which end has an address recorded for the capturing machine, or this volume's machine, "
                             f"and local_from why: the capture's own record of its interface (pcapng), or an address "
                             f"this volume's Windows recorded for an adapter (current, or an earlier lease: an address "
                             f"can have been another machine's at another time). It is never guessed from which address "
@@ -2061,7 +2061,7 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"UTC (set one with `cdexp zone`)")
         if duplicates:
             result.summary["same_as"] = dict(duplicates)
-            result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are the same visit (the same "
+            result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are taken as copies of the same visit (the same "
                                 f"user, URL and time, to within a second: XP writes each copy's time apart) another "
                                 f"index.dat listed first (XP keeps a visit in History.IE5's "
                                 f"index.dat and in its daily and weekly MSHist files): same_as names that file. Keep "
@@ -2746,6 +2746,7 @@ def run_tasks(session, opts, log) -> Result:
         hives, _more = timezone.config_hives(index, "software")
         log(f"reading {len(xml_files)} task file(s) and {len(hives)} SOFTWARE hive(s)")
         counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}
+        compared = [0]
         for hive_row in hives or [None]:
             tasks, tree = {}, {}
             if hive_row is not None:
@@ -2760,15 +2761,22 @@ def run_tasks(session, opts, log) -> Result:
                 counts["hidden"] += bool(r["hidden"])
                 counts["removed"] += "task is gone" in (r["note"] or "")
                 counts["xml_changed"] += bool(r["xml_changed"])
+                compared[0] += r["xml_changed"] is not None
                 yield {**r, "stored": _ns_text(r["stored"]), "last_run": _ns_text(r["last_run"]),
                        "last_result": f"0x{r['last_result']:08X}" if r["last_result"] is not None else None,
                        "tree_written": _ns_text(registry.filetime_ns(r["tree_written"]))
                        if r["tree_written"] else None,
                        "software_hive": hive_row["path"] if hive_row is not None else None}
         result.summary.update(counts)
+        if compared[0] >= 3 and counts["xml_changed"] == compared[0]:
+            result.notes.append(f"no task's file matches the hash the Task Scheduler stored ({compared[0]} compared): "
+                                f"this Windows may hash its task files another way (the SHA-256 of the file without "
+                                f"its byte-order mark was checked on Windows 11 only), so xml_changed is not read as "
+                                f"a sign of editing here")
         result.notes.append("times are UTC; last_run and last_result are the Task Scheduler's (0x00000000 for a task "
-                            "that has not run: Windows shows that as 0x00041303); stored is when this machine first "
-                            "stored the task (read from the registry, not shown by Windows); registration_date is "
+                            "that has not run: Windows shows that as 0x00041303); stored is DynamicInfo's first "
+                            "time, read as when this machine first stored the task (an inference, checked on one "
+                            "Windows 11 machine; read from the registry, not shown by Windows); registration_date is "
                             "what the task file says, set by whoever wrote it")
         result.notes.extend(notes)
 
@@ -3156,7 +3164,8 @@ def run_xfs_deleted(session, opts, log) -> Result:
                    "note": f"a deleted name whose inode ({which}) is in use again or holds no extents"}
         result.summary.update(deleted_inodes=len(found), **counts)
         result.notes.append(
-            "times are UTC; deleted is the inode's change time, which XFS sets when it frees it; the size is gone "
+            "times are UTC; deleted is the inode's change time (XFS records no deletion time: this is the last change it recorded, "
+            "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
             "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
             "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
             "since (or were, and freed again); blocks_sha256 is of its whole blocks (the size, and so the file's own "
@@ -5301,7 +5310,8 @@ def run_burns(session, opts, log) -> Result:
                            "another program's exclusive use of the drive"}
         result.summary.update(burns=len(burns), drive_events=len(events), events_without_staging=len(loose),
                               staging_files=len(staged))
-        result.notes.append(f"{len(burns)} burn(s) from {len(staged)} staging file(s) in the change journal; "
+        result.notes.append(f"{len(burns)} likely burn(s): {len(staged)} staging file(s) in the change journal, "
+                            f"grouped by their names and times (an inference, not a record of a burn); "
                             f"{len(events)} cdrom event(s) (133, 113) in System.evtx, {len(loose)} with no staging "
                             f"files near them. Event 133 is the drive taken for exclusive use; evtx's decoded column "
                             f"names the caller that asked (\"Windows\" suggests Windows' own burning: an inference). "
@@ -6450,8 +6460,8 @@ def run_shellbags(session, opts, log) -> Result:
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in registry.add_lookup_notes(told, hive))
         result.summary.update(hives=len(found), problems=len(problems))
         result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "
-                            f"key holding the value (it dates the change of its MRU position 0: on the row at "
-                            f"mru_position 0, when that item was last opened), folder_written the folder's own subkey "
+                            f"key holding the value (its last write; on the row at mru_position 0 that is "
+                            f"probably when the item was last opened, the last change the key records), folder_written the folder's own subkey "
                             f"(written when something inside it was opened or reordered, not when the folder itself "
                             f"was opened); item_* are the shell item's own (FAT times, 2-second steps)")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
@@ -6730,8 +6740,8 @@ def run_clock_changes(session, opts, log) -> Result:
             result.notes.append("wrong_since, for a clock set back: when it had gone fast, if the change set it right: "
                                 "the last boot logged before it, or the last large change before it (an inference). "
                                 "logged_again: records the same log wrote after the change with times in that "
-                                "stretch; 0 means the clock did not run it again while the log was kept, so a time in "
-                                "it was written on the fast clock (`timeline --clock-corrected` corrects those). A "
+                                "stretch; 0 means the clock did not run it again while the log was kept, so, if the change set it right, a time "
+                                "in it was written on the fast clock (`timeline --clock-corrected` corrects those). A "
                                 "clock set forward had most often stopped (sleep, a paused VM) at a moment nothing "
                                 "logs: no wrong_since. already_past_old, for a clock set forward: the records the same "
                                 "log wrote before the change, since its last large change, with times after its old "
@@ -7272,8 +7282,8 @@ def run_explorer(session, opts, log) -> Result:
             problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
-                            f"0 is each list's most recent, and key_written (UTC) dates it: when it was added or "
-                            f"moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
+                            f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
+                            f"when it was added or moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
                             f"last opened the item, as its File MRU or Place MRU value records it")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
@@ -10414,7 +10424,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     def times(row, keys, wall):
         said: list = []
         out = {out: seconds(correct(row[key], said, out), key in wall) for out, key in keys}
-        return out, (f" (clock: {', '.join(said)})" if said else "")
+        return out, (f" (clock-corrected estimate: {', '.join(said)})" if said else "")
 
     def rows():
         for row in session.index.timeline(include_deleted=not opts.no_deleted):

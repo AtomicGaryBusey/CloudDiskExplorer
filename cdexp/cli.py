@@ -3506,7 +3506,7 @@ def usb_lines(finding: dict) -> list[str]:
                     if v.get("disk_signature") else "")
             letter = f" as {_printable(v['drive_letter'])}" if v.get("drive_letter") else ""
             lines.append(f"  mounted:       {_printable(v['volume_guid'])}{letter} by {_printable(v['mounted_by'])} "
-                         f"(MountPoints2 written within {_pair_seconds()} s){disk}")
+                         f"(not proven: MountPoints2 written within {_pair_seconds()} s){disk}")
     for p in finding.get("portable_devices", []):
         ids = f", USB {p['vid']}:{p['pid']}" if p.get("vid") else ""
         lines.append(f"portable device: {_printable(p['friendly_name'] or '-')}  ({p['kind']}, serial "

@@ -21,10 +21,12 @@
   seen (the Data Leakage PC) has none.
 
 Each EMDMgmt volume is paired with a device where the registry allows, and `paired_by` says how: the key names the
-device (EMDMgmt's device-path prefix), or one device's portable-device entry has the volume's label (both proven);
-or, not proven, the volume was written within PAIR_SECONDS of one device's install or arrival. A MountPoints2 key
-written within PAIR_SECONDS of the volume gives its volume GUID, and MountedDevices that GUID's drive letter and
-disk (an MBR disk's signature and partition offset): the device whose own first sector has that signature holds it.
+device (EMDMgmt's device-path prefix: recorded); or, likely but not proven, one device's portable-device entry has
+the volume's label (labels are not unique, can be changed, and a device whose entry is gone is not counted); or, not
+proven, the volume was written within PAIR_SECONDS of one device's install or arrival. A MountPoints2 key written
+within PAIR_SECONDS of the volume gives, not proven (`mount_paired_by` says so), its volume GUID, and MountedDevices
+that GUID's drive letter and disk (an MBR disk's signature and partition offset): a device whose own first sector has
+that signature is very likely the one (a 4-byte signature can repeat).
 
 The layout is the one documented in practitioners' references and dissect.target's `regf/usb.py`; it was checked
 on NIST CFReDS's Data Leakage PC (Windows 7). Every value names its key, for `cdexp reg`.
@@ -276,7 +278,7 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
     by_guid = {m["volume_guid"]: m for m in mounted if m["volume_guid"]}
     for v in names:
         v.update(paired_by=None, candidates=[], volume_guid=None, drive_letter=None, disk_signature=None,
-                 partition_offset=None, mounted_by=None, unpaired=None)
+                 partition_offset=None, mounted_by=None, mount_paired_by=None, unpaired=None)
         why: list[str] = []          # the cdexp MCP server's round 30: say why a volume is left without its device
         if v["device_serial"]:
             v["paired_by"] = "EMDMgmt's key names the device"
@@ -285,7 +287,8 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                                if p["kind"] == "volume" and p["device_serial"] and p["friendly_name"] == v["label"]})
             if len(labelled) == 1:
                 v["device_serial"] = labelled[0]
-                v["paired_by"] = "label: the one device whose Windows Portable Devices entry has this volume label"
+                v["paired_by"] = ("label, likely, not proven: the one device whose Windows Portable Devices entry "
+                                  "has this volume label")
             elif labelled:
                 v["candidates"] = labelled
                 why.append(f"label: {len(labelled)} devices' Windows Portable Devices entries have this label")
@@ -328,7 +331,10 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                        f"{PAIR_SECONDS} s")
         if len({g for g, _ in guids}) == 1:
             guid = next(iter(guids))[0]
-            v.update(volume_guid=guid, mounted_by=", ".join(sorted(u for _, u in guids)))
+            gap = min(abs(v["written"] - p["written"]) for p in points
+                      if p.get("volume_guid") == guid and p["written"] is not None)
+            v.update(volume_guid=guid, mounted_by=", ".join(sorted(u for _, u in guids)),
+                     mount_paired_by=f"time, not proven: MountPoints2 written {gap / 1e9:.1f} s from EMDMgmt's key")
             entry = by_guid.get(guid)
             if entry is not None:
                 v.update(disk_signature=entry.get("disk_signature"), partition_offset=entry.get("partition_offset"))
@@ -431,7 +437,7 @@ def summary(system, software, users, setupapi: str | None) -> dict:
     if any(v["paired_by"] and v["paired_by"].startswith("time") for v in names):
         notes.append(f"a volume paired by time was written within {PAIR_SECONDS} s of the device's install or arrival, "
                      f"or of a mount: likely, not proven; the device's own first sector (its disk signature) or the "
-                     f"volume's boot sector (its serial) proves it")
+                     f"volume's boot sector (its serial) confirms it, given the device")
     return {"control_set": current, "devices": found_devices, "mounted": mounted,
             "volume_names": names, "portable_devices": portable, "mount_points": mounts, "notes": notes,
             "setupapi_read": setupapi is not None}

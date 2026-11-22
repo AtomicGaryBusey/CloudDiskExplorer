@@ -92,7 +92,7 @@ def test_a_stale_gpt_header_explains_its_entries(env, tmp_path):
     report = _report(["check-disk", str(disk)])
     kinds = {r["offset"]: r["what"] for r in report["regions"]}
     assert kinds[11 * MiB].startswith("GPT partition entries of a stale GPT header")
-    assert kinds[11 * MiB + 512] == "stale GPT header from an earlier size of the disk"
+    assert kinds[11 * MiB + 512] .startswith("a GPT header outside every partition (most likely stale")
     assert report["unexplained"] == "0 region(s), 0 bytes"
 
 

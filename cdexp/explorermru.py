@@ -147,7 +147,8 @@ def entries(hive):
                        "how Windows burns a disc unless asked; key_written is when a value of the key was last written")
         drive = _value(key, "CD Recorder Drive")
         if isinstance(drive, str):
-            yield _row("CD Burning", path, key, None, "CD Recorder Drive", drive, None, "the disc writer used")
+            yield _row("CD Burning", path, key, None, "CD Recorder Drive", drive, None, 
+                       "the disc writer Windows is set to burn with (a setting, not a record that it burned)")
 
 
 def _recent_docs(hive):

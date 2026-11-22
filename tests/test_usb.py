@@ -168,11 +168,12 @@ def test_volumes_pair_with_devices_by_name_label_or_time_and_say_which():
     usb.pair_volumes(names, devices, portable, points, mounted)
     named, label, twice, timed, mount, far = names
     assert named["paired_by"] == "EMDMgmt's key names the device" and named["device_serial"] == "Z9"
-    assert label["device_serial"] == "C3" and label["paired_by"].startswith("label")
+    assert label["device_serial"] == "C3" and label["paired_by"].startswith("label, likely, not proven")
     assert twice["device_serial"] is None and twice["candidates"] == ["D4", "E5"]     # a label two devices share
     assert timed["device_serial"] == "A1" and timed["paired_by"].startswith("time, not proven")
     assert (mount["volume_guid"], mount["drive_letter"], mount["disk_signature"], mount["partition_offset"],
             mount["mounted_by"]) == ("{g}", "E:", "e221034c", 65536, "informant")
+    assert mount["mount_paired_by"] == "time, not proven: MountPoints2 written 0.5 s from EMDMgmt's key"
     assert mount["device_serial"] is None                                             # an MBR disk names no device
     assert far["device_serial"] is None and far["volume_guid"] is None and far["candidates"] == []
     # The cdexp MCP server's round 30: why a volume is left without its device

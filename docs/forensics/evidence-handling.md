@@ -128,6 +128,33 @@ that it does:
 Deleted entries are marked `(deleted)`. Times are whole seconds, as the format requires; the index
 keeps nanoseconds.
 
+## Recorded and derived
+
+A report keeps apart what the evidence records and what the examiner concludes from it (ISO/IEC 27042 8.2). Most
+columns are one field read from the disk. The ones below are computed by cdexp from several records, a time
+window, a name or a table, so treat them as leads to check, not as findings. Each says how it was reached in a
+`*_from`, `*_basis`, `paired_by` or `note` value, or in the analysis's notes.
+
+| Analysis | Columns | Derived from |
+|---|---|---|
+| `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by` | a volume label matched to one Portable Devices entry, or writes within 5 seconds of each other |
+| `burns` | every column | staging file names grouped by a 120-second gap, with cdrom events near them |
+| `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
+| `timeline --clock-corrected` | the corrected times (`clock-corrected estimate` in the name) | `wrong_since`, on the inference that each change set the clock right |
+| `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
+| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
+| `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
+| `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now` | a name reused in the same folder within 60 seconds; the name's suffix |
+| `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |
+| `ext-deleted` | `likely_name`, `likely_from`, `likely_basis`, `likely_seen` | names in journal copies, by the rule `likely_basis` names |
+| `xfs-deleted` | `deleted` | the inode's change time: XFS records no deletion time |
+| `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |
+| `tasks` | `hidden`, `xml_changed`, `stored` | no SD value; the stored hash compared (checked on Windows 11 only); DynamicInfo's first time |
+| `explorer`, `shellbags` | `key_written` read as the date of position 0 | the key's last write, which any of its values can cause |
+| `jumplists` | `application` | a table of known AppIDs |
+| `check-disk` | region kinds | the shape of the sectors: "most likely" where the shape alone decides it |
+| analyses that type files | `file_type`, `type_mismatch` | the file's signature compared with its extension |
+
 ## Examination record
 
 `cdexp case open DIR` starts a per-case log, `DIR/examination-record.jsonl`. It records each command run until

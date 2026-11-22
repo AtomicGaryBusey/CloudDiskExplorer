@@ -110,3 +110,22 @@ def test_cli_and_gui_registration():
 
     assert cli.build_parser().parse_args(["tasks", "d"]).func is cli.cmd_tasks
     assert analysis.KINDS["tasks"][0] is None and "tasks" in server.FEATURES
+
+
+def test_no_task_matching_its_hash_is_not_read_as_editing(tmp_path, monkeypatch):
+    """Standards item 5 (fact versus inference): the hash was checked on Windows 11 only, so a Windows that hashes its
+    task files another way would show every task as edited. When none matches, a note says so."""
+    contents = {**FILES, "/Windows/System32/config/SOFTWARE": _software()}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    plain = ops.run_tasks(session, types.SimpleNamespace(), lambda m: None)
+    list(plain.rows)
+    assert not any("may hash its task files another way" in n for n in plain.notes)    # one matches: no note
+    monkeypatch.setattr(schedtasks, "xml_hash", lambda raw: "0" * 64)
+    result = ops.run_tasks(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    compared = sum(r["xml_changed"] is not None for r in rows)
+    assert compared >= 3 and all(r["xml_changed"] for r in rows if r["xml_changed"] is not None)
+    assert any(f"no task's file matches the hash the Task Scheduler stored ({compared} compared)" in n
+               for n in result.notes)

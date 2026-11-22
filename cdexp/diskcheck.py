@@ -470,15 +470,15 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
             elif sector[:8] == b"conectix":
                 kind = _stale_footer(sector, offset)
             elif sector[:8] == b"EFI PART":
-                kind = "stale GPT header from an earlier size of the disk"
+                kind = "a GPT header outside every partition (most likely stale, from an earlier size or layout of the disk)"
             elif offset in after_partition and sector[3:11] == b"NTFS    ":
                 kind = f"NTFS backup boot sector of volume {after_partition[offset]}"
             elif offset in bitlocker:
                 kind = (f"the sector after BitLocker volume {bitlocker[offset]}: its backup boot sector, encrypted "
                         f"with the volume (check-volume decrypts and compares it)")
             elif offset == GUID_AT_64K and any(sector[:16]) and not any(sector[16:]):
-                kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value for a group of "
-                        "images; undocumented)")
+                kind = ("a 16-byte identifier at 64 KiB (as Azure marketplace images have, one value for a group of "
+                        "images; undocumented; only its shape is checked, so on a disk from elsewhere it may be other data)")
             elif any(lo <= offset < hi for lo, hi in entries):
                 kind = "GPT partition entries of a stale GPT header (an earlier layout of the disk)"
             elif sector[:4] == b"Pref" and not any(sector[4:10]):
@@ -515,7 +515,7 @@ def _stale_footer(raw: bytes, offset: int) -> str:
     creator = raw[0x1C:0x20].rstrip(b"\0").decode("ascii", "replace")
     where = "at the end of a disk of that size" if current == offset else f"(it gives a size of {current} bytes)"
     return (f"stale VHD footer for a {current / 2**30:.3f} GiB disk (creator {creator!r}) {where}: "
-            f"the disk was resized after it was written")
+            f"most likely, the disk was resized after it was written")
 
 
 def _region(disk, start: int, end: int, kind: str) -> Region:

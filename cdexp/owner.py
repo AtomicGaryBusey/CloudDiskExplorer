@@ -438,7 +438,8 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
     elif len(owners) > MAX_OWNERS:
         note = f"more than {MAX_OWNERS} extents cover this offset; the first {MAX_OWNERS} are listed"
     elif len({item['deleted'] for item in found}) == 2:
-        note = "a deleted entry's extent and a live one's: the clusters were given to the live file since"
+        note = ("a deleted entry's extent and a live one's: the clusters are now in the live file's runs, and the "
+                "deleted entry's record still lists them (reused after the deletion, or a stale run list)")
     if any(item["claimed"] for item in found):
         note = ", ".join(filter(None, [note, "a deleted entry's extent is its first cluster and size, contiguous: "
                                              "deleting it freed its FAT chain"]))

@@ -41,7 +41,7 @@ def test_exfat_files_fragments_and_the_rest(env, tmp_path, capsys):
     both = {r["path"]: r for r in rows[2:]}
     assert set(both) == {"/extended.bin", "/staging/stale.bin"}
     assert both["/staging/stale.bin"]["deleted"] and both["/staging/stale.bin"]["claimed"]
-    assert not both["/extended.bin"]["deleted"] and "given to the live file since" in both["/extended.bin"]["note"]
+    assert not both["/extended.bin"]["deleted"] and "now in the live file's runs" in both["/extended.bin"]["note"]
 
 
 def test_cluster_numbers(env, tmp_path, capsys, fat_image):
