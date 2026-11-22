@@ -187,25 +187,51 @@ def draft(directory: Path) -> dict:
     }
 
 
+_MD_SPECIAL = set("\\`*_[]#!|~")     # what forms markup mid-line (a value never starts a line)
+_INVISIBLE = {0x85, 0x2028, 0x2029, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF}
+
+
 def _md(value) -> str:
-    return str(value).replace("|", "\\|").replace("\n", " ")
+    """A value from the record or an export manifest as Markdown text that shows as itself. A file name comes from
+    the evidence and can hold anything: control characters, line separators and bidirectional or invisible marks are
+    shown escaped (\\x0d, \\u202e), `&`, `<` and `>` as entities, and Markdown's punctuation backslash-escaped, so no
+    name can make a link, an image, HTML, a heading, a table cell or a line of its own in a draft meant for a court
+    (the commit security review of aa1840ae). Never used inside a code span, where backslashes do not escape."""
+    out = []
+    for ch in str(value):
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        elif code in _INVISIBLE:
+            out.append(f"\\u{code:04x}")
+        elif ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch in _MD_SPECIAL:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def markdown(data: dict) -> str:
     r = data["record"]
     lines = [f"# Report sections drafted from the examination record: {_md(data['case'])}", "", f"> {data['draft']}",
              "", "## The examination record", "",
-             f"- Record: `{r['path']}`, {r['lines']} lines; last line's SHA-256 `{r['last_hash']}`. Compare this "
+             f"- Record: {_md(r['path'])}, {r['lines']} lines; last line's SHA-256 {_md(r['last_hash'])}. Compare this "
              f"hash with the one in your notes.",
              "- The chain verifies." if r["verifies"] else
              f"- **The record does not verify**: {_md('; '.join(r['problems'][:5]))}. Do not rely on this draft "
              f"until that is explained.",
-             f"- Period: {data['period']['first']} to {data['period']['last']} (UTC).",
+             f"- Period: {_md(data['period']['first'])} to {_md(data['period']['last'])} (UTC).",
              f"- Examiner account(s): {', '.join(map(_md, data['examiners'])) or '-'}; host(s): "
              f"{', '.join(map(_md, data['hosts'])) or '-'}.",
              f"- Authority recorded: {'; '.join(map(_md, data['authorities'])) or 'none'}"
              + (f" ({data['without_authority']} recorded action(s) carry none)" if data["without_authority"] else ""),
-             f"- Sources examined: {', '.join(f'`{_md(s)}`' for s in data['sources']) or '-'}.",
+             f"- Sources examined: {', '.join(_md(s) for s in data['sources']) or '-'}.",
              f"- Actions recorded: {sum(n for _, n in data['commands'])} ("
              + ", ".join(f"{_md(c)} {n}" for c, n in data["commands"]) + ")"
              + (f"; {data['failed']} ended with an error status." if data["failed"] else "."), ""]
@@ -231,7 +257,7 @@ def markdown(data: dict) -> str:
     lines += [f"- `{v['function']}`, {_md(v['name'])}: {', '.join(map(_md, v['commands']))}" for v in data["validation"]]
     if data["not_covered_commands"]:
         lines += ["", "Actions no validation report covers yet (`cdexp validation` lists what is not covered): "
-                  + ", ".join(f"`{_md(c)}`" for c in data["not_covered_commands"]) + "."]
+                  + ", ".join(_md(c) for c in data["not_covered_commands"]) + "."]
     lines += ["", f"Known limits of the drafting build (`cdexp limits`): {len(data['limits']['known'])}. The tool does "
               f"not report these when they are met, so say in the report whether any could apply:", ""]
     known = {k["id"]: k for k in data["limits"]["known"]}
@@ -266,15 +292,15 @@ def markdown(data: dict) -> str:
         state = ("unchanged since it was recorded" if x["manifest_unchanged"] else
                  "**changed since it was recorded** (a later export into the same folder adds rows; check the "
                  "record's later lines)" if x["manifest_unchanged"] is False else "**not found now**")
-        lines += [f"Export by `{_md(x['command'])}` at {x['at']} ({_md(x['build'])}): manifest `{_md(x['manifest'])}`, "
-                  f"{x['rows_added']} row(s) added; manifest SHA-256 recorded `{x['recorded_sha256']}`, {state}. "
+        lines += [f"Export by {_md(x['command'])} at {_md(x['at'])} ({_md(x['build'])}): manifest {_md(x['manifest'])}, "
+                  f"{_md(x['rows_added'])} row(s) added; manifest SHA-256 recorded {_md(x['recorded_sha256'])}, {state}. "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + ".", ""]
         if x["rows"]:
             lines += ["| Source | Volume | Path | Size | SHA-256 | Copy now |", "|---|---|---|---|---|---|"]
             lines += [f"| {_md(row['source'])} | {_md(row['volume'])} | {_md(row['path'])} | {_md(row['size'])} | "
-                      f"`{row['sha256']}` | {row['copy']} |" for row in x["rows"][:200]]
+                      f"{_md(row['sha256'])} | {row['copy']} |" for row in x["rows"][:200]]
             if len(x["rows"]) > 200:
                 lines.append(f"| ... | | {len(x['rows']) - 200} more rows in the manifest | | | |")
             lines.append("")

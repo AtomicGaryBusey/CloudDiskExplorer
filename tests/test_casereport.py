@@ -78,3 +78,18 @@ def test_the_command_writes_a_draft_once_and_refuses_to_overwrite_it(worked, cap
     assert json.loads(capsys.readouterr().out)["record"]["verifies"]
     with pytest.raises(SystemExit, match="no case is open"):
         cli.main(["case", "report"])
+
+
+@pytest.mark.parametrize("name", [
+    "x](https://evil.example/)[y", "<img src=x onerror=alert(1)>", "a\r\n\n## Signed: the examiner\n", "`code` | cell",
+    "right\u202eto-left\u2028sep", "*bold* _it_ ~~gone~~ &amp; \\",
+])
+def test_a_hostile_file_name_shows_as_itself(name):
+    """A manifest's paths come from the evidence: none may become a link, HTML, a heading, a table cell or a line of
+    its own in a draft meant for a court (the commit security review of aa1840ae)."""
+    text = casereport._md(name)
+    assert "\n" not in text and "\r" not in text and "<" not in text and ">" not in text
+    assert all(ch not in text for ch in "\u202e\u2028")
+    for mark in "[]`|*_~#!":
+        assert all(text[i - 1] == "\\" for i, ch in enumerate(text) if ch == mark), (name, text)
+    assert "&amp;amp;" in text or "&" not in name
