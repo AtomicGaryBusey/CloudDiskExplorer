@@ -231,6 +231,10 @@ def source_text(value: str) -> str:
     if "://" not in value:
         return value
     prefix = next((p for p in _PREFIXES if value.startswith(p)), "")
+    if "@" in value.split("://", 1)[1]:
+        # checked on the whole value before it is cut into URLs: a password like 12345+x would be cut at its + and
+        # leave user:12345, which reads as a host and port (the commit security review of 16fa8083)
+        return f"{prefix}(a source with credentials in it; not recorded)"
     urls = [_short_url(match.group(0)) for match in _SOURCE_URL.finditer(value)]
     return f"{prefix}{' + '.join(urls)} (its other parts not recorded)" if prefix else (
         urls[0] if len(urls) == 1 and _SOURCE_URL.fullmatch(value) else

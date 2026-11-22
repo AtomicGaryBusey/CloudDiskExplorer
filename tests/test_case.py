@@ -112,8 +112,7 @@ def test_a_url_is_recorded_as_its_host_and_file_name():
     chained = f"chain:{path_token}+https://u:pw@b.example.invalid/x/y/parent.vhd?sig=SIG"
     shown = case.text_of(chained)
     assert "PATHTOKEN123" not in shown and "pw" not in shown and "SIG" not in shown
-    assert shown == "chain:https://share.example.invalid/…/disk.vhd + (a URL with credentials in it; not recorded) " \
-                    "(its other parts not recorded)"
+    assert shown == "chain:(a source with credentials in it; not recorded)"
     assert case.text_of("https://1drv.example.invalid/u/s!AbCdEfTOKEN") == \
         "https://1drv.example.invalid/(path not recorded)"
     inner = case.text_of(f"inner:{path_token}#1:/a/b.vhd")
@@ -134,6 +133,8 @@ def test_a_url_is_recorded_as_its_host_and_file_name():
     ("inner:https://h.example.invalid/d.zip?sig=AB#CD#1:/x.vhd", "CD"),
     ("inner:https://h.example.invalid/d.zip#https://u:pw@x.example.invalid/#1:/x.vhd", "pw"),
     ("chain:https://h.example.invalid/c.vhd?sig=AB+CD+parent.vhd", "CD"),
+    ("https://user:12345+x@h.example.invalid/d.vhd", "12345"),        # cut at +, the rest reads as host:port
+    ("chain:https://user:12345#x@h.example.invalid/d.vhd+p.vhd", "12345"),
 ])
 def test_no_part_of_a_credential_survives(value, secret):
     shown = case.text_of(value)

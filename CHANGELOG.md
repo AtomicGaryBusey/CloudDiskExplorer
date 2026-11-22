@@ -15,7 +15,7 @@ the examiner's notes (`cdexp/case.py`; standards backlog item 2, ILAC G19 3.5). 
 case is open records each request that reads or exports evidence or changes state (downloads and file views, raw
 reads, the registry and system views, exports, analyses, unlocks with their bodies not recorded); browsing is not.
 URLs in the record are their scheme and host, and a file name only when the last segment is one; one with
-credentials in it is not recorded; a source with a URL in it (chain:, parents:, inner:) keeps only its kind and
+credentials in it is not recorded, and a source with an @ anywhere after its first :// is left out whole; a source with a URL in it (chain:, parents:, inner:) keeps only its kind and
 its URLs, since a + or # in a URL's password, path or query cannot be told from the source's own separators. A ticketed download is recorded only once its ticket is redeemed, with what the ticket
 names (the commit security reviews of 2026-11-21).
 
