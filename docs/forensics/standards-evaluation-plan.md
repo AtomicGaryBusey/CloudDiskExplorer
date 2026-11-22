@@ -392,7 +392,9 @@ Material for the practitioner, written for their use, not as assurance by the pr
      split (*Reddick*, 5th Cir. 2018, and the Sixth Circuit's *Miller* went the other way). For the tool: a hash
      hit (a known-bad set registered with `cdexp hashsets`) should be reported as a hit without opening or
      previewing the file, so the examiner decides whether they have authority to view it, and the viewing log
-     records when they do. To check: whether the GUI previews a flagged file unasked.
+     records when they do. Checked 2026-11-21: the GUI previews nothing. It has no content view, thumbnail or
+     preview; opening a file downloads it, and the Hash sets results offer no open action. With a case open each
+     download is recorded (`evidence-handling.md`, "Hash-set hits and viewing").
    - *United States v. Ganias*, 824 F.3d 199 (2d Cir. 2016, en banc): the court decided on good faith and expressly
      left open whether keeping mirrored drives beyond a warrant's scope, and searching them later under a second
      warrant, violates the Fourth Amendment. The panel's contrary holding (755 F.3d 125, 2014) has no

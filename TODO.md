@@ -64,7 +64,8 @@ downloads, outreach to NIST CFTT or a validating lab, encryption at rest of the 
 material.
 Since 2026-11-21: ANAB AR 3125 (2023) read in full and mapped (its 7.2.2.2 note makes each new build a method change
 for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO/IEC 17025 (not
-bought), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
+bought), each state's expert test from primary sources. (Checked 2026-11-21: the GUI previews no file, a hash-set
+hit included; see item 3 below.)
 ILAC G19:06/2022 read in full and mapped (validation done elsewhere lets a lab verify instead of validate; its list
 of validation characteristics goes into each report; the examination record should be hash-chained).
 UK and ENFSI guidance read in full and mapped: FSR-G-218, the FSR Code of Practice v2, FSR-C-118, ENFSI QCC-VAL-002,
@@ -89,8 +90,11 @@ Can be done alone, in this order (each needs the one before it only where said):
    (`cdexp case`; `cat` is a command, so what it showed is recorded). The GUI's requests that read or export evidence
    or change state are recorded too (same day). Left: a line written at a command's start too, so a killed
    process leaves a trace; whether the GUI shows that a case is open (it does not yet).
-3. **Hash hits reported, not shown**: a known-bad hash-set hit is listed without a preview or thumbnail, and opening
-   it is an explicit, logged action (*Wilson*). First check whether the GUI previews a flagged file unasked.
+3. (Done 2026-11-21, by finding it already so: the GUI has no preview, thumbnail or content view; opening a file
+   downloads it, the Hash sets results have no open action, and with a case open each download is recorded.
+   Written up in evidence-handling.md.) Possible later, if the owner wants it: ask before downloading a file a
+   finished `hashset` job matched against a known-bad set, and mark such files in the folder view; and the same
+   question for the cdexp MCP server, whose `cdexp_read_file` gives an agent a file's contents.
 4. **Every analysis row names its source**: disk, volume, path and entry ref (27042 5.1).
 5. **Fact versus inference**: audit labels and messages for inferences stated as fact (C-118 15.2, 27042 8.2);
    consider a column saying whether each field is read from disk or derived.

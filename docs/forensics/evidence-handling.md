@@ -86,6 +86,17 @@ Output files are opened with exclusive creation, so a file is never overwritten.
   separate lines marked `($FILE_NAME)`. A `$SI` time earlier than the `$FN` time is a classic sign
   of timestomping.
 
+## Hash-set hits and viewing
+
+The `hashset` analysis (CLI and GUI) reports a file that matches a known-bad set as a row: its path, hashes and
+the set it matched. It does not open, show or preview the file. The GUI never displays a file's contents: opening
+a file, or its download button, saves it through the browser, which is an action the examiner takes. With a case
+open (`cdexp case open`), each such download is a line of the examination record, so the record shows when a
+flagged file was first opened and under which authority. *United States v. Wilson* (9th Cir. 2021) held that a
+hash match alone did not authorize opening the file. Whether you have that authority is your decision and your
+counsel's, not the tool's. To examine a hit without opening it, use its row and its metadata (`stat`, the
+Properties pane), which do not read its contents for you to see.
+
 ## Hostile evidence
 
 A compromised system can carry data crafted to attack the tools that examine it. Cloud Disk Explorer assumes
