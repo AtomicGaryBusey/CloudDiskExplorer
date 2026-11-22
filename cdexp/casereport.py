@@ -23,6 +23,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -188,22 +189,20 @@ def draft(directory: Path) -> dict:
 
 
 _MD_SPECIAL = set("\\`*_[]#!|~")     # what forms markup mid-line (a value never starts a line)
-_INVISIBLE = {0x85, 0x2028, 0x2029, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF}
+_HIDDEN = {"Cc", "Cf", "Zl", "Zp"}       # controls (C0 and C1), format marks (bidi, zero-width), line/paragraph separators
 
 
 def _md(value) -> str:
     """A value from the record or an export manifest as Markdown text that shows as itself. A file name comes from
     the evidence and can hold anything: control characters, line separators and bidirectional or invisible marks are
-    shown escaped (\\x0d, \\u202e), `&`, `<` and `>` as entities, and Markdown's punctuation backslash-escaped, so no
+    shown escaped (\\x0d, \\u202e: every character of Unicode categories Cc, Cf, Zl and Zp, the review of 66c249cd), `&`, `<` and `>` as entities, and Markdown's punctuation backslash-escaped, so no
     name can make a link, an image, HTML, a heading, a table cell or a line of its own in a draft meant for a court
     (the commit security review of aa1840ae). Never used inside a code span, where backslashes do not escape."""
     out = []
     for ch in str(value):
         code = ord(ch)
-        if code < 0x20 or code == 0x7F:
-            out.append(f"\\x{code:02x}")
-        elif code in _INVISIBLE:
-            out.append(f"\\u{code:04x}")
+        if unicodedata.category(ch) in _HIDDEN:
+            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
         elif ch == "&":
             out.append("&amp;")
         elif ch == "<":
