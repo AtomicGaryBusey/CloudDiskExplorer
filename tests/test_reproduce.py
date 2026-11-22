@@ -39,7 +39,7 @@ def test_two_runs_differ_only_in_when_they_ran(two_runs):
     assert all(p["exit"] == 0 for p in first["probes"]) and first["images"] == second["images"]
     result = reproduce.compare([first, second], ["a", "b"])
     assert result["unexpected"] == 0 and result["same_build"] and not result["libraries_differ"]
-    parts = {(d["probe"], d["part"]) for d in result["differences"]}
+    parts = {(d["probe"], d["part"]) for d in result["differences"] if d["part"] != "stderr"}   # stderr: elapsed times
     assert parts <= {("ntfs-timeline", "ntfs.body.provenance.json"), ("ntfs-cp", "ntfs-export/cdexp-manifest.csv")}
     assert all(d["expected"].startswith("only in its") for d in result["differences"])
     cp = next(p for p in first["probes"] if p["id"] == "ntfs-cp")
@@ -86,6 +86,9 @@ def test_masks_cover_only_the_runs_own_fields():
     assert reproduce._masked_stream("copied 301 of 301 file(s), 2.5K in 0.1s; manifest") == \
         reproduce._masked_stream("copied 301 of 301 file(s), 2.5K in 0.0s; manifest")
     assert reproduce._masked_stream("copied 301 of 301") != reproduce._masked_stream("copied 300 of 301")
+    assert reproduce._masked_stream("2.5K in 0.0s; manifest: out\\ext-export\\cdexp-manifest.csv") == \
+        reproduce._masked_stream("2.5K in 0.1s; manifest: out/ext-export/cdexp-manifest.csv")    # Windows, macOS
+    assert reproduce._masked_stream("found C:\\x") != reproduce._masked_stream("found C:/x")  # only that path
 
 
 def test_the_command_refuses_what_does_not_fit(tmp_path):

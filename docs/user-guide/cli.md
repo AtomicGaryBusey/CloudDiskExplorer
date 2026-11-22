@@ -1112,13 +1112,15 @@ written files, together with the build, the libraries, the platform and the mach
 the run itself, not the evidence. A difference only in one of these is reported as expected, with the reason:
 - a provenance file's `written_at` and its list of libraries (the comparison lists library differences separately);
 - the manifest's `extracted_at`;
-- the path separators in the manifest's `output` column.
+- the path separators in the manifest's `output` column;
+- in messages, an elapsed time ("in 0.1s"), and the separators of the manifest path that `cp` prints.
 
+An installed cdexp has no `tests/fixtures` beside it: copy the checkout's folder and give it with `--fixtures DIR`.
 The work folder's path is replaced by `WORK` before hashing. Nothing else is normalized. The command exits with an
 error when a difference is not expected.
 
 ```
-cdexp reproduce --output FILE [--probe ID ...] [--temp DIR]
+cdexp reproduce --output FILE [--probe ID ...] [--fixtures DIR] [--temp DIR]
 cdexp reproduce --compare RUN RUN ... [--format text|json]
 ```
 

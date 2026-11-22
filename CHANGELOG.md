@@ -13,9 +13,11 @@ each command's output, errors, exit status and written files, with the build, th
 itself (when a file was written or copied, or a local path's separators) is reported as expected; any other
 difference fails the comparison (`cdexp/reproduce.py`).
 
-On macOS, two runs were identical apart from those times. A run with the machine's zone set to Asia/Tokyo was
-identical too, so the examining machine's zone changes no output, FAT's local times included; a test now checks
-this. Linux and Windows have not been run yet: both need packages downloaded (docs/platforms.md).
+`--fixtures DIR` lets an installed wheel run it. Build 5e736b3d gave byte-identical evidence output for all 19
+probes on macOS, on Linux (Docker, aarch64) and on Windows 11 ARM64, and also on macOS with the machine's zone set
+to Asia/Tokyo; a test now checks the zone case. The only other difference: on Windows, `cp` prints its manifest's
+local path with `\`. Two notes for Windows on Arm, in docs/platforms.md: `cryptography`'s newest wheel there is
+46.0.3, and that path separator.
 
 ### Validation reports from the suite (2026-11-22)
 Standards backlog item 7 (ISO/IEC 27041 5.8.3, ENFSI QCC-VAL-002 3.3, ILAC G19 3.10). `cdexp validation` (and

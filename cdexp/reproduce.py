@@ -115,11 +115,14 @@ def _masked(path: str, text: str) -> str | None:
 
 
 _ELAPSED = re.compile(r"\bin \d+(?:\.\d+)?s\b")
-STREAM_MASK = "the elapsed time a command reports (\"in 0.1s\")"
+_LOCAL_PATH = re.compile(r"(manifest: )(\S+)")
+STREAM_MASK = ("the elapsed time a command reports (\"in 0.1s\") and the separators of the local path it wrote "
+               "its manifest to (\"manifest: out\\x\\cdexp-manifest.csv\" on Windows)")
 
 
 def _masked_stream(text: str) -> str:
-    return _ELAPSED.sub("in Ts", text)
+    text = _ELAPSED.sub("in Ts", text)
+    return _LOCAL_PATH.sub(lambda m: m.group(1) + m.group(2).replace("\\", "/"), text)
 
 
 def _mask_reason(path: str) -> str:

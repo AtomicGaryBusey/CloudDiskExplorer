@@ -126,14 +126,15 @@ Can be done alone, in this order (each needs the one before it only where said):
    - Reproducibility across platforms (item 8).
    - The reports in CI on each release (needs the owner's release process).
    - CFTT and CFReDS datasets (need the owner).
-8. (Started 2026-11-22: `cdexp reproduce`, `cdexp/reproduce.py`.) On macOS, two runs and a run in another time zone
-   matched apart from the run times. Left:
-   - Linux: needs a Linux `cryptography` (the `cdexp-retro` container has Python 3.12 but no cryptography; the
-     Mac's site-packages loads apart from it). That is a download: ask the owner.
-   - Windows: the "Windows 11 (Personal)" VM has no Python; Python and the libraries are downloads (ask the owner),
-     or the Cloud Disk Explorer (Windows) session runs `cdexp reproduce --output` on the laptop.
-   - More probes: the analyses, the GUI's API, outputs written as JSON.
-   - Rows in docs/platforms.md for each difference found.
+8. (Done 2026-11-22: `cdexp reproduce`, `cdexp/reproduce.py`. Build 5e736b3d gave identical evidence output on
+   macOS, Linux and Windows 11 ARM64; results in docs/platforms.md "Reproducibility".) The owner allowed the
+   downloads. Python 3.13.2 is now installed in the "Windows 11 (Personal)" VM at C:\Python313, with a venv and
+   fixtures in C:\cdexp-scratch\repro: remove them if the owner wants. Left:
+   - x86-64 machines (all three runs were on Arm).
+   - Linux with its own newest libraries rather than the Mac's versions. An earlier run with dissect.util 3.25.dev23
+     gave the same evidence output.
+   - More probes: the analyses, the GUI's API, JSON outputs.
+   - A run per release, recorded with its notes.
 9. **Independent black-box test set**: written from the requirements alone, not from the code (27041 5.9.1, 7.2);
    until then, the reports say the tests are the developers' own.
 10. **Report drafting from the record**: a tools-and-limits section (27042 9.2), an FRE 902(13)/(14) certification

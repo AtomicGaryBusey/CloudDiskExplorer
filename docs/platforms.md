@@ -30,6 +30,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | 7-Zip (the fallback for the same members) | `7zz` (Homebrew) | `7z`/`7zz` | `7z.exe` if installed | `archive/external` | handled |
 | RARLAB's unrar (RAR 7 compression, which the two above refuse) | `unrar` on the PATH | `unrar` on the PATH | `unrar.exe` on the PATH | `archive/external._extract_unrar` | handled; untested on Windows and Linux |
 | The machine's memory, to bound what a tool may take for a RAR 7 dictionary | `os.sysconf` | `os.sysconf` | not available: such a member is not tried | `archive/external.physical_memory` | a gap on Windows |
+| A local path in cdexp's own messages (`cp`'s "manifest: ...") | `/` | `/` | `\`: the path as the examiner gave it, in the machine's form; never a path inside an image | `cli` messages | known (`cdexp reproduce` masks it) |
 | Console output | UTF-8 | UTF-8 | redirected output is set to UTF-8 with LF; a console is left alone | `cli._utf8_redirected_output` | handled |
 | Connection errors in words | `Connection refused` | as macOS | `WinError 10061` | `blob._plain_failure` | handled |
 | A file held open | can be deleted | can be deleted | cannot be deleted while open (`WinError 32`) | (tests) | known |
@@ -65,6 +66,8 @@ What a build for each platform must keep, from the rows above:
   - The `ctypes` calls to `advapi32`, `kernel32` and `DeviceIoControl` (`private.py`, `sparse.py`) must work in
     the packaged interpreter.
   - `%SystemRoot%\System32\tar.exe` is found by its full path, not the PATH.
+  - On Windows on Arm, `cryptography` has wheels only up to 46.0.3 (checked 2026-11-22): newer versions need a Rust
+    and OpenSSL build, so pin it there (cdexp needs 42 or later).
   - Run the Windows suite on the build before release: code under `sys.platform == "win32"` is never exercised on
     macOS or Linux.
   - A Start menu shortcut can run `CloudDiskExplorer` with no arguments, which opens the GUI.
@@ -77,14 +80,21 @@ What a build for each platform must keep, from the rows above:
 ## Reproducibility
 
 `cdexp reproduce` (see [the CLI guide](user-guide/cli.md#reproduce)) hashes the output of fixed commands on the
-test images, so runs on different machines can be compared. Measured so far, with the build that added the check:
+test images, so runs on different machines can be compared. Measured on 2026-11-22 with build 5e736b3d:
 
 | Runs compared | Result |
 |---|---|
-| macOS 27.2 (arm64), run twice (2026-11-22) | identical except for the time each run was written (`written_at`, `extracted_at`) |
-| macOS, machine zone America/Los_Angeles against Asia/Tokyo (`TZ`) | identical except for the same run times: the examining machine's zone changes no output, FAT's local times included |
-| Linux | not run yet: the test container has no Linux build of `cryptography`, and installing one is a download (the owner's decision) |
-| Windows | not run yet: the Windows 11 VM has no Python; installing it and the libraries is a download (the owner's decision) |
+| macOS 27.2 (arm64, Python 3.13.2), run twice | identical except for the run's own fields: when each file was written or copied, and elapsed times |
+| macOS, machine zone America/Los_Angeles against Asia/Tokyo (`TZ`) | the same: the examining machine's zone changes no output, FAT's local times included |
+| macOS against Linux (Ubuntu 24.04 in Docker, aarch64, Python 3.12.3; a checkout with git, the Mac's library versions) | the same |
+| macOS against Windows 11 (ARM64 VM, Python 3.13.2; the wheel built from that commit, `--fixtures`) | the same, plus one: `cp` prints the manifest's local path with `\` |
+
+All 19 probes (listings, `stat`, `cat`, timelines, `grep`, FAT recovery, `fat-orphans`, `check-image`, and every
+exported file with its name, size and hashes) gave byte-identical output on all three. The libraries differed
+only in optional readers the probes do not use, and in `cryptography` on Windows (46.0.3, the newest with a
+Windows ARM64 wheel, against 50.0.2), which the probes do not use either.
+
+`tests/test_reproduce.py` repeats the two-zone comparison on every run of the suite, on whichever platform runs it.
 
 `tests/test_reproduce.py` repeats the two-zone comparison on every run of the suite, on whichever platform runs it.
 
