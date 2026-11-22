@@ -479,7 +479,8 @@ operations.
 ## The audit log
 
 Each remote disk's cache directory has an `audit.jsonl` with one line per HTTP request attempt:
-time, method, status, duration, and byte range or page-range window. It contains no URL or token.
+time, method, status, duration, and byte range or page-range window, after a line per session naming the build.
+It contains no URL or token.
 Together with `source.json` (URL without query string, size, ETag, Last-Modified) and
 `cdexp-manifest.csv`, it documents what was read and when. See
 [docs/forensics/evidence-handling.md](docs/forensics/evidence-handling.md).

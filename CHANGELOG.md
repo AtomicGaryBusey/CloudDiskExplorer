@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The exact build on every output (2026-11-21)
+The standards plan's first item (ANAB AR 3125 7.2.2.2: a change to data analysis is a change of method, so a
+result must name the build that made it). `cdexp --version` and `cdexp about` give the version with the commit,
+`0.1.0.dev0+g9c8f1be0`, with `.dirty` when tracked files had changes on top of it (`cdexp/build.py`). It is
+stamped on the export manifest (a `tool_version` column; older manifests keep their columns), on
+`OUTPUT.provenance.json` beside each file written with `--output` (the analysis, the file's SHA-256 and size, the
+build and the installed parser libraries' versions), on each index's metadata, on a first line per session in
+the cloud disks' `audit.jsonl` and on `preserve` custody records; the GUI's `GET /api/info` has `build`
+(feature `info-build`). A wheel records the commit it was built from (`hatch_build.py`).
+
 ### An adversarial review of the r1110 work (2026-11-12)
 Three independent reviewers attacked the round's commits, each defect proved by a script. Fixed:
 - **Linux `network`:** a Wi-Fi or link key still reached the finding's `options` four ways (a key on a continuation

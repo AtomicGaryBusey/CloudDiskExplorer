@@ -322,6 +322,10 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["built_at"] = str(int(time.time()))
+        from . import build
+
+        info["tool_version"] = build.version()          # the exact build (build.py) and its parsers
+        info["tool_libraries"] = json.dumps(build.libraries())
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
         self.db.row_factory = sqlite3.Row

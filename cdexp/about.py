@@ -28,8 +28,10 @@ TRADEMARKS = (
 def text(width: int = 100) -> str:
     import textwrap
 
+    from .build import version
+
     return "\n\n".join(textwrap.fill(paragraph, width, break_on_hyphens=False) for paragraph in [
-        f"{NAME} {__version__}: read-only disk image browser for cloud VM disks. License: {LICENSE}.",
+        f"{NAME} {version()}: read-only disk image browser for cloud VM disks. License: {LICENSE}.",
         INDEPENDENCE, ALSO_INDEPENDENT, TRADEMARKS,
         "Credits for the code, formats and research it builds on are in README.md; the GUI's bundled "
         "components and their licenses are in cdexp/gui/static/THIRD_PARTY_NOTICES.txt.",

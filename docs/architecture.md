@@ -697,7 +697,7 @@ request these modes explicitly.)
 | `pageranges-v2.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
 | `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `cdexp unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
 | `unopened-requests.jsonl` (cache root) | Audit lines (as in `audit.jsonl`, plus `url` without query string) for disks whose first `HEAD` failed, so no cache directory exists. |
-| `audit.jsonl` | One JSON object per HTTP attempt: `t`, `method`, `status`, `seconds`, and `range` or `x-ms-range`. No URL. Line-buffered, append-only. |
+| `audit.jsonl` | One JSON object per HTTP attempt: `t`, `method`, `status`, `seconds`, and `range` or `x-ms-range`; before them, each session's line naming the build (`"event": "session"`, `build.stamp()`). No URL. Line-buffered, append-only. |
 | `index-<label>.sqlite` | See below. |
 
 ### Index schema

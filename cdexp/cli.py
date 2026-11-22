@@ -4590,11 +4590,40 @@ def _when(text: str | None) -> int | None:
     return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
 
 
+def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
+    """What OUTPUT.provenance.json says of an output file: the analysis and format, when it was written, its size
+    and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
+    commit, whether the tree had changes, parser library versions)."""
+    import hashlib
+
+    from . import build
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return {"output": path.name, "analysis": analysis, "format": fmt,
+            "written_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "size": path.stat().st_size, "sha256": digest.hexdigest(), "build": build.stamp()}
+
+
+def write_provenance(path: Path, analysis: str, fmt: str) -> Path | None:
+    """Write OUTPUT.provenance.json beside an output file (replacing an earlier run's, as the output was).
+    Not for a device or pipe given as --output (/dev/stdout): there is no file to describe. Returns its path."""
+    if not path.is_file():
+        return None
+    side = path.with_name(path.name + ".provenance.json")
+    side.write_text(json.dumps(provenance_of(path, analysis, fmt), indent=1) + "\n", encoding="utf-8")
+    return side
+
+
 def _emit(result, fmt: str, output: str | None = None) -> None:
     """Write an ops.Result in one of its formats to stdout or a file, then log its notes.
 
     Files and pipes get the renderer's text unchanged (CSV and JSON keep names exactly as stored). A terminal
-    gets it through _terminal, so a name in a CSV row cannot send escape sequences to it."""
+    gets it through _terminal, so a name in a CSV row cannot send escape sequences to it. A file written with
+    --output gets OUTPUT.provenance.json beside it: the exact build and parser versions that wrote it, and its
+    SHA-256 (provenance_of), so the CSV or JSON itself keeps its format."""
     out = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
     tty = not output and getattr(out, "isatty", lambda: False)()
     try:
@@ -4603,6 +4632,8 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
     finally:
         if output:
             out.close()
+    if output:
+        write_provenance(Path(output), result.analysis, fmt)
     for note in result.notes:
         log(note)
 
@@ -5194,7 +5225,7 @@ def azure_preserve(name: str, to: str, log, subscription: str | None = None, cre
                    custody_dir: Path | None = None) -> dict:
     """`azure preserve`: a server-side copy of a saved disk into ACCOUNT/CONTAINER[/BLOB], verified and recorded
     (see preserve.py)."""
-    from . import __version__, azure, preserve
+    from . import azure, build, preserve
 
     source = resolve_source(name)
     if not source.startswith("https://"):
@@ -5221,7 +5252,7 @@ def azure_preserve(name: str, to: str, log, subscription: str | None = None, cre
             name, source, info, account, container, blob, log=log, create_container=create_container, resume=resume,
             sha256=sha256, compare_full=compare_full, legal_hold=legal_hold, retention_days=retention_days,
             subscription=subscription, custody_dir=custody_dir or CONFIG / "custody",
-            read_url=lambda a, c, b: azure.blob_read_url(subscription, a, c, b, 3600), tool_version=__version__,
+            read_url=lambda a, c, b: azure.blob_read_url(subscription, a, c, b, 3600), tool_version=build.version(),
             command=command)
     except preserve.PreserveError as exc:
         raise SystemExit(f"preserve: {exc}")
@@ -5426,7 +5457,7 @@ def aws_preserve(name: str, log, to_region: str | None = None, kms_key: str | No
     verify the copy through the EBS direct APIs, optionally lock it in governance mode, and record it."""
     import socket
 
-    from . import __version__, aws, ebs, preserve
+    from . import aws, build, ebs, preserve
 
     entry = _aws_state().get(name)
     if entry is None:
@@ -5439,7 +5470,7 @@ def aws_preserve(name: str, log, to_region: str | None = None, kms_key: str | No
                                               "sha256": sha256, "compare": compare_full, "resume": resume})
     try:
         me = aws.identity(profile, source_region)
-        record: dict = {"tool": "Cloud Disk Explorer", "version": __version__, "command": command,
+        record: dict = {"tool": "Cloud Disk Explorer", "version": build.version(), "libraries": build.libraries(), "command": command,
                         "examiner": me["arn"], "host": socket.gethostname(), "started": preserve._now(),
                         "source": {"name": name, "cloud": "aws", "account": me["account"], "region": source_region,
                                    **aws.describe_snapshot(source_id, source_region, profile)}}
@@ -5766,7 +5797,7 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
     and hashed; with --compare the source is read too (through the reader that `gcp open` started for NAME)."""
     import socket
 
-    from . import __version__, gcp, preserve
+    from . import build, gcp, preserve
 
     entry = _gcp_state().get(name)
     if entry is None:
@@ -5786,7 +5817,7 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
     except gcp.GcpError:
         account = "unknown"
     source_info = gcp.describe("snapshots", snapshot, source_project)
-    record: dict = {"tool": "Cloud Disk Explorer", "version": __version__, "command": command, "examiner": account,
+    record: dict = {"tool": "Cloud Disk Explorer", "version": build.version(), "libraries": build.libraries(), "command": command, "examiner": account,
                     "host": socket.gethostname(), "started": preserve._now(),
                     "source": {"name": name, "cloud": "gcp", "project": source_project, "snapshot": snapshot,
                                "id": source_info.get("id"), "created": source_info.get("creationTimestamp"),
@@ -5894,9 +5925,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
         prog=prog,
         description="Cloud Disk Explorer: browse and extract files from Azure and AWS VM disk snapshots, without downloading the disk.",
     )
-    from . import __version__
+    class _Version(argparse.Action):
+        """--version: the exact build (cdexp/build.py), worked out only when asked (it runs git status)."""
 
-    parser.add_argument("--version", action="version", version=f"Cloud Disk Explorer {__version__}")
+        def __call__(self, parser, namespace, values, option_string=None):
+            from . import build
+
+            print(f"Cloud Disk Explorer {build.version()}")
+            parser.exit()
+
+    parser.add_argument("--version", action=_Version, nargs=0, help="show the exact build and exit")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def disk_command(name, func, help, volume=True):

@@ -41,7 +41,11 @@ def test_cache_persists_and_audit_has_no_secret(tmp_path, range_server):
     assert first == 1 + 4  # HEAD + four 512 KiB runs
     assert "SECRET" not in audit
     assert "SECRET" not in (again.cache_path / "source.json").read_text(encoding="utf-8")
-    assert all("method" in json.loads(line) for line in audit.splitlines())
+    lines = [json.loads(line) for line in audit.splitlines()]
+    sessions = [line for line in lines if line.get("event") == "session"]
+    assert len(sessions) == 2           # each opening names its build first (cdexp/build.py)
+    assert all(s["version"].startswith("0.") and "libraries" in s for s in sessions)
+    assert all("method" in line for line in lines if line.get("event") != "session")
 
 
 def test_unwritten_chunks_are_not_fetched(tmp_path, range_server):

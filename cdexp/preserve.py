@@ -369,7 +369,9 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
     """Copy, verify and record. `read_url(account, container, blob)` returns a short read-only SAS for the copy."""
     from .blob import RemoteDisk, redact
 
-    record: dict = {"tool": "Cloud Disk Explorer", "version": tool_version, "command": command,
+    from .build import libraries
+
+    record: dict = {"tool": "Cloud Disk Explorer", "version": tool_version, "libraries": libraries(), "command": command,
                     "examiner": examiner(), "host": socket.gethostname(), "started": _now(),
                     "source": {"name": name, "url": redact(source_url), **source_info}}
     store = Storage(storage_token())

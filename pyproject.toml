@@ -67,6 +67,9 @@ build-backend = "hatchling.build"
 # The GUI's built frontend (cdexp/gui/static/) is committed and ships inside the package.
 packages = ["cdexp"]
 
+[tool.hatch.build.targets.wheel.hooks.custom]
+# hatch_build.py: records the commit built from as cdexp/_build.json (cdexp/build.py reads it)
+
 [tool.hatch.build.targets.sdist]
 exclude = ["frontend/node_modules", "frontend/*.tsbuildinfo"]
 

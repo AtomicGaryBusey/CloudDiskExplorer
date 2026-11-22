@@ -775,7 +775,8 @@ def test_split_set_discovery_over_http_is_audited(tmp_path):
         server.shutdown()
     assert [f.rsplit("/", 1)[-1].split("?")[0] for f in found] == ["img.001", "img.002"]
     audits = list(cache.glob("*/audit.jsonl"))      # the sibling found (the first part is opened later, as usual)
-    assert len(audits) == 1 and json.loads(audits[0].read_text().splitlines()[0])["method"] == "HEAD"
+    lines = [json.loads(line) for line in audits[0].read_text().splitlines()] if len(audits) == 1 else []
+    assert lines[0]["event"] == "session" and lines[1]["method"] == "HEAD"     # the build first, then the requests
     assert json.loads((audits[0].parent / "source.json").read_text())["url"].endswith("/d/img.002")
     failed = [json.loads(line) for line in (cache / "unopened-requests.jsonl").read_text().splitlines()]
     assert failed and failed[0]["url"].split("?")[0].endswith("/d/img.003") and "SECRET" not in json.dumps(failed)

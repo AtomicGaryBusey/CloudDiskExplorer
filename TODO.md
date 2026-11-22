@@ -78,9 +78,11 @@ label states an inference as fact (8.2); a tools-and-limits section for reports 
 ### Standards backlog, ranked (agreed with the owner 2026-11-21)
 
 Can be done alone, in this order (each needs the one before it only where said):
-1. **Exact build identity on every output**: the version carries the commit and whether the tree had uncommitted
-   changes; it and the parser libraries' versions are stamped on the export manifest, each analysis's CSV and JSON,
-   the index and the audit log (plan A1-A2; AR 3125 7.2.2.2). The rest builds on it.
+1. (Done 2026-11-21: `cdexp/build.py`; the manifest's `tool_version`, `OUTPUT.provenance.json` beside each
+   `--output` file, the index's metadata, `audit.jsonl` session lines, `preserve` records, `--version`, `about`,
+   `GET /api/info`'s `build`.) Left of it: the GUI's analysis downloads and exports through the browser carry no
+   provenance file (the server's `export` writes the manifest, so that one is stamped); the GUI's About box shows
+   the commit but not `.dirty`; output to stdout has no stamp (use `--output`).
 2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
    per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3.

@@ -1208,7 +1208,8 @@ def _directory_parts(root: Path, parts: list[str]) -> list[str]:
 
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"]
+                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
+                    "tool_version"]
 
 
 def open_manifest(path):
@@ -1216,7 +1217,7 @@ def open_manifest(path):
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
-    mixes column counts. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
+    mixes column counts. `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
     outputs (ops._cell): a file name like '=HYPERLINK(...)' reaches the notes and output columns.
     """
     import csv
@@ -1235,7 +1236,15 @@ def open_manifest(path):
     if new:
         writer.writerow(columns)
     width = len(columns)
-    return handle, lambda row: writer.writerow([_cell(value) for value in list(row)[:width]])
+    from . import build
+
+    stamp = [build.version()] if "tool_version" in columns else []   # the build that wrote each row (build.py)
+
+    def write_row(row):
+        values = list(row)[:width - len(stamp)]
+        values += [""] * (width - len(stamp) - len(values))
+        writer.writerow([_cell(value) for value in values + stamp])
+    return handle, write_row
 
 
 def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):

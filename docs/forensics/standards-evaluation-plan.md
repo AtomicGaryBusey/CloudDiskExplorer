@@ -278,8 +278,10 @@ control on analysis workstations and cloud storage); 18 U.S.C. 3509(m); the Stor
 
 A result is only as defensible as the ability to say which build made it, and to make it again.
 
-Where it stands: every build reports `0.1.0.dev0`; `cdexp-manifest.csv` has no tool-version column; analysis
-outputs (CSV/JSON) carry no version; `preserve` records do carry the version (but the same `dev0` string). The
+Where it stands (2026-11-21): items 1 and 2 are done (`cdexp/build.py`). `cdexp --version` gives the version with
+the commit and `.dirty`; it is stamped on the manifest's `tool_version`, an `OUTPUT.provenance.json` beside each
+`--output` file (with the parser libraries' versions and the file's SHA-256), the index's metadata, a session line
+in `audit.jsonl` and `preserve` records. Not stamped yet: the GUI's analysis downloads, and output to stdout. The
 index can be rebuilt from the page cache, and the cache holds the bytes read (good for reproduction).
 
 1. **Version every build exactly.** The version string carries the commit (for example `0.1.0.dev0+g120da3fc`) and

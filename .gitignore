@@ -26,3 +26,6 @@ uv.lock
 
 # Drafts of reports to vendors (Apple, Microsoft, ...) and their repro scripts: filed by the owner, kept local.
 vendor-reports/
+
+# Written into wheels by hatch_build.py; a checkout reads its commit from .git
+cdexp/_build.json

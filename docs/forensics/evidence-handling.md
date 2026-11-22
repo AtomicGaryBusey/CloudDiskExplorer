@@ -36,6 +36,8 @@ HTTP request:
 {"t": 1791791529.79, "method": "GET", "status": 206, "seconds": 0.21, "range": [593494016, 594018303]}
 ```
 
+- Each session starts with a line naming the build (`"event": "session"`: version with commit, whether the code
+  had changes, parser library versions).
 - The SAS token never appears in it. URLs are redacted everywhere Cloud Disk Explorer stores them.
 - `source.json` records the redacted URL, size, ETag and Last-Modified time of the blob that was
   read.
@@ -64,6 +66,7 @@ HTTP request:
 | `ref` | MFT segment or inode number |
 | `command` | `cp`, `collect <targets>`, or `gui` (an export from the GUI) |
 | `notes` | What an examiner should know about the bytes written, empty otherwise: EFS ciphertext, data past the valid data length read as zeros, a WOF-compressed file decompressed, and similar. A manifest written by an older version without this column keeps its 16 columns when appended to |
+| `tool_version` | The exact build that wrote the row: version, commit, and `.dirty` if the code had changes on top of it. A manifest written before this column keeps its 17 columns when appended to |
 
 Output files are opened with exclusive creation, so a file is never overwritten.
 
@@ -115,6 +118,13 @@ Deleted entries are marked `(deleted)`. Times are whole seconds, as the format r
 keeps nanoseconds.
 
 ## Reproducibility
+
+- Every output names the exact build that made it: `cdexp --version` (for example
+  `0.1.0.dev0+g9c8f1be0`, `.dirty` when the code had changes on top of that commit), the manifest's
+  `tool_version`, `OUTPUT.provenance.json` beside each file written with `--output` (with that file's SHA-256 and
+  the parser libraries' versions), the index's metadata and the audit log's session lines. To reproduce a
+  result, run the same build, with the same library versions, on the same image. See
+  [Version](../user-guide/cli.md#version).
 
 - The index (`index-*.sqlite`) can be rebuilt from the cache at any time with `cdexp index`.
 - The page cache holds the exact bytes that were read, laid out at their disk offsets

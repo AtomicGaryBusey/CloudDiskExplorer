@@ -3866,8 +3866,10 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
 
-Manifests written by earlier versions have no `notes` column; Cloud Disk Explorer appends rows without it
-to such files rather than mixing column sets.
+| `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
+
+Manifests written by earlier versions have no `notes` or `tool_version` column; Cloud Disk Explorer appends rows
+without them to such files rather than mixing column sets.
 
 `size` is what was actually read. It can differ from the indexed size, for example for a deleted
 file whose clusters were reused or are no longer allocated.
@@ -6010,8 +6012,29 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 
 ## Version
 
-`cdexp --version` prints the version, for example `Cloud Disk Explorer 0.1.0.dev0`. Record it in your case notes
-with the manifest.
+`cdexp --version` prints the exact build, for example `Cloud Disk Explorer 0.1.0.dev0+g9c8f1be0`: the version, then
+`+g` and the first 8 hex digits of the git commit the code runs from. `.dirty` after it means files the
+repository tracks had changes on top of that commit; `.unknown-tree` means that could not be checked (no `git`
+on the PATH). An installed package names the commit it was built from; one built without a repository (from a
+source archive) shows the plain version. Record it in your case notes with the manifest.
+
+The build is also stamped on what Cloud Disk Explorer writes, so an output names the code that made it:
+
+| Output | Where |
+|---|---|
+| `cdexp-manifest.csv` | the `tool_version` column of each row |
+| a file written with `--output` | `OUTPUT.provenance.json` beside it (below) |
+| the index of each volume | its metadata: `tool_version`, and `tool_libraries` (JSON) |
+| `audit.jsonl` of a cloud or remote disk | a first line per session, `"event": "session"` (see [The audit log](#the-audit-log)) |
+| `preserve` custody records | `version` and `libraries` |
+| `cdexp about`, the GUI's `GET /api/info` | the first line; `build` |
+
+`OUTPUT.provenance.json` records the analysis and format, when the file was written (UTC), its size and SHA-256
+(so a later change to the file shows), and the build: `version`, `commit`, `dirty` and `libraries`, the
+installed versions of the parsers cdexp reads data with (the dissect packages and the optional readers). A
+parser is part of the method: a laboratory that validated one build validated those versions too. It is written
+again with the output on each run; for a pipe or device given as `--output`, none is written. Output to stdout
+has none: use `--output` for a file you will cite.
 
 ## Exit status
 
@@ -6170,6 +6193,10 @@ A cache from Cloud Disk Explorer v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted
 | `seconds` | Duration |
 | `range` | Inclusive byte range requested, for data reads |
 | `x-ms-range` | The window of a Get Page Ranges request |
+
+Each time the disk is opened, the first line written names the build that makes the requests after it:
+`{"t": ..., "event": "session", "tool": "Cloud Disk Explorer", "version": "0.1.0.dev0+g9c8f1be0", "commit": "...",
+"dirty": false, "libraries": {...}}`. It has no `method`: it is not a request.
 
 For an EBS snapshot, each line is an EBS direct API call instead:
 `{"t": ..., "method": "get_snapshot_block", "status": "ok", "seconds": 0.21, "block": 12}` (or

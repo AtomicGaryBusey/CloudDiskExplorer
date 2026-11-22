@@ -481,6 +481,10 @@ class RemoteDisk(io.RawIOBase):
                 }, indent=2), encoding="utf-8")
             self.store = PageStore(directory, self.size, page)
             self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
+            from . import build
+
+            # each session's first line names the build that made the requests after it (no "method": not one)
+            self.audit.write(json.dumps({"t": time.time(), "event": "session", **build.stamp()}) + "\n")
             self.audit.writelines(self._pending_log)
             self._pending_log.clear()
             self.cache_path = directory
