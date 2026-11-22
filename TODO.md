@@ -62,6 +62,9 @@ outputs, audit log, index; a limitations register drawn from this file and the d
 reports from existing tests). Needs the owner: numbered signed releases, CFReDS / NIST Federated Testing / NSRL
 downloads, outreach to NIST CFTT or a validating lab, encryption at rest of the cache, legal review of practitioner
 material.
+Since 2026-11-21: ANAB AR 3125 (2023) read in full and mapped (its 7.2.2.2 note makes each new build a method change
+for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO/IEC 27041, 27042 and 17025 text
+(paid), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
 
 ## Upstream reports to consider
 

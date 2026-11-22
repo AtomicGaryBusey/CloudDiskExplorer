@@ -22,6 +22,20 @@ program past Daubert; in *United States v. Chiaradio* (1st Cir. 2012) a closed t
 could re-create its result by hand. Cloud Disk Explorer is open source (AGPL), which gives an opposing expert the
 means to check it, but open source is not peer review: the evaluation has to produce the records.
 
+State courts apply their own tests. Most follow Daubert or a rule modeled on FRE 702. A minority keep Frye's
+"general acceptance" test, or a variant of it. Candidates, not verified from each state's primary text
+(research of 2026-11-21, mostly from secondary sources):
+- Frye: New York, Illinois (Ill. R. Evid. 702), Pennsylvania (Pa.R.E. 702(c)) and Washington.
+- Frye combined with a reliability test: California (*Kelly* with *Sargon*) and Minnesota (Frye-Mack).
+- A test of the state's own: several states, among them Massachusetts, Oregon, Tennessee, Utah and Virginia.
+- Recent moves to Daubert: Florida (2019), Maryland (*Rochkind*, 2020), DC (*Motorola v. Murray*, 2016) and New
+  Jersey in criminal cases (*Olenowski*, 2023).
+- The December 2023 FRE 702 wording: several states have adopted it since 2024.
+
+The same records serve each test. Under Frye, "general acceptance" is shown by published testing, standards
+conformance and use in the field (Workstreams B and E), the same evidence Daubert weighs. A practitioner should
+confirm their own state's test before relying on this list.
+
 So the deliverables of this plan are records a practitioner can hand over:
 
 | Legal need | What the practitioner must show | Record this plan produces |
@@ -81,9 +95,29 @@ Versions as seen on 2026-11-21. Several NIST specifications are old drafts; cite
 - **ISO/IEC 27037:2012** (identification, collection, acquisition, preservation), **27041:2015** (assuring the
   method is suitable and adequate: the validation evidence), **27042:2015** (analysis and interpretation:
   repeatable, documented, limits stated), **27043:2015** (process), **27050-1:2019** (e-discovery).
-- **ISO/IEC 17025:2017** with **ANAB AR 3125** (forensic accreditation requirements): a laboratory needs a
-  validation record for each method and a check before use. Clause-level requirements are to be confirmed from
-  the standards themselves.
+- **ISO/IEC 17025:2017** with **ANAB AR 3125** (*Accreditation Requirements for Forensic Testing and Calibration*,
+  2023 edition, effective 2023-02-01; read in full on 2026-11-21 from a copy the owner supplied). AR 3125 adds
+  forensic requirements to 17025. The clauses that fall on a tool, paraphrased (cite the document, not this
+  summary):
+
+  | AR 3125 clause | What it asks of the laboratory | What cdexp supplies |
+  |---|---|---|
+  | 7.2.2.1.1 | Method validation follows a validation plan, includes data analysis and interpretation, sets acceptance criteria for reporting, and identifies the method's limits | Workstream B's validation reports (plan, expected results, acceptance criteria) and Workstream C's limitations register |
+  | 7.2.2.2, note | A change to data analysis or interpretation is a change to a validated method | Numbered releases with parser-change notes (Workstream A): each new build is a method change the lab must assess |
+  | 7.11.2.1 | A validation plan, and retained records, for software the lab itself develops | For a lab that builds cdexp from source or changes it: the project's test suite and reports as the starting point of that plan |
+  | 7.11.6, 7.11.6.1 | Checks of calculations and data transfers are recorded, by someone else where possible; not needed where the transfer is secure and not subject to human error | Hash-verified exports and the export manifest, which make a transfer checkable without manual re-checking |
+  | 7.5.1.3 | Technical records let another qualified reviewer evaluate what was done and interpret the data | The examination record and stamped outputs (Workstream A), so a reviewer can see the build, options and inputs |
+  | 7.5.1.4, 7.5.1.5 | Records are permanent; a rejected observation or result is recorded with the reason, who and when | `audit.jsonl`, appended to (today only for reads of cloud disks; the examination record in Workstream A would cover the rest); outputs that keep what a reader could not read, rather than dropping it |
+  | 7.8.1.2.2 a), c) | Reports say what was done for every item, including partial work, and give the reasons for an inconclusive result | The readers' problem notes (what was not read, and why), carried into outputs |
+  | 7.3.2.b).1, 7.8.5.d).1 | Statistical sampling at a stated confidence when a whole population is inferred from a sample | Guidance only: cdexp's searches are exhaustive unless the examiner limits them; say so in its documentation |
+  | 7.4.1.1 c), d) | Chain of custody for every item received and every item created and preserved (who, what, when, in order) | `preserve` records and the export manifest as inputs to the lab's own chain-of-custody record |
+  | 7.6.3.1, note | Measurement uncertainty for quantitative results; a descriptor that contains a number is not a result | Largely not applicable: offsets, sizes and hashes are descriptors. Time values carry their own basis (the zone of record, clock source) instead |
+  | 7.7.2.1, 7.7.4 | Proficiency testing for the lab yearly per discipline, and for each examiner | Not the tool's: CFReDS-style images with known answers can serve as internal comparisons |
+  | 6.2.2.2, 6.2.3.1 | Training and competency tests that cover the tasks before casework | Practitioner material (Workstream D) can supply exercises on images with known answers |
+  | Annex A | "Digital and Video/Imaging Technology and Analysis" personnel meet the competence-based education requirement of 17025 6.2.2 (no fixed degree) | Not applicable to the tool |
+
+  The 17025:2017 base clauses (6.4 equipment, 7.2 methods, 7.7 validity of results, 7.11 data) are referenced
+  by number only: their text is a paid ISO standard and was not read.
 - **ASTM E2916-26** (terminology, active; replaces E2916-19e2, which the OSAC Registry still lists): use its terms
   in reports. **ASTM E2763** (Standard Practice for Computer Forensics)
   was withdrawn in 2019: do not cite it.
@@ -111,7 +145,10 @@ index can be rebuilt from the page cache, and the cache holds the bytes read (go
    libraries that parsed the data (dissect.* and others), since a parser is part of the method.
 3. **Releases.** Numbered releases with release notes that list behavior changes in parsers (NIST IR 8354's
    "changes across versions" limit applies to the tool too), a lock file of dependency versions, published hashes
-   of release artifacts, and signed tags. A practitioner validates a release, not a commit.
+   of release artifacts, and signed tags. A practitioner validates a release, not a commit. For an accredited lab
+   this is a requirement, not a convenience: under ANAB AR 3125 (7.2.2.2, note) a change to data analysis is a
+   change to the validated method, so the lab must be able to tell, from the release notes, which functions a new
+   release changed.
 4. **Reproduce a run.** A documented procedure, and a test, showing that the same release on the same image gives
    byte-identical analysis output (or states what legitimately differs: run times, temporary paths).
 5. **Examination record.** A per-case log the tool writes as it works: each command or GUI action, its options,
@@ -183,7 +220,24 @@ Material for the practitioner, written for their use, not as assurance by the pr
    form a Rule 16 or Rule 26 disclosure can use.
 3. **Scope and contraband handling**: document how to keep a review within a warrant's scope (filters, `--under`,
    search scoping) and how to review without exporting (18 U.S.C. 3509(m)); add a viewing log (what was opened in
-   the GUI or `cat`) if the examination record does not already capture it.
+   the GUI or `cat`) if the examination record does not already capture it. Three opinions (read in full on
+   2026-11-21) shape this material:
+   - *United States v. Wilson*, 13 F.4th 961 (9th Cir. 2021): an officer's warrantless opening of files that a
+     provider had reported on an automated hash match, unseen by any person, was not excused by the private search
+     doctrine. A hash match supports applying for a warrant; it is not authority to open the file. The circuits are
+     split (*Reddick*, 5th Cir. 2018, and the Sixth Circuit's *Miller* went the other way). For the tool: a hash
+     hit (a known-bad set registered with `cdexp hashsets`) should be reported as a hit without opening or
+     previewing the file, so the examiner decides whether they have authority to view it, and the viewing log
+     records when they do. To check: whether the GUI previews a flagged file unasked.
+   - *United States v. Ganias*, 824 F.3d 199 (2d Cir. 2016, en banc): the court decided on good faith and expressly
+     left open whether keeping mirrored drives beyond a warrant's scope, and searching them later under a second
+     warrant, violates the Fourth Amendment. The panel's contrary holding (755 F.3d 125, 2014) has no
+     precedential force. For the tool: an image may be kept and searched again later, so each search's scope and
+     authority should be recorded per search (the examination record), not once per image.
+   - *United States v. Warshak*, 631 F.3d 266 (6th Cir. 2010): a subscriber has a reasonable expectation of privacy
+     in email contents held by a provider, so compelling them needs a warrant; the evidence came in on good-faith
+     reliance on the Stored Communications Act. For the tool: snapshot preservation and reading of cloud disks do
+     not replace the legal process for provider-held content; the documentation says so.
 4. **Deployment notes for CJIS and similar environments**: where data and caches are stored, encryption at rest
    (the cache is plaintext today), access control, and the audit logs the tool writes; what the deploying agency
    must add.
@@ -227,8 +281,8 @@ Material for the practitioner, written for their use, not as assurance by the pr
 
 To check before relying on this plan:
 
-- Clause-level requirements of ISO/IEC 27041, 27042 and 17025:2017, and ANAB AR 3125's current text (the pages
-  refused automated reading).
+- Clause-level requirements of ISO/IEC 27041, 27042 and 17025:2017 (paid standards; their pages refused automated
+  reading). ANAB AR 3125 (2023) was read in full on 2026-11-21; check ANAB for a newer edition before citing it.
 - Dates and versions, as checked on 2026-11-21 (most from official file names and search listings, not the pages
   opened in full; confirm before citing): FRE 702 amendment effective 2023-12-01 (N.D. Ga. notice of the
   amendments); FRE 107 and amended 1006 effective 2024-12-01 (uscourts.gov, *Federal Rules of Evidence, December 1,
@@ -238,10 +292,14 @@ To check before relying on this plan:
   current list shows 18-Q-001 v2.1 as the newest; the DOJ CCIPS search and seizure manual's newest listed edition
   is 2009.
 - The OSAC Registry lists SWGDE 18-Q-001 v1.0; SWGDE's current version is 2.1.
-- Holdings of *United States v. Wilson* (9th Cir. 2021), *Ganias* (2d Cir. 2016, en banc) and *Warshak* (6th Cir.
-  2010) were read from summaries only; read the opinions before citing them.
+- *Wilson*, *Ganias* and *Warshak* were read in full on 2026-11-21 (slip opinions from the Ninth Circuit and
+  govinfo.gov); their later history (certiorari, later circuit decisions) was not confirmed from a primary source.
 - No federal case was found on an open-source forensic examiner's reliability, or on cloud-snapshot evidence.
-- Current Frye jurisdictions (sources disagree); CJIS Security Policy text.
+- The state-test list in section 1 is from secondary sources, apart from Florida's statute. Confirm each state's
+  rule text and leading case before citing it. Most uncertain: Missouri (civil versus criminal), Minnesota
+  (whether its rule now states Frye-Mack), Maryland's 2024 decision on the amended rule, and which states adopted
+  the 2023 FRE 702 wording.
+- CJIS Security Policy text.
 
 ## Sources
 
@@ -268,7 +326,8 @@ Standards and testing
 - ISO/IEC 27037: https://www.iso.org/standard/44381.html ; 27041: https://www.iso.org/standard/44405.html ;
   27042: https://www.iso.org/standard/44406.html ; 27043: https://www.iso.org/standard/44407.html ;
   27050-1: https://www.iso.org/standard/78647.html ; 17025: https://www.iso.org/standard/66912.html
-- ANAB AR 3125: https://anab.ansi.org/standard/ar-3125
+- ANAB AR 3125, *Accreditation Requirements for Forensic Testing and Calibration* (2023, effective 2023-02-01):
+  https://anab.ansi.org/standard/ar-3125
 - UK FSR-G-218: https://www.gov.uk/government/publications/method-validation-in-digital-forensics
 
 Law
@@ -281,6 +340,10 @@ Law
 - United States v. Chiaradio, 684 F.3d 265 (1st Cir. 2012): https://www.ca1.uscourts.gov/sites/ca1/files/opnfiles/11-1290P-01A.pdf
 - United States v. Reddick, 900 F.3d 636 (5th Cir. 2018): https://www.ca5.uscourts.gov/Opinions/pub/17/17-41116-CR0.pdf
 - United States v. Ackerman, 831 F.3d 1292 (10th Cir. 2016): https://www.ca10.uscourts.gov/sites/ca10/files/opinions/01019668150.pdf
+- United States v. Wilson, 13 F.4th 961 (9th Cir. 2021): https://cdn.ca9.uscourts.gov/datastore/opinions/2021/09/21/18-50440.pdf
+- United States v. Ganias, 824 F.3d 199 (2d Cir. 2016) (en banc): https://www.govinfo.gov/content/pkg/USCOURTS-ca2-12-00240/pdf/USCOURTS-ca2-12-00240-1.pdf ;
+  panel, 755 F.3d 125 (2014): https://www.govinfo.gov/content/pkg/USCOURTS-ca2-12-00240/pdf/USCOURTS-ca2-12-00240-0.pdf
+- United States v. Warshak, 631 F.3d 266 (6th Cir. 2010): https://www.govinfo.gov/content/pkg/USCOURTS-ca6-08-03997/pdf/USCOURTS-ca6-08-03997-0.pdf
 - Fed. R. Crim. P. 16: https://www.law.cornell.edu/rules/frcrmp/rule_16 ; 41: https://www.law.cornell.edu/rules/frcrmp/rule_41
 - Fed. R. Civ. P. 26: https://www.law.cornell.edu/rules/frcp/rule_26 ; 34: https://www.law.cornell.edu/rules/frcp/rule_34 ;
   37: https://www.law.cornell.edu/rules/frcp/rule_37
