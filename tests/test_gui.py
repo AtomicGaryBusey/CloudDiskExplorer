@@ -836,3 +836,14 @@ def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_im
     assert [line["action"] for line in after] == ["GET download"]
     assert after[0]["query"]["path"] == big["path"] and after[0]["query"]["by"] == "ticket"
     assert "/planted" not in (folder / case.RECORD).read_text(encoding="utf-8")
+
+
+def test_the_api_serves_the_limitations_register(server):
+    """GET /api/limits (standards item 6): the register of this build; caps=1 adds the readers' bounds."""
+    from cdexp import limits
+
+    info = server.json("GET", "/api/info")
+    assert "limits" in info["features"]
+    data = server.json("GET", "/api/limits")
+    assert "caps" not in data and data["known"][0]["id"] == limits.KNOWN[0].id
+    assert server.json("GET", "/api/limits?caps=1")["caps"]

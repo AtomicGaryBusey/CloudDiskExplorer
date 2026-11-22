@@ -1,6 +1,8 @@
 # Plan: evaluating Cloud Disk Explorer against forensic software standards and US evidence law
 
-Status: **plan, not yet carried out** (written 2026-11-21). It says what to test, against which standard, and what
+Status: **plan, partly carried out** (written 2026-11-21). Done by 2026-11-22: the build on every output (A1, A2),
+the examination record (A5, D3), and the limitations register (C, `cdexp limits`); TODO.md's standards backlog
+keeps what is left. It says what to test, against which standard, and what
 records the work must leave, so that a practitioner who uses Cloud Disk Explorer can show a court that its results
 are reliable. It is not legal advice: a practitioner's own counsel decides what a given case needs.
 

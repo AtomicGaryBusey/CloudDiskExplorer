@@ -1053,6 +1053,19 @@ elsewhere showed other times; FAT indexes are rebuilt.
 In the synopses, `DISK` is described in [The DISK argument](#the-disk-argument). Every command
 accepts `-h`/`--help`.
 
+### limits
+
+The limitations register of this build: each known limit (what a reader does not read, what it rests on, what a
+cap cuts short), how the tool reports it at the time it is met, and the test that shows the report appears. A limit
+with no such test is listed as unassessed; one the tool does not report at the time is listed as "NOT REPORTED"
+(documentation is all there is). `--caps` adds every `MAX_*` bound the readers enforce, read from this build's
+source with its value and comment. Cite the register of the build you used (it names it); `GET /api/limits` serves
+the same.
+
+```
+cdexp limits [--caps] [--format text|json]
+```
+
 ### about
 
 Print the version, the licence, and the statement that Cloud Disk Explorer is an independent project,

@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The limitations register (2026-11-22)
+Standards backlog item 6 (ISO/IEC 27041 5.5.1, 5.7.2). `cdexp limits` (and `GET /api/limits`, feature `limits`)
+lists 29 known limits, each with how the tool reports it when met and the test that shows the report appears (17
+with such a test; 8 that the tool does not report at the time, such as ReFS compressed data and DriveFS, are listed
+as "NOT REPORTED"), and with `--caps` every `MAX_*` bound in the readers (533), read from the build's own source.
+Two caps that had cut `recycle-bin` short silently now say so: more shadow copies than are searched, and more bin
+names in the change journal than are followed (`cdexp/limits.py`).
+
 ### Fact and inference kept apart (2026-11-21)
 Standards backlog item 5 (ISO/IEC 27042 8.2). An audit of the analyses' columns and notes found inferences worded as
 facts, now marked: `usb`'s label pairing was "proven" (labels are not unique: now "likely, not proven"), and its

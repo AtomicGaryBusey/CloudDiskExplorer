@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, pcap
+from cdexp import cli, ops, pcap
 import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
@@ -331,3 +331,13 @@ def test_the_system_logs_own_address_marks_or_explains(monkeypatch):
     assert any("this volume's System log recorded 10.9.9.9 as this machine's address" in n and
                "the capture holds other machines' traffic, unless the address changed in between" in n
                for n in result.notes)
+
+
+def test_more_captures_than_are_read_is_said(env, disk, capsys, monkeypatch):
+    """The limitations register (cap-pcap-files): past MAX_PCAP_FILES capture files, the first by path are read and
+    a problem says so."""
+    monkeypatch.setattr(ops, "MAX_PCAP_FILES", 1)
+    cli.main(["pcap", str(disk), "--format", "json"])
+    captured = capsys.readouterr()
+    assert len({json.loads(line)["file"] for line in captured.out.splitlines()}) == 1
+    assert "more than 1 capture files: the first 1 by path read" in captured.err

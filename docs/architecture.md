@@ -116,6 +116,7 @@ flowchart TD
 | `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
+| `cdexp/limits.py` | The limitations register: known limits with how each is reported and its test; every `MAX_*` cap read from the source (`cdexp limits`, `GET /api/limits`) | `KNOWN`, `caps`, `register` |
 | `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
 | `cdexp/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
 | `cdexp/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |

@@ -2066,6 +2066,14 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     return redact(value)
 
 
+def cmd_limits(args):
+    from . import limits
+    if args.format == "json":
+        print(json.dumps(limits.register(with_caps=args.caps), indent=2))
+    else:
+        print(limits.text(with_caps=args.caps))
+
+
 def cmd_remove(args):
     """Forget a saved name (as Remove in the GUI): the saved URL goes; cached data and keys stay."""
     sources = _load_sources()
@@ -6005,6 +6013,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = sub.add_parser("about", help="what Cloud Disk Explorer is: version, license, and its independence from "
                                      "Microsoft, Amazon and Google")
     p.set_defaults(func=lambda args: print(__import__("cdexp.about", fromlist=["text"]).text()))
+
+    p = sub.add_parser("limits", help="the limitations register of this build: each known limit, how it is reported "
+                                      "when met and the test that shows it; with --caps, every reader's bounds")
+    p.add_argument("--caps", action="store_true", help="also list every MAX_* bound the readers enforce")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.set_defaults(func=cmd_limits)
 
     p = sub.add_parser("remove", help="forget a saved name (cached data and saved keys are kept)")
     p.add_argument("name")

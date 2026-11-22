@@ -899,7 +899,11 @@ def run_recycle_bin(session, opts, log) -> Result:
 
             shadows = []
             try:
-                found = shadow_copies(session.volume.fh)[:MAX_SHADOW_LOOKUPS]
+                every = shadow_copies(session.volume.fh)
+                found = every[:MAX_SHADOW_LOOKUPS]
+                if len(every) > MAX_SHADOW_LOOKUPS:     # standards item 6: a cap met is said, not silent
+                    journal_notes.append(f"{len(every)} shadow copies: only the first {MAX_SHADOW_LOOKUPS} were "
+                                         f"searched for items not on the volume")
             except Exception:              # no shadow copies to look in: the item is just not on the volume
                 found = []
             for number, _created, _store in found:
@@ -940,6 +944,7 @@ def run_recycle_bin(session, opts, log) -> Result:
         live = dict(index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' "
                                      "AND ref IS NOT NULL"))
         pending: dict = {}
+        capped = False
         log("reading the change journal for when the Recycle Bin's items left it")
         try:
             for record in journal.read(session.volume, session.disk, log, Counter()):
@@ -952,18 +957,27 @@ def run_recycle_bin(session, opts, log) -> Result:
                         removals[key] = (when, f"renamed out of the bin to {cli._printable(to)} (the change "
                                                f"journal's RENAME records, USN {usn}): restored, or moved out", True)
                     continue
-                if not (name.startswith("$r") or re.match(r"d[a-z]\d", name)) or len(removals) >= MAX_BIN_NAMES:
+                if not (name.startswith("$r") or re.match(r"d[a-z]\d", name)):
+                    continue
+                if len(removals) >= MAX_BIN_NAMES:
+                    capped = True
                     continue
                 key = (record.parent[0], name)
                 if record.reason & 0x200:                                     # FILE_DELETE
                     removals[key] = (record.time, f"purged: the change journal's FILE_DELETE of {cli._printable(record.name)} "
                                                   f"(USN {record.usn}): the bin emptied, or the item deleted from it",
                                      False)
-                elif record.reason & 0x1000 and len(pending) < MAX_BIN_NAMES:  # RENAME_OLD_NAME
-                    pending[record.ref] = (key, record.time, record.usn)
+                elif record.reason & 0x1000:                                  # RENAME_OLD_NAME
+                    if len(pending) < MAX_BIN_NAMES:
+                        pending[record.ref] = (key, record.time, record.usn)
+                    else:
+                        capped = True
         except Exception as exc:     # no journal (turned off, or deleted), or one cut short: say so, apart
             journal_notes.append(f"the change journal could not be read for when items left the bin, so removed is "
                                  f"empty from where it stopped: {cli._printable(str(exc))[:200]}")
+        if capped:
+            journal_notes.append(f"more than {MAX_BIN_NAMES} Recycle Bin names in the change journal: the rest were not "
+                                 f"followed, so removed may be empty for items that did leave the bin")
         return removals
 
     def removal_of(contents, kind: str):

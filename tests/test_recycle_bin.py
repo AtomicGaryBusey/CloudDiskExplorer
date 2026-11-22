@@ -154,6 +154,13 @@ def test_an_item_gone_from_the_volume_is_looked_for_in_its_shadow_copies(tmp_pat
     assert row["contents_kind"] == ("not on the volume; in shadow copy 0@vss2:/$RECYCLE.BIN/$R8FAFWF.doc (a folder) "
                                     "(read it with -v LABEL@vssN)")     # the path in it too (round 19)
 
+    # The limitations register (cap-shadow-lookups): more shadow copies than are searched is said, not silent
+    monkeypatch.setattr(ops, "MAX_SHADOW_LOOKUPS", 1)
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    (row,) = list(result.rows)
+    assert "0@vss2" not in (row["contents_kind"] or "")
+    assert "2 shadow copies: only the first 1 were searched for items not on the volume" in result.notes
+
 
 
 def _shadow_session(tmp_path, monkeypatch):
@@ -257,6 +264,12 @@ def test_when_an_item_left_the_bin_comes_from_the_change_journal(tmp_path, monke
     dc2 = next(r for r in found.values() if r["record"] == 2)
     assert dc2["removed_how"].startswith("purged: the change journal's FILE_DELETE of Dc2.exe") and dc2["purged"] is False
     assert reads == [1]                                                     # the journal is read once
+    # The limitations register (cap-bin-names): names past the cap are not followed, and a note says so
+    monkeypatch.setattr(ops, "MAX_BIN_NAMES", 1)
+    capped = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    list(capped.rows)
+    assert any(n.startswith("more than 1 Recycle Bin names in the change journal") for n in capped.notes)
+    monkeypatch.setattr(ops, "MAX_BIN_NAMES", 1_000_000)
     monkeypatch.setattr(journal, "read", lambda *a: (_ for _ in ()).throw(KeyError("$Extend/$UsnJrnl")))
     result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
     assert all(r["removed"] is None for r in result.rows) and result.summary["unreadable"] == 0

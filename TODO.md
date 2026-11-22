@@ -109,8 +109,13 @@ Can be done alone, in this order (each needs the one before it only where said):
    the output itself belongs with item 6's register. Unverified: whether Linux sets an XFS inode's ctime when it
    frees it, or only at the last unlink (the wording now says which is not checked); whether Windows before 11
    hashes task files the same way.
-6. **Machine-readable limitations register**: each known limit with its version and the reader's limits of
-   operation (27041 5.5.1), and a test per limit showing the tool reports it when met (plan C).
+6. (Done 2026-11-22: `cdexp limits`, `GET /api/limits`, `cdexp/limits.py`; the recycle-bin shadow-copy and bin-name
+   caps now noted when met.) Left, the register's own lists: limits not reported at the time (refs-compression,
+   refs1x-refcounts, cdi-not-read, xfslog-quota-realtime, gdrive-drivefs, gcp-no-allocation, cap-ext-copies-names,
+   cap-search-unplaced; also spaces-mirror-copy, said only by check-disk), each needing a note when met; and reports
+   with no test (cloud-placeholder, rpm-berkeleydb, qcow-external-data, reiser-f2fs-live-overlap). How a `.cdi` file
+   opens has not been checked. The 533 caps are listed, not each checked for a note when met: most are bounds
+   against hostile input, but any that cuts real output short silently belongs in KNOWN.
 7. **Validation reports generated from the suite**: per function, requirements published with their tests
    (27041 5.8.3), expected and actual results, false positive and negative rates (QCC-VAL-002 3.3), G19's
    characteristics, a verdict; scripts a lab can rerun to verify (G19 3.10). Plan B.

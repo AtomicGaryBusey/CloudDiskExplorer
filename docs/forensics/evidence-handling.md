@@ -155,6 +155,13 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `check-disk` | region kinds | the shape of the sectors: "most likely" where the shape alone decides it |
 | analyses that type files | `file_type`, `type_mismatch` | the file's signature compared with its extension |
 
+## Limits
+
+`cdexp limits` lists what this build is known not to read, or reads on an assumption, with how it tells you at the
+time (a note, a problem, a refusal, a column) and the test that shows it does; `--caps` adds every bound a reader
+enforces. Some limits are not reported at the time and are marked so: for those, the documentation is all there is,
+and a report should say the limit applies. Cite the register of the build used, which it names.
+
 ## Examination record
 
 `cdexp case open DIR` starts a per-case log, `DIR/examination-record.jsonl`. It records each command run until
