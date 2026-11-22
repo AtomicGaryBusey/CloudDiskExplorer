@@ -83,6 +83,9 @@ def test_masks_cover_only_the_runs_own_fields():
     assert reproduce._masked("t.body.provenance.json", json.dumps(dict(prov, sha256="bb"))) != \
         reproduce._masked("t.body.provenance.json", json.dumps(prov))
     assert reproduce._masked("t.body", "anything") is None
+    assert reproduce._masked_stream("copied 301 of 301 file(s), 2.5K in 0.1s; manifest") == \
+        reproduce._masked_stream("copied 301 of 301 file(s), 2.5K in 0.0s; manifest")
+    assert reproduce._masked_stream("copied 301 of 301") != reproduce._masked_stream("copied 300 of 301")
 
 
 def test_the_command_refuses_what_does_not_fit(tmp_path):

@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,14 @@ def _masked(path: str, text: str) -> str | None:
     except (ValueError, KeyError, IndexError):
         return None
     return None
+
+
+_ELAPSED = re.compile(r"\bin \d+(?:\.\d+)?s\b")
+STREAM_MASK = "the elapsed time a command reports (\"in 0.1s\")"
+
+
+def _masked_stream(text: str) -> str:
+    return _ELAPSED.sub("in Ts", text)
 
 
 def _mask_reason(path: str) -> str:
@@ -229,7 +238,11 @@ def compare(runs: list[dict], names: list[str]) -> dict:
                 parts.append(("exit", [f"{mine['exit']} against {p['exit']}"], None))
             for stream in ("stdout", "stderr"):
                 if p[f"{stream}_sha256"] != mine[f"{stream}_sha256"]:
-                    parts.append((stream, _diff(mine[stream], p[stream], base_name, name), None))
+                    a, b = _masked_stream(mine[stream]), _masked_stream(p[stream])
+                    if a == b and len(mine[stream]) < TEXT_CAP and len(p[stream]) < TEXT_CAP:
+                        parts.append((stream, [], "only in " + STREAM_MASK))
+                    else:
+                        parts.append((stream, _diff(a, b, base_name, name), None))
             for path in sorted(set(mine["files"]) | set(p["files"])):
                 if mine["files"].get(path) != p["files"].get(path):
                     if path not in mine["files"] or path not in p["files"]:
