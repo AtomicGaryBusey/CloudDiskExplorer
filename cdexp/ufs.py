@@ -10,7 +10,6 @@ inode's bytes; the walked inodes are kept for the read.
 
 from __future__ import annotations
 
-import datetime
 import io
 import lzma
 import struct
@@ -70,12 +69,11 @@ def is_ffs(fh: BinaryIO) -> bool:
     return False
 
 
-def _ns(when) -> int | None:
-    if isinstance(when, datetime.datetime):
-        return int(when.timestamp() * 1_000_000_000)
-    if isinstance(when, (int, float)):
-        return int(when) * 1_000_000_000
-    return None
+def _time(node, name: str) -> int | None:
+    """dissect.ffs's exact `<name>_ns`; its datetime goes through a float (dissect.util's from_unix_ns),
+    which drops the nanoseconds and can lose a microsecond: 2024-05-06T07:08:09.123456789 came out .123457024."""
+    value = getattr(node, f"{name}_ns")
+    return (value or None) if name == "btime" else value     # UFS1 has no birth time: 0, as dissect has it
 
 
 class UfsFS:
@@ -87,8 +85,9 @@ class UfsFS:
             self.fs = FFS(fh)
             self.run_unit = self.fs.fragment_size   # files.open_entry: runs in fragments from the volume's start
             root = self.fs.root
-            self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_ns(root.btime), mtime=_ns(root.mtime),
-                                    ctime=_ns(root.ctime), atime=_ns(root.atime), attributes=root.mode,
+            self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_time(root, "btime"),
+                                    mtime=_time(root, "mtime"),
+                                    ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
                                     uid=self._owner(root)[0], gid=self._owner(root)[1])
         except _READ_ERRORS as exc:
             raise UfsError(str(exc)) from exc
@@ -146,8 +145,9 @@ class UfsFS:
                     kind = self._kind(child)
                     ref = child.inum
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
-                                  btime=_ns(child.btime), mtime=_ns(child.mtime), ctime=_ns(child.ctime),
-                                  atime=_ns(child.atime), link=self._link(child, path) if kind == "symlink" else None,
+                                  btime=_time(child, "btime"), mtime=_time(child, "mtime"),
+                                  ctime=_time(child, "ctime"), atime=_time(child, "atime"),
+                                  link=self._link(child, path) if kind == "symlink" else None,
                                   attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1])
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")

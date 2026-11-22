@@ -1471,7 +1471,9 @@ def run_evtx(session, opts, log) -> Result:
                         len(clearings) < MAX_EVENT_PAIRS else "(other providers past the count)"
                     clearings[(who, rec.event_id)] += 1
                 ns = None
-                if rec.time_created is not None:
+                if getattr(rec.time_created, "ns", None) is not None:      # evtx.FileTime: every 100 ns of it
+                    ns = rec.time_created.ns
+                elif rec.time_created is not None:
                     delta = rec.time_created - cli._EPOCH
                     ns = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
                 if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers:

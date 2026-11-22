@@ -96,8 +96,16 @@ class Entry:
     embedded: bytes | None = None  # UDF data held in the file entry
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def _ns(dt: datetime | None) -> int | None:
-    return None if dt is None else int(dt.timestamp() * 1_000_000_000)
+    """Exact: dt.timestamp() * 1e9 goes through a float, and gave 44,747 of 100,000 UDF times with microseconds 1 µs
+    early (1988-04-15T06:47:17.596853 came out .596852992)."""
+    if dt is None:
+        return None
+    delta = dt - _EPOCH
+    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
 
 
 def _dr_time(date) -> int | None:

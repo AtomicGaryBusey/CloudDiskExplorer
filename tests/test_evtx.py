@@ -28,6 +28,28 @@ def _read(data):
     return list(evtx.read(data, problems)), problems
 
 
+@pytest.mark.parametrize("log", [DISSECT_LOG, WINDOWS_LOG], ids=["dissect", "windows"])
+def test_an_event_time_is_its_filetime_to_the_100_ns(log):
+    """TimeCreated is the FILETIME in the record's own header for these logs, which cdexp reads without dissect.
+    dissect.util's wintimestamp went through a float: 2 of the 5 and 8 of the 20 came out a microsecond early, and
+    the 100 ns digit was lost (found in the audit after black-box finding 1)."""
+    if not log.exists():
+        pytest.skip(f"{log.name} is not here (kept out of the repository)")
+    data = log.read_bytes()
+    written, at = {}, data.find(b"\x2a\x2a\x00\x00")
+    while at != -1:
+        size, number, filetime = struct.unpack_from("<IQQ", data, at + 4)
+        if 24 < size < 0x10000:
+            written[number] = (filetime - evtx.FILETIME_EPOCH) * 100
+        at = data.find(b"\x2a\x2a\x00\x00", at + 4)
+    records, problems = _read(data)
+    assert records and not problems
+    for r in records:
+        assert r.time_created.ns == written[r.record], r.record
+        assert r.time_created.microsecond == r.time_created.ns // 1000 % 1_000_000, r.record
+    assert evtx._value(records[0].time_created).endswith(f"{records[0].time_created.ns // 100 % 10_000_000:07d}Z")
+
+
 def _with_header(data, chunks=None, flags=None):
     """The log with its file header changed (and its checksum made good again)."""
     out = bytearray(data)
@@ -95,7 +117,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
         e["records"] for e in result.summary["events"]) == 10
     first = rows[0]
-    assert first["time_created"] == "2021-07-22T15:44:21.4167180Z" and first["provider"] == "TestAppX"
+    assert first["time_created"] == "2021-07-22T15:44:21.4167183Z" and first["provider"] == "TestAppX"
     assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
     assert json.loads(next(iter(result.renderers["json"]([first], {}))))["event_id"] == 1
 

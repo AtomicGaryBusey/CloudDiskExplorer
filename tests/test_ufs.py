@@ -131,7 +131,7 @@ class _FakeNode:
     def is_file(self):
         return self._kind == "file"
 
-    btime = mtime = ctime = atime = 0
+    btime_ns = mtime_ns = ctime_ns = atime_ns = 0             # dissect.ffs's exact times, which cdexp reads
 
     @property
     def size(self):
@@ -232,3 +232,18 @@ def test_a_file_ending_in_a_hole_reads_zeros_there():
     got = fs.open(entry).read()
     assert got == b"DATA" * 256 + bytes(2048)
     assert entry.runs == [(8 * 1024, 1024), (None, 2048)]
+
+
+@pytest.mark.parametrize("name", ["ufs1", "ufs2"])
+def test_a_time_keeps_its_nanoseconds_and_no_birth_time_stays_none(name, monkeypatch):
+    """Each time is dissect.ffs's exact `*_ns`, not its datetime, which goes through a float and gave
+    2024-05-06T07:08:09.123456789 as .123457024 (the timestamp audit after black-box finding 1). The fixtures' times
+    are whole seconds, so one is set here. A birth time of 0 is none (UFS1 has no field for it; makefs left this UFS2
+    image's at 0): None, not 1970, as dissect.ffs gives it."""
+    import dissect.ffs.ffs as d
+
+    when = 1_714_979_289_123_456_789
+    monkeypatch.setattr(d.INode, "mtime_ns", property(lambda self: when))
+    got = {e.path: e for e in UfsFS(io.BytesIO(_image(name))).entries()}
+    assert got["/hello.txt"].mtime == when
+    assert got["/hello.txt"].btime is None

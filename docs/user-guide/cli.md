@@ -3112,7 +3112,7 @@ the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any cas
 by file in record order, which is not always time order (a log that wrapped, a clock that was changed); `--sort time`
 gives every file's rows together by `time_created` (up to a million rows or 512 MiB of them; past that, record
 order, with a note).
-One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
+One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the 100 ns its FILETIME holds), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
 as hex), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
@@ -3202,6 +3202,8 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   same record only when its written time is the same too.
 - The written time is the record header's. It can differ from `time_created`, which is in the record's data (30
   seconds apart on the Hacking Case's first System record).
+- `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
+  a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

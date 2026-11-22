@@ -74,6 +74,8 @@ def _value(value):
         text = bytes(value)
         return text.decode() if text and len(text) % 2 == 0 and all(c in b"0123456789abcdefABCDEF" for c in text) \
             else text.hex()
+    if isinstance(value, FileTime):           # every 100 ns of a FILETIME, as Windows shows it
+        return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.ns // 100 % 10_000_000:07d}Z"
     if isinstance(value, datetime.datetime):
         return value.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     if isinstance(value, (list, tuple)):
@@ -128,10 +130,47 @@ def _record_headers(chunk: bytes, end: int) -> int:
     return count
 
 
+class FileTime(datetime.datetime):
+    """A FILETIME value from a record: a datetime exact to its microsecond (cut, not rounded), with every 100 ns of
+    it kept in `ns` (ns since 1970)."""
+
+    ns: int
+
+
+_FILETIME_1601 = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def _exact_filetime(stream):
+    """dissect.eventlog's FILETIME reader, without its float: dissect.util's wintimestamp gives 1 µs too little for
+    many present-day times (2 of 5 TimeCreated values in dissect's own test log, 8 of 20 in a Windows 11 one), and
+    drops the 100 ns digit."""
+    from dissect.eventlog.bxml import bxml_struct
+    from dissect.util.ts import wintimestamp
+
+    raw = bxml_struct.uint64(stream)
+    try:
+        when = _FILETIME_1601 + datetime.timedelta(microseconds=raw // 10)
+    except OverflowError:
+        return wintimestamp(raw)            # past 9999: as dissect.eventlog does (it raises as before)
+    out = FileTime(when.year, when.month, when.day, when.hour, when.minute, when.second, when.microsecond,
+                   tzinfo=datetime.timezone.utc)
+    out.ns = (raw - FILETIME_EPOCH) * 100
+    return out
+
+
+def _use_exact_filetimes() -> None:
+    """Put _exact_filetime in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
+    from dissect.eventlog import bxml
+
+    bxml.TYPE_READERS[bxml.BxmlType.FILETIME] = _exact_filetime
+
+
 def read(data: bytes, problems: list[str]):
     """Every record dissect.eventlog can decode, chunk by chunk, as Records. What is damaged or not accounted for
     goes in `problems`, one line each, and reading carries on."""
     from dissect.eventlog.evtx import ElfChnk
+
+    _use_exact_filetimes()
 
     header = read_header(data)
     problems.extend(header.problems)
@@ -277,6 +316,8 @@ def header_sound(chunk: bytes) -> bool:
 def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`."""
     from dissect.eventlog.evtx import ElfChnk
+
+    _use_exact_filetimes()
 
     free, records_crc = struct.unpack_from("<II", chunk, 48)
     if not header_sound(chunk):

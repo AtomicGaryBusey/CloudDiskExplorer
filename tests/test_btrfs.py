@@ -146,7 +146,7 @@ class _FakeNode:
     def size(self):
         return len(self._data)
 
-    otime = mtime = ctime = atime = 0
+    otime_ns = mtime_ns = ctime_ns = atime_ns = 0             # dissect.btrfs's exact times, which cdexp reads
 
     def iterdir(self):
         yield ".", self
@@ -254,3 +254,15 @@ def test_a_crafted_chunk_cannot_make_a_files_runs_endless(monkeypatch):
     monkeypatch.setattr(B, "MAX_RUNS", 3)
     chunks.chunks[:] = [c._replace(stripe_length=fs.fs.sector_size, type=c.type | 0x8) for c in real]   # RAID0
     assert fs.open(big).read() == whole and big.runs == []                 # past the cap within one extent
+
+
+def test_a_time_keeps_its_nanoseconds(monkeypatch):
+    """Each time is dissect.btrfs's exact `*_ns`, not its datetime, which goes through a float and gave
+    2024-05-06T07:08:09.123456789 as .123457024 (the timestamp audit after black-box finding 1). The fixture's times
+    are whole seconds, so one is set here."""
+    import dissect.btrfs.btrfs as d
+
+    when = 1_714_979_289_123_456_789
+    monkeypatch.setattr(d.INode, "mtime_ns", property(lambda self: when))
+    got = {e.path: e for e in BtrfsFS(io.BytesIO(_image())).entries()}
+    assert got["/hello.txt"].mtime == when

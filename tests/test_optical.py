@@ -520,3 +520,19 @@ def test_udf_on_a_hard_disk_gives_runs_in_its_own_512_byte_blocks(windows_udf, r
         assert whole[:len(data)] == data and len(whole) - len(data) < unit
     assert files.allocated_bytes(volume, row) == -(-row["size"] // 512) * 512
     assert files.allocated_bytes(volume, idx.lookup("/hello.txt")) is None     # in its own entry
+
+
+def test_a_udf_time_is_exact_to_its_microsecond():
+    """A UDF timestamp's centiseconds, hundreds of microseconds and microseconds, as ns without a float:
+    dt.timestamp() * 1e9 gave 44,747 of 100,000 such times a microsecond early, 06:47:17.596853 as .596852992 (the
+    timestamp audit after black-box finding 1)."""
+    import types
+
+    from cdexp import optical
+
+    ts = types.SimpleNamespace(year=1988, month=4, day=15, hour=6, minute=47, second=17, centiseconds=59,
+                               hundreds_microseconds=68, microseconds=53, tz=0)
+    assert optical._udf_time(ts) == 577_090_037_596_853_000
+    ts.tz = 60                                                    # +01:00: the same instant written an hour later
+    ts.hour = 7
+    assert optical._udf_time(ts) == 577_090_037_596_853_000

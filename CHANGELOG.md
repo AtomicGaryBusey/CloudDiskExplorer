@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Event log, Btrfs, UFS and UDF times exact (2026-11-22)
+After black-box finding 1, every time cdexp takes from a dissect datetime was checked for the same float loss.
+- **Event logs:** `time_created` and the other FILETIMEs in a record were 1 µs early for 10 of the two test logs' 25
+  events, and lost their 100 ns digit. They come through dissect.eventlog, which converts them through a float.
+  They are now read exactly, and `time_created` is checked against each record header's own FILETIME.
+- **Btrfs and UFS2:** cdexp now reads dissect's exact `*_ns` values, not its datetimes, which dropped the
+  nanoseconds: .123456789 came out .123457024.
+- **UDF:** times with microseconds were converted through a float, and 44,747 of 100,000 random ones came out
+  1 µs early. They are now converted exactly.
+- Checked and already exact: the NTFS, ext, XFS, APFS and FFS index, the registry, SRUM, Windows Search, the USN
+  journal, LNK and evtx header times. VMFS, squashfs and ISO 9660 times are whole seconds, which the float keeps.
+
 ### Report sections drafted from the examination record (2026-11-22)
 Standards backlog item 10 (ISO/IEC 27042 9.2; plan D1, D2). `cdexp case report [DIR]` reads a case's record and
 drafts three sections, each marked as a draft for the examiner and counsel:
