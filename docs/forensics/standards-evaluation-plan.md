@@ -118,6 +118,35 @@ Versions as seen on 2026-11-21. Several NIST specifications are old drafts; cite
 
   The 17025:2017 base clauses (6.4 equipment, 7.2 methods, 7.7 validity of results, 7.11 data) are referenced
   by number only: their text is a paid ISO standard and was not read.
+- **ILAC G19:06/2022** (*Modules in a Forensic Science Process*; free from ilac.org; read in full on 2026-11-21).
+  This is ILAC's guidance on applying 17025 and 17020 to forensic work, and AR 3125 lists it among its references.
+  What it adds for a tool, paraphrased:
+  - **Validation done elsewhere counts** (3.10). The scientific community can validate a method, or a lab can
+    validate it in house. A lab that adopts a method validated elsewhere reviews those records for fitness for
+    purpose, and then only verifies that it can perform the method itself. So published, complete validation
+    records (Workstream B) let a lab verify cdexp instead of validating it from scratch.
+  - **Characteristics to establish** (3.10). These include:
+    - scope and limitations;
+    - accuracy and precision;
+    - specificity and selectivity;
+    - limit of detection;
+    - repeatability, reproducibility and robustness;
+    - for interpretation, the limits of what a conclusion can say.
+    Annex D adds the potential for false positives and false negatives. Workstream B's reports state each one
+    that applies.
+  - **Software is equipment** (3.12.2, 3.12.3). Software that influences a result is shown fit for purpose,
+    either by a check of its function or as part of validating the process it serves. Its records cover each
+    piece of software, which in practice means its version (Workstream A).
+  - **Records** (3.5). The guidance covers what the lab's case file must do:
+    - electronic records are protected from unauthorised access and loss, and their integrity is kept;
+    - changes are kept, so the original can still be read;
+    - a rejected result is recorded with the reason, who rejected it, and when;
+    - another competent person could evaluate the work and repeat it;
+    - a manual data transfer outside a validated electronic process is checked by a second person;
+    - additions to or losses from the case record are detectable.
+
+    The examination record and hash-verified exports support these; detectable additions and losses suggest the
+    examination record should be tamper-evident (each entry chained to the last by hash).
 - **ASTM E2916-26** (terminology, active; replaces E2916-19e2, which the OSAC Registry still lists): use its terms
   in reports. **ASTM E2763** (Standard Practice for Computer Forensics)
   was withdrawn in 2019: do not cite it.
@@ -154,7 +183,8 @@ index can be rebuilt from the page cache, and the cache holds the bytes read (go
 5. **Examination record.** A per-case log the tool writes as it works: each command or GUI action, its options,
    the image and volume, the build, start and end times, and what was exported. It supports Rule 16 and Rule 26
    disclosures ("facts or data considered") and FRE 705 cross-examination. It is not the examiner's
-   contemporaneous notes, which remain the examiner's own.
+   contemporaneous notes, which remain the examiner's own. Make it tamper-evident: each entry carries the hash of
+   the one before, so an added, changed or missing entry shows (ILAC G19 3.5).
 
 Acceptance: an output file alone identifies the exact build and parser versions that produced it, and a second
 run of that release reproduces it.
@@ -184,6 +214,10 @@ expected results, and recording anomalies and limits in one place.
 For each report: the build tested, the platform, the procedure (a script in the repository, so anyone can rerun
 it), the datasets with their source and expected results, the results, every anomaly, and the limits found.
 Tests run on each release; a parser change re-runs that function's tests (18-Q-001: "after major update").
+Each report also states the validation characteristics ILAC G19 (3.10) lists, where they apply: the scope and
+limits; accuracy (does it read what the reference tool reads); repeatability and reproducibility (same result on
+reruns and on each platform); robustness (damaged and hostile input); the limit of detection (for example, the
+smallest fragment a carver or a deleted-file reader recovers); and the false positives and false negatives seen.
 
 Acceptance: every function a practitioner may testify about has a current report, and the reports' scripts run in
 CI on each release.
@@ -329,6 +363,7 @@ Standards and testing
 - ANAB AR 3125, *Accreditation Requirements for Forensic Testing and Calibration* (2023, effective 2023-02-01):
   https://anab.ansi.org/standard/ar-3125
 - UK FSR-G-218: https://www.gov.uk/government/publications/method-validation-in-digital-forensics
+- ILAC G19:06/2022, *Modules in a Forensic Science Process*: https://ilac.org/publications-and-resources/ilac-guidance-series/
 
 Law
 - FRE 702: https://www.law.cornell.edu/rules/fre/rule_702 ; 901: https://www.law.cornell.edu/rules/fre/rule_901 ;

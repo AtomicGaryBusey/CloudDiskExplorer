@@ -65,6 +65,8 @@ material.
 Since 2026-11-21: ANAB AR 3125 (2023) read in full and mapped (its 7.2.2.2 note makes each new build a method change
 for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO/IEC 27041, 27042 and 17025 text
 (paid), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
+ILAC G19:06/2022 read in full and mapped (validation done elsewhere lets a lab verify instead of validate; its list
+of validation characteristics goes into each report; the examination record should be hash-chained).
 
 ## Upstream reports to consider
 
