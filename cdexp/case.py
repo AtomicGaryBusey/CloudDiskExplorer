@@ -218,44 +218,33 @@ def _short_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}/" + ("(path not recorded)" if segments else "")
 
 
-def source_text(value: str, urls: bool | None = None) -> str:
-    """A disk source as the record keeps it, split as the source parser splits it (cli._describe): inner:OUTER#SEL,
-    parents:FOLDERS#CHILD, and the +-joined parts of chain:, parts: and the rest; each URL shortened (_short_url).
-    In a source with a URL in it, a part with an @ that is not a URL is left out too: it can be the rest of a
-    password the split cut."""
-    if urls is None:
-        urls = "://" in value
-    if value.startswith("inner:"):
-        from .inner import split_outer
+_SOURCE_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s+#]+")
+_PREFIXES = ("inner:", "parents:", *_JOINED)
 
-        try:
-            outer, selector = split_outer(value)
-        except Exception:
-            return "(an inner: source that does not parse; not recorded)"
-        return f"inner:{source_text(outer, urls)}#{selector}"
-    if value.startswith("parents:"):
-        folders, sep, child = value[len("parents:"):].partition("#")
-        return "parents:" + "+".join(source_text(f, urls) for f in folders.split("+")) + (
-            f"#{source_text(child, urls)}" if sep else "")
-    for prefix in _JOINED:
-        if value.startswith(prefix):
-            return prefix + "+".join(source_text(part, urls) for part in value[len(prefix):].split("+"))
-    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value):
-        return _short_url(value)
-    if urls and "@" in value:
-        return "(a part with an @ in a source with a URL; not recorded)"
-    return value
+
+def source_text(value: str) -> str:
+    """A disk source with a URL in it, as the record keeps it: its kind (chain:, inner:, ...), each URL in it
+    shortened (_short_url), and nothing else. Its other parts (local paths, an inner: path, a parents: folder) are
+    left out: a + or # inside a URL's query, path or password splits it into pieces no parser can tell from those
+    parts, and a piece can be the rest of a secret (the commit security reviews of 2026-11-21, three rounds).
+    A source with no URL is recorded as given."""
+    if "://" not in value:
+        return value
+    prefix = next((p for p in _PREFIXES if value.startswith(p)), "")
+    urls = [_short_url(match.group(0)) for match in _SOURCE_URL.finditer(value)]
+    return f"{prefix}{' + '.join(urls)} (its other parts not recorded)" if prefix else (
+        urls[0] if len(urls) == 1 and _SOURCE_URL.fullmatch(value) else
+        " + ".join(urls) + " (its other parts not recorded)")
 
 
 def text_of(value: str) -> str:
-    """A text value as the record keeps it. A disk source (a URL, or chain:, parents:, inner: ...) is split as the
-    source parser splits it and each URL shortened to scheme, host and file name; any other text has each URL in it
-    (up to whitespace) shortened. A query can hold a SAS token, and some services put the credential in the path (a
-    share link's token), which removing the query alone would keep (the commit security reviews of 2026-11-21).
-    Then the whole is scrubbed as well."""
+    """A text value as the record keeps it. A disk source (a URL, or chain:, parents:, inner: ...) with a URL in it
+    keeps only its kind and its URLs, each shortened to scheme, host and a file name (source_text); any other text
+    has each URL in it (up to whitespace) shortened. A query can hold a SAS token, and a share link's token can be
+    in its path. Then the whole is scrubbed as well."""
     from .blob import scrub
 
-    if value.startswith(("inner:", "parents:", *_JOINED)) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value):
+    if value.startswith(_PREFIXES) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value):
         shown = source_text(value)
     else:
         shown = _URL.sub(lambda match: _short_url(match.group(0)), value)
