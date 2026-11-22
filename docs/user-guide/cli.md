@@ -6109,6 +6109,7 @@ cdexp case authority TEXT
 cdexp case show [--json]
 cdexp case close
 cdexp case verify [DIR] [--json]
+cdexp case report [DIR] [--format markdown|json] [-o FILE]
 ```
 
 The examination record: a log Cloud Disk Explorer writes as you work. `case open` opens a case in the folder
@@ -6137,6 +6138,24 @@ after it fail, and its exit status is 1. Someone who rewrites every line from th
 the chain verify again. The anchor is the hash of the last line, which `case close` and `case verify` print. Put
 it in your notes or report, where a later rewrite cannot reach it. The record is a file on your computer. It is
 not signed.
+
+**Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
+a draft for you and counsel: it paraphrases the rules and is not legal advice.
+- **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
+  had none), the sources, and the actions with how many ended in an error.
+- **Tools and their limits** (ISO/IEC 27042 9.2): each build the record names (flagged when it had uncommitted
+  changes, or is not the build drafting the report), the libraries, the validation report that covers each action
+  (actions no report covers are listed), and the limits the tool does not report at the time.
+- **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
+  hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
+  copy is hashed again against its manifest row (`matches`, `differs` or `missing`). The rule's notice requirement
+  is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is
+  left as a `[bracketed]` placeholder.
+- **The tool's part of an expert disclosure** (Rule 16(a)(1)(G), Rule 26(a)(2)(B)): its description, the versions
+  used, validation and limits. The witness's own opinions, bases, qualifications and history are left to the
+  witness.
+
+`-o FILE` writes the draft and never writes over an existing file.
 
 `case open` on a folder that already has a record verifies it first, and refuses one that does not verify. The
 record does not replace your notes: it says what was run, not why.

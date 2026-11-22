@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Report sections drafted from the examination record (2026-11-22)
+Standards backlog item 10 (ISO/IEC 27042 9.2; plan D1, D2). `cdexp case report [DIR]` reads a case's record and
+drafts three sections, each marked as a draft for the examiner and counsel:
+- **Tools and limits:** the builds used, flagged when uncommitted or not the drafting build; the libraries; the
+  validation report that covers each action; and the limits the tool does not report at the time.
+- **FRE 902(14) and 902(13) certification drafts:** each export's manifest is checked against its recorded
+  SHA-256, and each copy is hashed again against its row. The certifier's own statements are left as placeholders,
+  and Rule 902(11)'s notice requirement is stated.
+- **The tool's part of an expert disclosure.**
+
+The report also says whether the record verifies. `-o` never writes over an earlier draft
+(`cdexp/casereport.py`).
+
 ### Black-box tests, and the six defects they found (2026-11-22)
 Standards backlog item 9 (ISO/IEC 27041 5.9.1, 7.2). `tests/blackbox` holds 161 tests written from the published
 requirements and the user documentation only. They were written by an AI agent told not to read the code or the

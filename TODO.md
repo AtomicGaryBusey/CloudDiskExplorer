@@ -156,8 +156,16 @@ Can be done alone, in this order (each needs the one before it only where said):
      stops before copying anything.
    - Audit cdexp's other dissect datetimes for the same float loss. dissect.util's `wintimestamp` is used through
      dissect.regf; others (dissect.ntfs's, dissect.eventlog's) may reach output.
-10. **Report drafting from the record**: a tools-and-limits section (27042 9.2), an FRE 902(13)/(14) certification
-    draft and an expert-disclosure section (plan D1, D2). Needs 1 and 2.
+10. (Done 2026-11-22: `cdexp case report`, `cdexp/casereport.py`.) It drafts a tools-and-limits section, FRE
+    902(13)/(14) certification drafts and the tool's part of an expert disclosure from the record, each export
+    re-hashed against its manifest. Left:
+    - Legal review of the wording, which the owner's list already holds. The rules are paraphrased from their text:
+      902(11)'s notice, 902(13) and 902(14).
+    - The record keeps the build's version but not its libraries, so the libraries listed are the drafting
+      build's. Recording them per session would close that gap.
+    - GUI downloads have no manifest (item 1), so they are not among the exports a certification lists.
+    - The plan's D3 to D8: contraband handling, CJIS deployment notes, SOPs, a guide to the wording of findings,
+      and what a lab must still do.
 
 Need the owner: numbered signed releases whose notes list the functions changed; encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the

@@ -1,0 +1,303 @@
+"""Report sections drafted from an examination record (standards item 10; plan workstream D, items 1 and 2).
+
+`cdexp case report [DIR]` reads a case's examination-record.jsonl (case.py) and drafts three sections for the
+examiner's report:
+
+- Tools and their limits (ISO/IEC 27042 9.2): each build of Cloud Disk Explorer the record names, the commands
+  run with it, the validation report that covers each command (validation.py), and the limitations register
+  (limits.py), with the limits the tool does not report at the time set apart.
+- FRE 902(13) and 902(14) certification drafts: the facts a certifying witness would attest, taken from the record
+  (the build, the hash algorithm, each export's manifest) and checked now: each manifest's SHA-256 against the one
+  recorded, and each exported copy's SHA-256 against its manifest row. What only the certifier can state
+  (who they are, their qualification, how they know) is left as a bracketed placeholder.
+- An expert-disclosure section on the tool, for a Rule 16(a)(1)(G) or Rule 26(a)(2)(B) disclosure: its
+  description, version, validation references and limits. The witness's own opinions, bases, qualifications and
+  history are the witness's to write; the draft says so and leaves them out.
+
+Every section is a draft for the examiner and counsel. It paraphrases the rules; it is not legal advice, and what a
+given case needs is counsel's decision. The record says what was run, not why: the examiner's notes stay theirs.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
+from . import build, case
+
+DRAFT = ("DRAFT for the examiner and counsel. Drafted by Cloud Disk Explorer from the examination record; it "
+         "paraphrases the rules and is not legal advice. Check every statement against the record and your notes "
+         "before it is used, and complete or remove each [bracketed] placeholder.")
+
+# Which validation report (validation.FUNCTIONS) covers a command, where one does
+_COVERS = {"hashset": "hashset", "grep": "grep", "fat-orphans": "fat-deleted", "cp": "export", "collect": "export",
+           "reg": "registry", "timezone": "registry", "sqlite": "sqlite", "timeline": "timeline",
+           "index": "listing", "ls": "listing", "find": "listing", "stat": "listing", "cat": "listing",
+           "tree": "listing", "check-image": None, "info": None}
+_IMAGE_KINDS = ((".e01", "ewf"), (".vhdx", "vhdx"), (".vhd", "vhdx"), (".avhdx", "vhdx"))
+MAX_ROWS_CHECKED = 100_000      # exported copies re-hashed for the certification draft
+
+
+def _sha256(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(block)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def read_record(directory: Path) -> list[dict]:
+    entries = []
+    with open(directory / case.RECORD, "rb") as fh:
+        for raw in fh:
+            if len(raw) > case.MAX_LINE:
+                continue
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                entries.append(entry)
+    return entries
+
+
+def _source(entry: dict) -> str | None:
+    options = entry.get("options") or {}
+    for key in ("disk", "url", "source", "name"):
+        if isinstance(options.get(key), str):
+            return options[key]
+    return entry.get("disk")
+
+
+def _functions(entry: dict) -> set[str]:
+    """The validation functions that cover what an entry did."""
+    command = (entry.get("command") or entry.get("action") or "").split(" ")[0]
+    found = set()
+    covered = _COVERS.get(command, "unknown")
+    if covered not in (None, "unknown"):
+        found.add(covered)
+    source = (_source(entry) or "").lower()
+    for suffix, function in _IMAGE_KINDS:
+        if source.split("?")[0].endswith(suffix):
+            found.add(function)
+    if entry.get("event") == "gui" and "export" in (entry.get("action") or ""):
+        found.add("export")
+    return found
+
+
+def _copy_path(output: str, folder: Path) -> Path:
+    """Where a manifest row's copy is: its `output` as written (absolute, or relative to where cdexp ran), else the
+    part of it below the export folder's name, joined to the folder the manifest is in."""
+    path = Path(output)
+    if path.is_absolute() or path.exists():
+        return path
+    parts = path.parts
+    if folder.name in parts:
+        at = len(parts) - 1 - parts[::-1].index(folder.name)
+        return folder.joinpath(*parts[at + 1:])
+    return folder / path.name
+
+
+def _check_export(export: dict, record_dir: Path) -> dict:
+    """An export's manifest checked now: its SHA-256 against the recorded one, and each copied file against its row."""
+    manifest = Path(export.get("manifest") or "")
+    if not manifest.is_absolute() and not manifest.exists():
+        manifest = record_dir / manifest        # recorded relative to where the command ran
+    out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
+           "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
+           "rows": [], "copies_checked": 0, "copies_matching": 0, "copies_missing": 0, "copies_differing": 0}
+    current = _sha256(manifest)
+    out["current_sha256"] = current
+    if current is None:
+        return out
+    # A manifest gains rows with each later export into the same folder, so it matching the recorded hash says no
+    # change since this command; a later command's export can change it legitimately (its own line records that).
+    out["manifest_unchanged"] = current == export.get("manifest_sha256")
+    try:
+        with open(manifest, encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+    except (OSError, ValueError, csv.Error):
+        return out
+    for row in rows[:MAX_ROWS_CHECKED]:
+        found = _sha256(_copy_path(row["output"], manifest.parent)) if row.get("output") else None
+        state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
+        out["copies_checked"] += 1
+        out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
+        out["rows"].append({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
+                            "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
+                            "copy": state})
+    return out
+
+
+def draft(directory: Path) -> dict:
+    """The three sections' facts, from the record in `directory`."""
+    from . import limits, validation
+
+    directory = Path(directory)
+    if not (directory / case.RECORD).is_file():
+        raise SystemExit(f"no {case.RECORD} in {directory}")
+    check = case.verify(directory)
+    entries = read_record(directory)
+    work = [e for e in entries if e.get("event") in ("command", "gui")]
+    times = [e.get("started") or e.get("at") for e in entries if e.get("started") or e.get("at")]
+    builds = Counter(e.get("build") for e in work if e.get("build"))
+    running = build.stamp()
+    covered: dict[str, list[str]] = {}
+    uncovered: Counter = Counter()
+    for e in work:
+        name = e.get("command") or f"GUI {e.get('action')}"
+        functions = _functions(e)
+        for f in functions:
+            covered.setdefault(f, []).append(name)
+        if not functions:
+            uncovered[name] += 1
+    names = {f.id: f.name for f in validation.FUNCTIONS}
+    exports = [dict(_check_export(x, directory), command=e.get("command") or e.get("action"), at=e.get("ended") or e.get("at"),
+                    build=e.get("build"))
+               for e in work for x in e.get("exports") or []]
+    register = limits.register(with_caps=False)
+    return {
+        "draft": DRAFT,
+        "case": next((e.get("case") for e in entries if e.get("case")), directory.name),
+        "record": {"path": check["record"], "lines": check["lines"], "last_hash": check["last_hash"],
+                   "verifies": not check["problems"], "problems": check["problems"]},
+        "period": {"first": min(times) if times else None, "last": max(times) if times else None},
+        "examiners": sorted({e.get("examiner") for e in entries if e.get("examiner")}),
+        "hosts": sorted({e.get("host") for e in entries if e.get("host")}),
+        "authorities": sorted({e.get("authority") for e in work if e.get("authority")}),
+        "without_authority": sum(1 for e in work if not e.get("authority")),
+        "sources": sorted({s for e in work if (s := _source(e))}),
+        "commands": Counter(e.get("command") or f"GUI {e.get('action')}" for e in work).most_common(),
+        "failed": sum(1 for e in work if e.get("status") not in (0, "0", 200, "200", None)),
+        "builds": [{"version": v, "uses": n, "uncommitted": v.endswith(".dirty"),
+                    "unknown_tree": v.endswith(".unknown-tree"), "is_this_build": v == running["version"]}
+                   for v, n in builds.most_common()],
+        "this_build": running,
+        "validation": [{"function": f, "name": names.get(f, f), "commands": sorted(set(c))}
+                       for f, c in sorted(covered.items())],
+        "not_covered_commands": sorted(uncovered),
+        "limits": {"known": register["known"], "not_reported": register["not_reported"]},
+        "exports": exports,
+    }
+
+
+def _md(value) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def markdown(data: dict) -> str:
+    r = data["record"]
+    lines = [f"# Report sections drafted from the examination record: {_md(data['case'])}", "", f"> {data['draft']}",
+             "", "## The examination record", "",
+             f"- Record: `{r['path']}`, {r['lines']} lines; last line's SHA-256 `{r['last_hash']}`. Compare this "
+             f"hash with the one in your notes.",
+             "- The chain verifies." if r["verifies"] else
+             f"- **The record does not verify**: {_md('; '.join(r['problems'][:5]))}. Do not rely on this draft "
+             f"until that is explained.",
+             f"- Period: {data['period']['first']} to {data['period']['last']} (UTC).",
+             f"- Examiner account(s): {', '.join(map(_md, data['examiners'])) or '-'}; host(s): "
+             f"{', '.join(map(_md, data['hosts'])) or '-'}.",
+             f"- Authority recorded: {'; '.join(map(_md, data['authorities'])) or 'none'}"
+             + (f" ({data['without_authority']} recorded action(s) carry none)" if data["without_authority"] else ""),
+             f"- Sources examined: {', '.join(f'`{_md(s)}`' for s in data['sources']) or '-'}.",
+             f"- Actions recorded: {sum(n for _, n in data['commands'])} ("
+             + ", ".join(f"{_md(c)} {n}" for c, n in data["commands"]) + ")"
+             + (f"; {data['failed']} ended with an error status." if data["failed"] else "."), ""]
+
+    lines += ["## Tools and their limits (ISO/IEC 27042 9.2)", "",
+              "The examination used Cloud Disk Explorer, an open-source program that reads disk images and cloud "
+              "disk snapshots without modifying them. The build(s) the record names:", "",
+              "| Build | Recorded actions | Note |", "|---|---|---|"]
+    for b in data["builds"]:
+        note = []
+        if b["uncommitted"]:
+            note.append("uncommitted changes on top of the commit: not a released build")
+        if b["unknown_tree"]:
+            note.append("whether the code had changes is not known")
+        note.append("the build drafting this" if b["is_this_build"] else
+                    "not the build drafting this: run `cdexp limits` and `cdexp validation` with it")
+        lines.append(f"| {_md(b['version'])} | {b['uses']} | {'; '.join(note)} |")
+    t = data["this_build"]
+    lines += ["", f"The libraries the drafting build ({t['version']}) reads data with: "
+              + ", ".join(f"{k} {v}" for k, v in t["libraries"].items()) + ".", "",
+              "Validation reports that cover the actions recorded (`cdexp validation --run`, rerun with the build "
+              "used, gives each; attach them):", ""]
+    lines += [f"- `{v['function']}`, {_md(v['name'])}: {', '.join(map(_md, v['commands']))}" for v in data["validation"]]
+    if data["not_covered_commands"]:
+        lines += ["", "Actions no validation report covers yet (`cdexp validation` lists what is not covered): "
+                  + ", ".join(f"`{_md(c)}`" for c in data["not_covered_commands"]) + "."]
+    lines += ["", f"Known limits of the drafting build (`cdexp limits`): {len(data['limits']['known'])}. The tool does "
+              f"not report these when they are met, so say in the report whether any could apply:", ""]
+    known = {k["id"]: k for k in data["limits"]["known"]}
+    lines += [f"- `{i}` ({_md(known[i]['area'])}): {_md(known[i]['limit'])}" for i in data["limits"]["not_reported"]]
+    lines += ["", "The others are reported by the tool at the time (a note, a problem, a refusal); `cdexp limits` "
+              "lists each with how.", ""]
+
+    lines += ["## Certification drafts (FRE 902(13), 902(14))", "",
+              "Rule 902(14) lets data copied from an electronic device, storage medium or file be authenticated "
+              "by a process of digital identification (a hash), shown by the certification of a qualified person; "
+              "Rule 902(13) does the same for a record generated by an electronic process or system that produces "
+              "an accurate result. Either certification must meet Rule 902(11)'s or 902(12)'s requirements, and "
+              "the proponent must give the adverse party reasonable written notice before the trial or hearing and "
+              "make the record and the certification available for inspection (Rule 902(11)). Counsel decides "
+              "whether and how to use them.", "",
+              "### Data copied (902(14))", "",
+              "I, [NAME], [TITLE AND QUALIFICATION], certify as follows. [How I know: I made the copies, or "
+              "supervised them, or reviewed the record and the copies.]", "",
+              f"1. The data listed below was copied from the source(s) named, using Cloud Disk Explorer "
+              f"{', '.join(_md(b['version']) for b in data['builds']) or '[BUILD]'}, which reads its sources without "
+              f"writing to them. [If a cloud snapshot was read: name it, and the actions that created it or a copy "
+              f"of it; docs/forensics/evidence-handling.md, \"What touches the evidence\", lists each.]",
+              "2. For each item, the program computed the SHA-256 of the data as it read it from the source and "
+              "wrote that value to an export manifest; each copy was then hashed again for this draft, as the table "
+              "shows.",
+              "3. SHA-256 is a cryptographic hash function (FIPS 180-4) for which no two different inputs with the "
+              "same value have been published, so a copy whose SHA-256 is the original's is taken to be the same data.",
+              ""]
+    if not data["exports"]:
+        lines += ["The record names no export: there is no copied data to certify from it.", ""]
+    for x in data["exports"]:
+        state = ("unchanged since it was recorded" if x["manifest_unchanged"] else
+                 "**changed since it was recorded** (a later export into the same folder adds rows; check the "
+                 "record's later lines)" if x["manifest_unchanged"] is False else "**not found now**")
+        lines += [f"Export by `{_md(x['command'])}` at {x['at']} ({_md(x['build'])}): manifest `{_md(x['manifest'])}`, "
+                  f"{x['rows_added']} row(s) added; manifest SHA-256 recorded `{x['recorded_sha256']}`, {state}. "
+                  f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
+                  + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
+                  + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + ".", ""]
+        if x["rows"]:
+            lines += ["| Source | Volume | Path | Size | SHA-256 | Copy now |", "|---|---|---|---|---|---|"]
+            lines += [f"| {_md(row['source'])} | {_md(row['volume'])} | {_md(row['path'])} | {_md(row['size'])} | "
+                      f"`{row['sha256']}` | {row['copy']} |" for row in x["rows"][:200]]
+            if len(x["rows"]) > 200:
+                lines.append(f"| ... | | {len(x['rows']) - 200} more rows in the manifest | | | |")
+            lines.append("")
+    lines += ["[Signature, date, and the declaration under penalty of perjury that 28 U.S.C. 1746 or the "
+              "jurisdiction's law requires.]", "",
+              "### Records generated by the process (902(13))", "",
+              "I, [NAME], [TITLE AND QUALIFICATION], certify that the listings and analyses named [LIST THEM] were "
+              "generated by Cloud Disk Explorer (build(s) above) from the source(s) above, and that the process "
+              "produces an accurate result, as shown by [the validation reports attached, rerun with that build; "
+              "my own verification]. The limits listed under \"Tools and their limits\" apply. [Signature, date, "
+              "declaration.]", ""]
+
+    lines += ["## For an expert disclosure: the tool (Rule 16(a)(1)(G), Rule 26(a)(2)(B))", "",
+              "- Tool: Cloud Disk Explorer, an open-source forensic reader of disk images and cloud disk snapshots "
+              "(GNU AGPL). It reads file systems, partition tables and image formats itself or through the libraries "
+              "listed above, without modifying the source.",
+              f"- Version(s) used: {', '.join(_md(b['version']) for b in data['builds']) or '-'} (commit and "
+              f"whether the code had changes are in the version).",
+              "- Validation: the reports named above, from `cdexp validation --run`. They are the developers' own "
+              "tests together with a black-box set written from the published requirements; they do not replace "
+              "the laboratory's validation or verification.",
+              "- Limits: the limitations register of the build (`cdexp limits`), and the limits above.",
+              "- Examination record: the record above, with its last hash, lists every command and its options.",
+              "- [The witness supplies: the opinions, their bases and reasons, the facts or data considered, "
+              "qualifications, publications, prior testimony and compensation, as the rule requires.]", ""]
+    return "\n".join(lines)

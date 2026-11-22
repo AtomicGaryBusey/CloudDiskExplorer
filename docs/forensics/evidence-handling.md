@@ -162,6 +162,13 @@ time (a note, a problem, a refusal, a column) and the test that shows it does; `
 enforces. Some limits are not reported at the time and are marked so: for those, the documentation is all there is,
 and a report should say the limit applies. Cite the register of the build used, which it names.
 
+## Report sections
+
+`cdexp case report DIR` drafts report sections from the examination record: the tools and their limits, FRE
+902(13) and 902(14) certification drafts (each exported copy hashed again against its manifest), and the tool's
+part of an expert disclosure. They are drafts. Check each statement against the record and your notes, complete the
+bracketed placeholders, and have counsel decide what the case needs. See [the CLI guide](../user-guide/cli.md#case).
+
 ## Validation reports
 
 `cdexp validation` publishes each function's requirements with the tests that check them. From a source checkout,

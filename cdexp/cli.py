@@ -3644,6 +3644,25 @@ def cmd_case(args):
         if check["problems"]:
             raise SystemExit(f"the record does not verify: {check['problems'][0]}")
         return
+    if what == "report":
+        from . import casereport
+
+        state = case.current(CONFIG)
+        directory = Path(args.dir) if args.dir else Path(state["dir"]) if state else None
+        if directory is None:
+            raise SystemExit("no case is open: name its folder (cdexp case report DIR)")
+        data = casereport.draft(directory)
+        body = json.dumps(data, indent=1) if args.format == "json" else casereport.markdown(data)
+        if args.output:
+            if args.output.exists():
+                raise SystemExit(f"{args.output} exists: a draft is never written over (name another file)")
+            with open(args.output, "x", encoding="utf-8") as fh:      # never over an earlier draft
+                fh.write(body + "\n")
+            log(f"draft written to {args.output}" + ("" if data["record"]["verifies"] else
+                                                       "; the record does NOT verify (see the draft)"))
+        else:
+            print(body)
+        return
     if what == "verify":
         state = case.current(CONFIG)
         directory = Path(args.dir) if args.dir else Path(state["dir"]) if state else None
@@ -6499,6 +6518,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("close", help="close the case, printing the record's last hash for your notes")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("report", help="draft report sections from a record: tools and limits, FRE 902(13)/(14) "
+                                           "certification drafts, the tool's part of an expert disclosure")
+    q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")
+    q.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    q.add_argument("-o", "--output", type=Path, help="write the draft here (it is not overwritten)")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("verify", help="check a record's chain: a line changed, removed or added shows")
     q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")

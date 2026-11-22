@@ -116,6 +116,7 @@ flowchart TD
 | `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
+| `cdexp/casereport.py` | Report sections drafted from an examination record: tools and limits, FRE 902(13)/(14) certification drafts with each export re-hashed, the tool's part of an expert disclosure (`cdexp case report`) | `draft`, `markdown` |
 | `cdexp/reproduce.py` | Reproducibility check: fixed commands on the test images, each output hashed; runs compared with the run's own fields (times, local paths) masked (`cdexp reproduce`) | `PROBES`, `run`, `compare` |
 | `cdexp/validation.py` | Validation reports per function: requirements with their expected results and tests; `--run` runs them in a separate pytest with this module as its plugin and writes the reports (`cdexp validation`, `GET /api/validation`) | `FUNCTIONS`, `run`, `record` |
 | `cdexp/limits.py` | The limitations register: known limits with how each is reported and its test; every `MAX_*` cap read from the source (`cdexp limits`, `GET /api/limits`) | `KNOWN`, `caps`, `register` |
