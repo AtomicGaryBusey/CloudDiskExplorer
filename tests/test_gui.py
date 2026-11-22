@@ -820,3 +820,19 @@ def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_im
     assert "hunter2" not in (folder / case.RECORD).read_text(encoding="utf-8")
     assert not any(line.get("action", "").endswith(" ls") for line in gui)      # browsing is not recorded
     assert case.verify(folder)["problems"] == []
+
+    # Without the token, a forged ticket puts nothing in the record; a redeemed one records what the ticket names.
+    before = len(found)
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket="forged", path="/planted"), token=False)
+    assert response.status == 401
+    ticket = server.json("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, expect=201)["ticket"]
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket=ticket, path="/planted"), token=False)
+    assert response.status == 200
+    deadline = time.time() + 10
+    while len((folder / case.RECORD).read_text(encoding="utf-8").splitlines()) < before + 1 and time.time() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.2)
+    after = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()][before:]
+    assert [line["action"] for line in after] == ["GET download"]
+    assert after[0]["query"]["path"] == big["path"] and after[0]["query"]["by"] == "ticket"
+    assert "/planted" not in (folder / case.RECORD).read_text(encoding="utf-8")

@@ -189,23 +189,77 @@ def options_of(args) -> dict:
     return clean(vars(args))
 
 
-# A URL inside a value: up to whitespace, or the + and # that join the parts of chain:, parents:, inner:, parts: ...
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s+#]+")
+# A URL in free text (a message, a note): up to whitespace. Source values (chain:, parents:, inner:, ...) are split
+# first, as cdexp's own source parser splits them (source_text), so a + or # inside a URL never cuts it short.
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
+_JOINED = ("chain:", "optical:", "md:", "vg:", "spaces:", "parts:")
+
+
+def _short_url(url: str) -> str:
+    """One URL as the record keeps it: its scheme and host, and its last path segment when that is a file name (a
+    name with an extension: disk.vhd), as cdexp's error messages name a source. A share link can end in its token
+    (no extension), which is left out. A URL with an @ in it is not recorded at all: a password can hold '/', '#'
+    or '+', which no parser can tell from the host and path that follow it."""
+    from urllib.parse import urlsplit
+
+    head = url.split("://", 1)[1] if "://" in url else url
+    if "@" in head:
+        return "(a URL with credentials in it; not recorded)"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(a URL; not recorded)"
+    if not re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?", parts.netloc):
+        return "(a URL; not recorded)"       # not a plain host: a password cut short by a + or #, or worse
+    segments = [s for s in parts.path.split("/") if s]
+    name = segments[-1] if segments else ""
+    if re.fullmatch(r"[^?#;!]+\.[A-Za-z0-9]{1,8}", name):
+        return f"{parts.scheme}://{parts.netloc}/" + ("…/" if len(segments) > 1 else "") + name
+    return f"{parts.scheme}://{parts.netloc}/" + ("(path not recorded)" if segments else "")
+
+
+def source_text(value: str, urls: bool | None = None) -> str:
+    """A disk source as the record keeps it, split as the source parser splits it (cli._describe): inner:OUTER#SEL,
+    parents:FOLDERS#CHILD, and the +-joined parts of chain:, parts: and the rest; each URL shortened (_short_url).
+    In a source with a URL in it, a part with an @ that is not a URL is left out too: it can be the rest of a
+    password the split cut."""
+    if urls is None:
+        urls = "://" in value
+    if value.startswith("inner:"):
+        from .inner import split_outer
+
+        try:
+            outer, selector = split_outer(value)
+        except Exception:
+            return "(an inner: source that does not parse; not recorded)"
+        return f"inner:{source_text(outer, urls)}#{selector}"
+    if value.startswith("parents:"):
+        folders, sep, child = value[len("parents:"):].partition("#")
+        return "parents:" + "+".join(source_text(f, urls) for f in folders.split("+")) + (
+            f"#{source_text(child, urls)}" if sep else "")
+    for prefix in _JOINED:
+        if value.startswith(prefix):
+            return prefix + "+".join(source_text(part, urls) for part in value[len(prefix):].split("+"))
+    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value):
+        return _short_url(value)
+    if urls and "@" in value:
+        return "(a part with an @ in a source with a URL; not recorded)"
+    return value
 
 
 def text_of(value: str) -> str:
-    """A text value as the record keeps it. Every URL in it, the parts of a chain:, parents: or inner: source
-    included, becomes its scheme, host and file name (blob.where), as cdexp's own error messages name a source: a
-    query can hold a SAS token, and some services put the credential in the path (a share link's token), which
-    removing the query alone would keep (the commit security review of 2026-11-21). The rest is scrubbed too."""
-    from .blob import scrub, where
+    """A text value as the record keeps it. A disk source (a URL, or chain:, parents:, inner: ...) is split as the
+    source parser splits it and each URL shortened to scheme, host and file name; any other text has each URL in it
+    (up to whitespace) shortened. A query can hold a SAS token, and some services put the credential in the path (a
+    share link's token), which removing the query alone would keep (the commit security reviews of 2026-11-21).
+    Then the whole is scrubbed as well."""
+    from .blob import scrub
 
-    def short(match):
-        try:
-            return where(match.group(0))
-        except ValueError:
-            return "(a URL; not recorded)"
-    return scrub(_URL.sub(short, value))
+    if value.startswith(("inner:", "parents:", *_JOINED)) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value):
+        shown = source_text(value)
+    else:
+        shown = _URL.sub(lambda match: _short_url(match.group(0)), value)
+    return scrub(shown)
 
 
 def clean(mapping: dict, depth: int = 0) -> dict:

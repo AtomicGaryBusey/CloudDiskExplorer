@@ -14,8 +14,10 @@ one before; `cdexp case verify` finds a line changed, removed or added, and `cas
 the examiner's notes (`cdexp/case.py`; standards backlog item 2, ILAC G19 3.5). A `cdexp gui` running while a
 case is open records each request that reads or exports evidence or changes state (downloads and file views, raw
 reads, the registry and system views, exports, analyses, unlocks with their bodies not recorded); browsing is not.
-URLs in the record are their scheme, host and file name only (the commit security review: a share link's token
-can be in the path).
+URLs in the record are their scheme and host, and a file name only when the last segment is one; one with
+credentials in it is not recorded; sources are split as cdexp's parser splits them, so a + or # in a password
+cannot cut a URL short. A ticketed download is recorded only once its ticket is redeemed, with what the ticket
+names (the commit security reviews of 2026-11-21).
 
 ### The exact build on every output (2026-11-21)
 The standards plan's first item (ANAB AR 3125 7.2.2.2: a change to data analysis is a change of method, so a

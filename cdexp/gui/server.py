@@ -2013,8 +2013,10 @@ class Handler(BaseHTTPRequestHandler):
     def _record(self, method: str, parts: list, query: dict, status) -> None:
         """This request's line in the open case's examination record, if it is one recorded (recorded_action)."""
         found = recorded_action(method, parts)
-        if found is None:
+        if found is None or not getattr(self, "_authenticated", False):
             return
+        if self._redeemed is not None:          # a ticketed download: what the ticket names, not the query's fields
+            query = self._redeemed
         from .. import case
 
         action, disk, volume, secret_body = found
@@ -2062,6 +2064,10 @@ class Handler(BaseHTTPRequestHandler):
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
         self._request_body = {}
+        # The examination record takes a request only from the session (its token), or once its ticket is redeemed:
+        # a forged ticket must not put a path of its sender's choosing in the record (commit review, 2026-11-21).
+        self._authenticated = not public
+        self._redeemed = None
         status = "ok"
         try:
             self._api(method, parts, query)
@@ -2333,6 +2339,9 @@ class Handler(BaseHTTPRequestHandler):
         if "ticket" in query:  # the ticket alone decides what is downloaded
             path, ref, stream, variant, deleted = self.app.redeem_ticket(query["ticket"], name, label,
                                                                 consume=self.command != "HEAD")
+            self._authenticated = True
+            self._redeemed = {"path": path, "ref": ref, "stream": stream, "variant": variant, "deleted": deleted,
+                              "by": "ticket"}
         else:  # header-authenticated (scripts, tests)
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
             variant = query.get("variant", "")
@@ -2415,6 +2424,8 @@ class Handler(BaseHTTPRequestHandler):
     def _raw_download_in(self, name, query):
         if "ticket" in query:   # the ticket alone decides what is read
             label, offset, length = self.app.redeem_raw_ticket(query["ticket"], name, consume=self.command != "HEAD")
+            self._authenticated = True
+            self._redeemed = {"volume": label, "offset": offset, "length": length, "by": "ticket"}
         else:
             label, offset, length = self.app.raw_range(name, query)
         pieces, _ = self.app.raw_chunks(name, label, offset, length)
@@ -2466,6 +2477,8 @@ class Handler(BaseHTTPRequestHandler):
         if "ticket" not in query:
             raise ApiError(401, "a result download needs a ticket", "bad_ticket")
         stored, fmt, filename = self.app.analyses.redeem(job_id, query["ticket"], consume=self.command != "HEAD")
+        self._authenticated = True
+        self._redeemed = {"job": job_id, "format": fmt, "file": filename, "by": "ticket"}
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         content_type = {"csv": "text/csv", "json": "application/json"}.get(fmt, "text/plain") + "; charset=utf-8"

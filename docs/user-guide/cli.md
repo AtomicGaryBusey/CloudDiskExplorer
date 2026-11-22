@@ -6034,7 +6034,7 @@ Each line is one JSON object:
 | `event` | `case opened`, `case reopened`, `command`, `gui` (a GUI request, below), `authority` or `case closed` |
 | `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
 | `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
-| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme, host and file name (`https://host/…/disk.vhd`), the parts of a `chain:`, `parents:` or `inner:` source too: a query can hold a SAS token, and some services put the credential in the path |
+| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme and host, with its last path segment only when that is a file name (`https://host/…/disk.vhd`; otherwise `https://host/(path not recorded)`), the parts of a `chain:`, `parents:` or `inner:` source too, split as cdexp splits them: a query can hold a SAS token, and a share link's token can be in its path. A URL with a user name or password in it is not written at all |
 | `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
 | `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
 
@@ -6059,7 +6059,9 @@ registry and the accounts, network, system and USB views, analysis result downlo
 (adding a disk, indexing, exports, analyses, unlocking, opening and closing cloud disks). Each line has `action`
 (the route without the disk and volume: `GET download`, `POST analysis journal`), `disk`, `volume`, `query`,
 `body` and `status` (`ok`, or the HTTP error status). The body of an unlock or a storage key is written as
-`(given; not recorded)`. Browsing is not recorded: listing folders, finding files, an entry's metadata,
+`(given; not recorded)`. A download by single-use ticket is recorded only once the ticket is redeemed, with the
+file the ticket names (`"by": "ticket"`); a request with neither the session token nor a valid ticket is not
+recorded. Browsing is not recorded: listing folders, finding files, an entry's metadata,
 and polling jobs. Each line is written after its response is sent. The `gui` command gets a line of its own when
 it stops.
 
