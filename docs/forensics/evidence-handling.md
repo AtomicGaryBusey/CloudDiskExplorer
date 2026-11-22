@@ -117,6 +117,16 @@ that it does:
 Deleted entries are marked `(deleted)`. Times are whole seconds, as the format requires; the index
 keeps nanoseconds.
 
+## Examination record
+
+`cdexp case open DIR` starts a per-case log, `DIR/examination-record.jsonl`. It records each command run until
+`cdexp case close`: its options (secrets left out), times, exit status, the exact build, the examiner, the
+authority set with `cdexp case authority`, and what was exported (the manifest, its rows added, its SHA-256).
+Each line carries the SHA-256 of the one before it. `cdexp case verify` finds a line that was changed, removed or
+added. Record the last line's hash, which `case close` prints, in your notes: it anchors the record against a
+rewrite of the whole chain. The record supports disclosure of the facts or data considered (FRE 705, Rules 16 and
+26). It does not replace your contemporaneous notes. See [case](../user-guide/cli.md#case).
+
 ## Reproducibility
 
 - Every output names the exact build that made it: `cdexp --version` (for example

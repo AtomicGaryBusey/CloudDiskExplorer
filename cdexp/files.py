@@ -1207,6 +1207,8 @@ def _directory_parts(root: Path, parts: list[str]) -> list[str]:
     return out + parts[-1:]
 
 
+EXPORTED: dict[str, int] = {}     # manifest path -> rows written by this process since main() cleared it
+
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
                     "tool_version"]
@@ -1240,7 +1242,10 @@ def open_manifest(path):
 
     stamp = [build.version()] if "tool_version" in columns else []   # the build that wrote each row (build.py)
 
+    key = str(Path(path).resolve())
+
     def write_row(row):
+        EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:width - len(stamp)]
         values += [""] * (width - len(stamp) - len(values))
         writer.writerow([_cell(value) for value in values + stamp])

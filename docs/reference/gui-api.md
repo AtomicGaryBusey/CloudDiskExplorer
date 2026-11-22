@@ -1279,6 +1279,7 @@ same options, and save their results in the same formats, byte for byte.
 | `check-image` | Check image… (EnCase images) | analysis `check-image` (disk-level) |
 | `about` | About (title bar) | `GET /api/info` (`about`) |
 | `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
+| `case open`, `authority`, `show`, `close`, `verify` | — (the CLI only, for now: a case opened there records the `gui` command, not its actions) | — |
 
 ### Analyses
 

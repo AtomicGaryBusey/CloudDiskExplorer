@@ -3563,6 +3563,53 @@ def cmd_hashset(args):
     session.close()
 
 
+def cmd_case(args):
+    """The examination record (cdexp/case.py): open, show, set the authority, close and verify a case."""
+    from . import case
+
+    what = args.case_command
+    if what == "open":
+        state = case.open_case(CONFIG, Path(args.dir), args.name, args.authority)
+        log(f"case {state['name']!r} open: each cdexp command is recorded in "
+            f"{Path(state['dir']) / case.RECORD} until `cdexp case close`")
+        return
+    if what == "authority":
+        state = case.set_authority(CONFIG, args.text)
+        log(f"case {state['name']!r}: authority now {state['authority']!r}")
+        return
+    if what == "close":
+        check = case.close_case(CONFIG)
+        log(f"case closed: {check['lines']} lines; last hash {check['last_hash']} (put it in your notes: a later "
+            f"rewrite of the record cannot match it)")
+        if check["problems"]:
+            raise SystemExit(f"the record does not verify: {check['problems'][0]}")
+        return
+    if what == "verify":
+        state = case.current(CONFIG)
+        directory = Path(args.dir) if args.dir else Path(state["dir"]) if state else None
+        if directory is None:
+            raise SystemExit("no case is open: name its folder (cdexp case verify DIR)")
+        if not (directory / case.RECORD).is_file():
+            raise SystemExit(f"no {case.RECORD} in {directory}")
+        check = case.verify(directory)
+        if args.json:
+            print(json.dumps(check, indent=1))
+        else:
+            print(f"{check['record']}: {check['lines']} lines, last hash {check['last_hash']}")
+            for problem in check["problems"]:
+                print(_printable(problem))
+        if check["problems"]:
+            raise SystemExit(1)
+        return
+    state = case.current(CONFIG)          # show
+    if state is None:
+        print("no case is open: nothing is recorded (cdexp case open DIR)")
+        return
+    print(json.dumps(state, indent=1) if args.json else
+          f"case {state['name']!r}, recorded in {Path(state['dir']) / case.RECORD}; authority: "
+          f"{state.get('authority') or '(none given)'}")
+
+
 def cmd_hashsets(args):
     """Register, list and remove named hash sets (hashset.py)."""
     from . import hashset
@@ -6350,6 +6397,28 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = sub.add_parser("case", help="the examination record: while a case is open, each cdexp command is logged to "
+                                    "its folder, each line chained to the one before by its SHA-256")
+    case_sub = p.add_subparsers(dest="case_command", required=True)
+    q = case_sub.add_parser("open", help="open a case: record each command in DIR/examination-record.jsonl")
+    q.add_argument("dir", help="the case folder (created if needed); an existing record in it is verified, then "
+                               "added to")
+    q.add_argument("--name", help="the case's name (default: the folder's)")
+    q.add_argument("--authority", help="what the work is done under: a warrant and its scope, consent, a policy")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("authority", help="set the authority recorded with each command from now on")
+    q.add_argument("text", help="for example 'Warrant 26-SW-0112: email 2024-2025' ('' to clear it)")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("show", help="the open case, or that none is (nothing is recorded then)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("close", help="close the case, printing the record's last hash for your notes")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("verify", help="check a record's chain: a line changed, removed or added shows")
+    q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_case)
+
     p = sub.add_parser("hashsets", help="register, list and remove named hash sets (NSRL RDS v3 SQLite, NSRL RDS 2.x "
                                         "or hashdeep CSV, md5sum-style lists) for `hashset` and the API")
     hs_sub = p.add_subparsers(dest="hashsets_command", required=True)
@@ -7105,13 +7174,21 @@ def main(argv=None, prog: str = "cdexp"):
     from .blob import FAILED_REQUESTS
 
     failed_before = FAILED_REQUESTS.count
+    from . import case
+
+    files.EXPORTED.clear()
+    started, status = case._now(), 2       # the examination record's (case.py): changed below as it ends
     try:
         args.func(args)
+        status = 0
     except KeyboardInterrupt:
+        status = 130
         sys.exit(130)
     except BrokenPipeError:
+        status = 0
         sys.exit(0)
     except SystemExit as exc:
+        status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
         # Error messages quote the evidence (names, volume labels, header strings in a library's error) and
         # can quote a URL with its SAS or reader token (a differencing VHD's parent): Python would print
         # them raw. Escape and scrub them like the generic handler below.
@@ -7131,6 +7208,9 @@ def main(argv=None, prog: str = "cdexp"):
         sys.exit(2)
     finally:
         _warn_failed_reads(prog, failed_before)
+        if args.command != "case":            # `case` commands write their own lines
+            exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]
+            case.record_command(CONFIG, args, started, status, exports, log)
 
 
 def launcher():

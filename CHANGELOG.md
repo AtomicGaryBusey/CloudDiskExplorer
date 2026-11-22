@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The examination record (2026-11-21)
+`cdexp case open DIR` opens a case: until `cdexp case close`, each cdexp command adds a line to
+`DIR/examination-record.jsonl` with its options (secret values not recorded, SAS tokens dropped), times, exit
+status, exact build, examiner and host, the authority set with `cdexp case authority` (a warrant and its scope,
+consent), and the manifests it wrote to with the rows added and their SHA-256. Each line carries the SHA-256 of the
+one before; `cdexp case verify` finds a line changed, removed or added, and `case close` prints the last hash for
+the examiner's notes (`cdexp/case.py`; standards backlog item 2, ILAC G19 3.5). The GUI's actions are not
+recorded yet.
+
 ### The exact build on every output (2026-11-21)
 The standards plan's first item (ANAB AR 3125 7.2.2.2: a change to data analysis is a change of method, so a
 result must name the build that made it). `cdexp --version` and `cdexp about` give the version with the commit,

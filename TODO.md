@@ -85,7 +85,10 @@ Can be done alone, in this order (each needs the one before it only where said):
    the commit but not `.dirty`; output to stdout has no stamp (use `--output`).
 2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
-   per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3.
+   per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3. Done for the CLI 2026-11-21
+   (`cdexp case`; `cat` is a command, so what it showed is recorded). Left: the GUI's actions (exports, downloads,
+   file views, analyses) as lines of the same record; a line written at a command's start too, so a killed
+   process leaves a trace.
 3. **Hash hits reported, not shown**: a known-bad hash-set hit is listed without a preview or thumbnail, and opening
    it is an explicit, logged action (*Wilson*). First check whether the GUI previews a flagged file unasked.
 4. **Every analysis row names its source**: disk, volume, path and entry ref (27042 5.1).

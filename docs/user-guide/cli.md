@@ -100,6 +100,7 @@ through unchanged (checked on Windows 11, 2026-10-30).
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
+| [`case`](#case) | Open a case: until it is closed, each command is logged to its examination record, each line chained to the one before by its SHA-256; set the authority; verify | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
@@ -6010,6 +6011,51 @@ cdexp gui [--port PORT] [--no-browser] [--exit-on-stdin-eof]
 
 Stop it with Ctrl+C. See [gui.md](gui.md).
 
+### case
+
+```
+cdexp case open DIR [--name NAME] [--authority TEXT]
+cdexp case authority TEXT
+cdexp case show [--json]
+cdexp case close
+cdexp case verify [DIR] [--json]
+```
+
+The examination record: a log Cloud Disk Explorer writes as you work. `case open` opens a case in the folder
+`DIR` (made if needed). Until `case close`, every `cdexp` command you run, in any terminal, adds one line to
+`DIR/examination-record.jsonl`. With no case open, nothing is recorded; `case show` says which case is open.
+
+Each line is one JSON object:
+
+| Key | Meaning |
+|---|---|
+| `seq` | The line's number, from 0 |
+| `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
+| `event` | `case opened`, `case reopened`, `command`, `authority` or `case closed` |
+| `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
+| `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
+| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. URLs lose their query strings (SAS tokens) |
+| `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
+| `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
+
+`case authority TEXT` sets the authority recorded from then on, for example a warrant and its scope, or
+consent. An image can be searched again later under another authority (*United States v. Ganias*, 2d Cir. 2016,
+en banc, left that question open), so set it each time it changes. `case authority ''` clears it.
+
+**Tamper evidence.** `case verify` checks the chain: a line that was changed, removed or added makes the line
+after it fail, and its exit status is 1. Someone who rewrites every line from the changed one onwards can make
+the chain verify again. The anchor is the hash of the last line, which `case close` and `case verify` print. Put
+it in your notes or report, where a later rewrite cannot reach it. The record is a file on your computer. It is
+not signed.
+
+`case open` on a folder that already has a record verifies it first, and refuses one that does not verify. The
+record does not replace your notes: it says what was run, not why.
+
+A command's line is written when the command ends. A process that is killed (rather than stopped with Ctrl+C)
+leaves no line. A record that cannot be written gives a warning on stderr, and the command's result still stands.
+The GUI's actions are not recorded one by one yet. The `gui` command gets one line when it stops, whose
+`exports` names the manifests its exports wrote to.
+
 ## Version
 
 `cdexp --version` prints the exact build, for example `Cloud Disk Explorer 0.1.0.dev0+g9c8f1be0`: the version, then
@@ -6108,6 +6154,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
 | `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
+| `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
 | `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
 | `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
 | `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "binding": HASH, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |

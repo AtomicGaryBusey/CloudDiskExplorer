@@ -1,0 +1,137 @@
+"""cdexp/case.py: the examination record, written by `cdexp` commands while a case is open, and its hash chain."""
+
+import argparse
+import json
+import multiprocessing
+
+import pytest
+
+from cdexp import build, case, cli
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def run(capsys, *argv):
+    cli.main(list(argv))
+    return capsys.readouterr()
+
+
+def lines(directory):
+    return [json.loads(line) for line in (directory / case.RECORD).read_text(encoding="utf-8").splitlines()]
+
+
+def test_nothing_is_recorded_without_a_case(env, capsys, fat_image):
+    run(capsys, "add", "t", str(fat_image))
+    run(capsys, "ls", "t", "/")
+    assert "no case is open" in run(capsys, "case", "show").out
+    assert not list(env.rglob(case.RECORD))
+
+
+def test_a_case_records_each_command(env, capsys, fat_image):
+    folder = env / "case-1"
+    run(capsys, "case", "open", str(folder), "--name", "26-0042", "--authority", "Warrant 26-SW-0112")
+    run(capsys, "add", "t", str(fat_image))
+    run(capsys, "ls", "t", "/")
+    with pytest.raises(SystemExit):
+        cli.main(["cat", "t", "/no-such-file"])          # a failed command is recorded too, with its status
+    capsys.readouterr()
+    run(capsys, "case", "authority", "Consent of the owner, 2026-11-21")
+    big = next(n for n in run(capsys, "ls", "t", "/").out.split() if n.lower() == "big.bin")
+    run(capsys, "cp", "t", f"/{big}", "-o", str(env / "out"))
+    closed = run(capsys, "case", "close").err
+    assert "last hash" in closed
+
+    found = lines(folder)
+    assert [e["seq"] for e in found] == list(range(len(found)))
+    assert [e["event"] for e in found] == ["case opened", "command", "command", "command", "authority", "command",
+                                           "command", "case closed"]
+    assert [e.get("command") for e in found if e["event"] == "command"] == ["add", "ls", "cat", "ls", "cp"]
+    ls = found[2]
+    assert ls["case"] == "26-0042" and ls["authority"] == "Warrant 26-SW-0112" and ls["status"] == 0
+    assert ls["build"] == build.version() and ls["options"]["disk"] == "t" and ls["started"] <= ls["ended"]
+    assert found[3]["status"] == 1 and found[3]["options"]["path"] == "/no-such-file"
+    cp = found[6]
+    assert cp["authority"] == "Consent of the owner, 2026-11-21"
+    assert cp["exports"][0]["rows_added"] == 1 and cp["exports"][0]["manifest"].endswith("cdexp-manifest.csv")
+    assert len(cp["exports"][0]["manifest_sha256"]) == 64
+    assert "no case is open" in run(capsys, "case", "show").out
+    run(capsys, "ls", "t", "/")                              # closed: no longer recorded
+    assert len(lines(folder)) == len(found)
+    assert run(capsys, "case", "verify", str(folder)).out.startswith(str(folder / case.RECORD))
+
+
+@pytest.mark.parametrize("damage", ["change", "remove", "insert", "reorder"])
+def test_verify_finds_a_changed_record(tmp_path, damage):
+    for n in range(5):
+        case.append(tmp_path, {"event": "command", "command": f"ls {n}"})
+    path = tmp_path / case.RECORD
+    good = path.read_text(encoding="utf-8").splitlines()
+    assert case.verify(tmp_path)["problems"] == []
+    bad = list(good)
+    if damage == "change":
+        bad[2] = bad[2].replace("ls 2", "ls X")
+    elif damage == "remove":
+        del bad[2]
+    elif damage == "insert":
+        forged = json.loads(bad[1])
+        forged["prev"] = case.line_hash(bad[1].encode())
+        forged["seq"] = 2
+        bad.insert(2, json.dumps(forged))
+    else:
+        bad[1], bad[2] = bad[2], bad[1]
+    path.write_text("\n".join(bad) + "\n", encoding="utf-8")
+    problems = case.verify(tmp_path)["problems"]
+    assert problems and all(p.startswith("line ") for p in problems)
+
+
+def test_a_record_that_does_not_verify_is_not_reopened(env):
+    folder = env / "c"
+    case.open_case(cli.CONFIG, folder, "c", None)
+    case.close_case(cli.CONFIG)
+    path = folder / case.RECORD
+    path.write_text(path.read_text(encoding="utf-8").replace("case opened", "case opened!"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="does not verify"):
+        case.open_case(cli.CONFIG, folder, "c", None)
+
+
+def test_the_last_hash_anchors_the_record(tmp_path):
+    for n in range(3):
+        written = case.append(tmp_path, {"event": "command", "n": n})
+    last = (tmp_path / case.RECORD).read_bytes().splitlines()[-1]
+    assert case.verify(tmp_path)["last_hash"] == case.line_hash(last) and written["seq"] == 2
+
+
+def test_secrets_and_tokens_stay_out_of_the_record():
+    args = argparse.Namespace(command="unlock", disk="https://example.invalid/d.vhd?sv=1&sig=SECRET",
+                              recovery_password="111111-222222", passphrase="hunter2", password_file="/k.txt",
+                              password_stdin=True, keyfile="/keys/luks.key", volume="1", func=print)
+    options = case.options_of(args)
+    text = json.dumps(options)
+    assert "SECRET" not in text and "111111" not in text and "hunter2" not in text
+    assert options["recovery_password"] == options["passphrase"] == case.NOT_RECORDED
+    assert options["password_file"] == "/k.txt" and options["password_stdin"] is True   # where it came from is kept
+    assert options["keyfile"] == "/keys/luks.key" and "func" not in options
+
+
+def _append_many(folder, worker):
+    for n in range(25):
+        case.append(folder, {"event": "command", "worker": worker, "n": n})
+
+
+def test_processes_appending_at_once_keep_one_chain(tmp_path):
+    workers = [multiprocessing.get_context("spawn").Process(target=_append_many, args=(tmp_path, w)) for w in range(4)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join(60)
+    check = case.verify(tmp_path)
+    assert check["problems"] == [] and check["lines"] == 100
+
+
+def test_the_command_name_includes_a_groups_own():
+    assert case.command_name(argparse.Namespace(command="hashsets", hashsets_command="add")) == "hashsets add"
