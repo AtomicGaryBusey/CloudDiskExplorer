@@ -414,7 +414,7 @@ def test_system_summary_shutdown_and_programs():
     assert set(programs) == {"WinPcap 3.01 alpha", "WebFldrs XP", "7-Zip 9.20"}
     pcap = programs["WinPcap 3.01 alpha"]
     assert (pcap["publisher"], pcap["install_date"], pcap["install_location"], pcap["written"], pcap["wow64"]) == \
-        ("Politecnico di Torino", "08/27/2004", "C:\\Program Files\\WinPcap", 1093619303474474000, False)
+        ("Politecnico di Torino", "08/27/2004", "C:\\Program Files\\WinPcap", 1093619303474473600, False)
     assert pcap["key"] == "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"
     assert programs["WebFldrs XP"]["version"] == "9.50.5318" and programs["WebFldrs XP"]["install_date"] == "20040819"
     zip_ = programs["7-Zip 9.20"]
@@ -536,7 +536,7 @@ def test_the_last_user_to_log_on():
         .value("LastLoggedOnUserSID", hw.REG_SZ, "S-1-5-21-1-2-3-1000")
     seven = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
     assert (seven["user"], seven["sid"], seven["source"]) == (".\\informant", "S-1-5-21-1-2-3-1000", winsys.LOGONUI)
-    assert seven["written"] == 1093619303474474000                          # the LogonUI key's time
+    assert seven["written"] == 1093619303474473600                          # the LogonUI key's time
     xp = winsys.summary(registry.open_hive(_xp_software())[0])["last_logon"]
     assert xp is None                                                      # the XP fixture has no Winlogon value
     software = hw.Key("SOFTWARE")

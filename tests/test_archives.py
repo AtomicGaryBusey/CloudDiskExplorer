@@ -1273,3 +1273,18 @@ def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path)
         for block in iter(lambda: out.read(1 << 22), b""):
             digest.update(block)
     assert digest.hexdigest() == "196a8422faf7c62115ab4f2dcb4d496ca9462f731d0c7a2562fd68996b989e06"
+
+
+def test_a_damaged_gzip_stream_is_a_bad_row_not_an_error(tmp_path, capsys):
+    """Black-box finding 5 (tests/blackbox): a bare .gz whose CRC or data was damaged stopped check-archive with an
+    unexpected error (exit status 2) instead of a bad row and status 1."""
+    import gzip as _gzip
+
+    data = bytearray(_gzip.compress(bytes(range(256)) * 400, mtime=0))
+    data[-8] ^= 1                                                    # its CRC-32
+    (tmp_path / "bad.bin.gz").write_bytes(bytes(data))
+    with pytest.raises(SystemExit, match="1 member"):
+        cli.main(["check-archive", "--csv", str(tmp_path / "bad.bin.gz")])
+    out = capsys.readouterr().out
+    assert any(line.startswith("bad,") and ",(archive)," in line for line in out.splitlines()), out
+    assert "cannot be listed: corrupt compressed data" in out

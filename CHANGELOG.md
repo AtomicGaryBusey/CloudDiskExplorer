@@ -5,6 +5,27 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Black-box tests, and the six defects they found (2026-11-22)
+Standards backlog item 9 (ISO/IEC 27041 5.9.1, 7.2). `tests/blackbox` holds 161 tests written from the published
+requirements and the user documentation only. They were written by an AI agent told not to read the code or the
+developers' tests: independent in how they were written, not in who wrote them, as its README says. They drive cdexp
+only as a program. `cdexp validation` cites them beside the developers' tests, by the requirement ids in their
+docstrings (40 of the 43 requirements), and the reports run them.
+
+They found six defects, all fixed:
+- `reg` and every analysis that gives a registry key's time were about a microsecond off. dissect.util converts
+  FILETIMEs through a float; key times are now read exactly, to 100 ns.
+- cli.md gave the index schema as 9. It was 20, and is now 21; a test holds the number to the code.
+- `sqlite` lost every deleted row except the last one written into its page, because SQLite writes a freeblock
+  header over each deleted cell. Such rows are now read from what follows, with the rowid reported lost.
+- An E01 set took a second segment that carried no set GUID, from another acquisition, and `check-image` said
+  the set verified. That segment is now refused.
+- `check-archive` exited with status 2 (an unexpected error) on a damaged `.gz`. It now gives a `bad` row and
+  status 1.
+- A damaged NTFS MFT record (torn, or with attributes cut short) disappeared from the index without being
+  counted. Both kinds are now counted in `corrupt_records` and warned of, and a damaged record keeps what it held
+  before the damage. Index schema 21, so NTFS indexes are rebuilt once.
+
 ### Reproducibility check (2026-11-22)
 Standards backlog item 8 (ISO/IEC 27042 3.17, 3.18). `cdexp reproduce --output FILE` runs 19 fixed commands on the
 committed test images (NTFS, ext4, XFS, FAT, E01). Each runs in a fresh process, and the run records the SHA-256 of

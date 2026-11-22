@@ -144,7 +144,7 @@ def devices(system, control_set: str) -> tuple[list[dict], list[str]]:
                           else None,
                           "parent_id_prefix": values.get("ParentIdPrefix") if isinstance(values.get("ParentIdPrefix"),
                                                                                            str) else None,
-                          "vid": vid, "pid": pid, "key_written": registry.filetime_ns(instance.timestamp),
+                          "vid": vid, "pid": pid, "key_written": registry.key_written_ns(instance),
                           **_device_times(instance), "setupapi_first_install_local": None})
     return found, notes
 
@@ -218,7 +218,7 @@ def volume_names(software) -> list[dict]:
         serial_match = re.search(r"USBSTOR#[^#]+#([^#]+)#", sub.name, re.IGNORECASE)
         found.append({"key": f"Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt\\{sub.name}", "label": label or None,
                       "volume_serial": serial, "device_serial": _serial(serial_match.group(1))[0]
-                      if serial_match else None, "written": registry.filetime_ns(sub.timestamp)})
+                      if serial_match else None, "written": registry.key_written_ns(sub)})
     return found
 
 
@@ -233,7 +233,7 @@ def portable_devices(software, system=None, control_set: str | None = None) -> l
         name = winsys._values(sub).get("FriendlyName")
         entry = {"key": f"Microsoft\\Windows Portable Devices\\Devices\\{sub.name}",
                  "friendly_name": name if isinstance(name, str) else None, "kind": "unknown", "device_serial": None,
-                 "vid": None, "pid": None, "written": registry.filetime_ns(sub.timestamp)}
+                 "vid": None, "pid": None, "written": registry.key_written_ns(sub)}
         storage = re.search(r"USBSTOR#[^#]+#([^#]+)#", sub.name, re.IGNORECASE)
         mtp = re.match(r"^USB#VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})#([^#]+)$", sub.name, re.IGNORECASE)
         if storage:
@@ -366,7 +366,7 @@ def mount_points(hive) -> list[dict]:
         name = sub.name
         share = name.replace("#", "\\") if name.startswith("##") else None
         found.append({"key": f"{base}\\{name}", "volume_guid": name.lower() if name.startswith("{") else None,
-                      "share": share, "written": registry.filetime_ns(sub.timestamp)})
+                      "share": share, "written": registry.key_written_ns(sub)})
     return found
 
 

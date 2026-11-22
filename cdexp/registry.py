@@ -253,6 +253,21 @@ def filetime_ns(timestamp) -> int | None:
     return int(timestamp.timestamp()) * 1_000_000_000 + timestamp.microsecond * 1000
 
 
+FILETIME_EPOCH = 116_444_736_000_000_000
+
+
+def key_written_ns(key) -> int | None:
+    """A key's last-write time as nanoseconds since 1970, exact to its 100 ns: from the FILETIME the key's record
+    holds. dissect.regf's `timestamp` goes through a float (dissect.util's wintimestamp) and loses about a
+    microsecond at present-day times (2024-05-06T07:08:09.1234567Z came out .123455); found by the black-box tests
+    (tests/blackbox, finding 1)."""
+    try:
+        raw = int(key.cell.LastWriteTime)
+    except (AttributeError, TypeError, ValueError):
+        return filetime_ns(getattr(key, "timestamp", None))
+    return (raw - FILETIME_EPOCH) * 100        # 0 stays 1601-01-01, as the datetime gave it
+
+
 def value_json(value) -> dict:
     """A value as {name, type, data}: strings and numbers as they are, binary data as hex."""
     try:
@@ -510,7 +525,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
     for i, sub in enumerate(key.subkeys()):
         if i >= limit:
             break
-        subkeys.append({"name": sub.name, "written": filetime_ns(sub.timestamp)})
+        subkeys.append({"name": sub.name, "written": key_written_ns(sub)})
     values = [value_json(v) for i, v in zip(range(limit), key.values())]
     _case_duplicates(subkeys)
     _case_duplicates(values)
@@ -518,7 +533,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
         if any(item.get("case_duplicate") for item in items):
             notes.append(f"{kind} whose names differ only in case (case_duplicate): Windows would not have written "
                          f"them; a crafted or damaged hive")
-    found = {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values,
+    found = {"path": "\\".join(parts), "written": key_written_ns(key), "subkeys": subkeys, "values": values,
              "notes": notes}
     if segments is not None:
         found["segments"] = parts

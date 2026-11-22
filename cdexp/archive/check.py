@@ -69,7 +69,14 @@ NO_CHECK = {"xz": "made with --check=none", "zstd": "without a content checksum"
 def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     """One row per member with data, plus rows for the archive itself."""
     log = log or (lambda _m: None)
-    members = fs.entries()
+    try:
+        members = fs.entries()
+    except ArchiveError as exc:
+        # listing it read the stream (a bare .gz is decompressed to know its size): damage there is a bad row, not
+        # an unexpected error (black-box finding 5)
+        yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "", "read_crc": "",
+               "detail": f"the archive cannot be listed: {exc}"}
+        return
     for problem in fs.problems:
         yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "", "read_crc": "",
                "detail": problem}

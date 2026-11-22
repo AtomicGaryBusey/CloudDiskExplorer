@@ -1,6 +1,8 @@
 import io
 import struct
 
+import pytest
+
 from cdexp import mftfast
 
 FT_2020 = 132223104000000000  # 2020-01-01T00:00:00Z as FILETIME
@@ -62,10 +64,34 @@ def test_parses_names_times_and_sizes():
     assert not parsed[2].in_use and parsed[2].size == 3
 
 
-def test_torn_record_is_skipped():
+def test_a_torn_record_is_counted_not_dropped_silently():
+    """Black-box finding 6 (tests/blackbox): a torn record was skipped with no count and no warning."""
+    good = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "a.txt"))])
     record = bytearray(make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "x"))]))
     record[510:512] = b"\x99\x99"  # sector end no longer matches the USN
-    assert mftfast.parse_record(0, bytes(record)) is None
+    with pytest.raises(mftfast.DamagedRecord, match="update sequence"):
+        mftfast.parse_record(0, bytes(record))
+    corrupt = []
+    parsed = mftfast.parse_mft(io.BytesIO(good + bytes(record)), 1024, corrupt=corrupt)
+    assert list(parsed) == [0] and corrupt == [1]
+    assert mftfast.parse_record(0, bytes(1024)) is None          # no FILE signature: no record, not damage
+
+
+def test_an_attribute_chain_cut_short_is_counted_and_what_came_before_kept():
+    """Black-box finding 6: an attribute whose length runs past the record ended the walk silently, and the file
+    vanished from the index."""
+    record = bytearray(make_record(1, 0x1, [_attr(0x10, bytes(72)), _attr(0x30, file_name(5, 5, "kept.txt")),
+                                             _attr(0x80, b"data")]))
+    first = struct.unpack_from("<H", record, 0x14)[0]
+    second = first + struct.unpack_from("<I", record, first + 4)[0]
+    third = second + struct.unpack_from("<I", record, second + 4)[0]
+    struct.pack_into("<I", record, third + 4, 0x00FFFFF0)
+    parsed = mftfast.parse_record(1, bytes(record))
+    assert [n.name for n in parsed.names] == ["kept.txt"] and "past the record's" in parsed.damaged
+    corrupt = []
+    assert list(mftfast.parse_mft(io.BytesIO(bytes(record)), 1024, corrupt=corrupt)) == [0] and corrupt == [0]
+    clean = mftfast.parse_record(1, make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "a.txt"))]))
+    assert clean.damaged is None
 
 
 def test_extension_record_names_merge_into_base():

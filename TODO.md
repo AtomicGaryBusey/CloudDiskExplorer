@@ -135,8 +135,27 @@ Can be done alone, in this order (each needs the one before it only where said):
      gave the same evidence output.
    - More probes: the analyses, the GUI's API, JSON outputs.
    - A run per release, recorded with its notes.
-9. **Independent black-box test set**: written from the requirements alone, not from the code (27041 5.9.1, 7.2);
-   until then, the reports say the tests are the developers' own.
+9. (Done 2026-11-22: `tests/blackbox`, 161 tests. They were written by one AI agent from the requirements and the user
+   docs, told not to read the code or the developers' tests, and they are cited in the validation reports by the
+   requirement ids in their docstrings.) It found six defects, all fixed the same day:
+   - registry key times about 1 µs off, through dissect.util's float;
+   - cli.md's index schema number out of date;
+   - SQLite rows in freeblocks not recovered;
+   - an E02 with no GUID taken into a set that records one;
+   - `check-archive` exiting 2 on a damaged `.gz`;
+   - damaged MFT records dropped without a count.
+
+   Left:
+   - The set is independent in process only. An independent organisation's set, or NIST CFTT's, would be
+     stronger: the owner's outreach.
+   - Requirements with no independent test: export-2 (the GUI's manifest), export-5 (a full destination disk) and
+     listing-2 (the prefetch planners, which cannot be switched off from the command line). ewf-1 is compared
+     with the raw floppy rather than another reader, and reg-3 has no published Marvin32 vectors.
+   - The agent's documentation ambiguities A1-A6 in tests/blackbox/README.md. A3 asks whether log entries older
+     than the hive should be reported. A5: `grep`'s `note` column is not in cli.md. A6: `cp` of a missing path
+     stops before copying anything.
+   - Audit cdexp's other dissect datetimes for the same float loss. dissect.util's `wintimestamp` is used through
+     dissect.regf; others (dissect.ntfs's, dissect.eventlog's) may reach output.
 10. **Report drafting from the record**: a tools-and-limits section (27042 9.2), an FRE 902(13)/(14) certification
     draft and an expert-disclosure section (plan D1, D2). Needs 1 and 2.
 
@@ -148,6 +167,7 @@ practitioner material.
 
 | Project | What | Evidence | Status |
 |---|---|---|---|
+| [dissect.util](https://github.com/fox-it/dissect.util) | `ts.wintimestamp` converts a FILETIME through a float (`float(ts) * 1e-7 - 11644473600`) and loses about a microsecond at present-day times: 133594529291234567 (2024-05-06T07:08:09.1234567Z) gives .123455, not .123456; integer arithmetic would be exact | Black-box finding 1 (`tests/blackbox/test_bb_registry.py::test_reg_json_written_time_is_exact`); cdexp now reads regf key times from the raw FILETIME (`registry.key_written_ns`) | To consider (found 2026-11-22): filing is the owner's decision |
 | [dissect.util](https://github.com/fox-it/dissect.util) | LZBITMAP version 12 (`ZBM\x0c`, which macOS 27's logd writes in unified log chunksets) is refused as "Not a valid LZBITMAP stream": its nibble 0xF is a 16th token of the map, not a repeat count | `cdexp/lzbitmapfix.py` reads both; every chunkset of a macOS 27.0.1 VM's logs decodes the same as libcompression (`tests/test_unifiedlog.py` builds one) | On hold (owner, 2026-10-31): not to be filed until the owner has reported the bug to Apple |
 | [ntfstool](https://github.com/thewhiteninja/ntfstool) | `usn.analyze` rules match file names case-sensitively (`RE2::FullMatch` on the UTF-8 name), but NTFS names are case-insensitive. Its own default rule `mimikatz\.exe(-([A-F0-9]{8}).pf)?` cannot match the Prefetch file Windows writes, `MIMIKATZ.EXE-1A2B3C4D.pf` (upper-case name, upper-case hash) | `Sources/Utils/usn_rules.cpp`, `USNRule::match`; `Rules/default.json`. `journal --rules` matches ignoring case (`tests/test_journal.py::test_default_rules_load`) | [Filed as #37](https://github.com/thewhiteninja/ntfstool/issues/37) (2026-10-24) |
 | [dissect.cstruct](https://github.com/fox-it/dissect.cstruct) | `Wchar._read_array` and `_read_0` decode UTF-16 strictly, so an NTFS `$FILE_NAME` holding a lone surrogate (which NTFS allows) raises `UnicodeDecodeError`, and the whole MFT record, the file's data included, cannot be read through dissect.ntfs. `surrogatepass` (or a configurable error handler) would keep such names | `tests/fixtures/make-emoji.sh` builds one; workaround `cdexp/names.py::patch_wchar` | [Filed as #173](https://github.com/fox-it/dissect.cstruct/issues/173) (2026-10-24; reproduced on main, 5.0.dev) |

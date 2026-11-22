@@ -570,3 +570,12 @@ def test_a_remote_segment_s_probe_that_gets_no_answer_is_not_a_missing_segment(a
             assert "SECRET" not in message and unreachable(caught.value)
     finally:
         server.shutdown()
+
+
+def test_a_segment_with_no_guid_is_not_taken_into_a_set_that_records_one(tmp_path):
+    """Black-box finding 4 (tests/blackbox): FTK's E02, which carries no set GUID, was taken as segment 2 of an
+    EnCase set whose segments all carry one, and check-image said the mixed set verified."""
+    shutil.copy(EWF / "encase6-split.E01", tmp_path / "case.E01")
+    shutil.copy(EWF / "ftk-split.E02", tmp_path / "case.E02")
+    with pytest.raises(ewf.EwfError, match="carries no set GUID, where the set's first segment records"):
+        _open(["case.E01", "case.E02"], tmp_path)

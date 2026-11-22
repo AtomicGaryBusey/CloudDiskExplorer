@@ -573,7 +573,7 @@ def _ts(key) -> int | None:
     from . import registry
 
     try:
-        return registry.filetime_ns(key.timestamp)
+        return registry.key_written_ns(key)
     except Exception:
         return None
 

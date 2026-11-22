@@ -47,7 +47,7 @@ def test_key_json_reads_values_and_times():
     values = {v["name"]: v for v in key["values"]}
     assert values["Bias"] == {"name": "Bias", "type": "REG_DWORD", "data": 360}
     assert values["StandardStart"]["type"] == "REG_BINARY" and values["StandardStart"]["data"].startswith("00000a00")
-    assert key["written"] == (FILETIME_2004 - 116444736000000000) * 100 // 1000 * 1000
+    assert key["written"] == (FILETIME_2004 - 116444736000000000) * 100     # exact: the FILETIME's 100 ns steps
     assert [s["name"] for s in registry.key_json(hive, "")["subkeys"]] == ["Select", "ControlSet001"]
     assert not report.dirty and report.applied == 0
     with pytest.raises(KeyError):

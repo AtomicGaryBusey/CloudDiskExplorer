@@ -2,7 +2,8 @@
 
 Status: **plan, partly carried out** (written 2026-11-21). Done by 2026-11-22: the build on every output (A1, A2),
 the examination record (A5, D3), the limitations register (C, `cdexp limits`) and the first validation reports
-(B, `cdexp validation`: ten functions), and the reproducibility check (`cdexp reproduce`; macOS so far); TODO.md's
+(B, `cdexp validation`: ten functions), the reproducibility check (`cdexp reproduce`: macOS, Linux and Windows),
+and a black-box test set written from the requirements (`tests/blackbox`, independent in process only); TODO.md's
 standards backlog
 keeps what is left. It says what to test, against which standard, and what
 records the work must leave, so that a practitioner who uses Cloud Disk Explorer can show a court that its results

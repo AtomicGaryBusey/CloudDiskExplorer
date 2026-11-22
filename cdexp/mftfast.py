@@ -116,6 +116,7 @@ class Record:
     ea_count: int | None = None       # EAs with FILE_NEED_EA set, from $EA_INFORMATION
     ea_names: list[str] | None = None  # names, when $EA is resident (it nearly always is)
     txf: bool = False                 # a $TXF_DATA logged utility stream (Transactional NTFS)
+    damaged: str | None = None        # why its attributes stop short of their end marker; what came before is kept
 
     def ntfs_extra(self) -> dict:
         """The index's `ntfs` column: what is present, so it can be listed and searched."""
@@ -186,22 +187,34 @@ def apply_fixups(buf: bytearray, sector: int = 512) -> bool:
     return True
 
 
+class DamagedRecord(ValueError):
+    """A record signed FILE that cannot be read: its update sequence does not match (torn, or changed)."""
+
+
 def parse_record(segment: int, raw: bytes) -> Record | None:
-    """Parse one MFT record. Returns None for empty, corrupt or torn records."""
+    """Parse one MFT record. Returns None for a segment that holds no record (no FILE signature). Raises
+    DamagedRecord for a torn one; a record whose attributes stop short of their end marker is returned with what was
+    read before the damage and `damaged` saying where. parse_mft counts both, so a damaged record is never dropped
+    silently (found by the black-box tests: tests/blackbox, finding 6)."""
     if raw[:4] != b"FILE" or len(raw) < 64:
         return None
     buf = bytearray(raw)
     if not apply_fixups(buf):
-        return None
+        raise DamagedRecord("its update sequence does not match (a torn or changed record)")
     (_, _, _, _, sequence, _links, first_attr, flags, used, _alloc, base_ref, _) = _HEADER.unpack_from(buf, 0)
     record = Record(segment, sequence, bool(flags & 1), bool(flags & 2), *split_ref(base_ref))
     interix = None
 
     offset = first_attr
     limit = min(used, len(buf))
+    ended = False
     while offset + 16 <= limit:
         attr_type, length, non_resident, name_length, name_offset, _flags, _id = _ATTR.unpack_from(buf, offset)
-        if attr_type == END or length < 16 or offset + length > limit:
+        if attr_type == END:
+            ended = True
+            break
+        if length < 16 or offset + length > limit:
+            record.damaged = f"the attribute at byte {offset} has length {length}, past the record's {limit} bytes"
             break
         if attr_type == DATA and name_length:
             start = offset + name_offset
@@ -265,6 +278,10 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             if bytes(buf[start : start + name_length * 2]).decode("utf-16-le", "replace") == "$TXF_DATA":
                 record.txf = True
         offset += length
+    if not ended and record.damaged is None:
+        # The end marker is 4 bytes: it can sit in the last 8 bytes the loop does not read a header from
+        if not (offset + 4 <= len(buf) and struct.unpack_from("<I", buf, offset)[0] == END):
+            record.damaged = f"no attribute end marker at byte {offset}"
     if interix is not None and record.link is None and (record.attributes or 0) & ATTR_SYSTEM:
         # Interix/SFU symlink (also written by ntfs-3g): a *system* file holding the target. Without the
         # SYSTEM attribute it is ordinary data that any user can write, and must stay a file.
@@ -324,6 +341,8 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
                 # A corrupt (or deliberately malformed) record must not abort the whole index.
                 record = None
                 corrupt.append(segment)
+            if record is not None and record.damaged:
+                corrupt.append(segment)          # counted and warned of; what it held before the damage is kept
             if record is not None:
                 if record.base:
                     extensions.append(record)

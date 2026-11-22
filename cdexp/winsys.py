@@ -169,7 +169,7 @@ def accounts(hive) -> dict:
     for sub in names_key.subkeys() if names_key is not None else ():
         for value in sub.values():
             if value.name in ("", "(Default)"):        # the default value's TYPE is the account's RID
-                names.setdefault(value.type, {"name": sub.name, "written": registry.filetime_ns(sub.timestamp)})
+                names.setdefault(value.type, {"name": sub.name, "written": registry.key_written_ns(sub)})
                 break
     groups = []
     for path in ("SAM\\Domains\\Builtin\\Aliases", "SAM\\Domains\\Account\\Aliases"):
@@ -194,7 +194,7 @@ def accounts(hive) -> dict:
             continue
         values = _values(sub)
         user = {"rid": rid, "sid": f"{domain}-{rid}" if domain else None,
-                "key": f"SAM\\Domains\\Account\\Users\\{sub.name}", "written": registry.filetime_ns(sub.timestamp),
+                "key": f"SAM\\Domains\\Account\\Users\\{sub.name}", "written": registry.key_written_ns(sub),
                 "notes": []}
         for name, parse in (("F", parse_f), ("V", parse_v)):
             data = values.get(name)
@@ -321,7 +321,7 @@ def network(system, software=None) -> dict:
     for sub in interfaces.subkeys() if interfaces is not None else ():
         guid = sub.name
         adapter = {"guid": guid, "key": f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces\\{guid}",
-                   "written": registry.filetime_ns(sub.timestamp), **_tcpip(_values(sub))}
+                   "written": registry.key_written_ns(sub), **_tcpip(_values(sub))}
         connection = _open(system, f"{control_set}\\Control\\Network\\{NETWORK_CLASS}\\{guid}\\Connection", found["notes"])
         adapter["connection_name"] = _values(connection).get("Name") if connection is not None else None
         adapter["description"] = cards.get(guid.upper())
@@ -330,7 +330,7 @@ def network(system, software=None) -> dict:
         for past in sub.subkeys():                       # Windows 10 and later: one subkey per network joined
             values = _values(past)
             if values:
-                earlier.append({"key": f"{adapter['key']}\\{past.name}", "written": registry.filetime_ns(past.timestamp),
+                earlier.append({"key": f"{adapter['key']}\\{past.name}", "written": registry.key_written_ns(past),
                                 **_tcpip(values)})
         adapter["earlier_networks"] = earlier
         adapters.append(adapter)
@@ -366,7 +366,7 @@ def _profiles(software) -> list[dict]:
     for sub in key.subkeys() if key is not None else ():
         values = _values(sub)
         profiles.append({"guid": sub.name, "key": f"{base}\\Profiles\\{sub.name}",
-                         "written": registry.filetime_ns(sub.timestamp), "name": values.get("ProfileName"),
+                         "written": registry.key_written_ns(sub), "name": values.get("ProfileName"),
                          "description": values.get("Description"),
                          "type": NAME_TYPES.get(values.get("NameType"), values.get("NameType")),
                          "category": CATEGORIES.get(values.get("Category"), values.get("Category")),
@@ -406,7 +406,7 @@ def _wzc_profiles(software) -> list[dict]:
             rows.append(("ActiveSettings", active))
         for name, config in rows:
             profiles.append({"guid": sub.name, "key": f"{WZC}\\{sub.name}", "value": name,
-                             "written": registry.filetime_ns(sub.timestamp), **config, "description": None,
+                             "written": registry.key_written_ns(sub), **config, "description": None,
                              "type": "wireless", "category": None, "created_local": None,
                              "last_connected_local": None, "signatures": [], "source": "WZC",
                              "active": active is not None and config == active})
@@ -463,7 +463,7 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
                              "publisher": _text(values, "Publisher"),
                              "install_date": date.strip("\0") or None if isinstance(date, str) else None,
                              "install_location": _text(values, "InstallLocation"),
-                             "written": registry.filetime_ns(sub.timestamp), "key": f"{base}\\{sub.name}",
+                             "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
                              "wow64": base.startswith("WOW6432Node")})
         if unnamed:
             notes.append(f"{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
@@ -487,7 +487,7 @@ def last_logon(software) -> dict | None:
         if user:
             return {"source": LOGONUI, "user": user, "sam_user": _text(values, "LastLoggedOnSAMUser"),
                     "sid": _text(values, "LastLoggedOnUserSID"), "display_name": _text(values, "LastLoggedOnDisplayName"),
-                    "written": registry.filetime_ns(key.timestamp)}
+                    "written": registry.key_written_ns(key)}
     key = _open(software, WINLOGON)
     if key is not None:
         values = _values(key)
@@ -506,7 +506,7 @@ def last_logon(software) -> dict | None:
             return {"source": WINLOGON, "user": f"{domain}\\{user}" if domain else user,
                     "sam_user": f"{domain}\\{user}" if domain else None,
                     "sid": sids[0] if len(sids) == 1 else None, "display_name": None,
-                    "written": registry.filetime_ns(key.timestamp), "note": note}
+                    "written": registry.key_written_ns(key), "note": note}
     return None
 
 
@@ -583,7 +583,7 @@ def profiles(software) -> list[dict]:
             break
         values = _values(sub)
         path = _text(values, "ProfileImagePath")
-        found.append({"sid": sub.name, "path": path, "written": registry.filetime_ns(sub.timestamp),
+        found.append({"sid": sub.name, "path": path, "written": registry.key_written_ns(sub),
                       "loaded": _dword_pair(values, "LocalProfileLoadTime"),
                       "unloaded": _dword_pair(values, "LocalProfileUnloadTime"),
                       "service": SERVICE_SIDS.get(sub.name.upper()),

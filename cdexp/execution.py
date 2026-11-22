@@ -90,7 +90,7 @@ def userassist(hive) -> tuple[list[dict], list[str]]:
             values = list(count_key.values())
         except Exception:
             continue
-        written = registry.filetime_ns(count_key.timestamp)
+        written = registry.key_written_ns(count_key)
         for value in values:
             if len(entries) >= MAX_ENTRIES:
                 notes.append(f"more than {MAX_ENTRIES} UserAssist values: only the first {MAX_ENTRIES} listed")
@@ -310,7 +310,7 @@ def amcache(hive) -> tuple[list[dict], list[str]]:
         found.append({"path": path if isinstance(path, str) else None, "sha1": _sha1(values.get("fileid")),
                       "size": size if isinstance(size, int) else None,
                       "link_date": values.get("linkdate") if isinstance(values.get("linkdate"), str) else None,
-                      "written": registry.filetime_ns(key.timestamp),
+                      "written": registry.key_written_ns(key),
                       "key": f"Root\\InventoryApplicationFile\\{key.name}",
                       "product": values.get("productname") if isinstance(values.get("productname"), str) else None})
     try:
@@ -332,7 +332,7 @@ def amcache(hive) -> tuple[list[dict], list[str]]:
             found.append({"path": values.get("15") if isinstance(values.get("15"), str) else None,
                           "sha1": _sha1(values.get("101")), "size": size if isinstance(size, int) else None,
                           "link_date": _link_date(link) if isinstance(link, int) and link else None,
-                          "written": registry.filetime_ns(key.timestamp),
+                          "written": registry.key_written_ns(key),
                           "key": f"Root\\File\\{volume.name}\\{key.name}",
                           "product": values.get("0") if isinstance(values.get("0"), str) else None})
     if not inventory and not volumes:

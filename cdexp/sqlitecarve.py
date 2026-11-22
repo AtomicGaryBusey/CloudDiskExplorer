@@ -255,7 +255,13 @@ def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, li
         serials.append(serial)
     if cursor != at + length or len(serials) != len(table.columns):
         return None
-    values, notes, body = {}, [], at + length
+    return _decode_body(page, serials, at + length, table, end)
+
+
+def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int) -> tuple[dict, int, list] | None:
+    """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
+    when they are not a row of `table`."""
+    values, notes = {}, []
     for name, kind, serial, index in zip(table.columns, table.kinds, serials, range(len(serials))):
         size = _size(serial)
         if size is None or not _allowed(kind, serial):
@@ -281,6 +287,61 @@ def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, li
         values[name] = value
         body += size
     return values, body, notes
+
+
+def _freeblocks(page: bytes, header_offset: int) -> list[tuple[int, int]]:
+    """(start, end) of each freeblock on a b-tree page's chain (its header's bytes 1-2 name the first; each names
+    the next, in increasing order). A chain that goes backwards or out of the page ends there."""
+    spans, at = [], struct.unpack_from(">H", page, header_offset + 1)[0]
+    while at and len(spans) < len(page) // 4:
+        if at + 4 > len(page) or (spans and at < spans[-1][1]):
+            break
+        following, size = struct.unpack_from(">HH", page, at)
+        if size < 4 or at + size > len(page):
+            break
+        spans.append((at, at + size))
+        at = following
+    return spans
+
+
+def _freeblock_record(page: bytes, at: int, table: Table, limit: int) -> tuple[dict, int, list] | None:
+    """A deleted cell at `at` whose first four bytes SQLite wrote over with a freeblock header (the next freeblock's
+    offset, this one's size: [the SQLite file format] 1.6), read from the serial types that follow. Those four bytes
+    held the payload length, the rowid and the header's first bytes; with one-byte varints, the header length and
+    the first serial type. The record is read where what was lost is known: the header length alone (a rowid of two
+    bytes or more), or that and the first column's type when the first column is the rowid alias (always NULL in the
+    record). Only inside a freeblock on the page's chain (`limit` is its end), and only for a table with a text
+    column, whose values confirm the record (numbers alone match anywhere). Found by the black-box tests
+    (tests/blackbox, finding 3): every deleted row but the last one written was lost."""
+    if at + 6 > limit or "text" not in table.kinds:
+        return None
+    following, size = struct.unpack_from(">HH", page, at)
+    if size < 6 or at + size > limit or (following and not at + size <= following < len(page)):
+        return None
+    end = at + size
+    attempts = []
+    if table.alias == 0:
+        attempts.append((len(table.columns) - 1, [0], "the first column (the rowid alias) taken as NULL, as SQLite "
+                                                       "stores it"))
+    attempts.append((len(table.columns), [], None))
+    for count, lost, why in attempts:
+        serials, cursor = list(lost), at + 4
+        try:
+            for _ in range(count):
+                serial, cursor = varint(page, cursor)
+                serials.append(serial)
+        except IndexError:
+            continue
+        if cursor >= end:
+            continue
+        decoded = _decode_body(page, serials, cursor, table, end)
+        if decoded is None or not _plausible(decoded[0], table):
+            continue
+        values, after, notes = decoded
+        notes = [f"its first 4 bytes are a freeblock header SQLite wrote when it was deleted: its rowid is lost"
+                 + (f"; {why}" if why else "")] + notes
+        return values, after, notes
+    return None
 
 
 def _rowid_before(page: bytes, at: int, record_end: int) -> int | None:
@@ -372,10 +433,26 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     for table in tables:
         by_count.setdefault(len(table.columns), []).append(table)
     widest = max(by_count, default=0)
+    freed = _freeblocks(page, header_offset) if page[header_offset] == 0x0D else []
     while at < len(page) - 2:
         if any(start <= at < end for start, end in live_spans):
             at = next(end for start, end in live_spans if start <= at < end)
             continue
+        inside = next((end for start, end in freed if start <= at < end), None) if freed else None
+        if inside is not None:
+            hit = None
+            for table in tables:
+                hit = _freeblock_record(page, at, table, inside)
+                if hit is not None:
+                    values, end, notes = hit
+                    if table.alias is not None:
+                        values[table.columns[table.alias]] = None
+                    yield values, table, None, False, at, notes
+                    found += 1
+                    at = end
+                    break
+            if hit is not None:
+                continue
         count = _serial_count(page, at, widest)
         for table in by_count.get(count, ()):      # only tables with as many columns as the header has types
             decoded = _decode(page, at, table, len(page))

@@ -150,16 +150,22 @@ def test_carving_is_bounded(tmp_path, monkeypatch):
     assert any("tables: the 0 with the most columns" in n for n in notes)
 
 
-def test_a_deleted_cell_with_a_small_rowid_loses_its_header(tmp_path):
-    """The limit: a freed cell's first 4 bytes become a freeblock header. With a 1-byte rowid they are the payload
-    length, the rowid, the header's length and the first serial type, so the record cannot be read."""
+def test_a_deleted_cell_with_a_small_rowid_is_read_from_its_freeblock(tmp_path):
+    """A freed cell's first 4 bytes become a freeblock header. With a 1-byte rowid they are the payload length, the
+    rowid, the header's length and the first serial type: here the first column is the rowid alias (NULL in the
+    record), so the rest is read; the rowid is lost and said so. It had been the limit, until the black-box tests
+    (tests/blackbox, finding 3) showed every deleted row but the last one written was lost."""
     db = _db(tmp_path / "s.db")
     for i in range(1, 6):
         db.execute("INSERT INTO local_entry VALUES (?, ?, 1, 'x', 2)", (i, f"name {i}"))
-    db.execute("DELETE FROM local_entry WHERE inode_number = 3")
+    db.execute("DELETE FROM local_entry WHERE inode_number IN (2, 3)")
     db.close()
     _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
-    assert "name 3" not in {r.values["filename"] for r in records} and len(records) == 4
+    deleted = {r.values["filename"]: r for r in records if r.state == "deleted"}
+    assert set(deleted) == {"name 2", "name 3"} and len(records) == 5
+    assert all(r.rowid is None and r.values["inode_number"] is None and "rowid is lost" in r.notes[0]
+               for r in deleted.values())
+    assert deleted["name 3"].values["size"] == 2
 
 
 # -- the commit security review of 8ef887f ---------------------------------------------------------------------------

@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -278,8 +279,8 @@ FUNCTIONS: list[Function] = [
     Function(
         "sqlite", "SQLite records, live and deleted", "sqlite, and the analyses that read SQLite",
         "live rows, deleted rows left in pages and on the freelist, and rows in the -wal, on databases SQLite writes",
-        "databases with secure_delete on (nothing is left to recover); every schema form; the NIST CFTT SQLite cases "
-        "(a download that needs the owner)",
+        "databases with secure_delete on (nothing is left to recover); every schema form; published SQLite recovery "
+        "test cases (a download that needs the owner)",
         "databases SQLite writes in each test, with the rows inserted and deleted known (ground truth)",
         (
             Requirement("sqlite-1", "Read live rows and a deleted row", "the live rows as live, the deleted one as "
@@ -323,7 +324,7 @@ NOT_COVERED: list[tuple[str, str]] = [
     ("Deleted file recovery on NTFS, exFAT, ext, XFS, ReiserFS, F2FS, UDF, JFFS2, QNX and ReFS",
      "tests exist per file system; no report collects them, and SWGDE's contiguous, fragmented and partly "
      "overwritten cases are not each present"),
-    ("Carving (free-search, carved regions)", "no report; the CFReDS carving images need the owner"),
+    ("Carving (free-search, carved regions)", "no report; published carving test images need the owner"),
     ("YARA and free-space search", "no report"),
     ("Other image formats (AFF, AFF4, VMDK, qcow2, DMG, Ex01) and check-image on them", "tests exist; no report"),
     ("Cloud snapshot access (Azure, EBS, GCP)", "integration procedures in docs/testing.md; no report"),
@@ -331,14 +332,44 @@ NOT_COVERED: list[tuple[str, str]] = [
 ]
 
 
+BLACKBOX = PACKAGE.parent / "tests" / "blackbox"
+
+
+def independent() -> dict[str, list[str]]:
+    """{requirement id: the black-box tests that name it}: tests/blackbox, written from the published requirements
+    and the user documentation by an agent told not to read cdexp's code or the developers' tests (its README says
+    how, and what that independence is not). Each test names the requirements it checks in its docstring. Empty
+    where the tests are not installed (any install but a checkout)."""
+    import ast
+
+    ids = sorted((r.id for f in FUNCTIONS for r in f.requirements), key=len, reverse=True)
+    pattern = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, ids)) + r")(?![\w-])")
+    found: dict[str, list[str]] = {}
+    for path in sorted(BLACKBOX.glob("test_bb_*.py")) if BLACKBOX.is_dir() else []:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                for rid in sorted(set(pattern.findall(ast.get_docstring(node) or ""))):
+                    found.setdefault(rid, []).append(f"tests/blackbox/{path.name}::{node.name}")
+    return found
+
+
 def published() -> dict:
     """The requirements and their tests, for any install (27041 5.8.3)."""
-    return {"build": build.stamp(), "functions": [asdict(f) for f in FUNCTIONS],
+    extra = independent()
+    functions = []
+    for f in FUNCTIONS:
+        item = asdict(f)
+        for r in item["requirements"]:
+            r["independent_tests"] = extra.get(r["id"], [])
+        functions.append(item)
+    return {"build": build.stamp(), "functions": functions,
             "not_covered": [{"function": name, "why": why} for name, why in NOT_COVERED]}
 
 
 def text(only: set[str] | None = None) -> str:
     lines = [f"Cloud Disk Explorer {build.version()}: requirements and their tests", ""]
+    extra = independent()
     for f in FUNCTIONS:
         if only is not None and f.id not in only:
             continue
@@ -348,6 +379,8 @@ def text(only: set[str] | None = None) -> str:
             lines.append(f"      expected: {r.expected}")
             for t in r.tests:
                 lines.append(f"      test:     {t}")
+            for t in extra.get(r.id, []):
+                lines.append(f"      independent test: {t}")
         lines.append("")
     lines.append("No report yet (ISO/IEC 27041 5.7.2):")
     lines += [f"  {name}: {why}" for name, why in NOT_COVERED]
@@ -453,10 +486,14 @@ def _verdict(requirements: list[dict]) -> str:
     return "met: every requirement's tests passed on this build and platform"
 
 
-DEVELOPERS_OWN = ("The tests are the developers' own (ISO/IEC 27041 7.2): no independent test set exists yet "
-                  "(standards item 9). A laboratory verifies this report by rerunning it on its own platform (ILAC G19 "
-                  "3.10); the report is not the laboratory's validation, and the verdict is on the requirements "
-                  "listed, not an acceptance of the method for casework, which is the laboratory's decision.")
+DEVELOPERS_OWN = ("The tests under \"Tests\" are the developers' own (ISO/IEC 27041 7.2). The independent tests "
+                  "(tests/blackbox) were written from the published requirements and the user documentation alone, "
+                  "by an AI agent told not to read the code or the developers' tests: independent in how they were "
+                  "written, not in who wrote them (an AI model of the family the developers use; the rule was an "
+                  "instruction, not enforced). A laboratory verifies this report by rerunning it on its own platform "
+                  "(ILAC G19 3.10); the report is not the laboratory's validation, and the verdict is on the "
+                  "requirements listed, not an acceptance of the method for casework, which is the laboratory's "
+                  "decision.")
 
 
 def _report(function: Function, results: list[dict], context: dict) -> dict:
@@ -464,18 +501,24 @@ def _report(function: Function, results: list[dict], context: dict) -> dict:
 
     requirements = []
     measures = []
+    extra = independent()
     for r in function.requirements:
         tests = [_test_status(t, results) for t in r.tests]
-        for t in tests:
+        others = [_test_status(t, results) for t in extra.get(r.id, [])]
+        for t in tests + others:
             measures += [dict(_rates(m), requirement=r.id) for m in t["ground_truth"]]
-        requirements.append({**asdict(r), "tests": tests, "status": _requirement_status(tests),
-                             "actual": "; ".join(f"{t['test'].split('::')[-1]}: {t['status']} "
-                                                 f"({t['passed']} of {t['cases']} case(s) passed)" for t in tests)})
+        own = "; ".join(f"{t['test'].split('::')[-1]}: {t['status']} ({t['passed']} of {t['cases']} case(s) passed)"
+                        for t in tests)
+        if others:
+            passed = sum(1 for t in others if t["status"] == "passed")
+            own += f"; independent tests: {passed} of {len(others)} passed"
+        requirements.append({**asdict(r), "tests": tests, "independent_tests": others,
+                             "status": _requirement_status(tests + others), "actual": own})
     known = {item.id: item for item in limits.KNOWN}
     characteristics = {key: function.characteristics.get(key, _NOT_ASSESSED) for key in CHARACTERISTICS}
     characteristics["repeatability"] = function.characteristics.get("repeatability", _REPEAT)
     characteristics["reproducibility"] = function.characteristics.get("reproducibility", _REPRODUCE)
-    anomalies = [m for r in requirements for t in r["tests"] for m in t["messages"]]
+    anomalies = [m for r in requirements for t in r["tests"] + r["independent_tests"] for m in t["messages"]]
     return {
         "function": function.id, "name": function.name, "commands": function.commands,
         **context,
@@ -516,6 +559,9 @@ def markdown(report: dict) -> str:
     lines += ["", "Tests:", ""]
     for r in report["requirements"]:
         lines += [f"- {r['id']}: `{t['test']}`" for t in r["tests"]]
+    lines += ["", "Independent tests:", ""]
+    lines += [f"- {r['id']}: `{t['test']}`" for r in report["requirements"] for t in r["independent_tests"]] or [
+        "None names this function's requirements."]
     lines += ["", "## Anomalies", ""]
     lines += [f"- {_md(a)}" for a in report["anomalies"]] or ["None: every cited test passed."]
     lines += ["", "## Error rates", ""]
@@ -566,7 +612,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     """Run the cited tests and write one report per function into output_dir; returns the index."""
     root = source_root()
     chosen = select(ids)
-    nodes = sorted({t for f in chosen for r in f.requirements for t in r.tests})
+    extra = independent()
+    nodes = sorted({t for f in chosen for r in f.requirements for t in (*r.tests, *extra.get(r.id, []))})
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="cdexp-validation-", dir=temp))

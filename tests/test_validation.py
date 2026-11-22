@@ -130,7 +130,24 @@ def test_a_run_writes_each_report_and_an_index_of_their_hashes(tmp_path):
     report = json.loads((out / "validation-grep.json").read_text(encoding="utf-8"))
     assert report["verdict"].startswith("met:") and all(r["status"] == "passed" for r in report["requirements"])
     assert report["procedure"]["rerun"] == "cdexp validation --run --output-dir DIR --function grep"
-    assert set(report["procedure"]["tests"]) == {t["test"] for r in report["requirements"] for t in r["tests"]}
+    cited = {t["test"] for r in report["requirements"] for t in r["tests"] + r["independent_tests"]}
+    assert set(report["procedure"]["tests"]) == cited
+    assert any(r["independent_tests"] and all(t["status"] == "passed" for t in r["independent_tests"])
+               for r in report["requirements"])                      # the black-box tests ran beside them
     assert json.loads((out / "index.json").read_text(encoding="utf-8"))["reports"] == index["reports"]
     assert "passed" in (out / "pytest.log").read_text(encoding="utf-8")
     assert not [p for p in tmp_path.iterdir() if p.name.startswith("cdexp-validation-")]   # its temp is removed
+
+
+def test_the_independent_tests_are_mapped_by_the_requirements_they_name():
+    """tests/blackbox names each requirement it checks in a test's docstring; the reports run and cite them beside
+    the developers' tests (standards item 9)."""
+    found = validation.independent()
+    ids = {r.id for f in validation.FUNCTIONS for r in f.requirements}
+    assert set(found) <= ids and len(found) >= 40
+    for rid, nodes in found.items():
+        assert all(_test_exists(node) and node.startswith("tests/blackbox/") for node in nodes), rid
+    published = validation.published()
+    sqlite = next(f for f in published["functions"] if f["id"] == "sqlite")
+    assert all(r["independent_tests"] for r in sqlite["requirements"])
+    assert "independent test: tests/blackbox/" in validation.text({"sqlite"})

@@ -109,7 +109,7 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
                 values = {}
             if "Id" in values:
                 tree[here.lower()] = {"path": here, "id": str(values["Id"]), "index": values.get("Index"),
-                                      "sd": "SD" in values, "written": sub.timestamp}
+                                      "sd": "SD" in values, "written": registry.key_written_ns(sub)}
             walk(sub, here, depth + 1)
 
     try:

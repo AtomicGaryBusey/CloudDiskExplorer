@@ -958,8 +958,10 @@ number (FAT) are tracked by their first cluster instead, and exFAT directories b
 
 NTFS details:
 
-- Malformed MFT records are skipped and counted. The build prints
-  `warning: N MFT records could not be parsed (segments ...)` instead of failing.
+- Malformed MFT records are counted, not dropped silently. A torn record (its update sequence does not match) is
+  skipped. A record whose attributes stop short of their end marker keeps what it held before the damage, for
+  example a file's name. The build prints `warning: N MFT records could not be parsed (segments ...)` and
+  `corrupt_records` counts both kinds; it does not fail.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence
@@ -977,7 +979,7 @@ On every file system:
 
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
-An index is reused only if it was completed, has the current schema version (9) and was built for this
+An index is reused only if it was completed, has the current schema version (21, the `schema` that `cdexp index` prints) and was built for this
 volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
@@ -1087,6 +1089,10 @@ checkout with the `[dev]` extra, because the tests are not installed with the pa
 - ILAC G19's characteristics (accuracy, repeatability, reproducibility, robustness, limit of detection), with
   "not assessed" where no test bears on one;
 - the function's limits from `cdexp limits`.
+
+Beside the developers' tests, each requirement cites the independent tests of `tests/blackbox` that name it
+(see that folder's README for how they were written). `cdexp validation` lists them as `independent test:`, and
+the reports run them and count them in the verdict.
 
 The verdict is `met` only when every case of every cited test passed. It is `partly met` when some were skipped,
 and `not met` when one failed or did not run. `index.json` lists the reports with their SHA-256 and verdicts, and
@@ -2832,7 +2838,14 @@ cdexp sqlite [-v LABEL] [--table NAME]... [--state live|older copy|deleted]... [
 One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest copy of a page a table reaches;
 `older copy`: an earlier version of its page, in the `-wal`; `deleted`: carved from a page's free space, or in a page
 no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
-`note` (a value cut where its page ends: overflow pages are not followed). A database whose file was written over is
+`note` (a value cut where its page ends: overflow pages are not followed).
+
+When SQLite deletes a row other than the last one written into its page, it writes a freeblock header over the
+first 4 bytes of the row's cell. With small numbers, those are the payload length, the rowid, the record header's
+length and its first type. Such a row is read from the types that follow when what was lost is known: the header's
+length alone, or that and the first column's type when the first column is the rowid alias (`INTEGER PRIMARY
+KEY`, always stored as NULL). Its `rowid` is empty, and its note says that the rowid is lost. This is done only
+inside a freeblock on the page's own chain, and only for tables with a text column, whose values confirm the row. A database whose file was written over is
 read from its `-wal` alone. The reader (`sqlitecarve.py`) is the one `google-drive` uses; its limits are described
 there.
 

@@ -187,3 +187,15 @@ def test_the_link_check_can_fail():
     assert broken_links({"README.md": "see [it](docs/platforms.md)"}, files) == []
     assert broken_links({"README.md": "see [it](docs/Platforms.md)"}, files) == ["README.md: docs/Platforms.md"]
     assert broken_links({"docs/a.md": "[x](../nope.md#top)"}, files) == ["docs/a.md: ../nope.md#top"]
+
+
+def test_the_documented_index_schema_is_the_current_one():
+    """cli.md named schema 9 while the index was at 20 (black-box finding 2): the number stated is the code's."""
+    import re
+    from pathlib import Path
+
+    from cdexp import index
+
+    text = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
+    stated = re.findall(r"has the current schema version \((\d+)", text)
+    assert stated == [index.SCHEMA_VERSION]

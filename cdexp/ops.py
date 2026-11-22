@@ -2778,7 +2778,7 @@ def run_tasks(session, opts, log) -> Result:
                 compared[0] += r["xml_changed"] is not None
                 yield {**r, "stored": _ns_text(r["stored"]), "last_run": _ns_text(r["last_run"]),
                        "last_result": f"0x{r['last_result']:08X}" if r["last_result"] is not None else None,
-                       "tree_written": _ns_text(registry.filetime_ns(r["tree_written"]))
+                       "tree_written": _ns_text(r["tree_written"])
                        if r["tree_written"] else None,
                        "software_hive": hive_row["path"] if hive_row is not None else None}
         result.summary.update(counts)

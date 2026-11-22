@@ -41,7 +41,7 @@ def test_two_runs_differ_only_in_when_they_ran(two_runs):
     assert result["unexpected"] == 0 and result["same_build"] and not result["libraries_differ"]
     parts = {(d["probe"], d["part"]) for d in result["differences"] if d["part"] != "stderr"}   # stderr: elapsed times
     assert parts <= {("ntfs-timeline", "ntfs.body.provenance.json"), ("ntfs-cp", "ntfs-export/cdexp-manifest.csv")}
-    assert all(d["expected"].startswith("only in its") for d in result["differences"])
+    assert all(d["expected"].startswith("only in ") for d in result["differences"])
     cp = next(p for p in first["probes"] if p["id"] == "ntfs-cp")
     assert "WORK/out/ntfs-export" in cp["file_text"]["ntfs-export/cdexp-manifest.csv"]    # the work folder named WORK
 

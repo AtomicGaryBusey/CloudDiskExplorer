@@ -190,7 +190,7 @@ def windows(volume, disk, index, row, history: bool = False) -> dict:
     daylight_rule = transition_rule(values.get("DaylightStart"))
     standard_rule = transition_rule(values.get("StandardStart"))
     finding.update(
-        key=key_path, written=registry.filetime_ns(key.timestamp), control_set=current,
+        key=key_path, written=registry.key_written_ns(key), control_set=current,
         name=values.get("TimeZoneKeyName") or values.get("StandardName"),
         standard_name=values.get("StandardName"), daylight_name=values.get("DaylightName"),
         # Windows biases are minutes WEST of UTC (local time + bias = UTC); offsets here are minutes east.

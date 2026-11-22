@@ -41,6 +41,13 @@ sparse (`cdexp/sparse.py`, used by the unpackers since 2026-10-30) — before th
 reached 93 GB at 65%. A Windows 11 run on a 31 GB machine was also stopped at 79% for low memory (2026-10-30, cause
 not yet pinned to a test); run file by file there and watch memory.
 
+**Black-box tests.** `tests/blackbox` (161 tests, about 90 s and 5 GB of temporary space) was written from the
+published requirements and the user documentation only, by an AI agent told not to read the code or the developers'
+tests. Its README says how, what it read, and what that independence is not. It runs cdexp only as a program. When
+you change cdexp, do not edit these tests to fit: if one fails, decide whether the program or the documentation is
+wrong, and fix that, as was done for its six findings (2026-11-22). Each test names the requirements it checks in
+its docstring, and `cdexp validation` cites it by them.
+
 **Validation reports.** `cdexp validation --run --output-dir DIR` runs only the tests cited by each function's
 requirements (52 test functions, about 25 s on an M3 MacBook Air, 2026-11-22). It writes the reports described in
 [the CLI guide](user-guide/cli.md#validation). A test that knows its ground truth records it with

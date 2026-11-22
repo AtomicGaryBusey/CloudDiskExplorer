@@ -405,6 +405,11 @@ class EwfDisk(io.RawIOBase):
                     elif found.guid and media.guid and found.guid != media.guid:
                         raise EwfError(f"{_short(names[index])} belongs to another image (set GUID {found.guid}, "
                                        f"not {media.guid})")
+                    elif media.guid and not found.guid:
+                        # The writer records a set GUID in every segment (EnCase, libewf): one with none is not
+                        # shown to be of this set (black-box finding 4: an FTK E02 was taken into an EnCase set)
+                        raise EwfError(f"{_short(names[index])} carries no set GUID, where the set's first segment "
+                                       f"records {media.guid}: it is not shown to belong to this image")
                     guid = guid or found.guid
                 elif kind in ("table", "table2"):
                     pending.append((kind, section))
