@@ -151,8 +151,74 @@ Versions as seen on 2026-11-21. Several NIST specifications are old drafts; cite
   in reports. **ASTM E2763** (Standard Practice for Computer Forensics)
   was withdrawn in 2019: do not cite it.
 
-**International context only** (no weight in US courts): ENFSI BPM-FOT-01 (2015); UK Forensic Science Regulator
-FSR-G-218 *Method validation in digital forensics* (Issue 2, 2024).
+**UK and European guidance.** It binds no US court, but it is the most detailed free guidance on validating
+digital methods and on wording findings, and a defence expert may cite it. All six documents below were read in
+full on 2026-11-21, with clause numbers checked against the text. They are paraphrased here:
+
+- UK Forensic Science Regulator (FSR), *Method Validation in Digital Forensics*, FSR-G-218 Issue 2 (2020; an
+  accessibility rewrite of Issue 1).
+- FSR, statutory *Code of Practice*, Version 2 (May 2025; in force in England and Wales from 2025-10-02;
+  replaces Version 1 of 2023).
+- FSR, *Development of Evaluative Opinions*, FSR-C-118 Issue 1 (2021).
+- ENFSI, *Guidelines for the single laboratory Validation of Instrumental and Human Based Methods in Forensic
+  Science*, QCC-VAL-002 Issue 001 (2014-11-10).
+- ENFSI, *Guideline for evaluative reporting in forensic science*, approved version 3.0 (2015).
+- ENFSI, *Best Practice Manual for the Forensic Examination of Digital Technology*, ENFSI-BPM-FIT-01 version 01
+  (November 2015; earlier cited here as BPM-FOT-01).
+
+The ISO/IEC 27041 and 27042 texts were not read; these documents cover the same ground (validation, and analysis
+and interpretation). What they add:
+
+- **The user owns validation; the developer's records help.** A developer or vendor may supply test data, but
+  the organisation using the tool carries the obligation. It must:
+  - review those records for relevance and robustness (FSR-G-218 1.1.10, 6.3.2-6.3.4);
+  - still show the method works in its own hands (6.3.9);
+  - treat the method as novel if the data are missing (6.3.3).
+  
+  NIST CFTT results help but do not replace this (6.3.8). The Code requires validation of off-the-shelf software
+  within the method, or verification of existing validation (97.3.3, 28.1.2). So the project's validation reports
+  are the input a lab verifies against, not a substitute for its own work. Workstream D says so plainly.
+- **Validate the features used, as part of a method** (FSR-G-218 3.1.1, 4.1.5). ENFSI-BPM-FIT-01 says the same
+  (1.1, 6.1, 6.6): tool functions are verified within a validated process. Functions such as acquisition and
+  hashing are trusted implicitly, so they come first in verification. One report per function (Workstream B)
+  fits this.
+- **Every change is a risk.** Methods are validated to a specific configuration: any change to hardware,
+  firmware, script or operating system may invalidate the validation (Code 97.4.10). Even a patch can give a
+  plausible but wrong date stamp (97.4.11). So:
+  - a change gets a risk assessment and targeted testing, or full revalidation when results may change (Code
+    24.9.18-24.9.19; FSR-G-218 6.1.3, 6.4.3);
+  - the implementation plan covers configuration management, dependencies, bug handling and patch control (Code
+    97.4.12).
+  
+  This is Workstream A's case for numbered releases and per-function change notes, put more strongly than any US
+  source puts it.
+- **Incompleteness is the main risk.** FSR-G-218 calls it the commonest digital risk, one that can hide
+  exculpatory data (5.1.4, 5.1.8). It also says:
+  - no acceptance criterion of 100% except on a dataset built for the test (7.3.3);
+  - a precise timestamp is not thereby accurate (7.3.2);
+  - uncertainty that is not mitigated is reported with the results (7.3.4).
+  
+  The Code's risk examples (97.4.1-97.4.5) are altering evidence, missing or wrong data, and wrongly judging
+  media unreadable, and it advises a formal method such as failure mode and effects analysis (FMEA). These feed
+  Workstream C.
+- **Error rates for found or not-found results.** Most cdexp functions are qualitative: a file is listed or not,
+  a record is recovered or not. QCC-VAL-002 (3.3) measures such methods by:
+  - the false positive rate, FP/(TN+FP);
+  - the false negative rate, FN/(TP+FN);
+  - a threshold below which results turn inconclusive (for example, the smallest fragment recovered);
+  - within-lab reproducibility.
+  
+  Its Appendix 1 is a template for the validation plan and report.
+- **Fact versus opinion.** "Tool X found no files containing Y" is a fact; "the disk holds no such files" is an
+  opinion, because it rests on how effective the tool is (FSR-C-118 15.2.2-15.2.3). Investigative and technical
+  reporting state what the tool did and found (C-118 3.1.8, 9.1.44). An evaluative opinion weighs a pair of
+  mutually exclusive propositions, normally with a likelihood ratio and a verbal scale (C-118 8.2-8.5; ENFSI
+  evaluative guideline 3.13-3.14; Code 31.4.8-31.4.9). C-118 names digital forensics as in scope (3.1.7). cdexp's
+  outputs are observations: their labels and wording must not carry inferences (Workstream D).
+- **Records.** The Code keeps a validation report for 30 years after the method was last used (24.10.1), and
+  wants independent evaluation and sign-off (24.11). FSR-G-218 asks for a short completion statement as well as
+  the report (8.2.1). The statement gives approved uses, limits, and the circumstances where use is not advisable
+  (Code 24.13.3).
 
 **Other US obligations a deployment may carry**: FBI CJIS Security Policy v6.1 (2026-06-25; encryption, audit logging, access
 control on analysis workstations and cloud storage); 18 U.S.C. 3509(m); the Stored Communications Act (18 U.S.C.
@@ -214,6 +280,17 @@ expected results, and recording anomalies and limits in one place.
 For each report: the build tested, the platform, the procedure (a script in the repository, so anyone can rerun
 it), the datasets with their source and expected results, the results, every anomaly, and the limits found.
 Tests run on each release; a parser change re-runs that function's tests (18-Q-001: "after major update").
+Each report also covers what FSR-G-218 asks of one (7.2.1, 8.1.1):
+- the requirement tested;
+- what is and is not validated;
+- whether each output is a fact, a technical interpretation or an opinion;
+- stress data: unusual character sets, formats, volumes, and corrupt input (ENFSI-BPM-FIT-01 4.3);
+- each test's expected and actual result;
+- the limits of the test data;
+- a verdict: fully approved, partially accepted, or not recommended.
+
+ENFSI-BPM-FIT-01's Appendix F lists the questions to ask of a tool, such as whether it shows deleted data and puts
+deleted files under the right parent. Use it as a checklist per function.
 Each report also states the validation characteristics ILAC G19 (3.10) lists, where they apply: the scope and
 limits; accuracy (does it read what the reference tool reads); repeatability and reproducibility (same result on
 reruns and on each platform); robustness (damaged and hostile input); the limit of detection (for example, the
@@ -230,7 +307,8 @@ mitigates each (the validation tests, cross-checks against a second tool, the re
 problem notes, refusal on malformed input), and what remains.
 
 - **Error rates** where they can be computed: hash and image verification (exact by construction, tested);
-  listing and recovery counts against ground truth on each dataset (files found, missed, misattributed). Elsewhere
+  listing and recovery counts against ground truth on each dataset (files found, missed, misattributed), stated
+  as false positive and false negative rates (QCC-VAL-002 3.3). Elsewhere
   the honest statement is a qualitative one, with the tests that bound it; do not invent a rate.
 - **One limitations register**, drawn from what is already recorded in `TODO.md`, `docs/platforms.md`, the user
   guide and module docstrings (for example: JFFS2 out-of-band bytes not read; XFS quota items not read; deleted
@@ -277,7 +355,14 @@ Material for the practitioner, written for their use, not as assurance by the pr
    must add.
 5. **Operating procedures** (SOP) for common examinations, so "standards controlling operation" has a document
    to point to.
-6. Extend `docs/forensics/evidence-handling.md` with the above, and keep its existing sections (what touches the
+6. **Wording of findings**: a short guide drawn from FSR-C-118 and the ENFSI evaluative guideline.
+   - What cdexp shows is observation ("the tool listed 12 deleted entries under X").
+   - Conclusions about what happened are opinion. They need propositions and a statement of the tool's limits,
+     not the tool's word.
+   - Check cdexp's own labels and messages for wording that states an inference as fact.
+7. **What a lab must still do**: the project's validation reports are records to review and verify against
+   (FSR-G-218 6.3, ILAC G19 3.10). They do not replace the lab's own validation or verification.
+8. Extend `docs/forensics/evidence-handling.md` with the above, and keep its existing sections (what touches the
    evidence, audit trail, manifest, hostile evidence, reproducibility).
 
 ## 7. Workstream E: outside review
@@ -334,6 +419,8 @@ To check before relying on this plan:
   (whether its rule now states Frye-Mack), Maryland's 2024 decision on the amended rule, and which states adopted
   the 2023 FRE 702 wording.
 - CJIS Security Policy text.
+- FSR-C-118 set full compliance for October 2026; check the Regulator's current notices for whether that date
+  held. The ENFSI validation and evaluative guidelines are from 2014 and 2015; check enfsi.eu for newer editions.
 
 ## Sources
 
@@ -362,7 +449,12 @@ Standards and testing
   27050-1: https://www.iso.org/standard/78647.html ; 17025: https://www.iso.org/standard/66912.html
 - ANAB AR 3125, *Accreditation Requirements for Forensic Testing and Calibration* (2023, effective 2023-02-01):
   https://anab.ansi.org/standard/ar-3125
-- UK FSR-G-218: https://www.gov.uk/government/publications/method-validation-in-digital-forensics
+- UK FSR-G-218, Issue 2 (2020): https://www.gov.uk/government/publications/method-validation-in-digital-forensics
+- UK FSR Code of Practice, Version 2 (in force 2025-10-02): https://www.gov.uk/government/publications/forensic-science-activities-statutory-code-of-practice-version-2
+- UK FSR-C-118, Development of Evaluative Opinions (2021): https://www.gov.uk/government/publications/development-of-evaluative-opinions
+- ENFSI QCC-VAL-002 (2014): https://enfsi.eu/wp-content/uploads/2017/06/Guidance-QCC-VAL-002.pdf
+- ENFSI Guideline for Evaluative Reporting, v3.0 (2015): https://enfsi.eu/wp-content/uploads/2016/09/m1_guideline.pdf
+- ENFSI-BPM-FIT-01 (2015): https://enfsi.eu/wp-content/uploads/2016/09/1._forensic_examination_of_digital_technology_0.pdf
 - ILAC G19:06/2022, *Modules in a Forensic Science Process*: https://ilac.org/publications-and-resources/ilac-guidance-series/
 
 Law

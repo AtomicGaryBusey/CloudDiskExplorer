@@ -67,6 +67,9 @@ for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO
 (paid), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
 ILAC G19:06/2022 read in full and mapped (validation done elsewhere lets a lab verify instead of validate; its list
 of validation characteristics goes into each report; the examination record should be hash-chained).
+UK and ENFSI guidance read in full and mapped: FSR-G-218, the FSR Code of Practice v2, FSR-C-118, ENFSI QCC-VAL-002,
+the ENFSI evaluative reporting guideline, ENFSI-BPM-FIT-01. To do from them: check cdexp's labels and messages for
+wording that states an inference as fact (C-118 15.2), and false positive and negative rates per function.
 
 ## Upstream reports to consider
 
