@@ -75,6 +75,36 @@ state each reader's limits of operation (5.5.1), and say the tests are the devel
 ISO/IEC 27042 read in full (2026-11-22) and mapped: check every analysis output names its source (5.1), and that no
 label states an inference as fact (8.2); a tools-and-limits section for reports from the examination record (9.2).
 
+### Standards backlog, ranked (agreed with the owner 2026-11-21)
+
+Can be done alone, in this order (each needs the one before it only where said):
+1. **Exact build identity on every output**: the version carries the commit and whether the tree had uncommitted
+   changes; it and the parser libraries' versions are stamped on the export manifest, each analysis's CSV and JSON,
+   the index and the audit log (plan A1-A2; AR 3125 7.2.2.2). The rest builds on it.
+2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
+   build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
+   per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3.
+3. **Hash hits reported, not shown**: a known-bad hash-set hit is listed without a preview or thumbnail, and opening
+   it is an explicit, logged action (*Wilson*). First check whether the GUI previews a flagged file unasked.
+4. **Every analysis row names its source**: disk, volume, path and entry ref (27042 5.1).
+5. **Fact versus inference**: audit labels and messages for inferences stated as fact (C-118 15.2, 27042 8.2);
+   consider a column saying whether each field is read from disk or derived.
+6. **Machine-readable limitations register**: each known limit with its version and the reader's limits of
+   operation (27041 5.5.1), and a test per limit showing the tool reports it when met (plan C).
+7. **Validation reports generated from the suite**: per function, requirements published with their tests
+   (27041 5.8.3), expected and actual results, false positive and negative rates (QCC-VAL-002 3.3), G19's
+   characteristics, a verdict; scripts a lab can rerun to verify (G19 3.10). Plan B.
+8. **Reproducibility check**: same build, same image, byte-identical output on Linux, macOS and Windows, or what
+   legitimately differs stated (27042 3.17, 3.18; plan A4).
+9. **Independent black-box test set**: written from the requirements alone, not from the code (27041 5.9.1, 7.2);
+   until then, the reports say the tests are the developers' own.
+10. **Report drafting from the record**: a tools-and-limits section (27042 9.2), an FRE 902(13)/(14) certification
+    draft and an expert-disclosure section (plan D1, D2). Needs 1 and 2.
+
+Need the owner: numbered signed releases whose notes list the functions changed; encryption at rest of the cache
+and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
+practitioner material.
+
 ## Upstream reports to consider
 
 | Project | What | Evidence | Status |
