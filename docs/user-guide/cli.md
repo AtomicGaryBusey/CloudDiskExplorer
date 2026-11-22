@@ -1099,6 +1099,29 @@ cdexp validation [--function ID ...] [--format text|json]
 cdexp validation --run --output-dir DIR [--function ID ...] [--temp DIR] [--format text|json]
 ```
 
+### reproduce
+
+A check that the same build gives the same output from the same images on another machine, or on the same machine
+again (ISO/IEC 27042 3.17 and 3.18). It needs a source checkout, because it uses the images under `tests/fixtures`.
+`--output FILE` runs 19 fixed commands on NTFS, ext4, XFS, FAT and E01 images. These include `info`, `ls`, `find`,
+`stat`, `cat`, `timeline`, `cp`, `grep`, `fat-orphans` and `check-image`. Each command runs in a fresh process with
+empty configuration and cache folders. The run writes the SHA-256 of each command's output, errors, exit status and
+written files, together with the build, the libraries, the platform and the machine's time zone.
+
+`--compare A B ...` compares the first run with each of the others and names every difference. Some fields record
+the run itself, not the evidence. A difference only in one of these is reported as expected, with the reason:
+- a provenance file's `written_at` and its list of libraries (the comparison lists library differences separately);
+- the manifest's `extracted_at`;
+- the path separators in the manifest's `output` column.
+
+The work folder's path is replaced by `WORK` before hashing. Nothing else is normalized. The command exits with an
+error when a difference is not expected.
+
+```
+cdexp reproduce --output FILE [--probe ID ...] [--temp DIR]
+cdexp reproduce --compare RUN RUN ... [--format text|json]
+```
+
 ### about
 
 Print the version, the licence, and the statement that Cloud Disk Explorer is an independent project,

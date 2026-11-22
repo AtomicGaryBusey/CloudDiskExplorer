@@ -48,6 +48,10 @@ requirements (52 test functions, about 25 s on an M3 MacBook Air, 2026-11-22). I
 negative counts. A test cited there must keep its name; `tests/test_validation.py` checks that every cited test
 exists.
 
+**Reproducibility.** `cdexp reproduce --output FILE` runs its 19 probes in about 7 s (M3 MacBook Air). Run it on
+each platform with the same commit and compare the results with `cdexp reproduce --compare` (see
+[platforms.md](platforms.md#reproducibility)).
+
 ### Platform notes
 
 How Cloud Disk Explorer itself differs per platform, and the helpers the tests use to check the same thing on

@@ -2097,6 +2097,26 @@ def cmd_validation(args):
         raise SystemExit(f"{len({r['function'] for r in failed})} function(s) not met; see {args.output_dir}")
 
 
+def cmd_reproduce(args):
+    from . import reproduce
+    if args.compare:
+        if args.output or args.probe or args.temp:
+            raise SystemExit("--compare takes only the runs' files (and --format)")
+        if len(args.compare) < 2:
+            raise SystemExit("--compare needs two or more runs")
+        runs = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args.compare]
+        result = reproduce.compare(runs, [str(p) for p in args.compare])
+        print(json.dumps(result, indent=2) if args.format == "json" else reproduce.compare_text(result))
+        if result["unexpected"]:
+            raise SystemExit(f"{result['unexpected']} difference(s) not expected")
+        return
+    if not args.output:
+        raise SystemExit("give --output FILE for this run, or --compare RUN RUN ...")
+    data = reproduce.run(args.temp, args.probe, log=log)
+    Path(args.output).write_text(json.dumps(data, indent=2), encoding="utf-8")
+    log(f"{len(data['probes'])} probe(s) written to {args.output}")
+
+
 def cmd_remove(args):
     """Forget a saved name (as Remove in the GUI): the saved URL goes; cached data and keys stay."""
     sources = _load_sources()
@@ -6051,6 +6071,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--temp", type=Path, help="the folder the tests' temporary files go under (default: the system's)")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_validation)
+
+    p = sub.add_parser("reproduce", help="run fixed commands on the test images and hash every output (a source "
+                                         "checkout); --compare runs from other machines and name each difference")
+    p.add_argument("--output", type=Path, help="where to write this run's hashes (JSON)")
+    p.add_argument("--compare", nargs="+", type=Path, metavar="RUN", help="two or more runs' JSON to compare")
+    p.add_argument("--probe", action="append", metavar="ID", help="only this probe (repeatable)")
+    p.add_argument("--temp", type=Path, help="the folder the work folder goes under (default: the system's)")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.set_defaults(func=cmd_reproduce)
 
     p = sub.add_parser("remove", help="forget a saved name (cached data and saved keys are kept)")
     p.add_argument("name")

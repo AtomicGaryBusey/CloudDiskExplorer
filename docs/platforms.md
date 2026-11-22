@@ -74,6 +74,20 @@ What a build for each platform must keep, from the rows above:
 - **All platforms:** the cache and configuration folders (`CDEXP_CACHE`, `CDEXP_CONFIG`) hold evidence and keys.
   Put them on a volume that can hold holes and access lists (APFS, ext4, XFS, NTFS), not FAT or exFAT.
 
+## Reproducibility
+
+`cdexp reproduce` (see [the CLI guide](user-guide/cli.md#reproduce)) hashes the output of fixed commands on the
+test images, so runs on different machines can be compared. Measured so far, with the build that added the check:
+
+| Runs compared | Result |
+|---|---|
+| macOS 27.2 (arm64), run twice (2026-11-22) | identical except for the time each run was written (`written_at`, `extracted_at`) |
+| macOS, machine zone America/Los_Angeles against Asia/Tokyo (`TZ`) | identical except for the same run times: the examining machine's zone changes no output, FAT's local times included |
+| Linux | not run yet: the test container has no Linux build of `cryptography`, and installing one is a download (the owner's decision) |
+| Windows | not run yet: the Windows 11 VM has no Python; installing it and the libraries is a download (the owner's decision) |
+
+`tests/test_reproduce.py` repeats the two-zone comparison on every run of the suite, on whichever platform runs it.
+
 ## Tests
 
 The suite runs on macOS and Windows; see [testing.md](testing.md#platform-notes) for what is skipped where.

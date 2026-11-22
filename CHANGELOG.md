@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Reproducibility check (2026-11-22)
+Standards backlog item 8 (ISO/IEC 27042 3.17, 3.18). `cdexp reproduce --output FILE` runs 19 fixed commands on the
+committed test images (NTFS, ext4, XFS, FAT, E01). Each runs in a fresh process, and the run records the SHA-256 of
+each command's output, errors, exit status and written files, with the build, the libraries and the platform.
+`cdexp reproduce --compare` names each difference between runs. A difference only in a field that records the run
+itself (when a file was written or copied, or a local path's separators) is reported as expected; any other
+difference fails the comparison (`cdexp/reproduce.py`).
+
+On macOS, two runs were identical apart from those times. A run with the machine's zone set to Asia/Tokyo was
+identical too, so the examining machine's zone changes no output, FAT's local times included; a test now checks
+this. Linux and Windows have not been run yet: both need packages downloaded (docs/platforms.md).
+
 ### Validation reports from the suite (2026-11-22)
 Standards backlog item 7 (ISO/IEC 27041 5.8.3, ENFSI QCC-VAL-002 3.3, ILAC G19 3.10). `cdexp validation` (and
 `GET /api/validation`, feature `validation`) publishes the requirements of ten functions, 43 in all, each with its
