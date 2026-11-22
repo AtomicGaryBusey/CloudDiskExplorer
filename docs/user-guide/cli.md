@@ -1066,6 +1066,39 @@ the same.
 cdexp limits [--caps] [--format text|json]
 ```
 
+### validation
+
+Each function's requirements, the result each one expects, and the tests that check it (ISO/IEC 27041 5.8.3):
+E01 images, VHD and VHDX images, hash-set matching, grep, FAT deleted files, ext4/XFS/NTFS listing, export,
+registry hives, SQLite records and timelines. It also lists the functions that have no report yet. `GET /api/validation`
+serves the same list.
+
+`--run` runs those tests and writes one validation report per function into `--output-dir`. It needs a source
+checkout with the `[dev]` extra, because the tests are not installed with the package. Each report comes as
+`validation-ID.json` and `validation-ID.md`, and gives:
+- the build (commit, and whether the tree had uncommitted changes), the platform, the start and end times, and the
+  command that reruns it;
+- what is and is not validated, and the test data with where its expected results come from;
+- each requirement with its expected result, its actual result per test, and whether its output is a fact or an
+  interpretation;
+- the anomalies (each failed or skipped case, with pytest's reason);
+- false positive and false negative counts and rates, where a test records ground truth (hash sets, FAT deletions,
+  SQLite freelist rows, the listing manifest). Elsewhere it says "not measured": no rate is invented;
+- ILAC G19's characteristics (accuracy, repeatability, reproducibility, robustness, limit of detection), with
+  "not assessed" where no test bears on one;
+- the function's limits from `cdexp limits`.
+
+The verdict is `met` only when every case of every cited test passed. It is `partly met` when some were skipped,
+and `not met` when one failed or did not run. `index.json` lists the reports with their SHA-256 and verdicts, and
+`pytest.log` keeps pytest's output. The command exits with an error when a function is not met. The tests are the
+developers' own, and every report says so: a lab reruns the reports on its own platform to verify them, and does
+not treat them as its own validation.
+
+```
+cdexp validation [--function ID ...] [--format text|json]
+cdexp validation --run --output-dir DIR [--function ID ...] [--temp DIR] [--format text|json]
+```
+
 ### about
 
 Print the version, the licence, and the statement that Cloud Disk Explorer is an independent project,

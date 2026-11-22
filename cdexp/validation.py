@@ -1,0 +1,617 @@
+"""Validation reports per function, generated from the test suite (standards item 7, plan workstream B).
+
+ISO/IEC 27041 5.8.3 asks that each function's requirements be published with the tests that show them met; ENFSI
+QCC-VAL-002 3.3 asks for false positive and false negative rates where they can be computed; ILAC G19 3.10 lists the
+characteristics a validation states (scope, accuracy, repeatability, reproducibility, robustness, limit of detection)
+and asks for a procedure a lab can rerun to verify. FSR-G-218 7.2.1 asks each report to say what is and is not
+validated and whether an output is a fact or an interpretation.
+
+FUNCTIONS is the published part: each function's requirements, the expected result of each, and the tests (nodes of
+tests/) that check it. `cdexp validation` prints it from any install. `cdexp validation --run` needs a source checkout
+with pytest: it runs the cited tests, with this module loaded as a pytest plugin to collect each test's outcome and
+the ground-truth counts some tests record, and writes one report per function (JSON and Markdown) with the build, the
+platform, each requirement's expected and actual result, the anomalies, the error rates measured and a verdict.
+
+The tests are the developers' own (27041 7.2): the reports say so, and a lab reruns them to verify, it does not take
+them as its own validation. NOT_COVERED lists the functions with no report yet (27041 5.7.2).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import build
+
+PACKAGE = Path(__file__).resolve().parent
+RESULTS_ENV = "CDEXP_VALIDATION_RESULTS"     # where the plugin writes each test's outcome
+GROUND_TRUTH = "ground_truth"                # the user property a test records its counts under
+
+
+@dataclass(frozen=True)
+class Requirement:
+    id: str
+    requirement: str        # what the function must do
+    expected: str           # the result the tests expect
+    tests: tuple[str, ...]  # tests/FILE.py::NAME (every parameter of a parametrized test)
+    output: str = "fact"    # what the output is (FSR-G-218): "fact" (read from the evidence) or "interpretation"
+
+
+@dataclass(frozen=True)
+class Function:
+    id: str
+    name: str
+    commands: str
+    scope: str              # what is validated
+    not_validated: str      # what is not
+    datasets: str           # the test data and where its expected results come from
+    requirements: tuple[Requirement, ...]
+    characteristics: dict = field(default_factory=dict)    # ILAC G19 3.10, in words: which tests bear on each
+    limits: tuple[str, ...] = ()                            # ids in cdexp.limits.KNOWN
+
+
+CHARACTERISTICS = ("accuracy", "repeatability", "reproducibility", "robustness", "limit_of_detection")
+_NOT_ASSESSED = "not assessed"
+_REPEAT = ("not assessed by one run: rerun the report and compare the actual results (the tests use fixed data, "
+           "no clock or random input unless seeded)")
+_REPRODUCE = ("not assessed: the same tests on Linux, macOS and Windows are standards item 8 (the per-platform "
+              "differences known are in docs/platforms.md)")
+
+FUNCTIONS: list[Function] = [
+    Function(
+        "ewf", "E01 (EWF) images: reading and verification", "info, check-image, and every command on an .E01",
+        "the bytes of the disk an EnCase, FTK or linen EWF image holds; the MD5 and SHA-1 it stores, compared",
+        "Ex01 and Lx01 (their own tests, no report yet); images over the fixtures' size; encrypted Ex01",
+        "tests/fixtures/ewf: images EnCase 6, FTK Imager and linen 6 made, single and split; dissect.evidence's "
+        "reader as the independent reference for their bytes",
+        (
+            Requirement("ewf-1", "Read the same bytes as an independent EWF reader",
+                        "every fixture reads byte for byte as dissect.evidence reads it, at the size it gives",
+                        ("tests/test_ewf_crosscheck.py::test_both_readers_give_the_same_bytes",)),
+            Requirement("ewf-2", "Verify an image against the hashes it stores",
+                        "check-image prints \"md5 check: matches\", \"sha1 check: matches\" and \"verified: True\"",
+                        ("tests/test_ewf.py::test_check_image_verifies_and_reports",)),
+            Requirement("ewf-3", "Refuse a damaged chunk rather than return other bytes",
+                        "reading a chunk that fails its Adler-32 raises an error naming it; other chunks still read; "
+                        "check-image fails; dissect.evidence, by contrast, returns the changed byte",
+                        ("tests/test_ewf.py::test_a_damaged_chunk_is_an_error_and_check_image_fails",
+                         "tests/test_ewf_crosscheck.py::"
+                         "test_a_damaged_stored_chunk_is_refused_by_ours_and_read_as_other_bytes_by_theirs")),
+            Requirement("ewf-4", "Refuse a set with a segment missing or from another image",
+                        "\"segment 2 is missing\", \"is segment 1 of its set, not 2\", \"belongs to another image\"",
+                        ("tests/test_ewf.py::test_a_missing_or_foreign_segment_is_refused",
+                         "tests/test_ewf.py::test_a_segment_of_another_image_is_refused")),
+            Requirement("ewf-5", "Name the files in a damaged range",
+                        "check-image names the files whose data lies in a chunk that fails",
+                        ("tests/test_ewf.py::test_check_image_names_the_files_in_a_damaged_range",)),
+        ),
+        {"accuracy": "ewf-1 (against dissect.evidence) and ewf-2 (against the hashes the imager stored)",
+         "robustness": "ewf-3, ewf-4: damaged chunks and wrong segments are refused; tests/fuzz covers more",
+         "limit_of_detection": "ewf-3: a two-byte change in one stored chunk is found"},
+    ),
+    Function(
+        "vhdx", "VHD and VHDX images, differencing chains and Hyper-V checkpoints", "every command on a .vhd/.vhdx",
+        "the bytes of the virtual disk, through dynamic, fixed and differencing files, log replay and VHD Sets",
+        "VHDX files over the fixtures' size; a log with more than the entries the fixtures hold",
+        "qemu-made VHD and VHDX files holding a known raw disk (tests/fixtures/make-vhdx.sh); chains and checkpoints "
+        "Windows made, with the SHA-256 of each file Windows saw in each layer",
+        (
+            Requirement("vhdx-1", "Read the virtual disk byte for byte",
+                        "no byte differs from the raw disk the file was made from",
+                        ("tests/test_vhdx.py::test_reads_the_disk_inside_byte_for_byte",
+                         "tests/test_vhdx.py::test_dynamic_vhd_reads_the_disk_inside")),
+            Requirement("vhdx-2", "Replay an unreplayed log in memory, without writing to the file",
+                        "the 64 KiB the log holds read as written; the file's bytes unchanged",
+                        ("tests/test_vhdx.py::test_replays_the_log_in_memory",)),
+            Requirement("vhdx-3", "Refuse what the specification says to refuse",
+                        "no signature, no valid header: refused with the reason",
+                        ("tests/test_vhdx.py::test_refuses_what_the_specification_says_to_refuse",)),
+            Requirement("vhdx-4", "Read each layer of a chain as Windows saw it",
+                        "every file's SHA-256 in every layer is the one Windows recorded",
+                        ("tests/test_vhdx.py::test_every_windows_layer_reads_as_windows_saw_it",
+                         "tests/test_vhdx.py::test_hyperv_checkpoints_read_as_windows_saw_each_step")),
+            Requirement("vhdx-5", "Refuse a child whose parent changed",
+                        "a checkpoint whose parent no longer matches is refused",
+                        ("tests/test_vhdx.py::test_hyperv_checkpoint_refused_when_its_parent_changed",)),
+        ),
+        {"accuracy": "vhdx-1 (against the raw disk) and vhdx-4 (against Windows' own file hashes)",
+         "robustness": "vhdx-3, vhdx-5"},
+    ),
+    Function(
+        "hashset", "Hash-set matching (known good and known bad)", "hashset, hashsets",
+        "a match of each file's MD5, SHA-1 or SHA-256 against md5sum lists, hashdeep CSV and NSRL RDS v3 databases",
+        "the PostgreSQL store (its own tests need a server); sets larger than the fixtures; NSRL's own data",
+        "tests/fixtures/ntfs-meta.img.gz: three of its files placed in three sets, the rest in none (ground truth)",
+        (
+            Requirement("hashset-1", "Match each file against each set form, and only the files in a set",
+                        "exactly the three files placed in sets are matched, each with the right verdict, set and "
+                        "hash kind; no other file is matched",
+                        ("tests/test_hashset.py::test_three_forms_three_verdicts",)),
+            Requirement("hashset-2", "A file in both kinds of set is known bad",
+                        "verdict known-bad; files over --max-size are not hashed and say so",
+                        ("tests/test_hashset.py::"
+                         "test_a_file_in_both_kinds_is_known_bad_and_big_files_can_be_skipped",)),
+            Requirement("hashset-3", "Look NSRL RDS v3 up by its SHA-256 index, and not match on an unindexed hash "
+                        "alone", "only the SHA-256 match is returned; the MD5 of another row is not a match",
+                        ("tests/test_hashset.py::test_nist_rds_v3_is_looked_up_through_its_sha256_index",)),
+            Requirement("hashset-4", "Refuse a set it cannot read rather than match nothing silently",
+                        "each malformed set is refused with its reason",
+                        ("tests/test_hashset.py::test_set_forms_and_refusals",)),
+        ),
+        {"accuracy": "hashset-1 records its ground truth: files matched against files placed in sets",
+         "limit_of_detection": "not applicable: a hash matches or it does not"},
+    ),
+    Function(
+        "grep", "Keyword, regular expression and byte search", "grep",
+        "text (UTF-8 and UTF-16LE), regular expressions and hex patterns in a file or a volume's bytes, across the "
+        "boundaries the reads are split at",
+        "search inside compressed or encoded files; free-search and yara (no report yet); slack (not searched here)",
+        "synthetic buffers with patterns at known offsets",
+        (
+            Requirement("grep-1", "Find every match once, wherever the reads are split",
+                        "the same offsets for every split size from 1 to 40 bytes",
+                        ("tests/test_grep.py::test_matches_across_every_split_are_found_once",)),
+            Requirement("grep-2", "Regular expressions, hex patterns and case folding",
+                        "the expected offsets; a 3,002-byte match across three reads; a bad expression refused",
+                        ("tests/test_grep.py::test_regex_hex_and_case",)),
+            Requirement("grep-3", "Stop at the hit limit and say so",
+                        "the last hit kept is marked \"more\"; context shown around the hit",
+                        ("tests/test_grep.py::test_hit_limit_and_context",)),
+            Requirement("grep-4", "The command searches a disk's files",
+                        "the grep command finds the seeded text in the files that hold it",
+                        ("tests/test_grep.py::test_the_grep_command",)),
+        ),
+        {"accuracy": "grep-1, grep-2 (offsets known by construction)",
+         "limit_of_detection": "grep-1: a match split at any byte is found"},
+    ),
+    Function(
+        "fat-deleted", "Deleted files and folders on FAT", "ls --deleted, cat, stat, fat-orphans",
+        "deleted entries Windows left on FAT12/16/32, their names, first characters and contents, and orphaned "
+        "directories",
+        "fragmented deleted files (their contents are not read: contiguity is assumed and said); exFAT (its own "
+        "tests, no report yet)",
+        "tests/fixtures/fat-deleted-windows.tar.xz: volumes Windows wrote and deleted from, with the names and "
+        "contents it deleted (ground truth), and a copy of one taken before the deletion",
+        (
+            Requirement("fat-1", "List and read the files and folders Windows deleted",
+                        "the six deleted names, the lost first character shown as ?, and their contents",
+                        ("tests/test_fatdeleted.py::test_windows_fat16_deletions",)),
+            Requirement("fat-2", "Find a FAT32 file whose high cluster bits Windows cleared, and say it is inferred",
+                        "the contents read from the one non-blank candidate, and stat says \"inferred\"",
+                        ("tests/test_fatdeleted.py::test_windows_clears_fat32s_high_cluster_bits",),
+                        "interpretation"),
+            Requirement("fat-3", "Recover an orphaned directory's entries",
+                        "fat-orphans lists the orphan's files with their hashes; the bytes match the cluster read raw",
+                        ("tests/test_fatdeleted.py::test_orphaned_directory",)),
+            Requirement("fat-4", "Tie a long name to its entry only when its checksum matches",
+                        "a matching checksum gives the name and first character; another entry's name is flagged",
+                        ("tests/test_fatdeleted.py::test_long_name_recovery_rules",), "interpretation"),
+            Requirement("fat-5", "Name an overwritten FAT and search for what it held",
+                        "the overwritten table is named and the search counted",
+                        ("tests/test_fatdeleted.py::test_an_overwritten_fat_is_named_and_searched",)),
+        ),
+        {"accuracy": "fat-1 records its ground truth: deleted names found against the names Windows deleted",
+         "limit_of_detection": "fat-2: a file whose first cluster lost its high 16 bits is still found when only "
+                               "one candidate holds data"},
+        ("fat-recovery-assumed-contiguous",),
+    ),
+    Function(
+        "listing", "File system listing and extraction (ext4, XFS, NTFS)", "index, ls, find, cat, cp",
+        "every file's path and contents on ext4, XFS and NTFS volumes Linux made, read over HTTP range requests as "
+        "from a cloud disk",
+        "other file systems (their own tests, no report yet); file systems over the fixture's size",
+        "tests/fixtures/multi-fs.img.gz with tests/fixtures/manifest.json: the SHA-256 of every file written "
+        "(ground truth), made by tests/fixtures/make-images.sh",
+        (
+            Requirement("listing-1", "List every file and extract its contents",
+                        "every manifest path is in the index and its extracted SHA-256 is the manifest's",
+                        ("tests/test_filesystems.py::test_index_and_extract_every_file",)),
+            Requirement("listing-2", "The prefetching index is the plain walk's",
+                        "the same index with and without the prefetch planners",
+                        ("tests/test_filesystems.py::test_planner_index_matches_plain_walk",)),
+            Requirement("listing-3", "A deleted NTFS entry is listed as deleted, and a stream is read",
+                        "the deleted file is flagged deleted; Zone.Identifier reads as written",
+                        ("tests/test_filesystems.py::test_ntfs_deleted_entry_and_stream",)),
+        ),
+        {"accuracy": "listing-1 records its ground truth: files found and matching against the manifest"},
+    ),
+    Function(
+        "export", "Export and its manifest", "cp, collect, the GUI's export",
+        "the exported bytes, their size and hash in cdexp-manifest.csv, safe names on Windows, deleted entries only "
+        "when named",
+        "exports over the fixtures' size; the GUI's downloads through the browser (no manifest: standards item 1)",
+        "small FAT and multi-file system fixtures with known contents",
+        (
+            Requirement("export-1", "The manifest's hash is the exported file's",
+                        "the SHA-256 in the manifest is that of the bytes written, at the file's size",
+                        ("tests/test_cli.py::test_fat_end_to_end",)),
+            Requirement("export-2", "The GUI's manifest has the CLI's columns",
+                        "the same header", ("tests/test_gui.py::test_cp_manifest_header_matches_gui",)),
+            Requirement("export-3", "A deleted entry is exported only when named",
+                        "named: exported; a recursive copy without the flag leaves it out",
+                        ("tests/test_regressions.py::test_cp_copies_explicitly_named_deleted_entry",
+                         "tests/test_regressions.py::test_cp_recursive_skips_deleted_without_flag")),
+            Requirement("export-4", "Names Windows cannot hold are made valid and distinct, and the manifest says why",
+                        "valid, distinct names; the renamed row gives the reason",
+                        ("tests/test_ntfs_tricks.py::test_windows_export_names_are_valid_and_distinct",
+                         "tests/test_regressions.py::test_a_renamed_export_says_why_in_the_manifest")),
+            Requirement("export-5", "Stop before the destination disk fills",
+                        "the export stops and says so", ("tests/test_archives.py::test_an_export_stops_before_it_fills_the_disk",)),
+        ),
+        {"accuracy": "export-1 (the hash is recomputed by the test from the bytes written)"},
+        ("efs-ciphertext", "cloud-placeholder"),
+    ),
+    Function(
+        "registry", "Windows registry hives", "reg, timezone, and the analyses that read hives",
+        "keys, values and their written times; transaction logs replayed in sequence with their hashes checked",
+        "hives from every Windows version (the fixtures are written by tests/hivewriter.py, checked against regipy); "
+        "deleted keys and values",
+        "hives tests/hivewriter.py writes, read by regipy as an independent check; Marvin32's published test vectors",
+        (
+            Requirement("reg-1", "The test hives are hives an independent parser reads",
+                        "regipy reads the value written", ("tests/test_registry.py::test_the_writer_makes_hives_regipy_reads",)),
+            Requirement("reg-2", "Read values, types and written times",
+                        "each value's type and data and the key's written time as written",
+                        ("tests/test_registry.py::test_key_json_reads_values_and_times",)),
+            Requirement("reg-3", "Replay new-format logs in sequence, each entry only if its hashes check",
+                        "a damaged entry or a gap is not applied, and the notes say why",
+                        ("tests/test_registry.py::test_new_format_logs_are_replayed_in_sequence_with_hashes_checked",
+                         "tests/test_registry.py::test_marvin32_matches_published_vectors")),
+            Requirement("reg-4", "Use an old-format log only when a write did not finish",
+                        "a clean hive ignores its log; a dirty one applies it",
+                        ("tests/test_registry.py::test_old_format_log_is_used_only_when_a_write_did_not_finish",
+                         "tests/test_registry.py::test_old_format_pages_follow_the_dirty_vector_padded_to_512_bytes")),
+            Requirement("reg-5", "Refuse what is not a hive", "an error, not an empty hive",
+                        ("tests/test_registry.py::test_not_a_hive",)),
+        ),
+        {"accuracy": "reg-1 (regipy), reg-3 (Marvin32's published vectors)", "robustness": "reg-3, reg-5"},
+    ),
+    Function(
+        "sqlite", "SQLite records, live and deleted", "sqlite, and the analyses that read SQLite",
+        "live rows, deleted rows left in pages and on the freelist, and rows in the -wal, on databases SQLite writes",
+        "databases with secure_delete on (nothing is left to recover); every schema form; the NIST CFTT SQLite cases "
+        "(a download that needs the owner)",
+        "databases SQLite writes in each test, with the rows inserted and deleted known (ground truth)",
+        (
+            Requirement("sqlite-1", "Read live rows and a deleted row", "the live rows as live, the deleted one as "
+                        "deleted with its values", ("tests/test_sqlitecarve.py::test_live_and_deleted_rows_of_a_database_file",)),
+            Requirement("sqlite-2", "Read rows from the -wal, and an older copy of a page",
+                        "the rows only the -wal holds; the older copy marked \"older copy\"",
+                        ("tests/test_sqlitecarve.py::test_a_database_written_over_is_read_from_its_wal",
+                         "tests/test_sqlitecarve.py::test_an_older_copy_of_a_page_in_the_wal")),
+            Requirement("sqlite-3", "Recover a dropped table's rows from the freelist",
+                        "at least 30 of the 40 rows, every one marked deleted",
+                        ("tests/test_sqlitecarve.py::test_a_dropped_tables_rows_on_the_freelist",)),
+            Requirement("sqlite-4", "No false rows from bytes that only look like numbers",
+                        "no row of the integer table from a page of patterned bytes",
+                        ("tests/test_sqlitecarve.py::test_no_false_rows_from_numbers_alone",)),
+            Requirement("sqlite-5", "Damaged databases do not raise", "no exception on randomly damaged pages",
+                        ("tests/test_sqlitecarve.py::test_damaged_databases_do_not_raise",)),
+        ),
+        {"accuracy": "sqlite-3 records its ground truth: dropped rows recovered against rows inserted",
+         "robustness": "sqlite-5 (seeded random damage)",
+         "limit_of_detection": "sqlite-3: rows of a dropped table are recovered while their pages are on the "
+                               "freelist; a reused page loses them"},
+    ),
+    Function(
+        "timeline", "Timelines (bodyfile)", "timeline",
+        "a bodyfile Sleuth Kit's mactime reads, with every $FILE_NAME time on NTFS",
+        "times on file systems other than NTFS and the zip used here; the order of events (mactime's job)",
+        "an NTFS fixture with a time-stomped file; a zip with hostile names; mactime, where installed",
+        (
+            Requirement("timeline-1", "Every $FILE_NAME time is in the timeline",
+                        "the stomped file's $FILE_NAME line has its own times",
+                        ("tests/test_ntfs_meta.py::test_timeline_has_all_file_name_times",)),
+            Requirement("timeline-2", "Names do not break mactime's fields",
+                        "11 fields per line; mactime prints the names unchanged",
+                        ("tests/test_secreview_terminal.py::test_bodyfile_names_survive_mactime",)),
+        ),
+        {"accuracy": "timeline-2 runs Sleuth Kit's mactime on the output where it is installed"},
+    ),
+]
+
+NOT_COVERED: list[tuple[str, str]] = [
+    ("Deleted file recovery on NTFS, exFAT, ext, XFS, ReiserFS, F2FS, UDF, JFFS2, QNX and ReFS",
+     "tests exist per file system; no report collects them, and SWGDE's contiguous, fragmented and partly "
+     "overwritten cases are not each present"),
+    ("Carving (free-search, carved regions)", "no report; the CFReDS carving images need the owner"),
+    ("YARA and free-space search", "no report"),
+    ("Other image formats (AFF, AFF4, VMDK, qcow2, DMG, Ex01) and check-image on them", "tests exist; no report"),
+    ("Cloud snapshot access (Azure, EBS, GCP)", "integration procedures in docs/testing.md; no report"),
+    ("The artifact analyses (usb, browser-history, mail, tasks and the rest)", "tests exist; no report"),
+]
+
+
+def published() -> dict:
+    """The requirements and their tests, for any install (27041 5.8.3)."""
+    return {"build": build.stamp(), "functions": [asdict(f) for f in FUNCTIONS],
+            "not_covered": [{"function": name, "why": why} for name, why in NOT_COVERED]}
+
+
+def text(only: set[str] | None = None) -> str:
+    lines = [f"Cloud Disk Explorer {build.version()}: requirements and their tests", ""]
+    for f in FUNCTIONS:
+        if only is not None and f.id not in only:
+            continue
+        lines.append(f"{f.id}: {f.name}  ({f.commands})")
+        for r in f.requirements:
+            lines.append(f"  {r.id}  {r.requirement}" + ("  [interpretation]" if r.output != "fact" else ""))
+            lines.append(f"      expected: {r.expected}")
+            for t in r.tests:
+                lines.append(f"      test:     {t}")
+        lines.append("")
+    lines.append("No report yet (ISO/IEC 27041 5.7.2):")
+    lines += [f"  {name}: {why}" for name, why in NOT_COVERED]
+    lines.append("")
+    lines.append("`cdexp validation --run --output-dir DIR` runs the tests from a source checkout and writes the reports")
+    return "\n".join(lines)
+
+
+# -- the pytest plugin (loaded with -p cdexp.validation by run()) -----------------------------------------------
+
+_COLLECTED: list[dict] = []
+
+
+def _message(report) -> str:
+    if report.skipped and isinstance(report.longrepr, tuple):
+        return str(report.longrepr[2])
+    crash = getattr(report.longrepr, "reprcrash", None)
+    if crash is not None:
+        return str(crash.message)
+    return str(report.longrepr or "")[-2000:]
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" or report.outcome != "passed":
+        properties = {}
+        for key, value in report.user_properties:
+            properties[key] = value
+        _COLLECTED.append({"node": report.nodeid, "when": report.when, "outcome": report.outcome,
+                           "duration": round(report.duration, 3),
+                           "message": _message(report) if report.outcome != "passed" else "",
+                           "properties": properties})
+
+
+def pytest_sessionfinish(session, exitstatus):
+    target = os.environ.get(RESULTS_ENV)
+    if target:
+        Path(target).write_text(json.dumps(_COLLECTED, default=str), encoding="utf-8")
+
+
+# -- running and reporting ---------------------------------------------------------------------------------------
+
+def source_root() -> Path:
+    root = PACKAGE.parent
+    if not (root / "tests" / "conftest.py").is_file() or not (root / "pyproject.toml").is_file():
+        raise SystemExit("validation --run needs a source checkout: the tests are not installed with the package")
+    return root
+
+
+def _base(node: str) -> str:
+    return node.split("[", 1)[0]
+
+
+def _test_status(node: str, results: list[dict]) -> dict:
+    mine = [r for r in results if _base(r["node"]) == node]
+    failed = [r for r in mine if r["outcome"] == "failed"]
+    passed = [r for r in mine if r["outcome"] == "passed" and r["when"] == "call"]
+    skipped = [r for r in mine if r["outcome"] == "skipped"]
+    if failed:
+        status = "failed"
+    elif passed and skipped:
+        status = "partly skipped"
+    elif passed:
+        status = "passed"
+    elif skipped:
+        status = "skipped"
+    else:
+        status = "not run"
+    return {"test": node, "status": status, "cases": len(passed) + len(failed) + len(skipped), "passed": len(passed),
+            "failed": len(failed), "skipped": len(skipped),
+            "messages": [f"{r['node']}: {r['outcome']} ({r['when']}): {r['message']}" for r in failed + skipped],
+            "ground_truth": [dict(r["properties"][GROUND_TRUTH], case=r["node"]) for r in mine
+                             if GROUND_TRUTH in r["properties"]]}
+
+
+def _requirement_status(tests: list[dict]) -> str:
+    states = {t["status"] for t in tests}
+    if states & {"failed", "not run"}:
+        return "failed"
+    if states == {"passed"}:
+        return "passed"
+    if states & {"passed", "partly skipped"}:
+        return "partly tested"
+    return "not tested"
+
+
+def _rates(measure: dict) -> dict:
+    expected, found = measure.get("expected"), measure.get("found")
+    fp, fn = measure.get("false_positives"), measure.get("false_negatives")
+    out = dict(measure)
+    out["false_positive_rate"] = round(fp / found, 4) if found and fp is not None else (0.0 if fp == 0 else None)
+    out["false_negative_rate"] = round(fn / expected, 4) if expected and fn is not None else None
+    return out
+
+
+def _verdict(requirements: list[dict]) -> str:
+    failed = [r["id"] for r in requirements if r["status"] == "failed"]
+    untested = [r["id"] for r in requirements if r["status"] in ("not tested", "partly tested")]
+    if failed:
+        return f"not met: {', '.join(failed)} failed"
+    if untested:
+        return (f"partly met: {', '.join(untested)} not (fully) tested on this platform: tests or cases of them "
+                f"were skipped (the anomalies say why)")
+    return "met: every requirement's tests passed on this build and platform"
+
+
+DEVELOPERS_OWN = ("The tests are the developers' own (ISO/IEC 27041 7.2): no independent test set exists yet "
+                  "(standards item 9). A laboratory verifies this report by rerunning it on its own platform (ILAC G19 "
+                  "3.10); the report is not the laboratory's validation, and the verdict is on the requirements "
+                  "listed, not an acceptance of the method for casework, which is the laboratory's decision.")
+
+
+def _report(function: Function, results: list[dict], context: dict) -> dict:
+    from . import limits
+
+    requirements = []
+    measures = []
+    for r in function.requirements:
+        tests = [_test_status(t, results) for t in r.tests]
+        for t in tests:
+            measures += [dict(_rates(m), requirement=r.id) for m in t["ground_truth"]]
+        requirements.append({**asdict(r), "tests": tests, "status": _requirement_status(tests),
+                             "actual": "; ".join(f"{t['test'].split('::')[-1]}: {t['status']} "
+                                                 f"({t['passed']} of {t['cases']} case(s) passed)" for t in tests)})
+    known = {item.id: item for item in limits.KNOWN}
+    characteristics = {key: function.characteristics.get(key, _NOT_ASSESSED) for key in CHARACTERISTICS}
+    characteristics["repeatability"] = function.characteristics.get("repeatability", _REPEAT)
+    characteristics["reproducibility"] = function.characteristics.get("reproducibility", _REPRODUCE)
+    anomalies = [m for r in requirements for t in r["tests"] for m in t["messages"]]
+    return {
+        "function": function.id, "name": function.name, "commands": function.commands,
+        **context,
+        "scope": function.scope, "not_validated": function.not_validated, "datasets": function.datasets,
+        "requirements": requirements,
+        "anomalies": anomalies,
+        "error_rates": measures or "not measured: no test of this function records ground-truth counts",
+        "characteristics": characteristics,
+        "limits": [asdict(known[i]) if i in known else {"id": i, "limit": "not in this build's register"}
+                   for i in function.limits],
+        "verdict": _verdict(requirements),
+        "statement": DEVELOPERS_OWN,
+    }
+
+
+def _md(value) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def markdown(report: dict) -> str:
+    b = report["build"]
+    lines = [f"# Validation report: {report['name']}", "",
+             f"- Function: `{report['function']}` ({report['commands']})",
+             f"- Build: {b['version']} (commit {b['commit']}" + (", uncommitted changes" if b["dirty"] else "") + ")",
+             f"- Platform: {report['platform']['system']}, Python {report['platform']['python']}, "
+             f"pytest {report['platform']['pytest']}",
+             f"- Run: {report['started']} to {report['finished']} (UTC)",
+             f"- Procedure: `{report['procedure']['rerun']}` in a source checkout, which runs "
+             f"`{report['procedure']['pytest']}` (pytest exit status {report['procedure']['pytest_exit_status']})", "",
+             f"**Verdict:** {report['verdict']}", "", report["statement"], "",
+             "## Scope", "", f"Validated: {report['scope']}.", "", f"Not validated: {report['not_validated']}.", "",
+             "## Test data", "", report["datasets"][:1].upper() + report["datasets"][1:] + ".", "",
+             "## Requirements", "",
+             "| Id | Requirement | Output | Expected | Actual | Result |", "|---|---|---|---|---|---|"]
+    for r in report["requirements"]:
+        lines.append(f"| {r['id']} | {_md(r['requirement'])} | {r['output']} | {_md(r['expected'])} | "
+                     f"{_md(r['actual'])} | {r['status']} |")
+    lines += ["", "Tests:", ""]
+    for r in report["requirements"]:
+        lines += [f"- {r['id']}: `{t['test']}`" for t in r["tests"]]
+    lines += ["", "## Anomalies", ""]
+    lines += [f"- {_md(a)}" for a in report["anomalies"]] or ["None: every cited test passed."]
+    lines += ["", "## Error rates", ""]
+    if isinstance(report["error_rates"], str):
+        lines.append(report["error_rates"].capitalize() + ".")
+    else:
+        lines += ["| Requirement | What | Expected | Found | False positives | False negatives | FP rate | FN rate |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for m in report["error_rates"]:
+            lines.append(f"| {m['requirement']} | {_md(m.get('what', ''))} | {m.get('expected')} | {m.get('found')} | "
+                         f"{m.get('false_positives')} | {m.get('false_negatives')} | {m['false_positive_rate']} | "
+                         f"{m['false_negative_rate']} |")
+        lines += ["", "Rates on the test data only: they bound nothing beyond it."]
+    lines += ["", "## Validation characteristics (ILAC G19 3.10)", ""]
+    lines += [f"- {key.replace('_', ' ').capitalize()}: {value}" for key, value in report["characteristics"].items()]
+    lines += ["", "## Known limits (cdexp limits)", ""]
+    lines += [f"- `{item['id']}`: {item['limit']}" for item in report["limits"]] or [
+        "None registered for this function."]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _platform() -> dict:
+    try:
+        from importlib.metadata import version as dist_version
+        pytest_version = dist_version("pytest")
+    except Exception:
+        pytest_version = None
+    return {"system": platform.platform(), "machine": platform.machine(), "python": platform.python_version(),
+            "implementation": platform.python_implementation(), "pytest": pytest_version}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def select(ids: list[str] | None) -> list[Function]:
+    if not ids:
+        return list(FUNCTIONS)
+    by_id = {f.id: f for f in FUNCTIONS}
+    unknown = [i for i in ids if i not in by_id]
+    if unknown:
+        raise SystemExit(f"unknown function(s) {', '.join(unknown)}; known: {', '.join(by_id)}")
+    return [by_id[i] for i in ids]
+
+
+def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=print) -> dict:
+    """Run the cited tests and write one report per function into output_dir; returns the index."""
+    root = source_root()
+    chosen = select(ids)
+    nodes = sorted({t for f in chosen for r in f.requirements for t in r.tests})
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="cdexp-validation-", dir=temp))
+    results_file = work / "results.json"
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "cdexp.validation", "-p", "no:cacheprovider",
+               "--basetemp", str(work / "t"), *nodes]
+    rerun = "cdexp validation --run --output-dir DIR" + "".join(f" --function {f.id}" for f in chosen) \
+        if ids else "cdexp validation --run --output-dir DIR"
+    started = _now()
+    log(f"running {len(nodes)} test(s) for {len(chosen)} function(s)")
+    try:
+        done = subprocess.run(command, cwd=root, env={**os.environ, RESULTS_ENV: str(results_file)},
+                              capture_output=True, text=True)
+        results = json.loads(results_file.read_text(encoding="utf-8")) if results_file.is_file() else []
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    finished = _now()
+    (output_dir / "pytest.log").write_text(done.stdout + done.stderr, encoding="utf-8")
+    context = {"build": build.stamp(), "platform": _platform(), "started": started, "finished": finished,
+               "procedure": {"rerun": rerun, "pytest": " ".join(["python", *command[1:9], "TEMP", "TESTS..."]),
+                             "tests": nodes, "pytest_exit_status": done.returncode, "source": str(root)}}
+    index = {"build": context["build"], "platform": context["platform"], "started": started, "finished": finished,
+             "pytest_exit_status": done.returncode, "reports": [],
+             "not_covered": [{"function": n, "why": w} for n, w in NOT_COVERED]}
+    if not results:
+        raise SystemExit(f"pytest ran no test (exit status {done.returncode}); see {output_dir / 'pytest.log'}")
+    for function in chosen:
+        report = _report(function, results, context)
+        for suffix, body in ((".json", json.dumps(report, indent=2)), (".md", markdown(report))):
+            path = output_dir / f"validation-{function.id}{suffix}"
+            path.write_text(body, encoding="utf-8")
+            index["reports"].append({"function": function.id, "file": path.name,
+                                     "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+                                     "verdict": report["verdict"]})
+        log(f"{function.id}: {report['verdict']}")
+    (output_dir / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    return index
+
+
+def record(record_property, what: str, expected: set, found: set, false_positives: bool = True) -> None:
+    """For a test: record ground-truth counts (expected and found as sets of names) for its report's error rates.
+
+    false_positives False: found is drawn from expected by the test itself, so a false positive cannot be counted
+    (recorded as None, not as 0)."""
+    record_property(GROUND_TRUTH, {"what": what, "expected": len(expected), "found": len(found),
+                                   "false_positives": len(found - expected) if false_positives else None,
+                                   "false_negatives": len(expected - found)})
+

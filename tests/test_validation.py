@@ -1,0 +1,136 @@
+"""cdexp/validation.py: validation reports generated from the suite (standards item 7, ISO/IEC 27041 5.8.3)."""
+
+import ast
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from cdexp import build, cli, limits, validation
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _test_exists(node: str) -> bool:
+    path, _, name = node.partition("::")
+    file = ROOT / path
+    if not file.is_file() or not name:
+        return False
+    tree = ast.parse(file.read_text(encoding="utf-8"))
+    return any(isinstance(n, ast.FunctionDef) and n.name == name for n in tree.body)
+
+
+def test_every_function_is_complete_and_cites_tests_that_exist():
+    ids = [f.id for f in validation.FUNCTIONS]
+    requirement_ids = [r.id for f in validation.FUNCTIONS for r in f.requirements]
+    assert len(ids) == len(set(ids)) and len(requirement_ids) == len(set(requirement_ids))
+    registered = {item.id for item in limits.KNOWN}
+    for f in validation.FUNCTIONS:
+        assert f.name and f.scope and f.not_validated and f.datasets and f.requirements, f.id
+        assert set(f.characteristics) <= set(validation.CHARACTERISTICS), f.id
+        assert set(f.limits) <= registered, f.id
+        for r in f.requirements:
+            assert r.requirement and r.expected and r.tests and r.output in ("fact", "interpretation"), r.id
+            for t in r.tests:
+                assert _test_exists(t), f"{r.id}: {t} is not a test"
+
+
+def _result(node, outcome, when="call", message="", properties=None):
+    return {"node": node, "when": when, "outcome": outcome, "duration": 0.1, "message": message,
+            "properties": properties or {}}
+
+
+def test_a_requirement_is_met_only_when_every_case_of_its_tests_passed():
+    a, b = "tests/x.py::test_a", "tests/x.py::test_b"
+    status = validation._test_status
+    assert status(a, [_result(a + "[1]", "passed"), _result(a + "[2]", "passed")])["status"] == "passed"
+    partly = status(a, [_result(a + "[1]", "passed"), _result(a + "[2]", "skipped", "setup", "no fixture")])
+    assert partly["status"] == "partly skipped" and partly["messages"] == [f"{a}[2]: skipped (setup): no fixture"]
+    assert status(a, [_result(a, "passed"), _result(a, "failed", "teardown", "boom")])["status"] == "failed"
+    assert status(a, [_result(b, "passed")])["status"] == "not run"       # a cited test that did not run fails
+    assert status("tests/x.py::test_a", [_result("tests/x.py::test_ab", "passed")])["status"] == "not run"
+    requirement = validation._requirement_status
+    assert requirement([{"status": "passed"}, {"status": "passed"}]) == "passed"
+    assert requirement([{"status": "passed"}, {"status": "partly skipped"}]) == "partly tested"
+    assert requirement([{"status": "skipped"}]) == "not tested"
+    assert requirement([{"status": "passed"}, {"status": "not run"}]) == "failed"
+    verdict = validation._verdict
+    assert verdict([{"id": "r1", "status": "passed"}]).startswith("met:")
+    assert verdict([{"id": "r1", "status": "passed"}, {"id": "r2", "status": "not tested"}]).startswith(
+        "partly met: r2")
+    assert verdict([{"id": "r1", "status": "failed"}, {"id": "r2", "status": "not tested"}]) == "not met: r1 failed"
+
+
+def test_ground_truth_counts_give_rates_and_an_uncountable_false_positive_is_not_zero():
+    recorded = []
+    validation.record(lambda key, value: recorded.append((key, value)), "names", {"a", "b", "c", "d"}, {"a", "b", "x"})
+    (key, measure), = recorded
+    assert key == validation.GROUND_TRUTH
+    assert measure == {"what": "names", "expected": 4, "found": 3, "false_positives": 1, "false_negatives": 2}
+    rates = validation._rates(measure)
+    assert rates["false_positive_rate"] == round(1 / 3, 4) and rates["false_negative_rate"] == 0.5
+    recorded.clear()
+    validation.record(lambda key, value: recorded.append(value), "subset", {"a", "b"}, {"a"}, false_positives=False)
+    assert recorded[0]["false_positives"] is None and validation._rates(recorded[0])["false_positive_rate"] is None
+
+
+def test_the_report_states_what_a_lab_needs_and_escapes_its_table():
+    function = validation.Function(
+        "demo", "Demo", "demo", "the demo", "nothing else", "made up",
+        (validation.Requirement("demo-1", "Splits a|b", "a|b", ("tests/x.py::test_a",)),),
+        {"accuracy": "demo-1"}, ("efs-ciphertext", "no-such-limit"))
+    context = {"build": build.stamp(), "platform": validation._platform(), "started": "S", "finished": "F",
+               "procedure": {"rerun": "cdexp validation --run", "pytest": "python -m pytest", "tests": [],
+                             "pytest_exit_status": 1, "source": "."}}
+    report = validation._report(function, [_result("tests/x.py::test_a", "failed", message="assert 1 == 2")], context)
+    assert report["verdict"] == "not met: demo-1 failed" and report["statement"] == validation.DEVELOPERS_OWN
+    assert report["anomalies"] == ["tests/x.py::test_a: failed (call): assert 1 == 2"]
+    assert report["error_rates"].startswith("not measured")
+    assert report["characteristics"]["robustness"] == "not assessed"
+    assert report["characteristics"]["reproducibility"].startswith("not assessed: the same tests on Linux")
+    assert [item["id"] for item in report["limits"]] == ["efs-ciphertext", "no-such-limit"]
+    assert report["limits"][1]["limit"] == "not in this build's register"
+    text = validation.markdown(report)
+    assert "| demo-1 | Splits a\\|b | fact | a\\|b |" in text and "**Verdict:** not met: demo-1 failed" in text
+    assert "ISO/IEC 27041 7.2" in text and "pytest exit status 1" in text
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+def test_the_command_publishes_the_requirements(capsys, fmt):
+    cli.main(["validation", "--format", fmt, "--function", "sqlite"])
+    out = capsys.readouterr().out
+    if fmt == "json":
+        data = json.loads(out)
+        assert [f["id"] for f in data["functions"]] == ["sqlite"] and data["not_covered"]
+        assert data["build"]["version"] == build.version()
+    else:
+        assert out.startswith(f"Cloud Disk Explorer {build.version()}: requirements and their tests")
+        assert "sqlite-3" in out and "ewf-1" not in out and "No report yet" in out
+
+
+def test_the_command_refuses_what_does_not_fit():
+    with pytest.raises(SystemExit, match="unknown function"):
+        cli.main(["validation", "--function", "nope"])
+    with pytest.raises(SystemExit, match="--run needs --output-dir"):
+        cli.main(["validation", "--run"])
+    with pytest.raises(SystemExit, match="go with --run"):
+        cli.main(["validation", "--output-dir", "x"])
+
+
+def test_a_run_writes_each_report_and_an_index_of_their_hashes(tmp_path):
+    """The real thing, on the fastest function: the cited tests run in a separate pytest, with this module as its
+    plugin, and the reports come out of what that run recorded."""
+    out = tmp_path / "reports"
+    index = validation.run(["grep"], out, tmp_path, log=lambda *_: None)
+    assert index["pytest_exit_status"] == 0 and index["build"]["version"] == build.version()
+    assert [r["file"] for r in index["reports"]] == ["validation-grep.json", "validation-grep.md"]
+    for entry in index["reports"]:
+        assert hashlib.sha256((out / entry["file"]).read_bytes()).hexdigest() == entry["sha256"]
+    report = json.loads((out / "validation-grep.json").read_text(encoding="utf-8"))
+    assert report["verdict"].startswith("met:") and all(r["status"] == "passed" for r in report["requirements"])
+    assert report["procedure"]["rerun"] == "cdexp validation --run --output-dir DIR --function grep"
+    assert set(report["procedure"]["tests"]) == {t["test"] for r in report["requirements"] for t in r["tests"]}
+    assert json.loads((out / "index.json").read_text(encoding="utf-8"))["reports"] == index["reports"]
+    assert "passed" in (out / "pytest.log").read_text(encoding="utf-8")
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("cdexp-validation-")]   # its temp is removed

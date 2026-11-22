@@ -162,6 +162,16 @@ time (a note, a problem, a refusal, a column) and the test that shows it does; `
 enforces. Some limits are not reported at the time and are marked so: for those, the documentation is all there is,
 and a report should say the limit applies. Cite the register of the build used, which it names.
 
+## Validation reports
+
+`cdexp validation` publishes each function's requirements with the tests that check them. From a source checkout,
+`cdexp validation --run --output-dir DIR` reruns those tests on your platform and writes one report per function:
+the build, the platform, each requirement's expected and actual result, the anomalies, and false positive and
+negative rates where a test records ground truth. Use the reports to verify, on your own machine, the build you
+will use. They are not your laboratory's validation. The tests are the developers' own, their test data is small
+and mostly synthetic, and the verdict says only whether the listed requirements were met. Whether the method is fit
+for casework is the laboratory's decision. `cdexp validation` also lists the functions that have no report yet.
+
 ## Examination record
 
 `cdexp case open DIR` starts a per-case log, `DIR/examination-record.jsonl`. It records each command run until

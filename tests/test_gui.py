@@ -847,3 +847,14 @@ def test_the_api_serves_the_limitations_register(server):
     data = server.json("GET", "/api/limits")
     assert "caps" not in data and data["known"][0]["id"] == limits.KNOWN[0].id
     assert server.json("GET", "/api/limits?caps=1")["caps"]
+
+
+def test_the_api_publishes_the_validation_requirements(server):
+    """GET /api/validation (standards item 7): each function's requirements with their tests; running them is the
+    CLI's (`cdexp validation --run`), in a source checkout."""
+    from cdexp import validation
+
+    assert "validation" in server.json("GET", "/api/info")["features"]
+    data = server.json("GET", "/api/validation")
+    assert [f["id"] for f in data["functions"]] == [f.id for f in validation.FUNCTIONS] and data["not_covered"]
+    assert data["functions"][0]["requirements"][0]["tests"]

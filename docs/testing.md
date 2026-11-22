@@ -41,6 +41,13 @@ sparse (`cdexp/sparse.py`, used by the unpackers since 2026-10-30) — before th
 reached 93 GB at 65%. A Windows 11 run on a 31 GB machine was also stopped at 79% for low memory (2026-10-30, cause
 not yet pinned to a test); run file by file there and watch memory.
 
+**Validation reports.** `cdexp validation --run --output-dir DIR` runs only the tests cited by each function's
+requirements (52 test functions, about 25 s on an M3 MacBook Air, 2026-11-22). It writes the reports described in
+[the CLI guide](user-guide/cli.md#validation). A test that knows its ground truth records it with
+`validation.record(record_property, what, expected, found)`, and the report turns that into false positive and
+negative counts. A test cited there must keep its name; `tests/test_validation.py` checks that every cited test
+exists.
+
 ### Platform notes
 
 How Cloud Disk Explorer itself differs per platform, and the helpers the tests use to check the same thing on

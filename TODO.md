@@ -116,9 +116,16 @@ Can be done alone, in this order (each needs the one before it only where said):
    with no test (cloud-placeholder, rpm-berkeleydb, qcow-external-data, reiser-f2fs-live-overlap). How a `.cdi` file
    opens has not been checked. The 533 caps are listed, not each checked for a note when met: most are bounds
    against hostile input, but any that cuts real output short silently belongs in KNOWN.
-7. **Validation reports generated from the suite**: per function, requirements published with their tests
-   (27041 5.8.3), expected and actual results, false positive and negative rates (QCC-VAL-002 3.3), G19's
-   characteristics, a verdict; scripts a lab can rerun to verify (G19 3.10). Plan B.
+7. (Done 2026-11-22: `cdexp validation`, `GET /api/validation`, `cdexp/validation.py`; ten functions, 43
+   requirements; `--run` writes the reports.) Left:
+   - Reports for the functions in `NOT_COVERED`: deleted files on the other file systems, with SWGDE's contiguous,
+     fragmented and partly overwritten cases; carving; YARA and free-search; the other image formats; cloud
+     snapshot access; the artifact analyses.
+   - Ground-truth counts in more tests: only 4 record them.
+   - Repeatability: run the reports twice and compare.
+   - Reproducibility across platforms (item 8).
+   - The reports in CI on each release (needs the owner's release process).
+   - CFTT and CFReDS datasets (need the owner).
 8. **Reproducibility check**: same build, same image, byte-identical output on Linux, macOS and Windows, or what
    legitimately differs stated (27042 3.17, 3.18; plan A4).
 9. **Independent black-box test set**: written from the requirements alone, not from the code (27041 5.9.1, 7.2);

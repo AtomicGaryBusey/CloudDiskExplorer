@@ -5,6 +5,24 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Validation reports from the suite (2026-11-22)
+Standards backlog item 7 (ISO/IEC 27041 5.8.3, ENFSI QCC-VAL-002 3.3, ILAC G19 3.10). `cdexp validation` (and
+`GET /api/validation`, feature `validation`) publishes the requirements of ten functions, 43 in all, each with its
+expected result and the tests that check it. The functions are E01, VHD/VHDX, hash sets, grep, FAT deleted files,
+ext4/XFS/NTFS listing, export, registry, SQLite and timeline; the functions with no report yet are listed too.
+`cdexp validation --run --output-dir DIR`, in a source checkout, runs those tests in a separate pytest with
+`cdexp/validation.py` as its plugin. It writes one report per function in JSON and Markdown: the build, the
+platform, expected and actual results, the anomalies, ILAC G19's characteristics, the function's registered limits
+and a verdict (`met`, `partly met` or `not met`). Each report states that the tests are the developers' own.
+Four tests now record ground truth, so their reports give false positive and negative counts:
+- the hash-set match of three planted files;
+- Windows' six FAT deletions;
+- 40 dropped SQLite rows;
+- 304 manifest files on each of ext4, XFS and NTFS.
+
+On this Mac every function is met except `listing`, which is partly met: its NTFS planner case is skipped by
+design.
+
 ### The limitations register (2026-11-22)
 Standards backlog item 6 (ISO/IEC 27041 5.5.1, 5.7.2). `cdexp limits` (and `GET /api/limits`, feature `limits`)
 lists 29 known limits, each with how the tool reports it when met and the test that shows the report appears (17

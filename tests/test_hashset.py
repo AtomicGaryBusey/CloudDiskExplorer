@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, hashset
+from cdexp import cli, hashset, validation
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -33,7 +33,7 @@ def _run(capsysbinary, *args) -> list[dict]:
     return list(csv.DictReader(io.StringIO(capsysbinary.readouterr().out.decode())))
 
 
-def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary):
+def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_property):
     image, contents = volume
     good_list = tmp_path / "good.md5"
     good_list.write_text(f"# known good\n{hashlib.md5(contents['ea.txt']).hexdigest()}  ea.txt\n")
@@ -53,6 +53,8 @@ def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary):
     assert "registered rds (known-good): SQLite table FILE, md5, sha1, sha256" in capsysbinary.readouterr().out.decode()
     common = [image, "--set", "rds", "--known-good", good_list, "--known-bad", bad_csv]
     matches = {r["path"]: r for r in _run(capsysbinary, *common)}
+    validation.record(record_property, "files matched against files placed in a set",
+                      {"/ea.txt", "/owned.txt", "/objid.txt"}, set(matches))
     assert set(matches) == {"/ea.txt", "/owned.txt", "/objid.txt"}
     assert matches["/ea.txt"]["verdict"] == "known-good" and matches["/ea.txt"]["sets"] == \
         "good (known-good, by md5: ea.txt)"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import files, index
+from cdexp import files, index, validation
 from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
 import fixturecopy
@@ -36,18 +36,21 @@ def _open(range_server, image, tmp_path, label):
 
 
 @pytest.mark.parametrize("fs_type", ["ext", "xfs", "ntfs"])
-def test_index_and_extract_every_file(fs_type, multi_fs_image, range_server, tmp_path):
+def test_index_and_extract_every_file(fs_type, multi_fs_image, range_server, tmp_path, record_property):
     disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES[fs_type])
     assert volume.fs_type == fs_type
     idx = index.build_index(volume, disk, tmp_path / "index.sqlite", log=lambda *_: None)
     idx = index.open_index(tmp_path / "index.sqlite")
 
+    right = set()
     for path, digest in MANIFEST["files"].items():
         entry = idx.lookup(path)
-        assert entry is not None, f"{fs_type}: {path} missing from index"
-        out = io.BytesIO()
-        result = files.extract(volume, disk, entry, out)
-        assert result["sha256"] == digest, f"{fs_type}: {path} content differs"
+        if entry is not None and files.extract(volume, disk, entry, io.BytesIO())["sha256"] == digest:
+            right.add(path)
+    validation.record(record_property, f"{fs_type}: files listed with the manifest's contents",
+                      set(MANIFEST["files"]), right, false_positives=False)
+    for path, digest in MANIFEST["files"].items():
+        assert path in right, f"{fs_type}: {path} missing from index or its content differs"
     assert len(idx.children("/dir1")) >= 300  # multi-block directory
 
 

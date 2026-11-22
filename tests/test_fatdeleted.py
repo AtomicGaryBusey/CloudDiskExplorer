@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, fatdeleted, files
+from cdexp import cli, fatdeleted, files, validation
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -46,10 +46,12 @@ def _cat(image, path, capsysbinary) -> bytes:
     return capsysbinary.readouterr().out
 
 
-def test_windows_fat16_deletions(env, windows, capsysbinary):
+def test_windows_fat16_deletions(env, windows, capsysbinary, record_property):
     image = windows / "windel-FAT.vhd"
-    assert _paths(capsysbinary, image) == {"A long deleted name.txt", "?HORT.TXT", "?ower.txt", "Gone dir",
-                                     "Gone dir/B.TXT", "Gone dir/inner file.txt"}
+    want = {"A long deleted name.txt", "?HORT.TXT", "?ower.txt", "Gone dir", "Gone dir/B.TXT", "Gone dir/inner file.txt"}
+    found = _paths(capsysbinary, image)
+    validation.record(record_property, "deleted names found against the names Windows deleted", want, found)
+    assert found == want
     assert _cat(image, "/A long deleted name.txt", capsysbinary) == LONG
     assert _cat(image, "/?HORT.TXT", capsysbinary) == b"short"
     assert _cat(image, "/?ower.txt", capsysbinary) == b"lower"          # lower case kept from DIR_NTRes

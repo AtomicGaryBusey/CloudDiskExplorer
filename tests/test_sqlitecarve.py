@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from cdexp import sqlitecarve
+from cdexp import sqlitecarve, validation
 
 SCHEMA = ("CREATE TABLE local_entry (inode_number INTEGER, filename TEXT, modified INTEGER, checksum TEXT, "
           "size INTEGER, PRIMARY KEY (inode_number))")
@@ -74,7 +74,7 @@ def test_an_older_copy_of_a_page_in_the_wal(tmp_path):
     assert states == {"renamed.txt": "live", "first.txt": "older copy"}
 
 
-def test_a_dropped_tables_rows_on_the_freelist(tmp_path):
+def test_a_dropped_tables_rows_on_the_freelist(tmp_path, record_property):
     db = sqlite3.connect(tmp_path / "s.db", isolation_level=None)
     db.execute("PRAGMA page_size = 1024")
     db.execute("PRAGMA secure_delete = OFF")
@@ -86,6 +86,8 @@ def test_a_dropped_tables_rows_on_the_freelist(tmp_path):
     db.close()
     _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
     found = {r.values["filename"] for r in records if r.table == "cloud_entry"}
+    validation.record(record_property, "a dropped table's rows recovered against the rows inserted",
+                      {f"file {i}.jpg" for i in range(40)}, found)
     assert len(found) >= 30 and all(r.state == "deleted" for r in records if r.table == "cloud_entry")
 
 

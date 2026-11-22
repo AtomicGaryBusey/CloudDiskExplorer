@@ -2074,6 +2074,29 @@ def cmd_limits(args):
         print(limits.text(with_caps=args.caps))
 
 
+def cmd_validation(args):
+    from . import validation
+    if not args.run:
+        if args.output_dir or args.temp:
+            raise SystemExit("--output-dir and --temp go with --run")
+        chosen = {f.id for f in validation.select(args.function)}
+        if args.format == "json":
+            data = validation.published()
+            data["functions"] = [f for f in data["functions"] if f["id"] in chosen]
+            print(json.dumps(data, indent=2))
+        else:
+            print(validation.text(chosen))
+        return
+    if not args.output_dir:
+        raise SystemExit("--run needs --output-dir")
+    index = validation.run(args.function, args.output_dir, args.temp, log=log)
+    if args.format == "json":
+        print(json.dumps(index, indent=2))
+    failed = [r for r in index["reports"] if r["verdict"].startswith("not met")]
+    if failed:
+        raise SystemExit(f"{len({r['function'] for r in failed})} function(s) not met; see {args.output_dir}")
+
+
 def cmd_remove(args):
     """Forget a saved name (as Remove in the GUI): the saved URL goes; cached data and keys stay."""
     sources = _load_sources()
@@ -6019,6 +6042,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--caps", action="store_true", help="also list every MAX_* bound the readers enforce")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_limits)
+
+    p = sub.add_parser("validation", help="each function's requirements with the tests that check them; with --run "
+                                          "(a source checkout with pytest), run them and write validation reports")
+    p.add_argument("--run", action="store_true", help="run the cited tests and write one report per function")
+    p.add_argument("--function", action="append", metavar="ID", help="only this function (repeatable)")
+    p.add_argument("--output-dir", type=Path, help="where --run writes the reports (required with --run)")
+    p.add_argument("--temp", type=Path, help="the folder the tests' temporary files go under (default: the system's)")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.set_defaults(func=cmd_validation)
 
     p = sub.add_parser("remove", help="forget a saved name (cached data and saved keys are kept)")
     p.add_argument("name")
