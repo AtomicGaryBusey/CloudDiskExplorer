@@ -117,6 +117,18 @@ class RefsFS:
     def version(self) -> str:
         return f"{self.store.boot.major}.{self.store.boot.minor}"
 
+    @property
+    def problems(self) -> list[str]:
+        """What this version holds that is not read, said once per volume (the index logs each as a note). Neither
+        can be told file by file: no volume with ReFS compression could be made to learn how a file is marked."""
+        major, minor = self.store.boot.major, self.store.boot.minor
+        if major == 1:          # limit refs1x-refcounts
+            return [f"ReFS {self.version}: block reference counts are not read"]
+        if (major, minor) >= (3, 9):      # limit refs-compression
+            return [f"ReFS {self.version} can compress files (LZ4, ZSTD), which is not decoded: a compressed file's "
+                    "contents would be read as stored"]
+        return []
+
     def describe(self) -> str:
         bad = len(self.store.stats.checksums_bad)
         return (f"ReFS {self.version}, {self.cluster // 1024} KiB clusters, serial {self.store.boot.serial:016x}"

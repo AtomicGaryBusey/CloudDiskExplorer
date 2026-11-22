@@ -569,6 +569,9 @@ def token_file(vm: str) -> Path:
     return cli.CONFIG / "gcp" / f"{vm}.token"
 
 
+NO_ALLOCATION = "Google Cloud does not say which parts of a disk were written"     # limit gcp-no-allocation
+
+
 def open_reader(source: str, cache_dir: Path | None = None):
     """Open a gcp:// source: an IAP tunnel to its reader VM, read with RemoteDisk; closing the disk closes
     the tunnel."""
@@ -585,6 +588,8 @@ def open_reader(source: str, cache_dir: Path | None = None):
         raise RemoteError(str(exc)) from None
 
     class ReaderDisk(RemoteDisk):
+        no_allocation = NO_ALLOCATION
+
         def close(self):
             try:
                 super().close()

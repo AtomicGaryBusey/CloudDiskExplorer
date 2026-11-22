@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Every known limit says so when it is met (2026-11-22)
+Eight limits in `cdexp limits` had only their documentation to say they applied. Each is now reported at the time
+it is met, and the register cites a test for each report:
+- **`optical:` with a DiscJuggler CDI image** is refused by its trailer. Before, its raw sectors could pass for a
+  BIN file's first track.
+- **`xfs-log`** counts the quota items, and the quota and realtime blocks, that it does not read.
+- **`google-drive`** names any Drive for desktop (DriveFS) folder on the volume.
+- **`check-disk` on a Google Cloud disk** says why it scans for non-zero sectors: Google Cloud gives no list of
+  written ranges.
+- **`ext-deleted`** names each inode whose journal copies or names went past their caps
+  (`summary.inodes_cut_short`).
+- **`search-index`** names a drive letter it had to decide after 1,000 rows waited.
+- **Indexing a ReFS 3.9 or later volume** notes once that compression is not decoded: which files are compressed
+  cannot be told. On a ReFS 1.x volume, it notes that block reference counts are not read.
+
 ### Event log, Btrfs, UFS and UDF times exact (2026-11-22)
 After black-box finding 1, every time cdexp takes from a dissect datetime was checked for the same float loss.
 - **Event logs:** `time_created` and the other FILETIMEs in a record were 1 µs early for 10 of the two test logs' 25

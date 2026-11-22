@@ -61,3 +61,23 @@ def test_check_disk_uses_the_tables(images):
     raw = cli.open_any(str(images / "onraw.qcow2"))
     assert diskcheck.survey(raw)["written_from"] == "a scan for non-zero sectors"
     raw.close()
+
+
+def test_a_google_cloud_disk_says_why_its_unwritten_regions_are_read(images, tmp_path, monkeypatch):
+    """Google Cloud does not say which parts of a disk were written (limit gcp-no-allocation): the reader's disk
+    carries that, and check-disk's written_from gives it beside the scan it falls back on."""
+    from cdexp import blob, gcp
+
+    token = tmp_path / "token"
+    token.write_text("t", encoding="ascii")
+    monkeypatch.setattr(gcp, "token_file", lambda vm: token)
+    monkeypatch.setattr(gcp, "Tunnel", lambda *a: type("T", (), {"port": 1, "close": lambda self: None})())
+    monkeypatch.setattr(blob.RemoteDisk, "__init__", lambda self, *a, **k: self.__dict__.update(store=None, audit=None))
+    reader = gcp.open_reader("gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1")
+    assert reader.no_allocation == gcp.NO_ALLOCATION
+    reader.close()
+    raw = cli.open_any(str(images / "onraw.qcow2"))
+    raw.no_allocation = gcp.NO_ALLOCATION
+    assert diskcheck.survey(raw)["written_from"] == ("a scan for non-zero sectors (Google Cloud does not say which "
+                                                    "parts of a disk were written: unwritten regions are read)")
+    raw.close()

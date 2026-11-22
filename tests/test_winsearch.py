@@ -183,3 +183,28 @@ def test_on_volume_says_which_indexed_files_the_volume_no_longer_holds():
         ("file:D:/elsewhere.txt", None), ("file:C:/Users/a/missing.txt", "missing"), ("file:C:/Users/a/kept.txt", "live"),
         ("file:C:/Users/a/gone-but-listed.txt", "deleted"), ("mapi15://x", None)]
     assert placed.counts == {"missing": 1, "live": 1, "deleted": 1}   # the words spotlight and installs use too
+
+
+def test_a_drive_letter_decided_at_the_waiting_cap_is_said(monkeypatch):
+    """Rows wait for their drive letter at most MAX_UNPLACED_ROWS of them; past that the letter is taken as another
+    drive's. A C: path found after that would have made C: this volume's, so the letter decided early is counted
+    (limit cap-search-unplaced); at the end of the run, deciding is not early."""
+    import types
+
+    from cdexp import ops
+
+    monkeypatch.setattr(ops, "MAX_UNPLACED_ROWS", 2)
+    on_disk = {"/kept.txt": [{"deleted": 0}]}
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=True: on_disk.get(path.lower(), []))
+    placed = ops._OnVolume(types.SimpleNamespace(index=index, case_insensitive=True))
+    rows = []
+    for n in range(4):
+        rows.extend(placed.feed({"store": "file", "url": f"file:C:/missing-{n}.txt", "path": "x"}))
+    rows.extend(placed.feed({"store": "file", "url": "file:C:/kept.txt", "path": "x"}))
+    rows.extend(placed.finish())
+    assert [r["on_volume"] for r in rows] == [None, None, None, None, "live"]    # decided before kept.txt came
+    assert placed.early == {"C": 4}
+    late = ops._OnVolume(types.SimpleNamespace(index=index, case_insensitive=True))
+    list(late.feed({"store": "file", "url": "file:D:/a.txt", "path": "x"}))
+    list(late.finish())
+    assert late.early == {}

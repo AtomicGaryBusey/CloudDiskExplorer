@@ -11,6 +11,7 @@ a 150-sector pregap in the MDS.
 import gzip
 import hashlib
 import io
+import struct
 import random
 import subprocess
 import sys
@@ -107,6 +108,20 @@ def test_mds_layout(raw):
 def test_audio_track_is_refused_with_a_reason(raw, env):
     with pytest.raises(SystemExit, match="audio track"):
         cli.open_any(f"optical:{raw / 'mixed.bin'}+{raw / 'mixed.cue'}#2")
+
+
+def test_a_discjuggler_cdi_image_is_refused_by_name(tmp_path, env):
+    """CDI is not read (limit cdi-not-read). Its raw sectors would pass for a BIN file's first track, so its trailer
+    (the version, then where its session descriptors start) is looked for first, and the image refused by name. A
+    BIN file without that trailer opens as before."""
+    sectors = b"".join(rawcd.SYNC + bytes([0, 2, 0, 1]) + bytes(2048) + bytes(288) for _ in range(4))
+    plain, cdi = tmp_path / "plain.bin", tmp_path / "disc.cdi"
+    plain.write_bytes(sectors)
+    cdi.write_bytes(sectors + struct.pack("<II", 0x80000006, 4 * 2352))
+    assert rawcd.cdi_version(io.BytesIO(cdi.read_bytes())) == "3.5" and rawcd.cdi_version(io.BytesIO(sectors)) is None
+    assert rawcd.detect(io.BytesIO(cdi.read_bytes())) is not None      # what it would have been taken for
+    with pytest.raises(SystemExit, match=r"a DiscJuggler CDI image \(version 3.5\): CDI images are not read"):
+        cli.open_any(f"optical:{cdi}")
 
 
 def test_cooked_stream_reads_across_sectors():

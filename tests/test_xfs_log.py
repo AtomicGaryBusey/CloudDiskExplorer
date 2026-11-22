@@ -704,3 +704,16 @@ def test_a_log_on_another_volume(images, tmp_path, monkeypatch):
         assert r["attributes_from"] == "its attribute blocks and B+tree as logged, and on the volume where the log " \
                                        "has no copy"            # remote values are written in place, not logged
     assert any("an external log device" in n for n in result.notes)
+
+
+def test_quota_and_realtime_items_are_counted_and_said_not_read(images, tmp_path, monkeypatch):
+    """Quota items and quota or realtime blocks in the log are not decoded (limit xfslog-quota-realtime): a note
+    counts them. The test images hold none, so the AGF, which every one logs, stands in for a block type not read."""
+    from cdexp import xfslog
+
+    _, result = _rows(images["clean"], tmp_path, monkeypatch, no_hash=True)
+    assert not [n for n in result.notes if n.startswith("quota and realtime items")]
+    monkeypatch.setattr(xfslog, "NOT_READ_BUFFERS", xfslog.NOT_READ_BUFFERS | {5})
+    _, result = _rows(images["clean"], tmp_path, monkeypatch, no_hash=True)
+    (note,) = [n for n in result.notes if n.startswith("quota and realtime items")]
+    assert note.startswith("quota and realtime items in the log are not read: ") and " AGF block(s)" in note

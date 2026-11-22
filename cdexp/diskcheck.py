@@ -79,7 +79,8 @@ def _allocation(disk) -> tuple[list[tuple[int, int]] | None, str]:
         found = disk.allocated_ranges()
         if found is not None:
             return found, "the image's allocation tables"
-    return None, "a scan for non-zero sectors"
+    why = getattr(disk, "no_allocation", None)      # a source that cannot say (Google Cloud), and why
+    return None, "a scan for non-zero sectors" + (f" ({why}: unwritten regions are read)" if why else "")
 
 
 def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[int, int]]:

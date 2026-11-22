@@ -110,11 +110,10 @@ Can be done alone, in this order (each needs the one before it only where said):
    frees it, or only at the last unlink (the wording now says which is not checked); whether Windows before 11
    hashes task files the same way.
 6. (Done 2026-11-22: `cdexp limits`, `GET /api/limits`, `cdexp/limits.py`; the recycle-bin shadow-copy and bin-name
-   caps now noted when met.) Left, the register's own lists: limits not reported at the time (refs-compression,
-   refs1x-refcounts, cdi-not-read, xfslog-quota-realtime, gdrive-drivefs, gcp-no-allocation, cap-ext-copies-names,
-   cap-search-unplaced; also spaces-mirror-copy, said only by check-disk), each needing a note when met; and reports
-   with no test (cloud-placeholder, rpm-berkeleydb, qcow-external-data, reiser-f2fs-live-overlap). How a `.cdi` file
-   opens has not been checked. The 533 caps are listed, not each checked for a note when met: most are bounds
+   caps now noted when met; 2026-11-22: the eight limits not reported at the time now are, each with a test.)
+   Left, the register's own lists: spaces-mirror-copy is said only by check-disk; reports with no test
+   (cloud-placeholder, rpm-berkeleydb, qcow-external-data, reiser-f2fs-live-overlap). refs-compression is said per
+   volume (3.9 and later), not per file: how ReFS marks a compressed file is not known without such a volume. The 533 caps are listed, not each checked for a note when met: most are bounds
    against hostile input, but any that cuts real output short silently belongs in KNOWN.
 7. (Done 2026-11-22: `cdexp validation`, `GET /api/validation`, `cdexp/validation.py`; ten functions, 43
    requirements; `--run` writes the reports.) Left:

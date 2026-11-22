@@ -324,3 +324,8 @@ def test_preview_versions_are_named_and_refused(image):
         found = refs.open_refs(io.BytesIO(bytes(boot)))
         assert found.reason.startswith(f"ReFS {major}.{minor}") and "not supported yet" in found.reason
         assert ("preview format" in found.reason) is preview
+
+
+def test_the_volume_says_its_reference_counts_are_not_read(fs):
+    """Limit refs1x-refcounts, said once per volume: the index logs each of a file system's problems as a note."""
+    assert fs.problems == ["ReFS 1.2: block reference counts are not read"]

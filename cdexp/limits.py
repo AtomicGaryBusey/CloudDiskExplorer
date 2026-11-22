@@ -46,15 +46,22 @@ KNOWN: list[Limit] = [
           "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"",
           "tests/test_regressions.py::test_efs_files_are_flagged", _UNTRACED),
     Limit("refs-compression", "ReFS", "ReFS 3.9+ compressed data (LZ4, ZSTD) is not decoded; no volume with it could be "
-          "made to test against", None, None),
+          "made to test against", "a note on each ReFS 3.9 or later volume: \"ReFS 3.N can compress files (LZ4, ZSTD), which "
+          "is not decoded: a compressed file's contents would be read as stored\" (not file by file: how a "
+          "compressed file is marked is not known)",
+          "tests/test_refs_reader.py::test_a_volume_that_can_compress_says_compression_is_not_decoded"),
     Limit("refs-mlog-not-replayed", "ReFS", "changes only in the metadata log, after the last checkpoint, are not "
           "replayed into the listing", "`mlog`'s in_checkpoint = no and the note \"N of them were logged after the "
           "checkpoint\"; reading such a file: \"only in ReFS's metadata log\"",
           "tests/test_refs_efs.py::test_changes_only_in_the_log_are_reported", "b99fc58e"),
-    Limit("refs1x-refcounts", "ReFS 1.x", "block reference counts are not read", None, None),
+    Limit("refs1x-refcounts", "ReFS 1.x", "block reference counts are not read",
+          "a note on each ReFS 1.x volume: \"ReFS 1.N: block reference counts are not read\"",
+          "tests/test_refs1x.py::test_the_volume_says_its_reference_counts_are_not_read"),
     Limit("cloud-placeholder", "NTFS", "a cloud files placeholder (OneDrive and others) has no contents on the disk",
           "reading it: \"cloud files placeholder: the contents are not on this disk\"", None, _UNTRACED),
-    Limit("cdi-not-read", "optical images", "DiscJuggler CDI images are not read", None, None),
+    Limit("cdi-not-read", "optical images", "DiscJuggler CDI images are not read",
+          "refused by its trailer: \"a DiscJuggler CDI image (version N): CDI images are not read\"",
+          "tests/test_rawcd.py::test_a_discjuggler_cdi_image_is_refused_by_name"),
     Limit("cue-multisession-one-file", "optical images", "a cue sheet FILE holding tracks of more than one session is "
           "not read", "refused: \"the cue sheet's FILE ... holds tracks of two sessions\"",
           "tests/test_rawcd.py::test_cue_sessions_that_cannot_be_placed_are_refused", "58ff53fc"),
@@ -62,12 +69,14 @@ KNOWN: list[Limit] = [
           "not read", "refused: \"keys are tied to the Mac that encrypted it (its Secure Enclave)\"",
           "tests/test_dmg.py::test_apfs_keys_tied_to_a_secure_enclave_are_said_so", "2777e8d6"),
     Limit("xfslog-quota-realtime", "xfs-log", "quota and realtime items in the XFS log are not read",
-          None, None),
+          "a note counting them: \"quota and realtime items in the log are not read: N quota item(s), ...\"",
+          "tests/test_xfs_log.py::test_quota_and_realtime_items_are_counted_and_said_not_read"),
     Limit("jffs2-oob", "JFFS2", "a NAND dump's out-of-band bytes (cleanmarkers, ECC, bad-block marks) are taken out "
           "and not read", "a problem: \"read as a NAND dump: ... bytes out of band, taken out\"",
           "tests/test_flashfs.py::test_a_nand_dump_with_its_out_of_band_areas", "120da3fc"),
     Limit("gdrive-drivefs", "google-drive", "Drive for desktop (DriveFS) is not read, only the older Backup and Sync "
-          "client's databases", None, None),
+          "client's databases", "a note naming its folders: \"Drive for desktop (DriveFS) is not read, and its "
+          "folder is here: ...\"", "tests/test_gdrive.py::test_a_drive_for_desktop_folder_is_named_as_not_read"),
     Limit("rpm-berkeleydb", "packages", "rpm's Berkeley DB package database is not read (rpmdb.sqlite is)",
           "a problem: \"rpm's Berkeley DB package database is not read\"", None),
     Limit("qcow-external-data", "qcow2 images", "external data files and subclusters are not read",
@@ -78,7 +87,9 @@ KNOWN: list[Limit] = [
           "lowest-numbered copy)\"; reads themselves say nothing",
           "tests/test_spaces.py::test_mirror_copies_compared_and_chosen", "6889de58"),
     Limit("gcp-no-allocation", "Google Cloud", "Google Cloud does not say which parts of a disk were written, so "
-          "unwritten regions are read, not skipped", None, None),
+          "unwritten regions are read, not skipped", "check-disk's written ranges from: \"a scan for non-zero "
+          "sectors (Google Cloud does not say which parts of a disk were written: unwritten regions are read)\"",
+          "tests/test_allocated.py::test_a_google_cloud_disk_says_why_its_unwritten_regions_are_read"),
     Limit("fat-recovery-assumed-contiguous", "FAT, exFAT", "a deleted file is read as one run from its first cluster "
           "(the chain is gone): fragments of other files can be in it",
           "fat_recovery / exfat_recovery contents: \"contiguous and free\" (an assumption) or \"clusters in use "
@@ -118,9 +129,13 @@ KNOWN: list[Limit] = [
           "the rest were not followed\"",
           "tests/test_recycle_bin.py::test_when_an_item_left_the_bin_comes_from_the_change_journal"),
     Limit("cap-ext-copies-names", "ext-deleted", "at most MAX_COPIES_PER_INODE journal copies and MAX_NAMES_PER_INODE "
-          "names are kept per inode", None, None),
+          "names are kept per inode", "a note naming the inodes: \"N inode(s) cut short (...): more than ...\", "
+          "and inodes_cut_short in the summary",
+          "tests/test_ext_journal.py::test_journal_copies_and_names_past_their_cap_are_said"),
     Limit("cap-search-unplaced", "search-index", "past 1000 rows waiting for their drive letter, the letter is "
-          "decided early and rows can get on_volume null", None, None),
+          "decided early and rows can get on_volume null", "a note naming the letters: \"on_volume: L: (N row(s)) "
+          "taken as another drive's after 1000 rows waited ...\"",
+          "tests/test_winsearch.py::test_a_drive_letter_decided_at_the_waiting_cap_is_said"),
 ]
 
 

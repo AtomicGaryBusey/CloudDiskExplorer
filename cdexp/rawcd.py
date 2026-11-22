@@ -272,6 +272,24 @@ _NRG_MODES = {0x00: ("mode1", 2048, 0), 0x02: ("mode2form1", 2048, 0), 0x03: ("m
               0x0F: ("mode1", 2448, 16), 0x10: ("audio", 2448, 0), 0x11: ("mode2", 2448, 24)}
 
 
+CDI_VERSIONS = {0x80000004: "2", 0x80000005: "3", 0x80000006: "3.5"}
+
+
+def cdi_version(fh) -> str | None:
+    """A DiscJuggler CDI image's version, from the trailer it ends with (the version, then where its session
+    descriptors start); None if it is not one. CDI is not read (limit cdi-not-read): its raw sectors could pass for a
+    BIN file's first track, so it is refused by name instead."""
+    fh.seek(0, io.SEEK_END)
+    size = fh.tell()
+    if size < 8:
+        return None
+    fh.seek(size - 8)
+    version, offset = struct.unpack("<II", fh.read(8))
+    if version not in CDI_VERSIONS or not 0 < offset < size:
+        return None
+    return CDI_VERSIONS[version]
+
+
 def nrg_tracks(fh) -> list[Track] | None:
     """The tracks of a Nero image, from the chunk list its footer points to; None if it is not one."""
     fh.seek(0, io.SEEK_END)
@@ -541,6 +559,10 @@ def open_optical(spec: str, resolve, open_disk, cache_dir=None) -> CookedDisk:
             if not tracks:
                 raise RawCdError(f"the CUE sheet has no FILE entry for {Path(data_source.split('?')[0]).name}")
     else:
+        cdi = cdi_version(disk)
+        if cdi is not None:
+            disk.close()
+            raise RawCdError(f"a DiscJuggler CDI image (version {cdi}): CDI images are not read")
         tracks = nrg_tracks(disk) or []
         found = None if tracks else detect(disk)
         if not tracks and found is None:

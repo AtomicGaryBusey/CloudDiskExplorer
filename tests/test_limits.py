@@ -30,12 +30,16 @@ def test_every_known_limit_is_complete_and_its_test_exists():
             assert item.reported, f"{item.id}: a test of a report that is not made"
 
 
-def test_the_register_lists_what_is_not_assessed_or_not_reported():
+def test_the_register_lists_what_is_not_assessed_or_not_reported(monkeypatch):
     data = limits.register(with_caps=False)
     assert data["build"]["version"] == build.version() and "caps" not in data
     assert set(data["unassessed"]) == {i.id for i in limits.KNOWN if i.test is None}
-    assert set(data["not_reported"]) == {i.id for i in limits.KNOWN if i.reported is None}
-    assert "refs-compression" in data["not_reported"]            # a silent limit is listed, not left out
+    assert data["not_reported"] == []               # each known limit says so when it is met (2026-11-22)
+    silent = limits.Limit("silent-demo", "demo", "something not read", None, None)
+    monkeypatch.setattr(limits, "KNOWN", limits.KNOWN + [silent])
+    data = limits.register(with_caps=False)
+    assert data["not_reported"] == ["silent-demo"] and "silent-demo" in data["unassessed"]   # listed, not left out
+    assert "NOT REPORTED at the time" in limits.text()
 
 
 def test_caps_are_read_from_the_source_with_their_values():
@@ -70,5 +74,6 @@ def test_the_command_prints_the_register(capsys, fmt):
         assert data["caps"] and {i["id"] for i in data["known"]} == {i.id for i in limits.KNOWN}
     else:
         assert out.startswith(f"Cloud Disk Explorer {build.version()}: limitations register")
-        assert "refs-compression" in out and "NOT REPORTED at the time" in out and "cdexp limits --caps" in out
+        assert "refs-compression" in out and "cdexp limits --caps" in out
+        assert "NOT REPORTED" not in out and "; 0 not reported at the time" in out     # each limit says so when met
 

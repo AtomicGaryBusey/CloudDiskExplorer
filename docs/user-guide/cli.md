@@ -489,7 +489,8 @@ with `REM SESSION` lines and a FILE per session or per track, as redump's dumps 
 DATA being the data track's file; the sizes of the files before it are read from the same folder or URL). A
 cue sheet whose sessions share one FILE is refused, since where the gap between them falls is not said. Choosing
 an audio track stops with `optical: track 2 is an audio track: it holds no file system to browse`. Not yet: CDI
-(DiscJuggler).
+(DiscJuggler). A CDI image is refused by its trailer, `a DiscJuggler CDI image (version 3.5): CDI images are not
+read`, since its raw sectors would otherwise pass for a BIN file's first track.
 
 **DMG (Apple disk images).** The chunk table at the end of the file is read first, then only the chunks a
 read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA; each chunk is capped at
@@ -2661,7 +2662,9 @@ on this volume), `deleted` (only a deleted entry there), `missing` (nothing ther
 it was deleted, moved or renamed), or empty on another drive. `live` and `missing` mean the same in `spotlight`'s and
 `installs`' `on_volume` (there by inode, and by a package's path). It is looked up by the item's `url`, its path on the volume
 (`path` is the display path, whose names Windows localizes: `Chess.lnk` shows as "Chess Titans.lnk"); a drive letter
-counts as this volume's once one of its paths is found here. On the Data Leakage PC: 333 yes, 2 deleted, 29 no, among
+counts as this volume's once one of its paths is found here. Rows wait for that at most 1,000 at a time; past that
+the letter is taken as another drive's, and a note names it, since a path found later would have placed those
+rows. On the Data Leakage PC: 333 yes, 2 deleted, 29 no, among
 them the Desktop's `S data/Secret Project Data` documents and `temp` folder. `--store` keeps the items of one store (repeatable),
 `--grep` those whose path, URL, subject or text matches, in any case. Times are UTC.
 
@@ -2860,7 +2863,8 @@ cdexp google-drive [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 
 With no PATH, every account folder under every user's `AppData/Local/Google/Drive` (`Library/Application
 Support/Google/Drive` on a Mac): Google Drive 1.x and Backup and Sync 2.x and 3.x, whose first account folder is
-`user_default`. Drive for desktop (2017 on, DriveFS) keeps another format, not read here. Each file is read live, or
+`user_default`. Drive for desktop (2017 on, DriveFS) keeps another format, not read here; a note names any `DriveFS` folder on the
+volume. Each file is read live, or
 deleted where its data still is: signing out deletes the databases. A PATH is a file, or a folder for every one under
 it.
 
@@ -4774,7 +4778,8 @@ log: replayed on the next mount`: the volume may not hold them yet, so the log i
 external log (`mkfs.xfs -l logdev=`, mounted with `-o logdev=`) is read from the volume of the same disk that
 `--log-volume LABEL` names: the device has no superblock, so each record is checked to name this file system's
 UUID. Attribute forks whose extents are a B+tree are read as data forks are (on a version 4 volume's 256-byte
-inodes, three attribute blocks are enough). Quota items are not read. Version 4 volumes (`mkfs.xfs -m crc=0`, as
+inodes, three attribute blocks are enough). Quota items, and quota and realtime blocks, are not read; a note counts
+any in the log. Version 4 volumes (`mkfs.xfs -m crc=0`, as
 RHEL 7 and older made them) are read as version 5 ones are.
 
 Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
@@ -4813,7 +4818,8 @@ next orphan's inode instead of a time.
 
 ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
 journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
-inode-table block and for directory blocks naming it. `journal_copies` counts the copies, `names` gives every name a
+inode-table block and for directory blocks naming it (at most 256 copies and 256 names an inode; a note names any
+inode cut short, and `summary.inodes_cut_short` counts them). `journal_copies` counts the copies, `names` gives every name a
 logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last), joined with ` | `. A name can hold ` | ` and parentheses, so
 it could pass for another entry there: `names_json` gives the same names as a JSON list of objects (`name`,
 `dir_block`, `state`, `sequences`, `likely`), one per name whatever it holds. An inode
@@ -5049,7 +5055,9 @@ cdexp check-disk [--json] [--extract DIR [--extract-all]] DISK
 On an Azure disk the written regions come from Get Page Ranges, so the rest of the disk is never read; in a VMDK,
 qcow2 or VDI image they come from the image's own allocation tables (grains, clusters or blocks it stores, with its
 parent's or backing file's where a snapshot leaves them; `written ranges from: the image's allocation tables`); on
-a raw image, or one over a raw backing file, the unpartitioned space is scanned for non-zero sectors. Each region gets a name:
+a raw image, or one over a raw backing file, the unpartitioned space is scanned for non-zero sectors. Google Cloud
+does not say which parts of a disk were written, so a disk read from it is scanned too, and `written ranges from`
+says why. Each region gets a name:
 
 | Name | What it is |
 |---|---|
@@ -6388,7 +6396,8 @@ These are current behaviors to be aware of:
   copies).
 - **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
 - **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
-  made to test against. Changes that are only in the metadata log are not replayed; `mlog` lists them
+  made to test against. Indexing a 3.9 or later volume says so once in a note, since which files are compressed
+  cannot be told; on ReFS 1.x the note says block reference counts are not read. Changes that are only in the metadata log are not replayed; `mlog` lists them
   (`in_checkpoint = no`).
 - **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0201, Windows Server
   2012 R2; 0x0102, 2016; and 0x0103, 2019 and later; checked on 2012 R2, 2016, 2019, 2022 and 2025), large files over

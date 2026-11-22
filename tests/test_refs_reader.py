@@ -560,3 +560,19 @@ def test_volume_information(volume):
         seen.update("upgraded" if "upgraded in place" in d else "newer" if "newer than the boot" in d else "differ"
                     for d in details)
     assert seen == {"newer", "differ"}, seen   # object 0x500's version made newer than the boot record's
+
+
+def test_a_volume_that_can_compress_says_compression_is_not_decoded(volume):
+    """Limit refs-compression: ReFS 3.9 and later can compress files, which is not decoded, and how a compressed file
+    is marked is not known here, so the volume says so once; the 3.4 and 3.7 volumes cannot compress."""
+    name, path, _ = volume
+    from cdexp.disk import SubFile
+
+    disk = cli.open_any(str(path))
+    fs = refs_fs.RefsFS(SubFile(disk, PARTITION, disk.size - PARTITION))
+    if name == "2025":
+        assert fs.problems == ["ReFS 3.14 can compress files (LZ4, ZSTD), which is not decoded: a compressed file's "
+                               "contents would be read as stored"]
+    else:
+        assert fs.problems == []
+    disk.close()

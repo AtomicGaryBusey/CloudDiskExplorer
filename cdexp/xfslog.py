@@ -87,6 +87,7 @@ BLFT_NAMES = {1: "user quota", 2: "project quota", 3: "group quota", 4: "B+tree 
               12: "directory free index", 13: "directory leaf", 14: "directory node leaf", 15: "directory node",
               16: "attribute leaf", 17: "attribute value", 18: "superblock", 19: "realtime bitmap",
               20: "realtime summary"}
+NOT_READ_BUFFERS = {1, 2, 3, 19, 20}     # quota and realtime blocks: logged, counted, not decoded
 DIR_TYPES = (10, 11)
 DIR_MAGICS = (b"XDB3", b"XDD3", b"XD2B", b"XD2D")
 FILE_TYPES = {0o010000: "fifo", 0o020000: "char device", 0o040000: "dir", 0o060000: "block device",

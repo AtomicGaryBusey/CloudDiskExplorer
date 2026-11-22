@@ -164,3 +164,27 @@ def test_deleted_databases_point_to_the_shadow_copies(tmp_path, monkeypatch):
     result = ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None)
     list(result.rows)
     assert any("run google-drive on 1@vss1 (made 2015-03-25T14:57:27" in n for n in result.notes)
+
+
+def test_a_drive_for_desktop_folder_is_named_as_not_read(tmp_path):
+    """Drive for desktop (DriveFS) keeps another format, not read (limit gdrive-drivefs): where its folder is on the
+    volume, the run says so, and with none there it says nothing about it."""
+    def run(with_drivefs):
+        rows = [("/", None, "", "dir", 0, 1, 0)]
+        parts = ["Users", "u", "AppData", "Local", "Google"] + (["DriveFS"] if with_drivefs else [])
+        for i in range(1, len(parts) + 1):
+            rows.append(("/" + "/".join(parts[:i]), "/" + "/".join(parts[:i - 1]) if i > 1 else "/", parts[i - 1],
+                         "dir", 0, 10 + i, 0))
+        ix = Index(tmp_path / f"i{with_drivefs}")
+        ix._reset()
+        ix._insert(rows)
+        ix._finish({})
+        session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                        volume=types.SimpleNamespace(fs_type="ntfs", label="0", fs=None))
+        result = ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None)
+        assert not list(result.rows)
+        return result
+    result = run(True)
+    assert "Drive for desktop (DriveFS) is not read, and its folder is here: /Users/u/AppData/Local/Google/DriveFS" \
+        in result.notes and result.summary["drivefs_folders"] == 1
+    assert not any("DriveFS" in n for n in run(False).notes)

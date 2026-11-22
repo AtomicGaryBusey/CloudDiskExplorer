@@ -159,8 +159,9 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 
 `cdexp limits` lists what this build is known not to read, or reads on an assumption, with how it tells you at the
 time (a note, a problem, a refusal, a column) and the test that shows it does; `--caps` adds every bound a reader
-enforces. Some limits are not reported at the time and are marked so: for those, the documentation is all there is,
-and a report should say the limit applies. Cite the register of the build used, which it names.
+enforces. A limit not reported at the time would be marked so, and a report should then say the limit applies; in
+this build each is reported. Two are said once per volume, not file by file: ReFS 3.9 and later can compress files,
+which is not decoded, and ReFS 1.x's block reference counts are not read. Cite the register of the build used, which it names.
 
 ## Report sections
 

@@ -2591,6 +2591,7 @@ class _OnVolume:
     def __init__(self, session):
         self.session, self.drives, self.waiting = session, {}, []
         self.counts = Counter()
+        self.early: dict = {}          # letter: rows given on_volume null because the wait reached its cap
 
     def _look(self, path: str) -> str:
         rel = "/" + path[3:].replace("\\", "/").strip("/") if len(path) > 2 else "/"
@@ -2623,9 +2624,13 @@ class _OnVolume:
                 if not final and len(self.waiting) <= MAX_UNPLACED_ROWS:
                     break                       # its letter is not decided yet
                 self.drives[letter] = False     # none of its paths found: another drive
+                if not final:
+                    self.early[letter] = 0
             row = self.waiting.pop(0)
             if letter and self.drives.get(letter) is False:
                 row["on_volume"] = None
+                if letter in self.early:
+                    self.early[letter] += 1
             row.pop("_letter", None)
             if row["on_volume"]:
                 self.counts[row["on_volume"]] += 1
@@ -2709,6 +2714,12 @@ def run_search_index(session, opts, log) -> Result:
         result.summary.update(databases=len(found), items=items, shown=shown)
         if placed.counts:
             result.summary["on_volume"] = dict(placed.counts)
+        if placed.early:          # limit cap-search-unplaced
+            result.notes.append(
+                "on_volume: " + ", ".join(f"{letter}: ({n} row(s))" for letter, n in sorted(placed.early.items()))
+                + f" taken as another drive's after {MAX_UNPLACED_ROWS} rows waited with none of its paths found "
+                "here: a path found later would have made it this volume's, so these rows' on_volume null may be "
+                "wrong")
         if placed.counts.get("missing") or placed.counts.get("deleted"):
             result.notes.append(
                 f"on_volume: of the indexed files on this volume's drive, {placed.counts.get('missing', 0)} are "
@@ -3285,6 +3296,8 @@ def run_xfs_log(session, opts, log) -> Result:
             kind = L.item_type(regions, order)
             if first:
                 counts[L.ITEM_NAMES.get(kind, f"item {kind:#x}")] += 1
+                if kind in (L.LI_DQUOT, L.LI_QUOTAOFF):
+                    unread[L.ITEM_NAMES[kind] + " item"] += 1
             try:
                 if kind == L.LI_INODE:
                     found = L.inode_item(regions, order, geo)
@@ -3292,6 +3305,8 @@ def run_xfs_log(session, opts, log) -> Result:
                         yield trans, "inode", found
                 elif kind == L.LI_BUF:
                     found = L.buffer_item(regions, order)
+                    if first and found and found["type"] in L.NOT_READ_BUFFERS:
+                        unread[L.BLFT_NAMES[found["type"]] + " block"] += 1
                     if first and found and not found["cancelled"]:
                         blocks.add(found, trans.ordinal)
                     if found and found["type"] in L.DIR_TYPES and not found["cancelled"]:
@@ -3310,6 +3325,7 @@ def run_xfs_log(session, opts, log) -> Result:
     import bisect
 
     counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
+    unread: Counter = Counter()     # quota and realtime items, logged but not decoded (limit xfslog-quota-realtime)
     blocks = _XfsLogBlocks(fs, geo, notes)
     resolved: dict = {}
 
@@ -3642,6 +3658,9 @@ def run_xfs_log(session, opts, log) -> Result:
         elif newest is not None:
             result.notes.append("the log does not end with an unmount record: the transactions from the tail on "
                                 "were not all written in place, so the volume may be older than them")
+        if unread:
+            result.notes.append("quota and realtime items in the log are not read: "
+                                + ", ".join(f"{n} {name}(s)" for name, n in sorted(unread.items())))
         result.notes.extend(notes)
 
     return _simple_result("xfs-log", XFS_LOG_COLUMNS, rows)
@@ -7227,6 +7246,14 @@ def run_google_drive(session, opts, log) -> Result:
                                "whether that MFT record holds the file now" if ntfs else ""))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
+        drivefs = [r["path"] for r in session.index.db.execute(
+            "SELECT path FROM entries WHERE kind = 'dir' AND name = 'DriveFS' COLLATE NOCASE ORDER BY deleted, path "
+            "LIMIT 11")]
+        if drivefs:          # limit gdrive-drivefs
+            result.summary["drivefs_folders"] = len(drivefs)
+            result.notes.append("Drive for desktop (DriveFS) is not read, and its folder is here: "
+                                + ", ".join(cli._printable(p) for p in drivefs[:10])
+                                + (" and more" if len(drivefs) > 10 else ""))
 
     return _simple_result("google-drive", GDRIVE_COLUMNS, rows)
 
@@ -8037,6 +8064,7 @@ def run_ext_deleted(session, opts, log) -> Result:
     found = dict(extdeleted.scan(layout, log, notes))
     copies: dict = collections.defaultdict(list)
     names: dict = collections.defaultdict(list)
+    capped: dict = {"copies": set(), "names": set(), "names_now": set(), "names_listed": set()}   # inodes cut short
     block_dir: dict = {}            # a directory's first block, as the journal logged it: its own inode (".")
     dir_parent: dict = {}           # a directory inode's parent ("..")
     dir_name: dict = {}             # a directory inode's name, and the block that named it
@@ -8049,10 +8077,14 @@ def run_ext_deleted(session, opts, log) -> Result:
                     for number, inode in decoded:
                         if number in found and inode and len(copies[number]) < MAX_COPIES_PER_INODE:
                             copies[number].append((tx, inode))
+                        elif number in found and inode:
+                            capped["copies"].add(number)
                 elif kind == "directory":
                     for entry in decoded:
                         if entry["inode"] in found and len(names[entry["inode"]]) < MAX_COPIES_PER_INODE:
                             names[entry["inode"]].append((tx, tag.fs_block, entry))
+                        elif entry["inode"] in found:
+                            capped["names"].add(entry["inode"])
                     if len(block_dir) < MAX_PARENT_DIRS:
                         own = next((e["inode"] for e in decoded[:2] if e["name"] == b"." and e["state"] == "live"), None)
                         up = next((e["inode"] for e in decoded[:2] if e["name"] == b".." and e["state"] == "live"),
@@ -8089,6 +8121,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                             len(now_names[entry["inode"]]) < MAX_NAMES_PER_INODE:
                         now_names[entry["inode"]].append(row["path"].rstrip("/") + "/" + extdeleted.name_text(
                             entry["name"]))
+                    elif entry["state"] == "slack" and entry["inode"] in found:
+                        capped["names_now"].add(entry["inode"])
     result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
     owners: list | None = None
     owner_starts: list = []
@@ -8351,6 +8385,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                                    f"({_ext_time(created)})")
                 likely_from = "none: " + "; ".join(why) + " (see names)"
             # names past the cap are left out, but never the likely one: likely_name is always among names
+            if len(heard) > MAX_NAMES_PER_INODE:
+                capped["names_listed"].add(number)
             heard = {key: txs for i, (key, txs) in enumerate(heard.items())
                      if i < MAX_NAMES_PER_INODE or (likely is not None and key[0] == likely)}
             # when the likely name was seen: its copies' first and last commits, beside the inode's own times (the MCP
@@ -8477,6 +8513,19 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 f"copies of their inodes (another generation or creation time): listed after the "
                                 f"inode's own row, earlier_file saying so; their likely_name is live in a copy "
                                 f"committed while they held the inode")
+        for key, text in (("copies", f"more than {MAX_COPIES_PER_INODE} journal copies of the inode: the first "
+                                     f"{MAX_COPIES_PER_INODE} in the journal's order were read"),
+                          ("names", f"more than {MAX_COPIES_PER_INODE} logged directory entries naming it: the "
+                                    f"first {MAX_COPIES_PER_INODE} were read"),
+                          ("names_now", f"more than {MAX_NAMES_PER_INODE} names in the live directories' slack: "
+                                        f"names_now holds the first {MAX_NAMES_PER_INODE}"),
+                          ("names_listed", f"more than {MAX_NAMES_PER_INODE} names heard: names lists "
+                                           f"{MAX_NAMES_PER_INODE} of them, and always the likely one")):
+            if capped[key]:
+                shown = ", ".join(str(n) for n in sorted(capped[key])[:10])
+                more = f" and {len(capped[key]) - 10} more" if len(capped[key]) > 10 else ""
+                result.notes.append(f"{len(capped[key])} inode(s) cut short ({shown}{more}): {text}")
+        result.summary["inodes_cut_short"] = len(set().union(*capped.values()))
         result.notes.extend(dict.fromkeys(layout.notes + notes))
         if since is not None or until is not None:
             result.summary["outside_times"] = outside["count"]

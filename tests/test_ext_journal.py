@@ -593,6 +593,20 @@ def test_a_name_first_seen_after_the_file_was_made_is_its_own():
     assert "the 2 names heard differ" in unknown["likely_from"] and "no creation time" in unknown["likely_from"]
 
 
+def test_journal_copies_and_names_past_their_cap_are_said(monkeypatch):
+    """A deleted inode with more journal copies, or more logged names, than are kept is named in a note (limit
+    cap-ext-copies-names); with the caps not reached there is no such note."""
+    data, facts = _deleted_image()
+    rows, result = _run(data, "ext-deleted")
+    assert rows[0]["journal_copies"] == 1 and result.summary["inodes_cut_short"] == 0
+    assert not [n for n in result.notes if "cut short" in n]
+    monkeypatch.setattr(ops, "MAX_COPIES_PER_INODE", 0)
+    rows, result = _run(data, "ext-deleted")
+    assert rows[0]["journal_copies"] == 0
+    assert f"1 inode(s) cut short ({facts['inode']}): more than 0 journal copies of the inode: the first 0 in the " \
+        "journal's order were read" in result.notes and result.summary["inodes_cut_short"] == 1
+
+
 def test_the_likely_name_is_always_among_the_names(monkeypatch):
     """names keeps the first MAX_NAMES_PER_INODE names heard; the likely one was left out when it came later, so
     likely_name disagreed with names (the cdexp MCP server's eval runs of 2026-11-04). Its file type is judged
@@ -603,9 +617,12 @@ def test_the_likely_name_is_always_among_the_names(monkeypatch):
     slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (number - 1) * fs.sb.s_inode_size
     struct.pack_into("<II", data, slot + 0x90, DTIME + 60, 500_000_000 << 2)  # made between: notes.bak is its own
     monkeypatch.setattr(ops, "MAX_NAMES_PER_INODE", 1)
-    row = _run(data, "ext-deleted")[0][0]
+    rows, result = _run(data, "ext-deleted")
+    row = rows[0]
     assert row["likely_name"] == "notes.bak" and "notes.bak [likely its name when deleted]" in row["names"]
     assert "notes.txt" in row["names"]                                         # the first, within the cap
+    assert f"1 inode(s) cut short ({number}): more than 1 names heard: names lists 1 of them, and always the " \
+        "likely one" in result.notes and result.summary["inodes_cut_short"] == 1  # limit cap-ext-copies-names
     assert [n["name"] for n in json.loads(row["names_json"]) if n["likely"]] == ["notes.bak"]
 
 
