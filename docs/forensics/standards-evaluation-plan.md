@@ -122,6 +122,28 @@ Versions as seen on 2026-11-21. Several NIST specifications are old drafts; cite
   | 7.3 | Record each test's pass or fail, the problems met, and the validation set used | The report format of Workstream B |
   | 7.5 | An examination is validated when all its processes are; steps that transform one process's output for another need their own validation | Exports and format conversions that feed other tools (CSV, bodyfile, JSON) are functions with their own reports |
   | 7.6 | An investigation is fit for purpose when the examinations giving factual information are validated; interpretation rests on the examiner's competence | cdexp's validation covers its factual outputs; interpretation stays the examiner's (the wording guide in Workstream D) |
+
+  **ISO/IEC 27042:2015**, *Guidelines for the analysis and interpretation of digital evidence*, was read in full on
+  2026-11-22 from a licensed copy the owner bought (the EPUB edition; two PDF downloads were truncated). It is
+  paraphrased and cited by clause, and the text stays out of the repository. ISO confirmed this edition in 2021;
+  the US adoption is INCITS/ISO/IEC 27042:2015 (R2023). It assumes 27037 for collection and 27041 for validation,
+  and covers continuity, repeatability and reproducibility, analysis, interpretation, reporting, competence and
+  proficiency. What bears on a tool and its user:
+
+  | 27042 clause | What it says, paraphrased | What it means for cdexp |
+  |---|---|---|
+  | 5.1, 6.1 | Every item of digital evidence can be traced back to the source it came from; analysis uses validated processes and is documented well enough to show provenance | Every output row and export names its source: disk, volume, path, entry reference, offset. The export manifest and `source.json` already do this for exports; check the analyses' CSV and JSON outputs do too |
+  | 3.17, 3.18, 5.3 | Repeatability is the same result in the same environment; reproducibility is the same result on a different computer, disk or operator; methods without both are open to challenge | Workstream A's reproduce-a-run test covers repeatability; running the validation suite on Linux, macOS and Windows covers reproducibility (`docs/platforms.md` records where results legitimately differ) |
+  | 5.2, 6.4 | Continuity rests on complete records of every process applied, best made at the time, detailed enough for another competent person to repeat them, with decisions and their reasons | The examination record: what was run, on what, with which options and build. Decisions and reasons stay in the examiner's own notes |
+  | 6.2 | Processes do not change the evidence; any damage is explained and reported | cdexp reads images and snapshots without writing to them. Where an operation does write (cloud preservation creates snapshots; a technique such as flushing a live registry would touch a live system), the documentation warns of it, as it does today |
+  | 6.2 | Evidence of another incident is reported to the investigative lead before going on; exceeding the mandate can taint every result. Evidence against the premise is reported too | Practitioner material on scope (with *Wilson* and *Ganias*), and on reporting what disproves the premise as well as what supports it |
+  | 6.2 | An independent investigator following the same documented steps should reach the same results | The examination record plus a numbered release lets an opposing expert rerun the work |
+  | 6.3, note | A tool is chosen for the agreed requirements and validated processes. A tool known to be flawed may still be used if the process it serves is shown fit for its use | The limitations register and per-function reports let a lab show fitness despite known limits, rather than claiming none |
+  | 7.1 | Static analysis works on a copy, by inspection only; code from the evidence is not run | cdexp is a static analysis tool: it parses and displays, and runs nothing it reads. Keep it so, and say so in the documentation |
+  | 8.2 | Separate what was found from what is inferred; state the reasoning of any inference so it can be repeated. The standard's example: a file being present is a fact; that it arrived by email, or that the user chose to save it, is inference | The same line as FSR-C-118. cdexp reports facts (the entry, its times, where it was found); labels must not state inferences, such as "user opened" for a time that only shows an access |
+  | 8.3 | Account for the quality of the evidence: completeness, source, possible obfuscation. Where facts allow more than one explanation, report the plausible ones, with their likelihoods where possible | The readers' notes on incomplete or damaged structures, and flags on attacker-editable metadata, feed this; no output is suppressed on such metadata |
+  | 9.2 | A report lists the processes and tools used, the limits of any analysis (incomplete data, time limits), and damage observed, and keeps facts and opinions apart | cdexp could produce the tools-and-processes section, and the limits it met, from the examination record, for the examiner to put in a report |
+  | 10, 11 | Competence is shown and kept current; proficiency is shown by equal results to another team on the same samples, ideally in a third-party scheme (ISO/IEC 17043) | Not the tool's. Images with known answers from the validation work can serve a lab's internal comparisons |
 - **ISO/IEC 17025:2017** with **ANAB AR 3125** (*Accreditation Requirements for Forensic Testing and Calibration*,
   2023 edition, effective 2023-02-01; read in full on 2026-11-21 from a copy the owner supplied). AR 3125 adds
   forensic requirements to 17025. The clauses that fall on a tool, paraphrased (cite the document, not this
@@ -193,8 +215,8 @@ full on 2026-11-21, with clause numbers checked against the text. They are parap
 - ENFSI, *Best Practice Manual for the Forensic Examination of Digital Technology*, ENFSI-BPM-FIT-01 version 01
   (November 2015; earlier cited here as BPM-FOT-01).
 
-They cover the same ground as ISO/IEC 27041 (read, above) and 27042 (not yet read): validation, and analysis and
-interpretation. What they add:
+They cover the same ground as ISO/IEC 27041 and 27042 (both read, above): validation, and analysis and
+interpretation, in more detail. What they add:
 
 - **The user owns validation; the developer's records help.** A developer or vendor may supply test data, but
   the organisation using the tool carries the obligation. It must:
@@ -427,8 +449,8 @@ Material for the practitioner, written for their use, not as assurance by the pr
 
 To check before relying on this plan:
 
-- Clause-level requirements of ISO/IEC 27042 and 17025:2017 (paid standards). 27041 was read in full on 2026-11-22.
-  The owner's copy of 27042 was truncated; it is to be read when a whole copy arrives. ANAB AR 3125 (2023) was read in full on 2026-11-21; check ANAB for a newer edition before citing it.
+- Clause-level requirements of ISO/IEC 17025:2017 (a paid standard, not bought; AR 3125 and ILAC G19 give its
+  forensic application). ISO/IEC 27041 and 27042 were read in full on 2026-11-22. ANAB AR 3125 (2023) was read in full on 2026-11-21; check ANAB for a newer edition before citing it.
 - Dates and versions, as checked on 2026-11-21 (most from official file names and search listings, not the pages
   opened in full; confirm before citing): FRE 702 amendment effective 2023-12-01 (N.D. Ga. notice of the
   amendments); FRE 107 and amended 1006 effective 2024-12-01 (uscourts.gov, *Federal Rules of Evidence, December 1,
