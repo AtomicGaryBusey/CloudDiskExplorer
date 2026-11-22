@@ -63,13 +63,15 @@ reports from existing tests). Needs the owner: numbered signed releases, CFReDS 
 downloads, outreach to NIST CFTT or a validating lab, encryption at rest of the cache, legal review of practitioner
 material.
 Since 2026-11-21: ANAB AR 3125 (2023) read in full and mapped (its 7.2.2.2 note makes each new build a method change
-for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO/IEC 27041, 27042 and 17025 text
-(paid), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
+for an accredited lab); *Wilson*, *Ganias* and *Warshak* read in full. Open: ISO/IEC 27042 text (the
+owner's copy was truncated) and 17025 (not bought), each state's expert test from primary sources, whether the GUI previews a hash-set hit unasked.
 ILAC G19:06/2022 read in full and mapped (validation done elsewhere lets a lab verify instead of validate; its list
 of validation characteristics goes into each report; the examination record should be hash-chained).
 UK and ENFSI guidance read in full and mapped: FSR-G-218, the FSR Code of Practice v2, FSR-C-118, ENFSI QCC-VAL-002,
 the ENFSI evaluative reporting guideline, ENFSI-BPM-FIT-01. To do from them: check cdexp's labels and messages for
 wording that states an inference as fact (C-118 15.2), and false positive and negative rates per function.
+ISO/IEC 27041 read in full (2026-11-22) and mapped: publish each function's requirements with its tests (5.8.3),
+state each reader's limits of operation (5.5.1), and say the tests are the developers' own (7.2).
 
 ## Upstream reports to consider
 

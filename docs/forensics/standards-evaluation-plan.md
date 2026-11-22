@@ -95,6 +95,33 @@ Versions as seen on 2026-11-21. Several NIST specifications are old drafts; cite
 - **ISO/IEC 27037:2012** (identification, collection, acquisition, preservation), **27041:2015** (assuring the
   method is suitable and adequate: the validation evidence), **27042:2015** (analysis and interpretation:
   repeatable, documented, limits stated), **27043:2015** (process), **27050-1:2019** (e-discovery).
+
+  **ISO/IEC 27041:2015**, read in full on 2026-11-22 from a licensed copy the owner bought, is paraphrased below
+  and cited by clause; the licence is for one user, so the text stays out of the repository. ISO reviewed and
+  confirmed this edition in 2021; the US adoption is INCITS/ISO/IEC 27041:2015 (R2022). It describes how a
+  method is developed and assured:
+  - the stages run from requirements, design and implementation to verification (optional), validation,
+    confirmation, deployment, and review (5.3, 5.4);
+  - the records to keep are listed in clause 7, and Annex A has worked templates.
+
+  What it asks of a tool and its maker:
+
+  | 27041 clause | What it says, paraphrased | What it means for cdexp |
+  |---|---|---|
+  | 5.5.1 | Requirements state each capability, and also the limits of operation: largest file, most and fewest inputs | Each function's report states the limits the readers enforce, the caps and bounds already in the code, so an examiner knows where a reader stops |
+  | 5.5.1, example | Build processes from small single-purpose steps validated once; the case then validates only its own inputs. A keyword search is validated once; whether the examiner chose the right terms is their own question | Validate each function once per release; the practitioner material says what remains the examiner's (search terms, filters, scope) |
+  | 5.6.3 | Every tool has some error; errors add up along a chain of steps; overlapping, independent steps strengthen the result | The error analysis covers chains (index then search then export), and recommends a second tool for key findings |
+  | 5.7.2 | Keep a risk register per tool; a tool with no entry is itself a risk | The limitations register is that entry for cdexp; a function with no tests is listed as unassessed, not left blank |
+  | 5.8.3 | A maker's own testing is partial evidence of validation only if it comes with full detail, including the requirements it was tested against | Publish each function's requirements beside its tests and results, not results alone; otherwise a lab cannot map them onto its own needs |
+  | 5.9.1 | Validation is black-box testing against requirements, planned independently of design and implementation, and finds boundary conditions and error rates where possible | Validation tests run cdexp as a user would (commands, outputs) against requirements written first; separate from unit tests that know the code |
+  | 5.9.2, 5.9.3 | Comprehensive validation (all conditions) is rarely needed. Sufficient validation covers the inputs actually met. | Reports say which formats, versions and platforms were covered, so a lab can judge sufficiency for its case |
+  | 5.10, 6.3, 6.4 | A process validated before, or validated elsewhere, can be confirmed for a new case once its evidence is checked against that case's requirements | The project's reports are the external evidence a lab confirms against (mixed assurance when the lab adds its own tests) |
+  | 5.11, 5.11.1 | Record every deviation from expected behaviour; record which tool was chosen and why | The examination record captures the tool, build and options; problem notes record deviations at the time |
+  | 5.12, 7.4 | Review after forced upgrades; validation evidence has a review date, and a process whose evidence is out of date counts as unvalidated | Each report names the release and a review date; a new release re-runs the reports |
+  | 7.2 | The validation set should be prepared by someone not involved in design and implementation; failing that, documented so an independent party can review its impartiality | cdexp's tests are written by its developers (with AI assistance). Say so, publish the tests and data so they can be reviewed, and seek independent validation (Workstream E) |
+  | 7.3 | Record each test's pass or fail, the problems met, and the validation set used | The report format of Workstream B |
+  | 7.5 | An examination is validated when all its processes are; steps that transform one process's output for another need their own validation | Exports and format conversions that feed other tools (CSV, bodyfile, JSON) are functions with their own reports |
+  | 7.6 | An investigation is fit for purpose when the examinations giving factual information are validated; interpretation rests on the examiner's competence | cdexp's validation covers its factual outputs; interpretation stays the examiner's (the wording guide in Workstream D) |
 - **ISO/IEC 17025:2017** with **ANAB AR 3125** (*Accreditation Requirements for Forensic Testing and Calibration*,
   2023 edition, effective 2023-02-01; read in full on 2026-11-21 from a copy the owner supplied). AR 3125 adds
   forensic requirements to 17025. The clauses that fall on a tool, paraphrased (cite the document, not this
@@ -166,8 +193,8 @@ full on 2026-11-21, with clause numbers checked against the text. They are parap
 - ENFSI, *Best Practice Manual for the Forensic Examination of Digital Technology*, ENFSI-BPM-FIT-01 version 01
   (November 2015; earlier cited here as BPM-FOT-01).
 
-The ISO/IEC 27041 and 27042 texts were not read; these documents cover the same ground (validation, and analysis
-and interpretation). What they add:
+They cover the same ground as ISO/IEC 27041 (read, above) and 27042 (not yet read): validation, and analysis and
+interpretation. What they add:
 
 - **The user owns validation; the developer's records help.** A developer or vendor may supply test data, but
   the organisation using the tool carries the obligation. It must:
@@ -400,8 +427,8 @@ Material for the practitioner, written for their use, not as assurance by the pr
 
 To check before relying on this plan:
 
-- Clause-level requirements of ISO/IEC 27041, 27042 and 17025:2017 (paid standards; their pages refused automated
-  reading). ANAB AR 3125 (2023) was read in full on 2026-11-21; check ANAB for a newer edition before citing it.
+- Clause-level requirements of ISO/IEC 27042 and 17025:2017 (paid standards). 27041 was read in full on 2026-11-22.
+  The owner's copy of 27042 was truncated; it is to be read when a whole copy arrives. ANAB AR 3125 (2023) was read in full on 2026-11-21; check ANAB for a newer edition before citing it.
 - Dates and versions, as checked on 2026-11-21 (most from official file names and search listings, not the pages
   opened in full; confirm before citing): FRE 702 amendment effective 2023-12-01 (N.D. Ga. notice of the
   amendments); FRE 107 and amended 1006 effective 2024-12-01 (uscourts.gov, *Federal Rules of Evidence, December 1,
