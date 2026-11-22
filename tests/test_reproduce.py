@@ -97,3 +97,9 @@ def test_the_command_refuses_what_does_not_fit(tmp_path):
         cli.main(["reproduce", "--compare", "a", "b", "--output", "c"])
     with pytest.raises(SystemExit, match="unknown probe"):
         cli.main(["reproduce", "--output", str(tmp_path / "x.json"), "--probe", "nope"])
+
+
+def test_an_installed_cdexp_takes_the_images_from_a_folder_given(tmp_path):
+    with pytest.raises(SystemExit, match="lacks"):
+        cli.main(["reproduce", "--output", str(tmp_path / "x.json"), "--fixtures", str(tmp_path)])
+    assert not (tmp_path / "x.json").exists()

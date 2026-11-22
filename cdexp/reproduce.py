@@ -126,15 +126,20 @@ def _mask_reason(path: str) -> str:
     return next(reason for suffix, reason in MASKS.items() if path.endswith(suffix))
 
 
-def _fixtures() -> Path:
-    folder = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
-    if not folder.is_dir():
-        raise SystemExit("reproduce needs a source checkout: the test images are not installed with the package")
-    return folder
+def _fixtures(folder: Path | None = None) -> Path:
+    if folder is None:
+        folder = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+        if not folder.is_dir():
+            raise SystemExit("reproduce needs the test images: run it from a source checkout, or give --fixtures "
+                             "with a copy of the checkout's tests/fixtures")
+    missing = [source for _, source in IMAGES.values() if not (Path(folder) / source).is_file()]
+    if missing:
+        raise SystemExit(f"{folder} lacks {', '.join(sorted(set(missing)))}")
+    return Path(folder)
 
 
-def _make_images(work: Path) -> dict[str, str]:
-    fixtures = _fixtures()
+def _make_images(work: Path, fixtures: Path | None = None) -> dict[str, str]:
+    fixtures = _fixtures(fixtures)
     made = {}
     for name, (how, source) in IMAGES.items():
         target = work / name
@@ -178,7 +183,7 @@ def _platform() -> dict:
                 "PYTHONIOENCODING")}
 
 
-def run(temp: Path | None = None, only: list[str] | None = None, log=print) -> dict:
+def run(temp: Path | None = None, only: list[str] | None = None, log=print, fixtures: Path | None = None) -> dict:
     """Run the probes in a fresh work folder and return their hashes."""
     probes = [p for p in PROBES if not only or p.id in only]
     unknown = set(only or ()) - {p.id for p in PROBES}
@@ -187,7 +192,7 @@ def run(temp: Path | None = None, only: list[str] | None = None, log=print) -> d
     work = Path(tempfile.mkdtemp(prefix="cdexp-reproduce-", dir=temp))
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
-        images = _make_images(work)
+        images = _make_images(work, fixtures)
         results = []
         for probe in probes:
             out = work / "out"

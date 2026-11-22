@@ -2100,7 +2100,7 @@ def cmd_validation(args):
 def cmd_reproduce(args):
     from . import reproduce
     if args.compare:
-        if args.output or args.probe or args.temp:
+        if args.output or args.probe or args.temp or args.fixtures:
             raise SystemExit("--compare takes only the runs' files (and --format)")
         if len(args.compare) < 2:
             raise SystemExit("--compare needs two or more runs")
@@ -2112,7 +2112,7 @@ def cmd_reproduce(args):
         return
     if not args.output:
         raise SystemExit("give --output FILE for this run, or --compare RUN RUN ...")
-    data = reproduce.run(args.temp, args.probe, log=log)
+    data = reproduce.run(args.temp, args.probe, log=log, fixtures=args.fixtures)
     Path(args.output).write_text(json.dumps(data, indent=2), encoding="utf-8")
     log(f"{len(data['probes'])} probe(s) written to {args.output}")
 
@@ -6077,6 +6077,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--output", type=Path, help="where to write this run's hashes (JSON)")
     p.add_argument("--compare", nargs="+", type=Path, metavar="RUN", help="two or more runs' JSON to compare")
     p.add_argument("--probe", action="append", metavar="ID", help="only this probe (repeatable)")
+    p.add_argument("--fixtures", type=Path, help="a copy of the checkout's tests/fixtures (for an installed cdexp)")
     p.add_argument("--temp", type=Path, help="the folder the work folder goes under (default: the system's)")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_reproduce)
