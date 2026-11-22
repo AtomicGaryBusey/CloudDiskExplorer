@@ -6132,9 +6132,10 @@ Each line is one JSON object:
 |---|---|
 | `seq` | The line's number, from 0 |
 | `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
-| `event` | `case opened`, `case reopened`, `command`, `gui` (a GUI request, below), `authority` or `case closed` |
+| `event` | `case opened`, `case reopened`, `command`, `gui` (a GUI request, below), `authority`, `case closed`, or `libraries` (below) |
 | `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
 | `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
+| `libraries` | The versions of the libraries the build reads data with, as a digest: the first 16 hex digits of the SHA-256 of their sorted JSON. The first line naming a digest comes after a `libraries` line that lists the versions themselves (`digest`, `libraries`), so a library upgraded in the middle of a case shows |
 | `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme and host, with its last path segment only when that is a file name (`https://host/…/disk.vhd`; otherwise `https://host/(path not recorded)`), a query can hold a SAS token, and a share link's token can be in its path. A URL with a user name or password in it is not written at all, and a source with an `@` anywhere after its first `://` is written as `(a source with credentials in it; not recorded)`. A `chain:`, `parents:`, `inner:` or other source with a URL in it is written as its kind and its URLs only, `(its other parts not recorded)`: a `+` or `#` inside a URL splits it into pieces that cannot be told from the source's other parts |
 | `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
 | `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
@@ -6154,7 +6155,8 @@ a draft for you and counsel: it paraphrases the rules and is not legal advice.
 - **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
   had none), the sources, and the actions with how many ended in an error.
 - **Tools and their limits** (ISO/IEC 27042 9.2): each build the record names (flagged when it had uncommitted
-  changes, or is not the build drafting the report), the libraries, the validation report that covers each action
+  changes, or is not the build drafting the report), the libraries each one read data with, as the record names
+  them (an action recorded before cdexp named them gets the drafting build's, said so), the validation report that covers each action
   (actions no report covers are listed), and the limits the tool does not report at the time.
 - **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
   hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each

@@ -160,8 +160,7 @@ Can be done alone, in this order (each needs the one before it only where said):
     re-hashed against its manifest. Left:
     - Legal review of the wording, which the owner's list already holds. The rules are paraphrased from their text:
       902(11)'s notice, 902(13) and 902(14).
-    - The record keeps the build's version but not its libraries, so the libraries listed are the drafting
-      build's. Recording them per session would close that gap.
+    - (Done 2026-11-22.) The record names each line's libraries, and the report lists the ones each build used.
     - GUI downloads have no manifest (item 1), so they are not among the exports a certification lists.
     - The plan's D3 to D8: contraband handling, CJIS deployment notes, SOPs, a guide to the wording of findings,
       and what a lab must still do.

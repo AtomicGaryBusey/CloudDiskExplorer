@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The examination record names the libraries used (2026-11-22)
+Each line of a case's record now names the versions of the libraries its build read data with, as a digest. The
+versions themselves are written once per set, in a chained `libraries` line, so a library upgraded in the middle of
+a case shows. Before, `cdexp case report` could only list the libraries of the build drafting the report. It now
+lists each build's sets as the record names them. Actions recorded before this change get the drafting build's
+libraries, and the report says so.
+
 ### Every known limit says so when it is met (2026-11-22)
 Eight limits in `cdexp limits` had only their documentation to say they applied. Each is now reported at the time
 it is met, and the register cites a test for each report:

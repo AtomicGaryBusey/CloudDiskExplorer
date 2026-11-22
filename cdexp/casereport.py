@@ -148,6 +148,12 @@ def draft(directory: Path) -> dict:
     work = [e for e in entries if e.get("event") in ("command", "gui")]
     times = [e.get("started") or e.get("at") for e in entries if e.get("started") or e.get("at")]
     builds = Counter(e.get("build") for e in work if e.get("build"))
+    sets = {e.get("digest"): e.get("libraries") for e in entries
+            if e.get("event") == "libraries" and isinstance(e.get("libraries"), dict)}
+    used: dict = {}                 # build version: Counter of the library sets its lines name (None: not recorded)
+    for e in work:
+        if e.get("build"):
+            used.setdefault(e["build"], Counter())[e.get("libraries") if isinstance(e.get("libraries"), str) else None] += 1
     running = build.stamp()
     covered: dict[str, list[str]] = {}
     uncovered: Counter = Counter()
@@ -177,7 +183,10 @@ def draft(directory: Path) -> dict:
         "commands": Counter(e.get("command") or f"GUI {e.get('action')}" for e in work).most_common(),
         "failed": sum(1 for e in work if e.get("status") not in (0, "0", 200, "200", None)),
         "builds": [{"version": v, "uses": n, "uncommitted": v.endswith(".dirty"),
-                    "unknown_tree": v.endswith(".unknown-tree"), "is_this_build": v == running["version"]}
+                    "unknown_tree": v.endswith(".unknown-tree"), "is_this_build": v == running["version"],
+                    "libraries": [{"digest": d, "uses": k, "versions": sets.get(d)}
+                                  for d, k in used.get(v, Counter()).most_common() if d is not None],
+                    "libraries_not_recorded": used.get(v, Counter())[None]}
                    for v, n in builds.most_common()],
         "this_build": running,
         "validation": [{"function": f, "name": names.get(f, f), "commands": sorted(set(c))}
@@ -248,9 +257,23 @@ def markdown(data: dict) -> str:
         note.append("the build drafting this" if b["is_this_build"] else
                     "not the build drafting this: run `cdexp limits` and `cdexp validation` with it")
         lines.append(f"| {_md(b['version'])} | {b['uses']} | {'; '.join(note)} |")
-    t = data["this_build"]
-    lines += ["", f"The libraries the drafting build ({t['version']}) reads data with: "
-              + ", ".join(f"{k} {v}" for k, v in t["libraries"].items()) + ".", "",
+    lines += [""]
+    for b in data["builds"]:
+        for s in b["libraries"]:
+            versions = s["versions"]
+            lines += [f"The libraries {_md(b['version'])} read data with ({s['uses']} recorded action(s)): "
+                      + (", ".join(f"{_md(k)} {_md(v)}" for k, v in versions.items()) if versions else
+                         f"[NOT IN THE RECORD: its set {_md(s['digest'])} has no libraries line]") + ".", ""]
+    unrecorded = [b for b in data["builds"] if b["libraries_not_recorded"]]
+    if unrecorded or not data["builds"]:
+        t = data["this_build"]
+        lines.append(("The record does not name the libraries of " + ", ".join(
+            f"{_md(b['version'])} ({b['libraries_not_recorded']} action(s))" for b in unrecorded)
+            + " (written before cdexp recorded them). " if unrecorded else "")
+            + f"The drafting build ({_md(t['version'])}) reads data with: "
+            + ", ".join(f"{_md(k)} {_md(v)}" for k, v in t["libraries"].items()) + ".")
+        lines += [""]
+    lines += [
               "Validation reports that cover the actions recorded (`cdexp validation --run`, rerun with the build "
               "used, gives each; attach them):", ""]
     lines += [f"- `{v['function']}`, {_md(v['name'])}: {', '.join(map(_md, v['commands']))}" for v in data["validation"]]

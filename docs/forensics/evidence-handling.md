@@ -185,7 +185,7 @@ for casework is the laboratory's decision. `cdexp validation` also lists the fun
 ## Examination record
 
 `cdexp case open DIR` starts a per-case log, `DIR/examination-record.jsonl`. It records each command run until
-`cdexp case close`: its options (secrets left out), times, exit status, the exact build, the examiner, the
+`cdexp case close`: its options (secrets left out), times, exit status, the exact build and its libraries, the examiner, the
 authority set with `cdexp case authority`, and what was exported (the manifest, its rows added, its SHA-256).
 A `cdexp gui` running meanwhile records each download (the file views among them), raw read, registry or
 system view, export, analysis and change of state, so the record is also a viewing log.

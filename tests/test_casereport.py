@@ -95,3 +95,30 @@ def test_a_hostile_file_name_shows_as_itself(name):
     for mark in "[]`|*_~#!":
         assert all(text[i - 1] == "\\" for i, ch in enumerate(text) if ch == mark), (name, text)
     assert "&amp;amp;" in text or "&" not in name
+
+
+def test_the_report_names_the_libraries_each_action_was_recorded_with(worked, monkeypatch):
+    """Standards item 10's gap: the record kept the build but not its libraries, so the report gave the drafting
+    build's. Each line now names its set of library versions, written out once in a libraries line; a set that
+    changes within a case (an upgrade between two commands) is a set of its own, and an action recorded before
+    cdexp named them falls back to the drafting build's, said so."""
+    data = casereport.draft(worked / "case")
+    (b,) = data["builds"]
+    (s,) = b["libraries"]
+    assert s["versions"] == dict(sorted(build.libraries().items())) and b["libraries_not_recorded"] == 0
+    text = casereport.markdown(data)
+    assert f"The libraries {casereport._md(build.version())} read data with ({s['uses']} recorded action(s)): " in text
+    assert "The drafting build" not in text
+    upgraded = dict(build.libraries(), **{"dissect.util": "99.0"})
+    monkeypatch.setattr(build, "libraries", lambda: upgraded)
+    cli.main(["case", "open", str(worked / "case")])
+    cli.main(["ls", "ntfs.img", "/"])
+    cli.main(["case", "close"])
+    case.append(worked / "case", {"event": "command", "build": build.version(), "command": "ls", "status": 0})
+    data = casereport.draft(worked / "case")
+    (b,) = data["builds"]
+    assert {x["versions"]["dissect.util"] for x in b["libraries"]} == {s["versions"]["dissect.util"], "99.0"}
+    assert b["libraries_not_recorded"] == 1 and case.verify(worked / "case")["problems"] == []
+    text = casereport.markdown(data)
+    assert "dissect.util 99.0" in text
+    assert f"The record does not name the libraries of {casereport._md(build.version())} (1 action(s))" in text

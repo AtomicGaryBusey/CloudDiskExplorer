@@ -2,7 +2,8 @@
 
 An examiner opens a case (`cdexp case open DIR`); until it is closed, every cdexp command run by that user appends
 a line to DIR/examination-record.jsonl: the command and its options (secrets left out, URLs as scheme, host and file name), the disk and volume, when
-it started and ended, its exit status, the exact build (build.py), the examiner and host, the authority the work
+it started and ended, its exit status, the exact build (build.py) and its libraries (a digest; each set's versions in a
+`libraries` line of their own, once), the examiner and host, the authority the work
 is done under (`cdexp case authority`), and what was exported (the manifest, its rows added and its SHA-256).
 With no case open nothing is recorded: the record is opt-in, and says so (`cdexp case show`).
 
@@ -126,6 +127,17 @@ def _last_line(fh) -> bytes | None:
         take = min(end, take * 4)
 
 
+def _line(entry: dict) -> bytes:
+    return json.dumps(entry, ensure_ascii=True, separators=(",", ":"), default=str).encode()
+
+
+def _has_libraries(fh, digest: str) -> bool:
+    """Whether the record already holds the libraries line of `digest` (a record is small: read it through)."""
+    marker = f'"event":"libraries","digest":"{digest}"'.encode()
+    fh.seek(0)
+    return any(marker in raw for raw in fh)
+
+
 def append(directory: Path, entry: dict) -> dict:
     """Add `entry` to the record in `directory`, chained to the line before it. Returns the line as written (with
     its seq and prev). Refuses a record whose last line is not one of its own (it does not guess the chain on)."""
@@ -144,9 +156,21 @@ def append(directory: Path, entry: dict) -> dict:
                 except (ValueError, KeyError, TypeError):
                     raise ValueError(f"{path}: the last line is not a record line (cdexp case verify)") from None
                 prev = line_hash(last)
+            digest = entry.get("libraries")
+            if isinstance(digest, str) and not _has_libraries(fh, digest):
+                # the first line of a set of library versions: the versions themselves, once, chained like any
+                from . import build
+
+                found = build.libraries()
+                if libraries_digest(found) == digest:
+                    line = _line({"seq": seq, "prev": prev, "event": "libraries", "digest": digest,
+                                  "libraries": dict(sorted(found.items()))})
+                    fh.seek(0, os.SEEK_END)
+                    fh.write(line + b"\n")
+                    seq, prev = seq + 1, line_hash(line)
             written = {"seq": seq, "prev": prev, **entry}
             fh.seek(0, os.SEEK_END)
-            fh.write(json.dumps(written, ensure_ascii=True, separators=(",", ":"), default=str).encode() + b"\n")
+            fh.write(_line(written) + b"\n")
             fh.flush()
             os.fsync(fh.fileno())
         finally:
@@ -281,11 +305,18 @@ def command_name(args) -> str:
     return " ".join(parts)
 
 
+def libraries_digest(libraries: dict) -> str:
+    """A short name for a set of library versions: the first 16 hex digits of the SHA-256 of their sorted JSON."""
+    text = json.dumps(dict(sorted(libraries.items())), separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def base_entry(state: dict) -> dict:
     from . import build
 
     return {"case": state.get("name"), "authority": state.get("authority"), "examiner": getpass.getuser(),
-            "host": socket.gethostname(), "pid": os.getpid(), "build": build.version()}
+            "host": socket.gethostname(), "pid": os.getpid(), "build": build.version(),
+            "libraries": libraries_digest(build.libraries())}
 
 
 def record_command(config: Path, args, started: str, status: int | str, exports: list[dict], log) -> None:

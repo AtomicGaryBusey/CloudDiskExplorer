@@ -48,14 +48,17 @@ def test_a_case_records_each_command(env, capsys, fat_image):
 
     found = lines(folder)
     assert [e["seq"] for e in found] == list(range(len(found)))
-    assert [e["event"] for e in found] == ["case opened", "command", "command", "command", "authority", "command",
-                                           "command", "case closed"]
+    assert [e["event"] for e in found] == ["libraries", "case opened", "command", "command", "command", "authority",
+                                           "command", "command", "case closed"]
     assert [e.get("command") for e in found if e["event"] == "command"] == ["add", "ls", "cat", "ls", "cp"]
-    ls = found[2]
+    # the library versions, once, before the first line that names them; every line after names them by digest
+    assert found[0]["libraries"] == dict(sorted(build.libraries().items())) and found[0]["libraries"]
+    assert {e["libraries"] for e in found[1:]} == {found[0]["digest"]} == {case.libraries_digest(build.libraries())}
+    ls = found[3]
     assert ls["case"] == "26-0042" and ls["authority"] == "Warrant 26-SW-0112" and ls["status"] == 0
     assert ls["build"] == build.version() and ls["options"]["disk"] == "t" and ls["started"] <= ls["ended"]
-    assert found[3]["status"] == 1 and found[3]["options"]["path"] == "/no-such-file"
-    cp = found[6]
+    assert found[4]["status"] == 1 and found[4]["options"]["path"] == "/no-such-file"
+    cp = found[7]
     assert cp["authority"] == "Consent of the owner, 2026-11-21"
     assert cp["exports"][0]["rows_added"] == 1 and cp["exports"][0]["manifest"].endswith("cdexp-manifest.csv")
     assert len(cp["exports"][0]["manifest_sha256"]) == 64
