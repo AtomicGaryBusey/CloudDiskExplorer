@@ -1151,6 +1151,9 @@ def index_file_name(label: str) -> str:
     return f"index-{re.sub(r'[^A-Za-z0-9.-]', '_', label)[:48]}_{digest}.sqlite"
 
 
+OPENED: list[dict] = []     # the disks and volumes this command's Sessions opened (main clears it), for provenance
+
+
 class Session:
     """An opened disk plus a selected volume and its index."""
 
@@ -1176,6 +1179,12 @@ class Session:
         self.rebuild = getattr(args, "rebuild", False)
         self.disk_name = args.disk
         self._zone = ...
+        from .case import text_of
+
+        # what this command read, for OUTPUT.provenance.json (the disk as the examination record writes it: a URL
+        # as its host and file name)
+        OPENED.append({"disk": text_of(str(args.disk)), "volume": self.volume.label if self.volume else None,
+                       "fs_type": self.volume.fs_type if self.volume else None})
 
     @property
     def index_path(self) -> Path:
@@ -4638,8 +4647,8 @@ def _when(text: str | None) -> int | None:
 
 
 def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
-    """What OUTPUT.provenance.json says of an output file: the analysis and format, when it was written, its size
-    and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
+    """What OUTPUT.provenance.json says of an output file: the analysis and format, the disks and volumes it was
+    read from (`read_from`: each Session this command opened), when it was written, its size and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
     commit, whether the tree had changes, parser library versions)."""
     import hashlib
 
@@ -4650,6 +4659,7 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)
     return {"output": path.name, "analysis": analysis, "format": fmt,
+            "read_from": [dict(s) for s in {json.dumps(o, sort_keys=True): o for o in OPENED}.values()],
             "written_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "size": path.stat().st_size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
@@ -7177,6 +7187,7 @@ def main(argv=None, prog: str = "cdexp"):
     from . import case
 
     files.EXPORTED.clear()
+    OPENED.clear()
     started, status = case._now(), 2       # the examination record's (case.py): changed below as it ends
     try:
         args.func(args)

@@ -95,7 +95,11 @@ Can be done alone, in this order (each needs the one before it only where said):
    Written up in evidence-handling.md.) Possible later, if the owner wants it: ask before downloading a file a
    finished `hashset` job matched against a known-bad set, and mark such files in the folder view; and the same
    question for the cdexp MCP server, whose `cdexp_read_file` gives an agent a file's contents.
-4. **Every analysis row names its source**: disk, volume, path and entry ref (27042 5.1).
+4. (Done 2026-11-21.) **Every analysis row names its source** (27042 5.1): a survey of the analyses' columns
+   found a file column on all but the disk-structure ones (free-search, nonzero-map, ext-journal, xfs-log,
+   xfs-deleted: offsets, blocks and inodes, which are their source) and the cross-file ones (burns, mail-diff);
+   the disk and volume are now `read_from` in `OUTPUT.provenance.json`. Left: the GUI's result downloads carry
+   no provenance file (as item 1 says).
 5. **Fact versus inference**: audit labels and messages for inferences stated as fact (C-118 15.2, 27042 8.2);
    consider a column saying whether each field is read from disk or derived.
 6. **Machine-readable limitations register**: each known limit with its version and the reader's limits of

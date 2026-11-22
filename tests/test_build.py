@@ -101,6 +101,20 @@ def test_emit_writes_the_provenance_beside_its_output(tmp_path):
     assert record["analysis"] == "example" and record["sha256"] == hashlib.sha256(b"a\n1\n").hexdigest()
 
 
+def test_an_analysis_output_names_the_disk_and_volume_it_read(tmp_path, monkeypatch, capsys, fat_image):
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["add", "t", str(fat_image)])
+    out = tmp_path / "timeline.txt"
+    cli.main(["timeline", "t", "-o", str(out)])
+    capsys.readouterr()
+    record = json.loads((tmp_path / "timeline.txt.provenance.json").read_text(encoding="utf-8"))
+    assert record["read_from"] and record["read_from"][0]["disk"] == "t"
+    assert record["read_from"][0]["fs_type"] == "fat" and record["read_from"][0]["volume"]
+
+
 def test_an_index_names_the_build_that_made_it(tmp_path):
     from cdexp.index import Index
 

@@ -6084,7 +6084,9 @@ The build is also stamped on what Cloud Disk Explorer writes, so an output names
 | `preserve` custody records | `version` and `libraries` |
 | `cdexp about`, the GUI's `GET /api/info` | the first line; `build` |
 
-`OUTPUT.provenance.json` records the analysis and format, when the file was written (UTC), its size and SHA-256
+`OUTPUT.provenance.json` records the analysis and format, `read_from` (each disk and volume the command read,
+with its file system; a disk given as a URL is written as its host and file name, as in the
+[examination record](#case)), when the file was written (UTC), its size and SHA-256
 (so a later change to the file shows), and the build: `version`, `commit`, `dirty` and `libraries`, the
 installed versions of the parsers cdexp reads data with (the dissect packages and the optional readers). A
 parser is part of the method: a laboratory that validated one build validated those versions too. It is written

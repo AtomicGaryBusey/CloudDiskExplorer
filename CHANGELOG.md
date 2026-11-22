@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Analysis outputs name their source (2026-11-21)
+Standards backlog item 4 (ISO/IEC 27042 5.1, traceability to the source). Nearly every analysis's rows already
+name the file each came from (`file`, `path`, `source`, `hive`, `database` ...); those of disk structures name an
+offset, inode or journal block. What no row named was the disk and volume: `OUTPUT.provenance.json` now has
+`read_from`, each disk and volume the command read, with its file system.
+
 ### The examination record (2026-11-21)
 `cdexp case open DIR` opens a case: until `cdexp case close`, each cdexp command adds a line to
 `DIR/examination-record.jsonl` with its options (secret values not recorded, SAS tokens dropped), times, exit
