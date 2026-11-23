@@ -947,9 +947,11 @@ the owner on 2026-10-27.
   deleted names)~~ (done 2026-10-31: `cdexp ds-store`; checked on a macOS 27 Mac's 225 files by their own record
   counts, not against an independent reader; the comment and put-back codes not seen on the VM), ~~`system`, `accounts`
   and `network` on a Mac~~ (done 2026-11-22: `cdexp/macsys.py`, checked against `sw_vers`, `dscl`, `id`, `networksetup`
-  and `ipconfig` on the macOS 27.0.1 VM, research log 99; not yet: remembered Wi-Fi networks,
-  `com.apple.wifi.known-networks.plist` on macOS 11 and later and the airport preferences' `KnownNetworks` before,
-  to be checked on a Mac with Wi-Fi). dissect.target ships macOS plugins to port from (not installed here; check which).
+  and `ipconfig` on the macOS 27.0.1 VM, research log 99; remembered Wi-Fi networks
+  done the same day from mac_apt's key names, research log 100. Not yet checked against a real Mac's list: both
+  files need Full Disk Access to copy, and the owner declined giving it to Terminal, which starts the agents. The
+  narrower way, for the owner to decide: a one-purpose app that only copies the file, given Full Disk Access for
+  one run and then removed. The older list's UpdateHistory, earlier versions of it, is not read). dissect.target ships macOS plugins to port from (not installed here; check which).
   Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
   (`apple.MergedFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk; every analysis reading files there pays it once. Opening a file by its index

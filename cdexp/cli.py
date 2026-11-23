@@ -3370,7 +3370,62 @@ def mac_network_lines(finding: dict) -> list[str]:
         lines.append(f"  {lease['interface']}: {lease.get('address') or '-'} from {_time(lease.get('start'))} for "
                      f"{lease.get('length')} s" + (f", router {lease['router']}" if lease.get("router") else "")
                      + (f" ({lease['router_mac']})" if lease.get("router_mac") else "") + f"  [{lease['file']}]")
+    wifi = finding.get("wifi") or []
+    lines.append(f"Wi-Fi networks:  {len(wifi)} remembered" + (f" ({', '.join(finding['wifi_files'])})"
+                                                                if finding.get("wifi_files") else ""))
+    for net in wifi:
+        lines.extend(_mac_wifi_lines(net))
     return lines + [f"note:            {n}" for n in finding.get("notes") or []]
+
+
+def _mac_wifi_lines(net: dict) -> list[str]:
+    """One remembered Wi-Fi network (macsys._wifi_network) as text lines."""
+    name = net.get("name")
+    name = "(no name)" if name is None else f"'{name}'"     # escaped with the whole line (_registry_view)
+    security = net.get("security")
+    security = ", ".join(map(str, security)) if isinstance(security, list) else security
+    times = [(label, net.get(field)) for label, field in (
+        ("added", "added"), ("updated", "updated"), ("joined by the user", "joined_by_user"),
+        ("joined by the system", "joined_by_system"), ("last connected", "last_connected"),
+        ("last auto-join", "last_auto_join"), ("last manual join", "last_manual_join"),
+        ("last seen", "last_discovered"))]
+    marks = [word for word, field in (("hidden", "hidden"), ("possibly hidden", "possibly_hidden"),
+                                      ("personal hotspot", "personal_hotspot"),
+                                      ("captive portal", "captive"), ("disabled", "disabled"),
+                                      ("temporarily disabled", "temporarily_disabled")) if net.get(field)]
+    head = f"  {name}" + (f" (SSID bytes {net['ssid_hex']})" if net.get("ssid_hex") else "")
+    head += f": security {security if security not in (None, '') else '-'}"
+    if net.get("preferred"):
+        head += f"; preferred #{net['preferred']}"
+    lines = [head + "".join(f"  [{m}]" for m in marks)]
+    shown = [f"{label} {_time(value)}" for label, value in times if value is not None]
+    if shown:
+        lines.append("    " + "; ".join(shown))
+    for ap in net.get("access_points") or []:
+        line = f"    access point {ap.get('bssid') or '-'}"
+        if ap.get("last_associated") is not None:
+            line += f", last joined {_time(ap['last_associated'])}"
+        if ap.get("latitude") is not None and ap.get("longitude") is not None:
+            line += f", the Mac at {ap['latitude']}, {ap['longitude']}"
+            if ap.get("location_accuracy") is not None:
+                line += f" (within {ap['location_accuracy']} m)"
+            if ap.get("location_time") is not None:
+                line += f" at {_time(ap['location_time'])}"
+        lines.append(line)
+    if (net.get("access_points_count") or 0) > len(net.get("access_points") or []):
+        lines.append(f"    ... {net['access_points_count']} access points in all")
+    if net.get("other_bssids"):
+        lines.append(f"    other access points: {', '.join(net['other_bssids'])}"
+                     + (f" ({net['other_bssids_count']} in all)"
+                        if net["other_bssids_count"] > len(net["other_bssids"]) else ""))
+    if net.get("channels"):
+        lines.append("    channels: " + ", ".join(
+            f"{c.get('channel')}" + (f" at {_time(c['time'])}" if c.get("time") is not None else "")
+            for c in net["channels"]) + (f" ({net['channels_count']} in all)"
+                                         if net["channels_count"] > len(net["channels"]) else ""))
+    if net.get("keys_not_read"):
+        lines.append(f"    not read: {', '.join(net['keys_not_read'])}")
+    return lines
 
 
 def accounts_lines(finding: dict) -> list[str]:

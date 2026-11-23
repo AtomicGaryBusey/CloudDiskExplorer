@@ -100,6 +100,14 @@ KNOWN: list[Limit] = [
           "tests/test_ext_journal.py::test_reallocated_blocks_are_said_to_be_in_use", "a91f4c88"),
     Limit("reiser-f2fs-live-overlap", "reiserfs-deleted, f2fs-deleted", "a deleted file's blocks may be held by a "
           "live file", "the live_overlap column, and a note", None),
+    Limit("macos-wifi-unchecked", "network (macOS)", "the remembered Wi-Fi networks are read by the key names "
+          "other tools document (mac_apt); the reading is not checked against macOS's own list on a real Mac, whose "
+          "Wi-Fi files only a program with Full Disk Access can read", "a note: \"Wi-Fi networks: read by the key "
+          "names other tools document (mac_apt); not yet checked against macOS's own list on a real Mac\"",
+          "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
+    Limit("macos-wifi-update-history", "network (macOS)", "the earlier versions of the older Wi-Fi list kept in its "
+          "UpdateHistory are not read", "a note: \"UpdateHistory holds N earlier version(s) of the list: not read\"",
+          "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
     # What could not be read on this disk
     Limit("index-unread-folders", "index", "a folder the index build could not read is missing from every listing",
           "a note: \"this directory could not be read when the index was built\"; X-Cdexp-Unread in the API",

@@ -342,3 +342,135 @@ def test_a_large_plist_that_fails_part_way_is_not_kept(tmp_path, monkeypatch):
         tracemalloc.stop()
     assert peak < 12 << 20, peak
     assert sum("cut" in n and "not read" in n for n in found["notes"]) == 10
+
+
+def _ns_of(*when):
+    return int((datetime(*when) - datetime(1970, 1, 1)).total_seconds()) * 10 ** 9
+
+
+KNOWN = {   # the newer list, in the shape mac_apt reads (macOS 11 and later); every name and place is made up
+    "wifi.network.ssid.Example Cafe": {
+        "SSID": b"Example Cafe", "SupportedSecurityTypes": "WPA2 Personal", "AddReason": "Manual",
+        "AddedAt": datetime(2026, 1, 2, 3, 4, 5), "UpdatedAt": datetime(2026, 2, 1, 0, 0, 0),
+        "JoinedByUserAt": datetime(2026, 1, 2, 3, 4, 6), "JoinedBySystemAt": datetime(2026, 3, 1, 8, 0, 0),
+        "LastDiscoveredAt": datetime(2026, 3, 2, 9, 0, 0),
+        "BSSList": [{"BSSID": "02:00:5e:10:00:01", "LastAssociatedAt": datetime(2026, 3, 1, 8, 0, 1),
+                     "Location": {"LocationLatitude": 51.5, "LocationLongitude": -0.12, "LocationAccuracy": 35.0,
+                                  "LocationTimestamp": datetime(2026, 3, 1, 7, 59, 0)}}],
+        "__OSSpecific__": {"ChannelHistory": [{"Channel": 36, "Timestamp": datetime(2026, 3, 1, 8, 0, 2)}],
+                           "BSSIDList": [{"LEAKY_AP_BSSID": "02:00:5e:10:00:02"}],
+                           "CaptiveProfile": {"CaptiveNetwork": True}, "TemporarilyDisabled": False},
+        "SomethingNew": 1},
+    "wifi.network.ssid.\\xff": {"SSID": b"\xffnet\x1b[31m", "AddedAt": datetime(2026, 4, 1)},
+}
+AIRPORT_PLIST = {"Version": 2500, "PreferredOrder": ["wifi.ssid.486f6d65", "wifi.ssid.4f6c64"],
+                 "KnownNetworks": {
+                     "wifi.ssid.4f6c64": {"SSIDString": "Old", "SecurityType": "Open",
+                                          "LastConnected": datetime(2019, 5, 6, 7, 8, 9),
+                                          "PossiblyHiddenNetwork": True,
+                                          "BSSIDHistory": [{"BSSID": "02:00:5e:10:00:03",
+                                                            "Timestamp": datetime(2019, 5, 6, 7, 8, 10)}]},
+                     "wifi.ssid.486f6d65": {"SSID": b"Home", "SSIDString": "Home", "SecurityType": "WPA2 Personal",
+                                            "AddedAt": datetime(2018, 1, 1)}},
+                 "UpdateHistory": [{"Timestamp": datetime(2019, 1, 1), "Previous": {}}]}
+
+
+def _wifi_mac(tmp_path, monkeypatch, extra, base=CONTENTS):
+    contents = {**base, **extra}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    return _index(tmp_path, contents)
+
+
+def test_remembered_wifi_networks_from_both_lists(tmp_path, monkeypatch):
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(KNOWN, fmt=plistlib.FMT_BINARY),
+                                           macsys.AIRPORT: plistlib.dumps(AIRPORT_PLIST)})
+    (found,) = macsys.find_network(None, None, ix)
+    assert found["wifi_files"] == [macsys.WIFI_KNOWN, macsys.AIRPORT]
+    by = {n["name"][:4]: n for n in found["wifi"]}                     # plistlib writes keys sorted
+    cafe, odd, old, home = by["Exam"], by["\\xff"], by["Old"], by["Home"]
+    assert [n["file"] for n in found["wifi"]] == [macsys.WIFI_KNOWN] * 2 + [macsys.AIRPORT] * 2
+    assert (cafe["name"], cafe["security"], cafe["add_reason"], cafe["captive"], cafe["temporarily_disabled"]) == (
+        "Example Cafe", "WPA2 Personal", "Manual", True, False)
+    assert (cafe["added"], cafe["joined_by_user"], cafe["joined_by_system"], cafe["last_discovered"]) == (
+        _ns_of(2026, 1, 2, 3, 4, 5), _ns_of(2026, 1, 2, 3, 4, 6), _ns_of(2026, 3, 1, 8), _ns_of(2026, 3, 2, 9))
+    assert cafe["access_points"] == [{"bssid": "02:00:5e:10:00:01", "last_associated": _ns_of(2026, 3, 1, 8, 0, 1),
+                                      "latitude": 51.5, "longitude": -0.12, "location_accuracy": 35.0,
+                                      "location_time": _ns_of(2026, 3, 1, 7, 59)}]
+    assert cafe["other_bssids"] == ["02:00:5e:10:00:02"]
+    assert cafe["channels"] == [{"channel": 36, "time": _ns_of(2026, 3, 1, 8, 0, 2)}]
+    assert cafe["keys_not_read"] == ["SomethingNew"]                     # a key no reader knows is named, not dropped
+    assert odd["ssid_hex"] == "ff6e65741b5b33316d" and odd["name"].startswith("\\xffnet")
+    assert (old["name"], old["preferred"], old["hidden"], old["possibly_hidden"], old["last_connected"]) == (
+        "Old", 2, None, True, _ns_of(2019, 5, 6, 7, 8, 9))
+    assert old["access_points"][0]["bssid"] == "02:00:5e:10:00:03"
+    assert (home["name"], home["preferred"], home["security"]) == ("Home", 1, "WPA2 Personal")
+    assert any("UpdateHistory holds 1 earlier" in n for n in found["notes"])
+    assert macsys.UNCHECKED_WIFI in found["notes"]                       # the reading is said to be unchecked
+
+
+def test_the_older_keys_and_the_oldest_list(tmp_path, monkeypatch):
+    """The older file's keys before version 2500 (wifi.ssid.<HEX>), and RememberedNetworks (10.9 and before)."""
+    older = {"Version": 2200, "KnownNetworks": {"wifi.ssid.<4e6574>": {"SecurityType": "Open"}}}
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.AIRPORT: plistlib.dumps(older)})
+    (found,) = macsys.find_network(None, None, ix)
+    assert [n["name"] for n in found["wifi"]] == ["Net"]
+    oldest = {"Version": 14, "RememberedNetworks": [{"SSIDString": "Lab", "SecurityType": "WEP",
+                                                     "LastConnected": datetime(2013, 1, 1)}, "junk"]}
+    (tmp_path / "b").mkdir()
+    ix = _wifi_mac(tmp_path / "b", monkeypatch, {macsys.AIRPORT: plistlib.dumps(oldest)})
+    (found,) = macsys.find_network(None, None, ix)
+    assert [(n["name"], n["last_connected"]) for n in found["wifi"]] == [("Lab", _ns_of(2013, 1, 1))]
+    assert any("1 entries are not networks" in n for n in found["notes"])
+
+
+def test_a_volume_with_only_a_wifi_list_and_damaged_lists(tmp_path, monkeypatch):
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(KNOWN)}, base={})
+    (found,) = macsys.find_network(None, None, ix)
+    assert found["artifact"] == macsys.WIFI_KNOWN and len(found["wifi"]) == 2 and found["services"] == []
+    (tmp_path / "b").mkdir()
+    ix = _wifi_mac(tmp_path / "b", monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(["x"]),
+                                                 macsys.AIRPORT: b"bplist00\xff"})
+    (found,) = macsys.find_network(None, None, ix)
+    assert found["wifi"] == [] and found["wifi_files"] == []
+    assert any("known-networks.plist: not a dictionary" in n for n in found["notes"])
+    assert any("airport.preferences.plist: not read" in n for n in found["notes"])
+
+
+def test_a_network_lists_a_bounded_number_of_access_points(tmp_path, monkeypatch):
+    many = {"wifi.network.ssid.Busy": {"SSID": b"Busy", "BSSList": [
+        {"BSSID": f"02:00:5e:00:{i // 256:02x}:{i % 256:02x}"} for i in range(macsys.MAX_BSS + 5)]}}
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(many)})
+    (found,) = macsys.find_network(None, None, ix)
+    (busy,) = found["wifi"]
+    assert len(busy["access_points"]) == macsys.MAX_BSS and busy["access_points_count"] == macsys.MAX_BSS + 5
+    assert f"... {macsys.MAX_BSS + 5} access points in all" in "\n".join(cli.mac_network_lines(found))
+
+
+def test_the_network_command_shows_wifi_safely(tmp_path, monkeypatch, capsys):
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(KNOWN)})
+    monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([], False))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=ix,
+                                    close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli.cmd_network(types.SimpleNamespace(json=False))
+    out = capsys.readouterr().out
+    assert f"Wi-Fi networks:  2 remembered ({macsys.WIFI_KNOWN})" in out
+    assert "'Example Cafe': security WPA2 Personal  [captive portal]" in out
+    assert "access point 02:00:5e:10:00:01, last joined 2026-03-01T08:00:01Z" in out
+    assert "the Mac at 51.5, -0.12 (within 35.0 m)" in out
+    assert "\x1b" not in out and "SSID bytes ff6e65741b5b33316d" in out     # a crafted name prints no escape code
+
+
+def test_no_wifi_list_gives_an_empty_list(mac):
+    (found,) = macsys.find_network(None, None, mac)
+    assert found["wifi"] == [] and found["wifi_files"] == [] and macsys.UNCHECKED_WIFI not in found["notes"]
+
+
+def test_the_backup_copy_of_the_older_list_is_read(tmp_path, monkeypatch):
+    """The virtual Mac keeps com.apple.airport.preferences.plist.backup beside the list: an earlier copy."""
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.AIRPORT: plistlib.dumps({"Version": 7200, "PreferredOrder": []}),
+                                           macsys.AIRPORT_BACKUP: plistlib.dumps(AIRPORT_PLIST)})
+    (found,) = macsys.find_network(None, None, ix)
+    assert found["wifi_files"] == [macsys.AIRPORT, macsys.AIRPORT_BACKUP]
+    assert {n["name"] for n in found["wifi"]} == {"Home", "Old"}
+    assert {n["file"] for n in found["wifi"]} == {macsys.AIRPORT_BACKUP}

@@ -2129,10 +2129,38 @@ build 26A434): its disk read with the VM stopped, against what Apple's tools gav
   -listnetworkserviceorder` lists only the first; both MAC addresses as `networksetup -listallhardwareports`; the
   lease as `ipconfig getpacket en0` (address, router, 1,800 s), its start in UTC at the VM's boot.
 
-Not checked, so not read: remembered Wi-Fi networks (the virtual Mac has no Wi-Fi, and its airport preferences hold
-none). macOS keeps no registry of USB devices; `usb` says so on a Mac volume.
+Not checked, so not read at first: remembered Wi-Fi networks (the virtual Mac has no Wi-Fi, and its airport
+preferences hold none). Read since from the documented key names: entry 100. macOS keeps no registry of USB devices; `usb` says so on a Mac volume.
 
-## 100. Open questions
+## 100. Remembered Wi-Fi networks, without a real list to check against (2026-11-22)
+
+macOS keeps the networks it remembers in `/Library/Preferences/com.apple.wifi.known-networks.plist` (macOS 11 and
+later) and, before that and beside it, in `/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist`.
+`network` reads both now (`macsys._wifi`), by the key names mac_apt's `airport_preferences` plugin reads.
+
+- **The newer list:** a dictionary of networks keyed by `wifi.network.ssid.NAME`. Each has `SSID` (bytes),
+  `SupportedSecurityTypes`, `AddReason`, the dates `AddedAt`, `UpdatedAt`, `JoinedByUserAt`, `JoinedBySystemAt` and
+  `LastDiscoveredAt`, a `BSSList` of access points (`BSSID`, `LastAssociatedAt`, and a `Location` with latitude,
+  longitude, accuracy and time), and `__OSSpecific__` (`ChannelHistory`, `BSSIDList` of other access points,
+  `CaptiveProfile`, `TemporarilyDisabled`).
+- **The older list:** `Version`, `KnownNetworks` keyed by `wifi.ssid.HEX` (version 2500 and later) or
+  `wifi.ssid.<HE X>` (before), `PreferredOrder` (those keys in order), and before version 15 a `RememberedNetworks`
+  array. Each network has `SSIDString`, `SecurityType`, `LastConnected`, `BSSIDHistory` (version 1900),
+  `ChannelHistory` and flags. `UpdateHistory` keeps earlier versions; they are not read yet, and a note says so.
+
+**What was checked:**
+- **The virtual Mac,** its disk read with the VM stopped. It has the older list and its `.backup` copy, and no newer
+  list. The older list is version 7200, an empty `PreferredOrder`, no `KnownNetworks`. `network` reads 0 networks.
+- **The tests,** made-up networks in each shape: a name that is not UTF-8 and carries an escape code (shown in hex,
+  printed escaped), a key no reader knows (named), access points past the cap (counted).
+
+**What was not checked:** a real list. This MacBook has 38 remembered networks (`networksetup
+-listpreferredwirelessnetworks`), but macOS's privacy protection refuses both files to every program without Full
+Disk Access, root included (`install: Operation not permitted` under sudo). The owner declined giving Terminal that
+access, since Terminal starts the agents. Until a real list is read, each finding that lists networks says so (limit
+`macos-wifi-unchecked`). Whether the newer list records the order `networksetup` gives is not known.
+
+## 101. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

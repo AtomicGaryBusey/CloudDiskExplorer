@@ -15,12 +15,18 @@ Mac volume, as winsys.py reads Windows' registry and linuxusers.py and linuxnet.
   manual addresses, DNS servers), in the current set's order; each interface's MAC address
   (/Library/Preferences/SystemConfiguration/NetworkInterfaces.plist); and the DHCP leases
   (/private/var/db/dhcpclient/leases/INTERFACE.plist: the address, when the lease began and for how long, the
-  router's address and MAC).
+  router's address and MAC); and the remembered Wi-Fi networks: /Library/Preferences/com.apple.wifi.known-networks.plist
+  (macOS 11 and later: each network's SSID, security, when it was added, updated, last joined by the user and by the
+  system, and its access points with when each was last joined and where the Mac was), and the older
+  /Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist (`KnownNetworks` and its
+  `PreferredOrder`, or the oldest `RememberedNetworks`), and its .backup copy. The key names are as mac_apt's airport_preferences plugin
+  (Yogesh Khatri) reads them.
 
 Times in a plist are UTC. Checked on a macOS 27.0.1 virtual Mac against sw_vers, scutil, dscl, id, networksetup and
 ipconfig (docs/research-log.md 99). A user's groups are worked out as `id` gives them: the groups naming it, its
-primary group, the built-in everyone and localaccounts, and the groups nesting those (`nestedgroups`). Not read yet:
-remembered Wi-Fi networks (no Wi-Fi on that Mac to check against).
+primary group, the built-in everyone and localaccounts, and the groups nesting those (`nestedgroups`). The Wi-Fi
+lists are not checked against a real Mac yet: that Mac has no Wi-Fi, and macOS's privacy protection keeps the files
+from every program not given Full Disk Access (limits.py, macos-wifi-unchecked).
 """
 
 from __future__ import annotations
@@ -39,10 +45,15 @@ INSTALL_HISTORY = "/Library/Receipts/InstallHistory.plist"
 LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow.plist"
 DSLOCAL = "/private/var/db/dslocal/nodes/Default"
 LEASES = "/private/var/db/dhcpclient/leases"
+WIFI_KNOWN = "/Library/Preferences/com.apple.wifi.known-networks.plist"
+AIRPORT = "/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist"
+AIRPORT_BACKUP = AIRPORT + ".backup"    # an earlier copy macOS keeps beside it (the virtual Mac has both)
 MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
 XML_COLLECT = 256 << 10         # an XML plist larger than this has its parser's reference cycle collected
 MAX_RECORDS = 2000              # user or group records read from the local directory
 MAX_LEASES = 64
+MAX_NETWORKS = 2000             # remembered Wi-Fi networks listed from one file (all are counted)
+MAX_BSS = 100                   # a network's access points, or channels, listed (all are counted)
 MAX_OTHER_MEMBERS = 1000        # a group's names that are no local account, listed (all are counted)
 SERVICE_ACCOUNT_UID = 500       # below it, and names starting with "_": macOS's own accounts
 # everyone and localaccounts: their records name no member; opendirectoryd puts every local account in both
@@ -391,11 +402,151 @@ def _service(service_id: str, service: dict) -> dict:
             "dns": strings(dns, "ServerAddresses"), "search": strings(dns, "SearchDomains")}
 
 
+UNCHECKED_WIFI = ("Wi-Fi networks: read by the key names other tools document (mac_apt); not yet checked against "
+                  "macOS's own list on a real Mac")
+WIFI_KEYS = {"SSID", "SSIDString", "SupportedSecurityTypes", "SecurityType", "AddedAt", "UpdatedAt", "JoinedByUserAt",
+             "JoinedBySystemAt", "LastDiscoveredAt", "LastConnected", "LastAutoJoinAt", "LastManualJoinAt",
+             "AddReason", "HiddenNetwork", "PossiblyHiddenNetwork", "PersonalHotspot", "Disabled",
+             "TemporarilyDisabled", "Captive", "BSSList", "BSSIDHistory", "ChannelHistory", "__OSSpecific__"}
+
+
+def _ssid(value, key: str) -> tuple[str | None, str | None]:
+    """(name, hex): a network's SSID as text, with its bytes in hex when they are not UTF-8 (an SSID is any 32
+    bytes). Without an SSID value, the name is taken from the key: wifi.ssid.HEX, wifi.ssid.<HE X> or
+    wifi.network.ssid.NAME."""
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            return bytes(value).decode("utf-8"), None
+        except UnicodeDecodeError:
+            return bytes(value).decode("utf-8", "backslashreplace"), bytes(value).hex()
+    if isinstance(value, str):
+        return value, None
+    for prefix in ("wifi.network.ssid.", "wifi.ssid."):
+        if key.startswith(prefix):
+            rest = key[len(prefix):]
+            if prefix == "wifi.ssid.":
+                try:
+                    return _ssid(bytes.fromhex(rest.strip("<>").replace(" ", "")), "")
+                except ValueError:
+                    pass
+            return rest, None
+    return None, None
+
+
+def _flag(value) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _security(value):
+    if isinstance(value, (str, int)) and not isinstance(value, bool):
+        return value
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, (str, int)) and not isinstance(v, bool)] or None
+    return None
+
+
+def _real(value) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _wifi_network(key: str, net: dict, source: str) -> dict:
+    """One remembered network, from either file."""
+    # The SSID's own bytes first (the newer file's SSID; the older file's SSID too, beside its SSIDString text)
+    name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
+    specific = net.get("__OSSpecific__") if isinstance(net.get("__OSSpecific__"), dict) else {}
+    bss, history = [], []
+    for item in net.get("BSSList") if isinstance(net.get("BSSList"), list) else []:
+        if isinstance(item, dict):
+            where = item.get("Location") if isinstance(item.get("Location"), dict) else {}
+            bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("LastAssociatedAt")),
+                        "latitude": _real(where.get("LocationLatitude")),
+                        "longitude": _real(where.get("LocationLongitude")),
+                        "location_accuracy": _real(where.get("LocationAccuracy")),
+                        "location_time": _ns(where.get("LocationTimestamp"))})
+    for item in net.get("BSSIDHistory") if isinstance(net.get("BSSIDHistory"), list) else []:
+        if isinstance(item, dict):            # the older file: an access point and when it was joined
+            bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("Timestamp")),
+                        "latitude": None, "longitude": None, "location_accuracy": None, "location_time": None})
+    for item in specific.get("BSSIDList") if isinstance(specific.get("BSSIDList"), list) else []:
+        if isinstance(item, dict) and _str(item.get("LEAKY_AP_BSSID")):
+            history.append(item["LEAKY_AP_BSSID"])
+    channels = []
+    for source_list in (net.get("ChannelHistory"), specific.get("ChannelHistory")):
+        for item in source_list if isinstance(source_list, list) else []:
+            if isinstance(item, dict):
+                channels.append({"channel": _int(item.get("Channel")), "time": _ns(item.get("Timestamp"))})
+    captive = specific.get("CaptiveProfile") if isinstance(specific.get("CaptiveProfile"), dict) else {}
+    return {"name": name, "ssid_hex": raw, "key": key, "file": source,
+            "security": _security(net.get("SupportedSecurityTypes", net.get("SecurityType"))),
+            "added": _ns(net.get("AddedAt")), "updated": _ns(net.get("UpdatedAt")),
+            "joined_by_user": _ns(net.get("JoinedByUserAt")), "joined_by_system": _ns(net.get("JoinedBySystemAt")),
+            "last_connected": _ns(net.get("LastConnected")), "last_auto_join": _ns(net.get("LastAutoJoinAt")),
+            "last_manual_join": _ns(net.get("LastManualJoinAt")), "last_discovered": _ns(net.get("LastDiscoveredAt")),
+            "add_reason": _str(net.get("AddReason")),
+            "hidden": _flag(net.get("HiddenNetwork")), "possibly_hidden": _flag(net.get("PossiblyHiddenNetwork")),
+            "personal_hotspot": _flag(net.get("PersonalHotspot")),
+            "captive": _flag(captive.get("CaptiveNetwork")) if captive else _flag(net.get("Captive")),
+            "disabled": _flag(net.get("Disabled")),
+            "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
+            "preferred": None,
+            "access_points": bss[:MAX_BSS], "access_points_count": len(bss),
+            "other_bssids": history[:MAX_BSS], "other_bssids_count": len(history),
+            "channels": channels[:MAX_BSS], "channels_count": len(channels),
+            "keys_not_read": sorted(k[:64] for k in net if isinstance(k, str) and k not in WIFI_KEYS)[:50]}
+
+
+def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
+    """(networks, files read): the remembered Wi-Fi networks of both lists, the newer first."""
+    networks, read = [], []
+    for path in (WIFI_KNOWN, AIRPORT, AIRPORT_BACKUP):
+        row = _live(index, path)
+        plist = _plist(volume, disk, row, notes)
+        if row is None:
+            continue
+        if not isinstance(plist, dict):
+            if plist is not None:
+                notes.append(f"{row['path']}: not a dictionary: not read")
+            continue
+        read.append(row["path"])
+        order = []
+        if path == WIFI_KNOWN:
+            entries = list(plist.items())
+        else:
+            known = plist.get("KnownNetworks")
+            remembered = plist.get("RememberedNetworks")
+            if isinstance(known, dict):
+                entries = list(known.items())
+            elif isinstance(remembered, list):          # Mac OS X 10.9 and before
+                entries = [("", item) for item in remembered]
+            else:
+                entries = []
+            order = [k for k in plist.get("PreferredOrder") or [] if isinstance(k, str)] \
+                if isinstance(plist.get("PreferredOrder"), list) else []
+            updates = plist.get("UpdateHistory")
+            if isinstance(updates, list) and updates:
+                notes.append(f"{row['path']}: UpdateHistory holds {len(updates)} earlier version(s) of the list: not "
+                             f"read")
+        found = [(str(k), v) for k, v in entries if isinstance(v, dict)]
+        if len(found) < len(entries):
+            notes.append(f"{row['path']}: {len(entries) - len(found)} entries are not networks: not read")
+        if len(found) > MAX_NETWORKS:
+            notes.append(f"{row['path']}: {len(found)} networks: only the first {MAX_NETWORKS} are listed")
+        rank = {k: i + 1 for i, k in reversed(list(enumerate(order)))}
+        for key, net in found[:MAX_NETWORKS]:
+            network = _wifi_network(key, net, row["path"])
+            network["preferred"] = rank.get(key)
+            networks.append(network)
+    if networks:
+        notes.append(UNCHECKED_WIFI)
+    return networks, read
+
+
 def find_network(volume, disk, index) -> list[dict]:
     """The network settings of the macOS on the volume: [] when it has none of their files."""
     prefs_row, interfaces_row = _live(index, PREFERENCES), _live(index, INTERFACES)
     lease_rows, _ = _children(index, LEASES, MAX_LEASES, [])
-    if prefs_row is None and interfaces_row is None and not lease_rows:
+    if prefs_row is None and interfaces_row is None and not lease_rows and \
+            all(_live(index, p) is None for p in (WIFI_KNOWN, AIRPORT, AIRPORT_BACKUP)):
         return []
     notes: list = []
     prefs = _plist(volume, disk, prefs_row, notes)
@@ -433,5 +584,8 @@ def find_network(volume, disk, index) -> list[dict]:
                        "end": start + length * 1_000_000_000 if start is not None and length is not None else None,
                        "router": _str(lease.get("RouterIPAddress")), "router_mac": _mac(lease.get("RouterHardwareAddress")),
                        "file": row["path"]})
-    return [{"system": "macos", "artifact": PREFERENCES if prefs_row is not None else INTERFACES, **_names(prefs),
-             "services": services, "interfaces": interfaces, "leases": leases, "notes": notes}]
+    wifi, wifi_files = _wifi(volume, disk, index, notes)
+    artifact = PREFERENCES if prefs_row is not None else INTERFACES if interfaces_row is not None else \
+        (wifi_files[0] if wifi_files else LEASES)
+    return [{"system": "macos", "artifact": artifact, **_names(prefs), "services": services,
+             "interfaces": interfaces, "leases": leases, "wifi": wifi, "wifi_files": wifi_files, "notes": notes}]

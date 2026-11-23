@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `network` reads a Mac's remembered Wi-Fi networks (2026-11-22)
+`network` on a Mac volume now lists its remembered Wi-Fi networks, from both of macOS's lists:
+- **`com.apple.wifi.known-networks.plist`** (macOS 11 and later): each network's name, security, and when it was
+  added, updated, and last joined by the user and by the system. Its access points too, each with when it was last
+  joined and, where macOS recorded it, where the Mac was.
+- **The older airport preferences and their `.backup` copy:** each network's place in the preferred order, when it
+  was last connected, and its access points.
+
+A name that is not UTF-8 is shown with its bytes in hex, and a key the reader does not know is named. The key names
+come from mac_apt's documentation of the files. The reading is not yet checked against a real Mac's own list, since
+macOS's privacy protection keeps both files from any program without Full Disk Access. A note says so on every
+finding that lists networks. The virtual Mac, which has no Wi-Fi, reads as 0 networks (research log 100).
+
 ### `system`, `accounts` and `network` read macOS (2026-11-22)
 On a Mac volume these three found nothing before, since they read only Windows' hives and a Linux root's /etc.
 They now read macOS's own files (`cdexp/macsys.py`):
@@ -18,8 +31,8 @@ They now read macOS's own files (`cdexp/macsys.py`):
 - **`usb`:** on a Mac, it says that macOS keeps no registry of USB devices, and to look in the unified logs.
 
 Checked on a macOS 27.0.1 virtual Mac against `sw_vers`, `scutil`, `dscl`, `id`, `networksetup` and `ipconfig`.
-Every value matched, and so did the same 16 groups `id` gave (research log 99). Remembered Wi-Fi networks are not
-read yet: no Mac with Wi-Fi was at hand to check them against.
+Every value matched, and so did the same 16 groups `id` gave (research log 99). Remembered Wi-Fi networks followed
+the same day (above).
 
 ### The examination record names the libraries used (2026-11-22)
 Each line of a case's record now names the versions of the libraries its build read data with, as a digest. The
