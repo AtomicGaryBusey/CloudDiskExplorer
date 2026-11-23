@@ -5,6 +5,9 @@
 # -File \\Mac\Home\AzureVhdExplorer\tests\fixtures\make-evtx-windows.ps1), in Windows PowerShell 5.1 (Write-EventLog).
 # Prints each event's ID and the UTC time just before it was written, for the test to check against.
 $ErrorActionPreference = 'Stop'
+# Each event names the computer that wrote it, and the log is committed: run it only on a computer renamed to a
+# neutral CDEXP-... name (the owner renames the VM; an agent may not), never under the owner's own machine name.
+if ($env:COMPUTERNAME -notmatch '^CDEXP-') { throw "the computer is named $($env:COMPUTERNAME), not CDEXP-...: rename it first" }
 $out = '\\Mac\Home\AzureVhdExplorer\.cache\vm'
 $log = 'CdexpTest'
 New-Item -ItemType Directory -Force C:\cdexp-scratch | Out-Null

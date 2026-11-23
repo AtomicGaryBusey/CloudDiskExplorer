@@ -124,7 +124,7 @@ assign letter=U
 
     $manifest.volumes[$r] = [ordered]@{
         revision = $revision
-        filesystem = (Get-Volume U | Select-Object * | Out-String)
+        filesystem = ((Get-Volume U | Select-Object * | Out-String) -replace [regex]::Escape($env:COMPUTERNAME), 'WIN11-VM')   # no machine name in a fixture
         fsutil = (fsutil fsinfo volumeinfo U: | Out-String)
         files = @(Streams "U:\")
     }
