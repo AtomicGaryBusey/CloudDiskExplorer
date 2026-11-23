@@ -231,3 +231,28 @@ def test_a_failing_reader_is_an_error_finding(mac, monkeypatch):
     (found,) = winsys._macos("network", None, None, mac)
     assert found["system"] == "macos" and found["error"].startswith("ZeroDivisionError")
     assert cli.network_lines(found)[1] == "  error: ZeroDivisionError: division by zero"
+
+
+def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch):
+    """The commit security review of 834437fa: a crafted directory of many groups nested in a chain made the
+    membership search quadratic per user (billions of steps for 2,000 of each). Built once, it is a walk; and a
+    group's lists past MAX_MEMBERS are cut, said so."""
+    import time
+
+    contents = {k: v for k, v in CONTENTS.items() if "/groups/" not in k}
+    n = 1500
+    for i in range(n):
+        contents[f"{DS}/groups/g{i:04}.plist"] = _group(f"g{i}", 1000 + i, f"G{i}",
+                                                       users=["examiner"] + [f"u{j}" for j in range(400)]
+                                                       if i == 0 else (), nested=[f"G{i - 1}"] if i else ())
+    for i in range(400):    # every account starts the chain: before the fix, about a minute here (0.1 s after)
+        contents[f"{DS}/users/u{i:03}.plist"] = _user(f"u{i}", 600 + i, guid=f"U{i}")
+    contents[f"{DS}/groups/big.plist"] = _group("big", 5000, "G-BIG", users=[f"x{i}" for i in range(macsys.MAX_MEMBERS + 5)])
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    ix = _index(tmp_path, contents)
+    start = time.monotonic()
+    (found,) = macsys.find_accounts(None, None, ix)
+    assert time.monotonic() - start < 10
+    me = next(u for u in found["users"] if u["name"] == "examiner")
+    assert len(me["groups"]) == n and me["groups_direct"] == ["g0"]          # every group of the chain, once
+    assert any(f"more than {macsys.MAX_MEMBERS} users" in note for note in found["notes"])
