@@ -31,12 +31,10 @@ from every program not given Full Disk Access (limits.py, macos-wifi-unchecked).
 
 from __future__ import annotations
 
-import gc
 import itertools
-import plistlib
 from datetime import datetime, timezone
 
-from . import files
+from . import files, plists
 
 SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
 PREFERENCES = "/Library/Preferences/SystemConfiguration/preferences.plist"
@@ -50,7 +48,6 @@ WIFI_KNOWN = "/Library/Preferences/com.apple.wifi.known-networks.plist"
 AIRPORT = "/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist"
 AIRPORT_BACKUP = AIRPORT + ".backup"    # an earlier copy macOS keeps beside it (the virtual Mac has both)
 MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
-XML_COLLECT = 256 << 10         # an XML plist larger than this has its parser's reference cycle collected
 MAX_RECORDS = 2000              # user or group records read from the local directory
 MAX_LEASES = 64
 MAX_NETWORKS = 2000             # remembered Wi-Fi networks listed from one file (all are counted)
@@ -88,21 +85,11 @@ def _plist(volume, disk, row, notes: list):
     if (row["size"] or 0) > MAX_PLIST:
         notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_PLIST}: not read")
         return None
-    raw = b""
     try:
-        raw = b"".join(files.stream(volume, disk, row))
-        return plistlib.loads(raw)
+        return plists.loads(b"".join(files.stream(volume, disk, row)))   # a large XML one's parser freed (plists.py)
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {type(exc).__name__}: {str(exc)[:200]}")
         return None
-    finally:
-        if len(raw) > XML_COLLECT and not raw.startswith(b"bplist"):
-            # plistlib's XML parser and its expat handlers refer to each other, so every value parsed stays until the
-            # cycle collector runs, which strings do not prompt: 30 groups of 50,000 nesting entries held 145 MiB
-            # after the call (the commit security review of 0c1b764a). Collected after each large one, a plist that
-            # failed part way included (the review of 557c30b7): by `finally` the exception and its traceback are
-            # gone, so what the parser held can be freed.
-            gc.collect()
 
 
 def _str(value) -> str | None:
@@ -194,7 +181,7 @@ def _policy(record: dict, notes: list, name: str) -> dict:
     if not isinstance(raw, (bytes, bytearray)):
         return {}
     try:
-        data = plistlib.loads(bytes(raw))
+        data = plists.loads(bytes(raw))
     except Exception as exc:
         notes.append(f"{name}: accountPolicyData not read: {type(exc).__name__}")
         return {}

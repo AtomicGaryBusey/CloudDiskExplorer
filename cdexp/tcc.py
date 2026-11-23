@@ -26,8 +26,9 @@ binary format of Apple's Security framework (requirement blobs, magic 0xfade0c00
 
 from __future__ import annotations
 
-import plistlib
 import struct
+
+from . import plists
 
 SYSTEM_DB = "/Library/Application Support/com.apple.TCC/TCC.db"
 SUFFIX = "/Library/Application Support/com.apple.TCC/TCC.db"
@@ -223,7 +224,7 @@ def container_of(path: str) -> str | None:
 def container_uid(metadata: bytes) -> int | None:
     """The uid a tccd container belongs to, from its .com.apple.containermanagerd.metadata.plist."""
     try:
-        found = plistlib.loads(metadata).get("MCMMetadataOwnership", {}).get("uid")
+        found = plists.loads(metadata).get("MCMMetadataOwnership", {}).get("uid")
     except Exception:
         return None
     return found if isinstance(found, int) else None
@@ -232,7 +233,7 @@ def container_uid(metadata: bytes) -> int | None:
 def user_record(raw: bytes) -> tuple[int, str] | None:
     """(uid, name) of a local account, from its /private/var/db/dslocal/nodes/Default/users/NAME.plist."""
     try:
-        record = plistlib.loads(raw)
+        record = plists.loads(raw)
         name, uid = record.get("name", [None])[0], int(record.get("uid", [None])[0])
     except Exception:
         return None

@@ -539,7 +539,7 @@ def _time_note(finding: dict, written_ns: int | None, what: str) -> None:
 def ios(volume, disk, index) -> dict | None:
     """An iOS device's zone: the localtime link under /private/var/db/timezone (or /db/timezone on the data volume
     alone) and the Settings app's date and time preferences."""
-    import plistlib
+    from . import plists
 
     for base in ("/private/var", ""):
         link = _lookup(index, f"{base}/db/timezone/localtime")
@@ -558,7 +558,7 @@ def ios(volume, disk, index) -> dict | None:
     if prefs is not None and prefs["kind"] == "file" and prefs["size"] <= MAX_SMALL_FILE:
         finding["settings"] = prefs["path"]
         try:
-            data = plistlib.loads(_read(volume, disk, prefs, MAX_SMALL_FILE))
+            data = plists.loads(_read(volume, disk, prefs, MAX_SMALL_FILE))
         except Exception:   # plistlib raises several kinds on a damaged or crafted plist
             finding["notes"].append(f"{prefs['path']} could not be read as a property list")
             data = {}

@@ -22,7 +22,6 @@ import bz2
 import errno
 import io
 import lzma
-import plistlib
 import struct
 import threading
 import zlib
@@ -30,6 +29,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from . import plists
 from .blob import RemoteError
 
 SECTOR = 512
@@ -264,7 +264,7 @@ class UdifDisk(io.RawIOBase):
             raise UdifError("no XML property list (a DMG with only a resource fork is not supported yet)")
         fh.seek(xml_offset)
         try:
-            plist = plistlib.loads(fh.read(xml_length))
+            plist = plists.loads(fh.read(xml_length))
         except Exception as exc:
             raise UdifError(f"unreadable property list: {exc}") from None
         chunks: list[Chunk] = []

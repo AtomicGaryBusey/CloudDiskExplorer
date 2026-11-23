@@ -15,9 +15,7 @@
 
 from __future__ import annotations
 
-import plistlib
-
-from . import bookmark
+from . import bookmark, plists
 from .persistence import unarchive
 
 FOLDER = "Library/Application Support/com.apple.sharedfilelist"
@@ -77,7 +75,7 @@ def shared_list(raw: bytes) -> list[dict]:
 
 def finder(raw: bytes) -> list[dict]:
     """The Finder's recent folders and Go to Folder entries: {list, position, name, ...target}."""
-    p = plistlib.loads(raw)
+    p = plists.loads(raw)
     if not isinstance(p, dict):
         return []
     out = []

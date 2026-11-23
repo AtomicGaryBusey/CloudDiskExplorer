@@ -25,7 +25,6 @@ from __future__ import annotations
 import errno
 import io
 import os
-import plistlib
 import struct
 import stat
 import threading
@@ -33,6 +32,7 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 
+from . import plists
 from .blob import RemoteError
 
 SECTOR = 512
@@ -238,7 +238,7 @@ class SparseBundleDisk(_BandDisk):
         finally:
             fh.close()
         try:
-            plist = plistlib.loads(raw)
+            plist = plists.loads(raw)
         except Exception as exc:
             raise SparseError(f"unreadable Info.plist: {exc}") from None
         if plist.get("diskimage-bundle-type") != "com.apple.diskimage.sparsebundle":

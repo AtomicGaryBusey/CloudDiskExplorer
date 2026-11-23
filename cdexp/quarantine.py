@@ -19,8 +19,9 @@ mail attachment, message attachment, calendar attachment, other attachment); 0 s
 
 from __future__ import annotations
 
-import plistlib
 from datetime import datetime, timezone
+
+from . import plists
 
 ATTRIBUTE = "com.apple.quarantine"
 WHERE_FROMS = "com.apple.metadata:kMDItemWhereFroms"
@@ -53,7 +54,7 @@ def parse_attribute(raw: bytes) -> dict | None:
 
 def _plist(raw: bytes):
     try:
-        return plistlib.loads(raw)
+        return plists.loads(raw)
     except Exception:
         return None
 

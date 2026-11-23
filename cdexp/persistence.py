@@ -26,6 +26,8 @@ from __future__ import annotations
 import plistlib
 import shlex
 
+from . import plists
+
 COCOA_EPOCH = 978_307_200
 MAX_PLIST = 1 << 20
 MAX_BTM = 16 << 20
@@ -47,7 +49,7 @@ SCHEDULE_KEYS = ("StartInterval", "StartCalendarInterval", "WatchPaths", "QueueD
 
 def load_plist(raw: bytes):
     try:
-        return plistlib.loads(raw)
+        return plists.loads(raw)
     except Exception:
         return None
 

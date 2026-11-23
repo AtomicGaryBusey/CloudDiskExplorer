@@ -956,10 +956,9 @@ the owner on 2026-10-27.
   (`apple.MergedFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk; every analysis reading files there pays it once. Opening a file by its index
   row without the full merge would avoid it.
-  Memory, found 2026-11-22: plistlib's XML parser holds every value it parsed until a cycle collection (its expat
-  handlers refer back to it), which a string-heavy plist does not prompt. macsys collects after each XML plist over
-  256 KiB; persistence, installs, recent, quarantine, tcc, timezone and the other readers of evidence plists do not
-  yet. Measure on a large crafted plist, then share one loader. *Fixture:* pull
+  ~~Memory, found 2026-11-22: plistlib's XML parser holds every value it parsed until a cycle collection~~ (done
+  2026-11-22: one loader, `cdexp/plists.py`, for every plist read; ten parses of a 4.5 MiB XML plist held 91 MiB
+  with plistlib alone and under 8 MiB through it; a test fails if any reader parses with plistlib directly). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a

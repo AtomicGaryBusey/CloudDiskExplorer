@@ -1024,10 +1024,10 @@ def read_statedump(chunk: bytes) -> dict:
     title = bytes(chunk[200:264]).split(b"\0")[0].decode("utf-8", "replace")
     data = bytes(chunk[264:264 + size])
     if kind == 1:
-        import plistlib
+        from . import plists
 
         try:
-            value = plistlib.loads(data)
+            value = plists.loads(data)
             text = value if isinstance(value, str) else _bounded_repr(value)
         except Exception:
             text = f"<{size} bytes, not a property list>"

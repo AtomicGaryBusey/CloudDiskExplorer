@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
-import plistlib
 from datetime import datetime, timezone
 from urllib.parse import unquote
+
+from . import plists
 
 HISTORY = "/Library/Receipts/InstallHistory.plist"
 RECEIPTS = ("/private/var/db/receipts", "/Library/Apple/System/Library/Receipts")
@@ -34,7 +35,7 @@ def _str(value) -> str | None:
 
 def history(raw: bytes) -> list[dict]:
     """InstallHistory.plist's entries: {time (ns), name, version, process, content_type, packages}."""
-    entries = plistlib.loads(raw)
+    entries = plists.loads(raw)
     if not isinstance(entries, list):
         raise ValueError("not an install history (no array)")
     out = []
@@ -53,7 +54,7 @@ def history(raw: bytes) -> list[dict]:
 def receipt(raw: bytes) -> dict | None:
     """A package receipt: {package, version, time (ns), prefix, process, package_file, token}; None if not one."""
     try:
-        r = plistlib.loads(raw)
+        r = plists.loads(raw)
     except Exception:
         return None
     if not isinstance(r, dict) or not _str(r.get("PackageIdentifier")):

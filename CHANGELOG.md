@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Every plist is read through one loader (2026-11-22)
+plistlib's XML parser keeps everything it parsed in memory until Python's cycle collector next runs, and a plist of
+strings does not prompt it. Thirty 4 MiB XML plists held 274 MiB after they were parsed. The macOS `system`,
+`accounts` and `network` readers already freed that memory. Now every reader does, through one loader
+(`cdexp/plists.py`): persistence, installs, recent items, quarantine, TCC, time zones, unified logs, DMG and sparse
+bundle images. The memory is freed after an XML plist over 256 KiB, whether it parsed or failed part way. A test
+fails if any reader goes back to plistlib directly.
+
 ### `network` reads a Mac's remembered Wi-Fi networks (2026-11-22)
 `network` on a Mac volume now lists its remembered Wi-Fi networks, from both of macOS's lists:
 - **`com.apple.wifi.known-networks.plist`** (macOS 11 and later): each network's name, security, and when it was
