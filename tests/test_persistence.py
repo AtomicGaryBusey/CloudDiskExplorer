@@ -281,3 +281,18 @@ def test_a_mac_with_no_scheduled_jobs_says_nothing_of_them(tmp_path, monkeypatch
     rows = list(result.rows)
     assert {r["kind"] for r in rows} == {"launch daemon"}
     assert not any("crontab" in n for n in result.notes)
+
+
+def test_a_crafted_at_job_or_periodic_setting_does_not_hide_the_rest(tmp_path, monkeypatch):
+    """The commit security review of 9b3f375f: a time past year 9999 stopped every at job being read, and the
+    local_periodic pattern backtracked on a long line."""
+    import time
+
+    extra = {"/private/var/at/jobs/a00009ffffffff": b"#!/bin/sh\n# atrun uid=0 gid=0\n",
+             "/private/etc/periodic.conf": b"local_periodic=" + b" " * 200_000 + b"'\n"}
+    began = time.monotonic()
+    rows = list(_mac_scheduled(tmp_path, monkeypatch, extra).rows)
+    assert time.monotonic() - began < 5
+    at = {r["label"]: r for r in rows if r["kind"] == "at job"}
+    assert at["job 9 (queue a)"]["schedule"] == f"once, at minute {0xffffffff} since 1970 (past what a date can show)"
+    assert at["job 3 (queue a)"]["user"] == "anone.moose"          # the rest still read

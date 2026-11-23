@@ -73,7 +73,10 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
                                                           "job number, 8 of minutes): atrun does not run it")
         return
     queue, number, minutes = found[1], int(found[2], 16), int(found[3], 16)
-    when = datetime.datetime.fromtimestamp(minutes * 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        when = datetime.datetime.fromtimestamp(minutes * 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):     # 8 hex digits of minutes reach past year 9999 (the security review)
+        when = f"minute {minutes} since 1970 (past what a date can show)"
     header = AT_HEADER.search((reader.text(row) or "")[:4096])
     user = None
     if header:
@@ -89,9 +92,11 @@ def _periodic_folders(reader: _MacReader) -> list[str]:
     value = LOCAL_PERIODIC
     for path in PERIODIC_CONF:
         for line in (reader.text(reader.live(path)) or "").splitlines():
-            found = re.match(r"^\s*local_periodic=(['\"]?)([^'\"#]*)\1\s*(?:#.*)?$", line)
-            if found:
-                value = found[2]
+            # plain string steps, no pattern that could backtrack on a long line (the commit security review)
+            line = line[:L.MAX_LINE].strip()
+            if line.startswith("local_periodic="):
+                text = line[len("local_periodic="):].split("#", 1)[0].strip()
+                value = text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"" else text
     folders = [f for f in value.split() if f.startswith("/")]
     if len(folders) > MAX_LOCAL_FOLDERS:
         reader.notes.append(f"local_periodic names {len(folders)} folders: the first {MAX_LOCAL_FOLDERS} are read")
@@ -129,7 +134,7 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
         L._cron(reader, reader.live(CRONTAB), None, "system")
         for row in reader.children(TABS):
             if row["kind"] == "file" and not row["name"].startswith("."):
-                L._cron(reader, row, row["name"], "user")
+                part(row["path"], lambda row=row: L._cron(reader, row, row["name"], "user"))
 
     def atrun_state() -> str:
         on = overrides.get("com.apple.atrun")
@@ -157,7 +162,7 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
             if atrun is None:
                 atrun = atrun_state()
             if row["kind"] == "file" and not row["name"].startswith("."):
-                _at_job(reader, row, users, atrun)
+                part(row["path"], lambda row=row: _at_job(reader, row, users, atrun))
 
     part("cron", cron)
     part("at", at)
