@@ -13,7 +13,9 @@ measured and validated.
 - **The older airport preferences and their `.backup` copy:** each network's place in the preferred order, when it
   was last connected, and its access points.
 
-A name that is not UTF-8 is shown with its bytes in hex, and a key the reader does not know is named. The key names
+A name that is not UTF-8 is shown with its bytes in hex, and a key the reader does not know is named. Lists are
+cut at their caps before they are read, so a binary plist that shares one huge list among many networks costs no
+more than the caps (the commit security review of e71c43d8: 8.7 s for five such networks before, none after). The key names
 come from mac_apt's documentation of the files. The reading is not yet checked against a real Mac's own list, since
 macOS's privacy protection keeps both files from any program without Full Disk Access. A note says so on every
 finding that lists networks. The virtual Mac, which has no Wi-Fi, reads as 0 networks (research log 100).

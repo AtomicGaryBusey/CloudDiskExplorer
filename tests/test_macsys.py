@@ -474,3 +474,32 @@ def test_the_backup_copy_of_the_older_list_is_read(tmp_path, monkeypatch):
     assert found["wifi_files"] == [macsys.AIRPORT, macsys.AIRPORT_BACKUP]
     assert {n["name"] for n in found["wifi"]} == {"Home", "Old"}
     assert {n["file"] for n in found["wifi"]} == {macsys.AIRPORT_BACKUP}
+
+
+def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tmp_path, monkeypatch):
+    """The commit security review of e71c43d8: a binary plist stores a list once however often it is referred to, so a
+    small file could give 1,500 networks one list of 200,000 access points, and every entry was built before the cap
+    (900 million here: three lists each). Each list is cut before it is read, the file has one allowance, and a record under many keys
+    is listed once."""
+    import time
+
+    point = {"BSSID": "02:00:5e:00:00:01", "LastAssociatedAt": datetime(2026, 1, 1)}
+    shared = [point] * 200_000
+    nets = {f"wifi.network.ssid.n{i}": {"SSID": f"n{i}".encode(), "BSSList": shared,
+                                        "__OSSpecific__": {"ChannelHistory": shared, "BSSIDList": shared}}
+            for i in range(1500)}
+    one = {"SSID": b"same"}
+    nets.update({f"wifi.network.ssid.same{i}": one for i in range(500)})
+    data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
+    assert len(data) < macsys.MAX_PLIST
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
+    began = time.monotonic()
+    (found,) = macsys.find_network(None, None, ix)
+    took = time.monotonic() - began
+    assert took < 10, took
+    listed = sum(len(n["access_points"]) + len(n["other_bssids"]) + len(n["channels"]) for n in found["wifi"])
+    assert listed <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS
+    assert found["wifi"][0]["access_points_count"] == 200_000 and len(found["wifi"][0]["access_points"]) == macsys.MAX_BSS
+    assert len(found["wifi"]) == 1501                                     # the shared record once
+    assert any("499 keys share another network's record" in n for n in found["notes"])
+    assert any(f"more than {macsys.MAX_WIFI_ITEMS} access points" in n for n in found["notes"])

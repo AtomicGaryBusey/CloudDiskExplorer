@@ -32,6 +32,7 @@ from every program not given Full Disk Access (limits.py, macos-wifi-unchecked).
 from __future__ import annotations
 
 import gc
+import itertools
 import plistlib
 from datetime import datetime, timezone
 
@@ -54,6 +55,8 @@ MAX_RECORDS = 2000              # user or group records read from the local dire
 MAX_LEASES = 64
 MAX_NETWORKS = 2000             # remembered Wi-Fi networks listed from one file (all are counted)
 MAX_BSS = 100                   # a network's access points, or channels, listed (all are counted)
+MAX_WIFI_ITEMS = 20_000         # access points and channels listed from one Wi-Fi file in all (all are counted)
+MAX_WIFI_KEYS = 1000            # a network's keys looked at for ones not read
 MAX_OTHER_MEMBERS = 1000        # a group's names that are no local account, listed (all are counted)
 SERVICE_ACCOUNT_UID = 500       # below it, and names starting with "_": macOS's own accounts
 # everyone and localaccounts: their records name no member; opendirectoryd puts every local account in both
@@ -445,17 +448,28 @@ def _security(value):
     return None
 
 
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _real(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def _wifi_network(key: str, net: dict, source: str) -> dict:
-    """One remembered network, from either file."""
+def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
+    """One remembered network, from either file. `budget` ([n]) is the entries the file may still list."""
     # The SSID's own bytes first (the newer file's SSID; the older file's SSID too, beside its SSIDString text)
     name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
     specific = net.get("__OSSpecific__") if isinstance(net.get("__OSSpecific__"), dict) else {}
-    bss, history = [], []
-    for item in net.get("BSSList") if isinstance(net.get("BSSList"), list) else []:
+    # Each list is cut at the cap before anything is built from it, and counted by its length: a binary plist can
+    # point every network at one shared list of any length (the commit security review of e71c43d8). `budget` is
+    # what is left of the whole file's allowance, shared by every network in it.
+    listed, located, joined = _list(net.get("BSSList")), _list(net.get("BSSIDHistory")), \
+        _list(specific.get("BSSIDList"))
+    channel_lists = (_list(net.get("ChannelHistory")), _list(specific.get("ChannelHistory")))
+    room = min(MAX_BSS, max(budget[0], 0))
+    bss, history, channels = [], [], []
+    for item in listed[:room]:
         if isinstance(item, dict):
             where = item.get("Location") if isinstance(item.get("Location"), dict) else {}
             bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("LastAssociatedAt")),
@@ -463,18 +477,17 @@ def _wifi_network(key: str, net: dict, source: str) -> dict:
                         "longitude": _real(where.get("LocationLongitude")),
                         "location_accuracy": _real(where.get("LocationAccuracy")),
                         "location_time": _ns(where.get("LocationTimestamp"))})
-    for item in net.get("BSSIDHistory") if isinstance(net.get("BSSIDHistory"), list) else []:
+    for item in located[:max(room - len(listed), 0)]:
         if isinstance(item, dict):            # the older file: an access point and when it was joined
             bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("Timestamp")),
                         "latitude": None, "longitude": None, "location_accuracy": None, "location_time": None})
-    for item in specific.get("BSSIDList") if isinstance(specific.get("BSSIDList"), list) else []:
+    for item in joined[:room]:
         if isinstance(item, dict) and _str(item.get("LEAKY_AP_BSSID")):
             history.append(item["LEAKY_AP_BSSID"])
-    channels = []
-    for source_list in (net.get("ChannelHistory"), specific.get("ChannelHistory")):
-        for item in source_list if isinstance(source_list, list) else []:
-            if isinstance(item, dict):
-                channels.append({"channel": _int(item.get("Channel")), "time": _ns(item.get("Timestamp"))})
+    for item in [*channel_lists[0][:room], *channel_lists[1][:room]][:room]:
+        if isinstance(item, dict):
+            channels.append({"channel": _int(item.get("Channel")), "time": _ns(item.get("Timestamp"))})
+    budget[0] -= len(bss) + len(history) + len(channels)
     captive = specific.get("CaptiveProfile") if isinstance(specific.get("CaptiveProfile"), dict) else {}
     return {"name": name, "ssid_hex": raw, "key": key, "file": source,
             "security": _security(net.get("SupportedSecurityTypes", net.get("SecurityType"))),
@@ -489,10 +502,11 @@ def _wifi_network(key: str, net: dict, source: str) -> dict:
             "disabled": _flag(net.get("Disabled")),
             "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
             "preferred": None,
-            "access_points": bss[:MAX_BSS], "access_points_count": len(bss),
-            "other_bssids": history[:MAX_BSS], "other_bssids_count": len(history),
-            "channels": channels[:MAX_BSS], "channels_count": len(channels),
-            "keys_not_read": sorted(k[:64] for k in net if isinstance(k, str) and k not in WIFI_KEYS)[:50]}
+            "access_points": bss, "access_points_count": len(listed) + len(located),
+            "other_bssids": history, "other_bssids_count": len(joined),
+            "channels": channels, "channels_count": len(channel_lists[0]) + len(channel_lists[1]),
+            "keys_not_read": sorted(k[:64] for k in itertools.islice(net, MAX_WIFI_KEYS)
+                                    if isinstance(k, str) and k not in WIFI_KEYS)[:50]}
 
 
 def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
@@ -532,10 +546,20 @@ def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
         if len(found) > MAX_NETWORKS:
             notes.append(f"{row['path']}: {len(found)} networks: only the first {MAX_NETWORKS} are listed")
         rank = {k: i + 1 for i, k in reversed(list(enumerate(order)))}
+        budget, seen, repeated = [MAX_WIFI_ITEMS], set(), 0
         for key, net in found[:MAX_NETWORKS]:
-            network = _wifi_network(key, net, row["path"])
+            if id(net) in seen:                  # one record under many keys (a binary plist can share objects)
+                repeated += 1
+                continue
+            seen.add(id(net))
+            network = _wifi_network(key, net, row["path"], budget)
             network["preferred"] = rank.get(key)
             networks.append(network)
+        if repeated:
+            notes.append(f"{row['path']}: {repeated} keys share another network's record: listed once")
+        if budget[0] <= 0:
+            notes.append(f"{row['path']}: more than {MAX_WIFI_ITEMS} access points and channels: the networks "
+                         f"after that list theirs as counts only")
     if networks:
         notes.append(UNCHECKED_WIFI)
     return networks, read
