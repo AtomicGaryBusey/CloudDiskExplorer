@@ -42,6 +42,8 @@ LOCAL_PERIODIC = "/usr/local/etc/periodic"
 ATRUN = "/System/Library/LaunchDaemons/com.apple.atrun.plist"
 ACCESS = "/private/var/at"
 STOCK_DENY = {"cron": ["Guest"], "at": []}     # what macOS ships in cron.deny and at.deny
+MAX_ACCESS_NAMES = 500                          # rows from one allow or deny file (all its names are counted)
+MAX_HOPS = 8
 AT_NAME = re.compile(r"^([a-zA-Z=])([0-9a-f]{5})([0-9a-f]{8})$")
 AT_HEADER = re.compile(r"^# atrun uid=(\d+) gid=(\d+)$", re.M)
 MAX_LOCAL_FOLDERS = 16
@@ -96,37 +98,73 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
                + ("" if header else "; no '# atrun uid=' line, which at writes"))
 
 
+def _resolve(reader: _MacReader, row):
+    """A link followed within the volume, as cron and at follow it (at most MAX_HOPS links): (the row it reaches,
+    the path) or (None, why)."""
+    path = row["path"]
+    for _ in range(MAX_HOPS):
+        if row is None:
+            return None, f"its link leads to {path}, which is not on this volume"
+        if row["kind"] != "symlink":
+            return row, path
+        target = row["link"] or ""
+        path = target if target.startswith("/") else f"{path.rsplit('/', 1)[0]}/{target}"
+        row = reader.live(path)
+    return None, f"more than {MAX_HOPS} links"
+
+
 def _access(reader: _MacReader) -> list[str]:
-    """Rows for each name in cron.allow, cron.deny, at.allow and at.deny, and a note per tool on who may use it."""
+    """Rows for each name in cron.allow, cron.deny, at.allow and at.deny (at most MAX_ACCESS_NAMES each, then one row
+    for the rest), and a note per tool on who may use it. An entry that is not a file is followed if it is a link,
+    else it is a row: present, but not read (the commit security review of 248a5907)."""
     said = []
     for tool in ("cron", "at"):
-        found = {}
+        found: dict = {}
         for which in ("allow", "deny"):
-            row = reader.live(f"{ACCESS}/{tool}.{which}")
-            if row is None or row["kind"] != "file":
+            entry = reader.live(f"{ACCESS}/{tool}.{which}")
+            if entry is None:
                 continue
-            names = []
+            row, where = _resolve(reader, entry)
+            if row is None or row["kind"] != "file":
+                why = where if row is None else f"a {row['kind']}, not a file"
+                reader.add(entry, f"{tool} {which}", note=f"not read: {why}"
+                           + (f" (a link to {entry['link']})" if entry["kind"] == "symlink" else ""))
+                found[which] = None
+                continue
+            via = f" (through the link {entry['path']})" if row is not entry else ""
+            names, listed = [], 0
             for number, line in enumerate((reader.text(row) or "").splitlines(), 1):
                 line = line[:L.MAX_LINE]
                 if not line.strip():
                     continue
-                if line != line.strip() or " " in line or "\t" in line:
-                    reader.add(row, f"{tool} {which}", label=line.strip()[:200], line=number,
-                               note=f"not a name to {tool}: a line counts only when it holds the name alone")
+                alone = line == line.strip() and " " not in line and "\t" not in line
+                if alone:
+                    names.append(line)
+                listed += 1
+                if listed > MAX_ACCESS_NAMES:
                     continue
-                names.append(line)
-                reader.add(row, f"{tool} {which}", label=line[:200], line=number,
-                           disabled=("allowed" if which == "allow" else "denied") + f" to use {tool}",
-                           note=f"not in effect: {tool}.allow exists" if which == "deny" and "allow" in found
-                           else None)
+                reader.add(row, f"{tool} {which}", label=line.strip()[:200], line=number,
+                           disabled=(("allowed" if which == "allow" else "denied") + f" to use {tool}") if alone
+                           else None,
+                           note=(f"not a name to {tool}: a line counts only when it holds the name alone" if not alone
+                                 else f"not in effect: {tool}.allow exists" if which == "deny" and "allow" in found
+                                 else None if not via else via.strip(" ()")))
+            if listed > MAX_ACCESS_NAMES:
+                reader.add(row, f"{tool} {which}", note=f"{listed - MAX_ACCESS_NAMES} more lines, not listed one by one "
+                                                        f"(their names are counted)")
             found[which] = names
         if "allow" in found:
-            said.append(f"{tool}: only the {len(found['allow'])} user(s) {tool}.allow lists may use it")
+            said.append(f"{tool}: {tool}.allow is there but not read, so who may use it is not known from here"
+                        if found["allow"] is None else
+                        f"{tool}: only the {len(found['allow'])} user(s) {tool}.allow lists may use it")
         elif "deny" in found:
-            stock = found["deny"] == STOCK_DENY[tool]
-            said.append(f"{tool}: every user {tool}.deny does not list may use it"
-                        + (" (as macOS ships it)" if stock else f" ({len(found['deny'])} listed)"))
-        elif found == {} and reader.live(ACCESS) is not None:
+            if found["deny"] is None:
+                said.append(f"{tool}: {tool}.deny is there but not read, so who may use it is not known from here")
+            else:
+                stock = found["deny"] == STOCK_DENY[tool]
+                said.append(f"{tool}: every user {tool}.deny does not list may use it"
+                            + (" (as macOS ships it)" if stock else f" ({len(found['deny'])} listed)"))
+        elif reader.live(ACCESS) is not None:
             said.append(f"{tool}: neither {tool}.allow nor {tool}.deny, so "
                         + ("only root may use it" if tool == "at" else "who may use it is site-dependent (crontab(1))"))
     return said
@@ -224,8 +262,9 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
     access: list[str] = []
     part("cron", cron)
     part("at", at)
-    part("who may use cron and at", lambda: access.extend(_access(reader)))
     part("periodic", lambda: _periodic(reader))
+    # last: its rows cannot use up the rows of what runs (the commit security review of 248a5907)
+    part("who may use cron and at", lambda: access.extend(_access(reader)))
     rows = [row for row in reader.rows if row is not None]
     if any(row["kind"].startswith("periodic") for row in rows):
         reader.notes.append(UNCHECKED)

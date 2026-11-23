@@ -12,7 +12,9 @@ On a Mac, `persistence` now also lists what cron, at and periodic run, after the
   jobs, is enabled. It is disabled unless a launchd override enables it.
 - **cron allow**, **cron deny**, **at allow** and **at deny:** each user those files name, and a note on who may use
   cron and at, by the rules of the man pages on a macOS 27 Mac. macOS ships `cron.deny` naming `Guest` and an empty
-  `at.deny`.
+  `at.deny`. After the commit security review of 248a5907, an allow or deny file that is a link is followed, any
+  other one that is not a file is a row (present, not read, and the note says so), each file lists at most 500 names
+  one by one, and these rows are read after the jobs, so they cannot use up the rows of what runs.
 - **periodic script** and **periodic setting:** on older macOS, the daily, weekly and monthly scripts, those of the
   `local_periodic` folders, and the settings that change periodic's defaults.
 

@@ -355,3 +355,46 @@ def test_an_allow_file_decides_and_a_padded_name_does_not_count(tmp_path, monkey
     note = next(n for n in result.notes if n.startswith("who may use cron and at"))
     assert "cron: only the 1 user(s) cron.allow lists may use it" in note
     assert "at: neither at.allow nor at.deny, so only root may use it" in note
+
+
+def _with_links(tmp_path, monkeypatch, extra, links):
+    """_mac_scheduled with symlink rows (path -> target) added to its index."""
+    real = ops.run_persistence
+
+    def run(session, opts, log):
+        session.index._insert([(p, p.rsplit("/", 1)[0], p.rsplit("/", 1)[1], "symlink", 0, 900 + n, 0,
+                                None, None, None, None, None, None, target) for n, (p, target) in enumerate(links.items())])
+        session.index.db.commit()
+        return real(session, opts, log)
+
+    monkeypatch.setattr(ops, "run_persistence", run)
+    return _mac_scheduled(tmp_path, monkeypatch, extra)
+
+
+def test_an_allow_file_that_is_a_link_is_followed_or_said(tmp_path, monkeypatch):
+    """The commit security review of 248a5907: a link was skipped, and the note said neither file existed."""
+    result = _with_links(tmp_path, monkeypatch, {"/private/var/at/real.allow": b"eve\n", "/private/var/at/cron.deny":
+                                                 b"Guest\n"},
+                         {"/private/var/at/cron.allow": "real.allow", "/private/var/at/at.allow": "/gone"})
+    rows = {(r["kind"], r["label"]): r for r in result.rows}
+    eve = rows[("cron allow", "eve")]
+    assert eve["disabled"] == "allowed to use cron" and "through the link /private/var/at/cron.allow" in eve["note"]
+    assert rows[("cron deny", "Guest")]["note"] == "not in effect: cron.allow exists"
+    gone = rows[("at allow", None)]
+    assert "not read" in gone["note"] and "/gone" in gone["note"]
+    note = next(n for n in result.notes if n.startswith("who may use cron and at"))
+    assert "cron: only the 1 user(s) cron.allow lists may use it" in note
+    assert "at: at.allow is there but not read" in note and "neither" not in note
+
+
+def test_a_huge_deny_file_does_not_crowd_out_the_jobs(tmp_path, monkeypatch):
+    import cdexp.macsched as M
+
+    names = b"".join(b"user%d\n" % n for n in range(3000))
+    result = _mac_scheduled(tmp_path, monkeypatch, {"/private/var/at/cron.deny": names})
+    rows = list(result.rows)
+    deny = [r for r in rows if r["kind"] == "cron deny"]
+    assert len(deny) == M.MAX_ACCESS_NAMES + 1 and "2500 more lines" in deny[-1]["note"]
+    assert any(r["kind"] == "at job" for r in rows) and any(r["kind"] == "periodic script" for r in rows)
+    assert "every user cron.deny does not list may use it (3000 listed)" in \
+        next(n for n in result.notes if n.startswith("who may use"))
