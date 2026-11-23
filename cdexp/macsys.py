@@ -501,7 +501,7 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
             "captive": _flag(captive.get("CaptiveNetwork")) if captive else _flag(net.get("Captive")),
             "disabled": _flag(net.get("Disabled")),
             "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
-            "preferred": None,
+            "preferred": None, "same_record_as": None,
             "access_points": bss, "access_points_count": len(listed) + len(located),
             "other_bssids": history, "other_bssids_count": len(joined),
             "channels": channels, "channels_count": len(channel_lists[0]) + len(channel_lists[1]),
@@ -546,17 +546,25 @@ def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
         if len(found) > MAX_NETWORKS:
             notes.append(f"{row['path']}: {len(found)} networks: only the first {MAX_NETWORKS} are listed")
         rank = {k: i + 1 for i, k in reversed(list(enumerate(order)))}
-        budget, seen, repeated = [MAX_WIFI_ITEMS], set(), 0
+        budget, seen, repeated = [MAX_WIFI_ITEMS], {}, 0
         for key, net in found[:MAX_NETWORKS]:
-            if id(net) in seen:                  # one record under many keys (a binary plist can share objects)
+            first = seen.get(id(net))
+            if first is not None:
+                # One record under several keys (a binary plist can share objects). Every key is still its own row,
+                # never left out (the commit security review of 7e3534f7); its lists are the first key's, said by
+                # count only, so nothing is built again.
                 repeated += 1
-                continue
-            seen.add(id(net))
-            network = _wifi_network(key, net, row["path"], budget)
+                name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
+                network = {**first, "name": name, "ssid_hex": raw, "key": key, "same_record_as": first["key"],
+                           "access_points": [], "other_bssids": [], "channels": []}
+            else:
+                network = _wifi_network(key, net, row["path"], budget)
+                seen[id(net)] = network
             network["preferred"] = rank.get(key)
             networks.append(network)
         if repeated:
-            notes.append(f"{row['path']}: {repeated} keys share another network's record: listed once")
+            notes.append(f"{row['path']}: {repeated} keys share another network's record: each is listed, its access "
+                         f"points and channels with the first")
         if budget[0] <= 0:
             notes.append(f"{row['path']}: more than {MAX_WIFI_ITEMS} access points and channels: the networks "
                          f"after that list theirs as counts only")

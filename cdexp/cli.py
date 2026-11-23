@@ -3397,6 +3397,8 @@ def _mac_wifi_lines(net: dict) -> list[str]:
     head += f": security {security if security not in (None, '') else '-'}"
     if net.get("preferred"):
         head += f"; preferred #{net['preferred']}"
+    if net.get("same_record_as"):
+        head += f"; the same record as {net['same_record_as']}"
     lines = [head + "".join(f"  [{m}]" for m in marks)]
     shown = [f"{label} {_time(value)}" for label, value in times if value is not None]
     if shown:

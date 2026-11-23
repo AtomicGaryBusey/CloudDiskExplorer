@@ -480,7 +480,7 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     """The commit security review of e71c43d8: a binary plist stores a list once however often it is referred to, so a
     small file could give 1,500 networks one list of 200,000 access points, and every entry was built before the cap
     (900 million here: three lists each). Each list is cut before it is read, the file has one allowance, and a record under many keys
-    is listed once."""
+    is listed with the first's lists as counts."""
     import time
 
     point = {"BSSID": "02:00:5e:00:00:01", "LastAssociatedAt": datetime(2026, 1, 1)}
@@ -500,6 +500,10 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     listed = sum(len(n["access_points"]) + len(n["other_bssids"]) + len(n["channels"]) for n in found["wifi"])
     assert listed <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS
     assert found["wifi"][0]["access_points_count"] == 200_000 and len(found["wifi"][0]["access_points"]) == macsys.MAX_BSS
-    assert len(found["wifi"]) == 1501                                     # the shared record once
-    assert any("499 keys share another network's record" in n for n in found["notes"])
+    same = [n for n in found["wifi"] if n["name"] == "same"]
+    assert len(found["wifi"]) == 2000 and len(same) == 500                # every key listed (the review of 7e3534f7)
+    assert {n["key"] for n in same} == {f"wifi.network.ssid.same{i}" for i in range(500)}
+    assert sum(n["same_record_as"] is None for n in same) == 1
+    assert {n["same_record_as"] for n in same} - {None} == {same[0]["key"]}
+    assert any("499 keys share another network's record: each is listed" in n for n in found["notes"])
     assert any(f"more than {macsys.MAX_WIFI_ITEMS} access points" in n for n in found["notes"])
