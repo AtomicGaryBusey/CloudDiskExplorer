@@ -296,3 +296,26 @@ def test_a_crafted_at_job_or_periodic_setting_does_not_hide_the_rest(tmp_path, m
     at = {r["label"]: r for r in rows if r["kind"] == "at job"}
     assert at["job 9 (queue a)"]["schedule"] == f"once, at minute {0xffffffff} since 1970 (past what a date can show)"
     assert at["job 3 (queue a)"]["user"] == "anone.moose"          # the rest still read
+
+
+@pytest.mark.parametrize("line, folder", [
+    ('local_periodic="/opt/a#b" # the comment', "/opt/a#b"),          # a # inside a word is not a comment
+    ("local_periodic='/opt/q /opt/r'", "/opt/r"),                      # quotes removed; periodic splits the words
+    ("local_periodic=" + "/x " * 3000 + "/opt/last", "/opt/last"),     # past the line cap: not cut off
+])
+def test_local_periodic_is_split_as_sh_splits_it(tmp_path, monkeypatch, line, folder):
+    import cdexp.macsched as M
+
+    monkeypatch.setattr(M, "MAX_LOCAL_FOLDERS", 10_000)
+    reader = types.SimpleNamespace(notes=[], live=lambda path: path if path.endswith(".local") else None,
+                                   text=lambda row: line if row else None)
+    assert folder in M._periodic_folders(reader)
+
+
+def test_an_unreadable_local_periodic_is_a_note(tmp_path, monkeypatch):
+    import cdexp.macsched as M
+
+    reader = types.SimpleNamespace(notes=[], live=lambda path: path, text=lambda row: 'local_periodic="/opt/x' if
+                                   row.endswith(".local") else None)
+    assert M._periodic_folders(reader) == [M.LOCAL_PERIODIC]
+    assert any("not read as sh would" in n and "/opt/x" in n for n in reader.notes)

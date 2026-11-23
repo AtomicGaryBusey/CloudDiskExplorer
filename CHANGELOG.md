@@ -18,7 +18,9 @@ against a real crontab or at job, since macOS's privacy protection refused writi
 That Mac has no periodic (research log 101). After the commit security review of 9b3f375f, an at job named
 with a time past year 9999 is listed with its minute count instead of stopping the at jobs from being read, a
 file that fails is a note while the rest of its folder is read, and `local_periodic` is read without a pattern
-that backtracked on a long line (20,000 spaces took 4.9 s).
+that backtracked on a long line (20,000 spaces took 4.9 s). After the review of f549afbe, its words are split as
+sh splits them (a `#` inside a word is not a comment), the whole line is read, and a value that cannot be read
+or that uses shell expansion is a note.
 
 ### The first file read on a Mac volume no longer lists the whole volume (2026-11-23)
 Reading a file on an APFS volume, or on a Mac's merged volume (`LABEL:apfsS+apfsD`), first listed every file on

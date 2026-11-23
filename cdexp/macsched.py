@@ -88,15 +88,27 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
 
 
 def _periodic_folders(reader: _MacReader) -> list[str]:
-    """The local_periodic folders: the last plain assignment in the defaults, periodic.conf, then .local."""
-    value = LOCAL_PERIODIC
+    """The local_periodic folders: the last assignment in the defaults, periodic.conf, then .local, its words split
+    as sh splits them (quotes removed, a # only at a word's start a comment). A value with $ is shell expansion this
+    reader does not follow: its literal folders are read and a note says so."""
+    import shlex
+
+    value, where = LOCAL_PERIODIC, None
     for path in PERIODIC_CONF:
-        for line in (reader.text(reader.live(path)) or "").splitlines():
-            # plain string steps, no pattern that could backtrack on a long line (the commit security review)
-            line = line[:L.MAX_LINE].strip()
-            if line.startswith("local_periodic="):
-                text = line[len("local_periodic="):].split("#", 1)[0].strip()
-                value = text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"" else text
+        for number, line in enumerate((reader.text(reader.live(path)) or "").splitlines(), 1):
+            line = line.strip()     # linear, the whole line: a folder at its end is not cut off (the security review)
+            if not line.startswith("local_periodic="):
+                continue
+            rest = line[len("local_periodic="):]
+            try:
+                words = shlex.split(rest, comments=True, posix=True)
+            except ValueError as exc:
+                reader.notes.append(f"{path}:{number}: local_periodic not read as sh would ({exc}): "
+                                    f"{rest[:500]!r}; its folders are not listed")
+                continue
+            value, where = " ".join(words), f"{path}:{number}"
+    if "$" in value:
+        reader.notes.append(f"{where}: local_periodic uses shell expansion, not followed: {value[:500]!r}")
     folders = [f for f in value.split() if f.startswith("/")]
     if len(folders) > MAX_LOCAL_FOLDERS:
         reader.notes.append(f"local_periodic names {len(folders)} folders: the first {MAX_LOCAL_FOLDERS} are read")
