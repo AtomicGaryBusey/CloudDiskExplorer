@@ -937,8 +937,11 @@ the owner on 2026-10-27.
   grants)~~ (done 2026-10-31, checked on the macOS 27.0.1 VM: a user's TCC.db is in a tccd container there), ~~KnowledgeC.db + Biome (app/usage activity)~~ (Biome done 2026-10-31: `cdexp biome`, checked on the macOS 27.0.1 VM, where knowledgeC.db held only 34 rows; KnowledgeC itself not read: worth it for macOS 13 and earlier images), ~~quarantine (`LSQuarantine` / the `com.apple.quarantine` xattr —
   downloads and their source URLs)~~ (done 2026-10-31: `cdexp quarantine`, checked on the macOS 27.0.1 VM), ~~unified logs (`.tracev3`)~~ (done 2026-10-31: `cdexp unified-log`), ~~FSEvents (`/.fseventsd`)~~ (done 2026-10-31: `cdexp fsevents`, flags checked against Apple's FSEvents API on the macOS 27.0.1 VM; 2SLD pages and an external drive's history not seen; the page header's second field not read), ~~Spotlight store (`store.db`)~~ (done 2026-10-31: `cdexp spotlight`, checked against the VM's own inodes; the older in-store table layout, LZFSE and zlib blocks and version 1 stores not seen),
   ~~launchd/login-items persistence~~ (done 2026-10-31: `cdexp persistence`, launchd jobs, overrides, Background Task
-  Management and login hooks, checked against `sfltool dumpbtm` on the macOS 27.0.1 VM; not yet: cron and periodic
-  (writing the VM's crontab was refused, "Operation not permitted", from `prlctl exec`), configuration profiles, macOS 12 and earlier's
+  Management and login hooks, checked against `sfltool dumpbtm` on the macOS 27.0.1 VM; ~~cron and periodic~~ (done
+  2026-11-23: cron, at and periodic, `cdexp/macsched.py`, from the VM's own cron, at and atrun, research log 101; not
+  checked against a real crontab or at job: writing them was refused, "Operation not permitted", from `prlctl exec`;
+  periodic is not on macOS 27, so read by periodic(8)'s layout; cron.allow and cron.deny, at.allow and at.deny not
+  read; emond not read); not yet: configuration profiles, macOS 12 and earlier's
   `backgrounditems.btm`, and whether a removed job's record survives a restart), ~~plist recent items~~ (done 2026-10-31: `cdexp recent`, shared file lists and the Finder's recent folders,
   bookmarks checked against Foundation on the macOS 27.0.1 VM; the pre-10.13 `com.apple.recentitems.plist` not
   read) and ~~install history~~ (done 2026-10-31: `cdexp installs`, checked against `pkgutil`; each package's

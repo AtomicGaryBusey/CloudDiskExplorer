@@ -4611,7 +4611,7 @@ def run_persistence(session, opts, log) -> Result:
     """macOS persistence (persistence.py): launchd jobs joined to launchd's overrides and to Background Task
     Management's records of them; BTM records with no plist here (login items, apps, removed jobs); overrides of
     jobs not listed; login and logout hooks."""
-    from . import files, persistence as P, tcc
+    from . import files, macsched, persistence as P, tcc
 
     index = session.index
     every = bool(getattr(opts, "all", False))
@@ -4821,6 +4821,12 @@ def run_persistence(session, opts, log) -> Result:
                            "modified": _ns_text(hooks["mtime"])}
             except Exception as exc:
                 told(hooks, f"not read: {str(exc)[:200]}")
+        # cron, at and periodic (macsched.py: the TODO's "not yet" since persistence was added, 2026-10-31)
+        scheduled, scheduled_notes = macsched.find(session.volume, session.disk, index, session.case_insensitive,
+                                                   users, system_overrides)
+        for row in scheduled:
+            counts[row["kind"]] += 1
+            yield {**{c: None for c in PERSISTENCE_COLUMNS}, **row}
         result.summary.update(jobs=len(jobs), background_items=len(btm), developer_records=developers,
                               apple_jobs_not_listed=skipped,
                               **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
@@ -4834,10 +4840,16 @@ def run_persistence(session, opts, log) -> Result:
         if skipped:
             result.notes.append(f"{skipped} Apple job(s) in /System/Library not listed (on the sealed system volume; "
                                 "--all lists them)")
-        if not jobs and not btm:
-            result.notes.append("no launchd jobs or background items found (open the Data volume, or macOS as it "
-                                "boots)")
+        if scheduled:
+            result.notes.append("cron jobs, at jobs and periodic scripts follow the launchd rows: a cron job's "
+                                "schedule is its time fields, an at job's the one time it runs (UTC), a periodic "
+                                "script's daily, weekly or monthly; an at job's disabled says whether atrun, which "
+                                "runs them, is enabled")
+        if not jobs and not btm and not scheduled:
+            result.notes.append("no launchd jobs, background items, cron jobs or at jobs found (open the Data volume, "
+                                "or macOS as it boots)")
         result.notes.extend(notes)
+        result.notes.extend(cli._printable(n) for n in scheduled_notes)
 
     def printable(result):
         for row in rows(result):

@@ -2160,7 +2160,38 @@ Disk Access, root included (`install: Operation not permitted` under sudo). The 
 access, since Terminal starts the agents. Until a real list is read, each finding that lists networks says so (limit
 `macos-wifi-unchecked`). Whether the newer list records the order `networksetup` gives is not known.
 
-## 101. Open questions
+## 101. cron, at and periodic on a Mac, from macOS's own programs (2026-11-23)
+
+`persistence` on a Mac now lists its cron jobs, at jobs and periodic scripts (`cdexp/macsched.py`). Where macOS
+keeps them was read from the macOS 27.0.1 virtual Mac's own programs and launchd jobs, its disk read with the VM
+stopped:
+
+- **cron:** `/usr/sbin/cron`'s strings name `/etc/crontab` and `/usr/lib/cron` with `tabs`, and no `cron.d`.
+  `/usr/lib/cron` is a link to `../../var/at`. launchd's `com.vix.cron` starts cron while `/etc/crontab` exists
+  (`KeepAlive` `PathState`) or when a crontab is put in `/usr/lib/cron/tabs` (`QueueDirectories`). The crontab lines
+  are read by the Linux reader's parser: `/etc/crontab`'s with a USER field, a user's crontab without one.
+- **at:** `/usr/libexec/atrun`'s strings name `/usr/lib/cron/jobs/`. `/usr/bin/at` names a job `%c%5lx%8lx` and
+  writes `#!/bin/sh` and `# atrun uid=%ld gid=%ld` at its top; atrun reads the same name back. What the three fields
+  mean (the queue letter, the job number, the time to run in minutes since 1970), and that the job's commands end
+  the file, is FreeBSD's at, from which macOS's comes, as remembered and not checked here: the strings give only the
+  format. `com.apple.atrun`'s plist on the VM has `Disabled` true, so a queued job runs only where an
+  override enables atrun; each at job's row says which.
+- **periodic:** not on the VM (no `/usr/sbin/periodic`, `/etc/periodic` or `/etc/defaults`). It is read by the
+  layout periodic(8) documents for older macOS: the scripts of `/etc/periodic/daily`, `weekly` and `monthly`, the
+  `local_periodic` folders (`/usr/local/etc/periodic` by default), and `/etc/periodic.conf` and
+  `periodic.conf.local`, whose settings are each a row.
+
+**What was checked:** the VM has none of these: no `/etc/crontab`, and empty `tabs` and `jobs` folders. `persistence`
+on it lists the same rows as before. The tests use made-up crontabs, at jobs, periodic scripts and a
+`local_periodic` folder.
+
+**What was not checked:** a real crontab, at job or periodic folder. Writing them on the VM through `prlctl exec`,
+as root, was refused: `/etc/crontab: Operation not permitted`, `crontab: tmp/tmp.404: Operation not permitted`,
+`at: cannot open lockfile /usr/lib/cron/jobs/.lockfile: Operation not permitted`. macOS's privacy protection covers
+these places for that agent, and changing the VM's privacy settings is not done here. Each finding that lists one
+says so (limit `macos-cron-unchecked`).
+
+## 102. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -2435,13 +2435,30 @@ It reads four sources and joins them:
   volume is a row of its own, a `background item`: login items and apps, and jobs whose plist is gone (the record
   stayed after its plist was deleted, on the VM; not checked across a restart), which the `note` points out.
 - The **login hook** and **logout hook** in root's `com.apple.loginwindow` preferences.
+- **cron, at and periodic**, after the launchd rows:
+  - **cron job**: each line of `/etc/crontab` (its USER field is `user`) and of each user's crontab in
+    `/usr/lib/cron/tabs` (`/private/var/at/tabs`, the file named for the user), read as on Linux (above). macOS's
+    cron has no `cron.d`.
+  - **at job**: each job queued in `/usr/lib/cron/jobs` (`/private/var/at/jobs`): `label` its number and queue,
+    `schedule` the one time it runs (UTC, from the file's name, read as FreeBSD's at writes it), `user` from the file's `# atrun uid=` line. `disabled`
+    says whether atrun, which runs the jobs, is enabled: launchd's override of `com.apple.atrun`, else its plist's
+    `Disabled` key (Apple's plist disables it). A file not named as at names a job is a row too, which atrun does
+    not run. Its commands are the file's last lines: read it with `cat`.
+  - **periodic script** (older macOS; the macOS 27 VM has no `periodic`): each script of `/etc/periodic/daily`,
+    `weekly` and `monthly`, and of the folders `local_periodic` names (`/usr/local/etc/periodic` by default;
+    `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and
+    `periodic.conf.local`, which change Apple's defaults.
+
+  macOS's own `cron`, `at` and `atrun` on the VM name these files. The reading is not checked against a real crontab,
+  at job or periodic folder: the VM had none, and macOS's privacy protection refused writing them there. A note says
+  so whenever any is listed.
 
 Checked on a macOS 27.0.1 VM: every field of the 10 Background Task Management records (name, developer, team,
 type, flags, disposition, identifier, URL, executable, generation, last use, bundle, parent, grouped items) the same
 as `sfltool dumpbtm` printed it; the overrides as `launchctl print-disabled` listed them; a daemon, two agents (one a
 binary plist) and a login hook made there, read back. Types, flags and dispositions are named where `sfltool` named
 them on the VM (app, agent, daemon, developer, legacy; legacy and sandboxed; enabled, allowed, notified); other bits
-are given as numbers. Cron jobs, configuration profiles and the login items of macOS 12 and earlier are not read yet.
+are given as numbers. Configuration profiles and the login items of macOS 12 and earlier are not read yet.
 
 **Linux.** On a volume with a Linux root and no macOS one, the rows are what that system starts by itself and who
 may log in without a password, in the same columns:

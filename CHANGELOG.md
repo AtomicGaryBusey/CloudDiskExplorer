@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `persistence` lists a Mac's cron jobs, at jobs and periodic scripts (2026-11-23)
+On a Mac, `persistence` now also lists what cron, at and periodic run, after the launchd rows:
+- **cron job:** each line of `/etc/crontab` and of each user's crontab in `/usr/lib/cron/tabs`.
+- **at job:** each queued job, with when it runs and for whom. Each row also says whether atrun, which runs the
+  jobs, is enabled. It is disabled unless a launchd override enables it.
+- **periodic script** and **periodic setting:** on older macOS, the daily, weekly and monthly scripts, those of the
+  `local_periodic` folders, and the settings that change periodic's defaults.
+
+The places come from macOS's own `cron`, `at` and `atrun` on a macOS 27 virtual Mac. The reading is not checked
+against a real crontab or at job, since macOS's privacy protection refused writing them there, and a note says so.
+That Mac has no periodic (research log 101).
+
 ### The first file read on a Mac volume no longer lists the whole volume (2026-11-23)
 Reading a file on an APFS volume, or on a Mac's merged volume (`LABEL:apfsS+apfsD`), first listed every file on
 the volume: on a merged volume, both of them. That took about 30 s for each volume of a macOS 27 virtual Mac, so
