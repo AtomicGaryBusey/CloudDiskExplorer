@@ -52,6 +52,7 @@ MAX_RECORDS = 2000              # user or group records read from the local dire
 MAX_LEASES = 64
 MAX_NETWORKS = 2000             # remembered Wi-Fi networks listed from one file (all are counted)
 MAX_BSS = 100                   # a network's access points, or channels, listed (all are counted)
+MAX_HISTORY = 32                # earlier versions of the older Wi-Fi list read from its UpdateHistory
 MAX_WIFI_ITEMS = 20_000         # access points and channels listed from one Wi-Fi file in all (all are counted)
 MAX_WIFI_KEYS = 1000            # a network's keys looked at for ones not read
 MAX_OTHER_MEMBERS = 1000        # a group's names that are no local account, listed (all are counted)
@@ -488,12 +489,35 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
             "captive": _flag(captive.get("CaptiveNetwork")) if captive else _flag(net.get("Captive")),
             "disabled": _flag(net.get("Disabled")),
             "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
-            "preferred": None, "same_record_as": None,
+            "preferred": None, "same_record_as": None, "from_update_history": False, "archived": None,
+            "archived_version": None,
             "access_points": bss, "access_points_count": len(listed) + len(located),
             "other_bssids": history, "other_bssids_count": len(joined),
             "channels": channels, "channels_count": len(channel_lists[0]) + len(channel_lists[1]),
             "keys_not_read": sorted(k[:64] for k in itertools.islice(net, MAX_WIFI_KEYS)
                                     if isinstance(k, str) and k not in WIFI_KEYS)[:50]}
+
+
+def _utc_text(ns: int) -> str:
+    import datetime
+
+    try:
+        return datetime.datetime.fromtimestamp(ns // 10**9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):
+        return f"{ns} ns since 1970"
+
+
+def _airport_entries(plist: dict) -> tuple[list, list]:
+    """(key, network) entries and PreferredOrder of the older list, or of an earlier version of it."""
+    known, remembered = plist.get("KnownNetworks"), plist.get("RememberedNetworks")
+    if isinstance(known, dict):
+        entries = list(known.items())
+    elif isinstance(remembered, list):          # Mac OS X 10.9 and before
+        entries = [("", item) for item in remembered]
+    else:
+        entries = []
+    order = plist.get("PreferredOrder")
+    return entries, [k for k in order if isinstance(k, str)] if isinstance(order, list) else []
 
 
 def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
@@ -509,46 +533,56 @@ def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
                 notes.append(f"{row['path']}: not a dictionary: not read")
             continue
         read.append(row["path"])
-        order = []
         if path == WIFI_KNOWN:
-            entries = list(plist.items())
+            lists = [(list(plist.items()), [], None, None)]
         else:
-            known = plist.get("KnownNetworks")
-            remembered = plist.get("RememberedNetworks")
-            if isinstance(known, dict):
-                entries = list(known.items())
-            elif isinstance(remembered, list):          # Mac OS X 10.9 and before
-                entries = [("", item) for item in remembered]
-            else:
-                entries = []
-            order = [k for k in plist.get("PreferredOrder") or [] if isinstance(k, str)] \
-                if isinstance(plist.get("PreferredOrder"), list) else []
+            # the list, then each earlier version UpdateHistory keeps (its Previous, archived when the file was
+            # upgraded to a newer format, at its Timestamp: mac_apt reads them so too)
+            lists = [(*_airport_entries(plist), None, None)]
             updates = plist.get("UpdateHistory")
-            if isinstance(updates, list) and updates:
-                notes.append(f"{row['path']}: UpdateHistory holds {len(updates)} earlier version(s) of the list: not "
-                             f"read")
-        found = [(str(k), v) for k, v in entries if isinstance(v, dict)]
-        if len(found) < len(entries):
-            notes.append(f"{row['path']}: {len(entries) - len(found)} entries are not networks: not read")
-        if len(found) > MAX_NETWORKS:
-            notes.append(f"{row['path']}: {len(found)} networks: only the first {MAX_NETWORKS} are listed")
-        rank = {k: i + 1 for i, k in reversed(list(enumerate(order)))}
-        budget, seen, repeated = [MAX_WIFI_ITEMS], {}, 0
-        for key, net in found[:MAX_NETWORKS]:
-            first = seen.get(id(net))
-            if first is not None:
-                # One record under several keys (a binary plist can share objects). Every key is still its own row,
-                # never left out (the commit security review of 7e3534f7); its lists are the first key's, said by
-                # count only, so nothing is built again.
-                repeated += 1
-                name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
-                network = {**first, "name": name, "ssid_hex": raw, "key": key, "same_record_as": first["key"],
-                           "access_points": [], "other_bssids": [], "channels": []}
-            else:
-                network = _wifi_network(key, net, row["path"], budget)
-                seen[id(net)] = network
-            network["preferred"] = rank.get(key)
-            networks.append(network)
+            updates = updates if isinstance(updates, list) else []
+            if len(updates) > MAX_HISTORY:
+                notes.append(f"{row['path']}: UpdateHistory holds {len(updates)} earlier versions of the list: the "
+                             f"first {MAX_HISTORY} are read")
+            for item in updates[:MAX_HISTORY]:
+                previous = item.get("Previous") if isinstance(item, dict) else None
+                if isinstance(previous, dict) and previous:
+                    lists.append((*_airport_entries(previous), _ns(item.get("Timestamp")) or 0,
+                                  _int(previous.get("Version"))))
+        listed, budget, seen, repeated = 0, [MAX_WIFI_ITEMS], {}, 0
+        for entries, order, archived, version in lists:
+            found = [(str(k), v) for k, v in entries if isinstance(v, dict)]
+            what = row["path"] if archived is None else f"{row['path']} (an earlier version in its UpdateHistory)"
+            if len(found) < len(entries):
+                notes.append(f"{what}: {len(entries) - len(found)} entries are not networks: not read")
+            room = max(0, MAX_NETWORKS - listed)        # one cap for the file, its earlier versions included
+            if len(found) > room:
+                notes.append(f"{what}: {len(found)} networks: only the first {room} are listed (at most "
+                             f"{MAX_NETWORKS} from one file)")
+            rank = {k: i + 1 for i, k in reversed(list(enumerate(order)))}
+            before = len(networks)
+            for key, net in found[:room]:
+                listed += 1
+                first = seen.get(id(net))
+                if first is not None:
+                    # One record under several keys (a binary plist can share objects). Every key is still its own
+                    # row, never left out (the commit security review of 7e3534f7); its lists are the first key's,
+                    # said by count only, so nothing is built again.
+                    repeated += 1
+                    name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
+                    network = {**first, "name": name, "ssid_hex": raw, "key": key, "same_record_as": first["key"],
+                               "access_points": [], "other_bssids": [], "channels": []}
+                else:
+                    network = _wifi_network(key, net, row["path"], budget)
+                    seen[id(net)] = network
+                network["preferred"] = rank.get(key)
+                network["from_update_history"] = archived is not None
+                network["archived"], network["archived_version"] = archived or None, version
+                networks.append(network)
+            if archived is not None:
+                notes.append(f"{row['path']}: an earlier version of the list (version {version}, archived "
+                             f"{_utc_text(archived) if archived else 'at no time given'}) in its UpdateHistory: "
+                             f"{len(networks) - before} network(s), each with archived set")
         if repeated:
             notes.append(f"{row['path']}: {repeated} keys share another network's record: each is listed, its access "
                          f"points and channels with the first")

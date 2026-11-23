@@ -110,9 +110,10 @@ KNOWN: list[Limit] = [
           "were checked on macOS 27.2.1)", "a note: \"periodic scripts and settings are read by the layout periodic(8) "
           "documents for older macOS, and not yet checked on a real Mac\"",
           "tests/test_persistence.py::test_cron_at_and_periodic_on_a_mac"),
-    Limit("macos-wifi-update-history", "network (macOS)", "the earlier versions of the older Wi-Fi list kept in its "
-          "UpdateHistory are not read", "a note: \"UpdateHistory holds N earlier version(s) of the list: not read\"",
-          "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
+    Limit("macos-wifi-update-history", "network (macOS)", "the older Wi-Fi list's UpdateHistory is read for its first "
+          "32 earlier versions only, and they share the file's caps (2,000 networks, 20,000 access points and "
+          "channels)", "a note: \"UpdateHistory holds N earlier versions of the list: the first 32 are read\"",
+          "tests/test_macsys.py::test_earlier_versions_share_the_file_s_caps"),
     # What could not be read on this disk
     Limit("index-unread-folders", "index", "a folder the index build could not read is missing from every listing",
           "a note: \"this directory could not be read when the index was built\"; X-Cdexp-Unread in the API",

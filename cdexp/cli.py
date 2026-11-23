@@ -3399,6 +3399,10 @@ def _mac_wifi_lines(net: dict) -> list[str]:
         head += f"; preferred #{net['preferred']}"
     if net.get("same_record_as"):
         head += f"; the same record as {net['same_record_as']}"
+    if net.get("from_update_history"):
+        head += "; from an earlier version of the list (its UpdateHistory" + \
+            (f", version {net['archived_version']}" if net.get("archived_version") is not None else "") + \
+            (f", archived {_time(net['archived'])}" if net.get("archived") else "") + ")"
     lines = [head + "".join(f"  [{m}]" for m in marks)]
     shown = [f"{label} {_time(value)}" for label, value in times if value is not None]
     if shown:

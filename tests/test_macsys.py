@@ -372,7 +372,11 @@ AIRPORT_PLIST = {"Version": 2500, "PreferredOrder": ["wifi.ssid.486f6d65", "wifi
                                                             "Timestamp": datetime(2019, 5, 6, 7, 8, 10)}]},
                      "wifi.ssid.486f6d65": {"SSID": b"Home", "SSIDString": "Home", "SecurityType": "WPA2 Personal",
                                             "AddedAt": datetime(2018, 1, 1)}},
-                 "UpdateHistory": [{"Timestamp": datetime(2019, 1, 1), "Previous": {}}]}
+                 # earlier versions: one as Mac OS X 10.9 kept it, one empty (nothing to read)
+                 "UpdateHistory": [{"Timestamp": datetime(2019, 1, 1), "Previous": {
+                     "Version": 14, "RememberedNetworks": [{"SSIDString": "Gone", "SecurityType": "WEP",
+                                                            "LastConnected": datetime(2017, 2, 3, 4, 5, 6)}]}},
+                                   {"Timestamp": datetime(2019, 6, 1), "Previous": {}}]}
 
 
 def _wifi_mac(tmp_path, monkeypatch, extra, base=CONTENTS):
@@ -388,7 +392,7 @@ def test_remembered_wifi_networks_from_both_lists(tmp_path, monkeypatch):
     assert found["wifi_files"] == [macsys.WIFI_KNOWN, macsys.AIRPORT]
     by = {n["name"][:4]: n for n in found["wifi"]}                     # plistlib writes keys sorted
     cafe, odd, old, home = by["Exam"], by["\\xff"], by["Old"], by["Home"]
-    assert [n["file"] for n in found["wifi"]] == [macsys.WIFI_KNOWN] * 2 + [macsys.AIRPORT] * 2
+    assert [n["file"] for n in found["wifi"]] == [macsys.WIFI_KNOWN] * 2 + [macsys.AIRPORT] * 3   # one archived
     assert (cafe["name"], cafe["security"], cafe["add_reason"], cafe["captive"], cafe["temporarily_disabled"]) == (
         "Example Cafe", "WPA2 Personal", "Manual", True, False)
     assert (cafe["added"], cafe["joined_by_user"], cafe["joined_by_system"], cafe["last_discovered"]) == (
@@ -404,7 +408,13 @@ def test_remembered_wifi_networks_from_both_lists(tmp_path, monkeypatch):
         "Old", 2, None, True, _ns_of(2019, 5, 6, 7, 8, 9))
     assert old["access_points"][0]["bssid"] == "02:00:5e:10:00:03"
     assert (home["name"], home["preferred"], home["security"]) == ("Home", 1, "WPA2 Personal")
-    assert any("UpdateHistory holds 1 earlier" in n for n in found["notes"])
+    gone = next(n for n in found["wifi"] if n["name"] == "Gone")          # from the list as it was before 2019
+    assert (gone["security"], gone["last_connected"], gone["archived"], gone["archived_version"]) == \
+        ("WEP", _ns_of(2017, 2, 3, 4, 5, 6), _ns_of(2019, 1, 1), 14)
+    assert old["archived"] is None and home["archived_version"] is None and gone["from_update_history"] is True
+    assert old["from_update_history"] is False
+    assert any("an earlier version of the list (version 14, archived 2019-01-01T00:00:00Z) in its UpdateHistory: "
+               "1 network(s)" in n for n in found["notes"])
     assert macsys.UNCHECKED_WIFI in found["notes"]                       # the reading is said to be unchecked
 
 
@@ -461,6 +471,19 @@ def test_the_network_command_shows_wifi_safely(tmp_path, monkeypatch, capsys):
     assert "\x1b" not in out and "SSID bytes ff6e65741b5b33316d" in out     # a crafted name prints no escape code
 
 
+def test_the_network_command_marks_an_earlier_version(tmp_path, monkeypatch, capsys):
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.AIRPORT: plistlib.dumps(AIRPORT_PLIST)})
+    monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([], False))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=ix,
+                                    close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli.cmd_network(types.SimpleNamespace(json=False))
+    out = capsys.readouterr().out
+    assert "'Gone': security WEP; from an earlier version of the list (its UpdateHistory, version 14, archived " \
+           "2019-01-01T00:00:00Z)" in out
+    assert "'Old': security Open; preferred #2  [possibly hidden]" in out          # the list itself: no such mark
+
+
 def test_no_wifi_list_gives_an_empty_list(mac):
     (found,) = macsys.find_network(None, None, mac)
     assert found["wifi"] == [] and found["wifi_files"] == [] and macsys.UNCHECKED_WIFI not in found["notes"]
@@ -472,7 +495,7 @@ def test_the_backup_copy_of_the_older_list_is_read(tmp_path, monkeypatch):
                                            macsys.AIRPORT_BACKUP: plistlib.dumps(AIRPORT_PLIST)})
     (found,) = macsys.find_network(None, None, ix)
     assert found["wifi_files"] == [macsys.AIRPORT, macsys.AIRPORT_BACKUP]
-    assert {n["name"] for n in found["wifi"]} == {"Home", "Old"}
+    assert {n["name"] for n in found["wifi"]} == {"Home", "Old", "Gone"}       # Gone: its UpdateHistory
     assert {n["file"] for n in found["wifi"]} == {macsys.AIRPORT_BACKUP}
 
 
@@ -507,3 +530,21 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     assert {n["same_record_as"] for n in same} - {None} == {same[0]["key"]}
     assert any("499 keys share another network's record: each is listed" in n for n in found["notes"])
     assert any(f"more than {macsys.MAX_WIFI_ITEMS} access points" in n for n in found["notes"])
+
+
+def test_earlier_versions_share_the_file_s_caps(tmp_path, monkeypatch):
+    """UpdateHistory could repeat one earlier list many times (a binary plist stores it once): the file's network cap
+    covers its earlier versions too, so they cost no more than the list itself could."""
+    import time
+
+    previous = {"Version": 14, "RememberedNetworks": [{"SSIDString": f"n{i}", "BSSIDHistory": [
+        {"BSSID": "02:00:5e:00:00:01"}] * 50} for i in range(1500)]}
+    plist = {"Version": 2500, "KnownNetworks": {}, "PreferredOrder": [],
+             "UpdateHistory": [{"Timestamp": datetime(2019, 1, 1), "Previous": previous}] * 40}
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.AIRPORT: plistlib.dumps(plist, fmt=plistlib.FMT_BINARY)})
+    began = time.monotonic()
+    (found,) = macsys.find_network(None, None, ix)
+    assert time.monotonic() - began < 10
+    assert len(found["wifi"]) == macsys.MAX_NETWORKS
+    assert any(f"the first {macsys.MAX_HISTORY} are read" in n for n in found["notes"])
+    assert any("only the first 500 are listed" in n for n in found["notes"])

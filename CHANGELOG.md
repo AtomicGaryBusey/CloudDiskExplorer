@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `network` reads the earlier versions of a Mac's older Wi-Fi list (2026-11-23)
+The older Wi-Fi list (`com.apple.airport.preferences.plist`) keeps earlier versions of itself in its
+`UpdateHistory`, each archived when macOS upgraded the file's format. `network` now lists their networks too, each
+marked as from an earlier version, with that version's number and when it was archived. A network that is gone from
+the list can still be there. The earlier versions share the file's caps, so a list that repeats one earlier version
+many times costs no more than the list itself could. This follows mac_apt's reading. The virtual Mac's list has no
+`UpdateHistory`, so it is checked against made-up lists only.
+
 ### `persistence` lists a Mac's cron jobs, at jobs and periodic scripts (2026-11-23)
 On a Mac, `persistence` now also lists what cron, at and periodic run, after the launchd rows:
 - **cron job:** each line of `/etc/crontab` and of each user's crontab in `/usr/lib/cron/tabs`.

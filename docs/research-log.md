@@ -2146,7 +2146,11 @@ later) and, before that and beside it, in `/Library/Preferences/SystemConfigurat
 - **The older list:** `Version`, `KnownNetworks` keyed by `wifi.ssid.HEX` (version 2500 and later) or
   `wifi.ssid.<HE X>` (before), `PreferredOrder` (those keys in order), and before version 15 a `RememberedNetworks`
   array. Each network has `SSIDString`, `SecurityType`, `LastConnected`, `BSSIDHistory` (version 1900),
-  `ChannelHistory` and flags. `UpdateHistory` keeps earlier versions; they are not read yet, and a note says so.
+  `ChannelHistory` and flags. `UpdateHistory` keeps earlier versions: each item's `Previous` is the whole list as it
+  was (its own `Version`, `KnownNetworks` or `RememberedNetworks`, `PreferredOrder`), archived at its `Timestamp`
+  when the file was upgraded (mac_apt reads it so). Read since 2026-11-23: each earlier network is listed, marked
+  `from_update_history`, with when it was archived. The VM's list has no UpdateHistory, so this is checked only
+  against made-up lists.
 
 **What was checked:**
 - **The virtual Mac,** its disk read with the VM stopped. It has the older list and its `.backup` copy, and no newer
