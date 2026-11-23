@@ -25,8 +25,11 @@ Mac volume, as winsys.py reads Windows' registry and linuxusers.py and linuxnet.
 Times in a plist are UTC. Checked on a macOS 27.0.1 virtual Mac against sw_vers, scutil, dscl, id, networksetup and
 ipconfig (docs/research-log.md 99). A user's groups are worked out as `id` gives them: the groups naming it, its
 primary group, the built-in everyone and localaccounts, and the groups nesting those (`nestedgroups`). The Wi-Fi
-lists are not checked against a real Mac yet: that Mac has no Wi-Fi, and macOS's privacy protection keeps the files
-from every program not given Full Disk Access (limits.py, macos-wifi-unchecked).
+lists were checked on a real Mac running macOS 27.2.1 (research log 102, tools/mac-wifi-collector): every name
+`networksetup -listpreferredwirelessnetworks` gives is read, byte for byte, and one Passpoint profile it does not list.
+There macOS writes Hidden and a top-level CaptiveProfile, not mac_apt's HiddenNetwork and __OSSpecific__ one, so both
+are read. No Apple tool shows the times, access points or places, so they are not checked (limits.py,
+macos-wifi-unchecked).
 """
 
 from __future__ import annotations
@@ -393,12 +396,17 @@ def _service(service_id: str, service: dict) -> dict:
             "dns": strings(dns, "ServerAddresses"), "search": strings(dns, "SearchDomains")}
 
 
-UNCHECKED_WIFI = ("Wi-Fi networks: read by the key names other tools document (mac_apt); not yet checked against "
-                  "macOS's own list on a real Mac")
+UNCHECKED_WIFI = ("Wi-Fi networks: the names are checked against networksetup on a real Mac (macOS 27.2.1); the times, "
+                  "access points, places and private MAC addresses are read by key name and not checked against an "
+                  "Apple tool (none shows them)")
 WIFI_KEYS = {"SSID", "SSIDString", "SupportedSecurityTypes", "SecurityType", "AddedAt", "UpdatedAt", "JoinedByUserAt",
              "JoinedBySystemAt", "LastDiscoveredAt", "LastConnected", "LastAutoJoinAt", "LastManualJoinAt",
              "AddReason", "HiddenNetwork", "PossiblyHiddenNetwork", "PersonalHotspot", "Disabled",
-             "TemporarilyDisabled", "Captive", "BSSList", "BSSIDHistory", "ChannelHistory", "__OSSpecific__"}
+             "TemporarilyDisabled", "Captive", "BSSList", "BSSIDHistory", "ChannelHistory", "__OSSpecific__",
+             # what macOS 27.2.1 writes beside them (checked on a real Mac: research log 102)
+             "Hidden", "CaptiveProfile", "AutoJoinDisabled", "Public", "Moving", "ManagedByMDM",
+             "CachedPrivateMACAddress", "CachedPrivateMACAddressUpdatedAt", "LastDisconnectTimestamp",
+             "LastDisconnectReason", "PasspointDisplayName", "PasspointDomain", "PasspointNAIRealmList"}
 
 
 def _ssid(value, key: str) -> tuple[str | None, str | None]:
@@ -464,11 +472,12 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
                         "latitude": _real(where.get("LocationLatitude")),
                         "longitude": _real(where.get("LocationLongitude")),
                         "location_accuracy": _real(where.get("LocationAccuracy")),
-                        "location_time": _ns(where.get("LocationTimestamp"))})
+                        "location_time": _ns(where.get("LocationTimestamp")), "channel": _int(item.get("Channel"))})
     for item in located[:max(room - len(listed), 0)]:
         if isinstance(item, dict):            # the older file: an access point and when it was joined
             bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("Timestamp")),
-                        "latitude": None, "longitude": None, "location_accuracy": None, "location_time": None})
+                        "latitude": None, "longitude": None, "location_accuracy": None, "location_time": None,
+                        "channel": None})
     for item in joined[:room]:
         if isinstance(item, dict) and _str(item.get("LEAKY_AP_BSSID")):
             history.append(item["LEAKY_AP_BSSID"])
@@ -476,7 +485,14 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
         if isinstance(item, dict):
             channels.append({"channel": _int(item.get("Channel")), "time": _ns(item.get("Timestamp"))})
     budget[0] -= len(bss) + len(history) + len(channels)
-    captive = specific.get("CaptiveProfile") if isinstance(specific.get("CaptiveProfile"), dict) else {}
+    # CaptiveProfile: in __OSSpecific__ as mac_apt documents it, at the top level on macOS 27.2.1
+    captive = next((c for c in (specific.get("CaptiveProfile"), net.get("CaptiveProfile")) if isinstance(c, dict)), {})
+    realms = _list(net.get("PasspointNAIRealmList"))
+    passpoint = None
+    if any(k in net for k in ("PasspointDisplayName", "PasspointDomain", "PasspointNAIRealmList")):
+        # a Passpoint (Hotspot 2.0) profile: no SSID of its own; networksetup does not list it
+        passpoint = {"display_name": _str(net.get("PasspointDisplayName")), "domain": _str(net.get("PasspointDomain")),
+                     "realms": [r for r in realms[:MAX_BSS] if isinstance(r, str)], "realms_count": len(realms)}
     return {"name": name, "ssid_hex": raw, "key": key, "file": source,
             "security": _security(net.get("SupportedSecurityTypes", net.get("SecurityType"))),
             "added": _ns(net.get("AddedAt")), "updated": _ns(net.get("UpdatedAt")),
@@ -484,10 +500,18 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
             "last_connected": _ns(net.get("LastConnected")), "last_auto_join": _ns(net.get("LastAutoJoinAt")),
             "last_manual_join": _ns(net.get("LastManualJoinAt")), "last_discovered": _ns(net.get("LastDiscoveredAt")),
             "add_reason": _str(net.get("AddReason")),
-            "hidden": _flag(net.get("HiddenNetwork")), "possibly_hidden": _flag(net.get("PossiblyHiddenNetwork")),
+            "hidden": _flag(net.get("HiddenNetwork", net.get("Hidden"))),
+            "possibly_hidden": _flag(net.get("PossiblyHiddenNetwork")),
             "personal_hotspot": _flag(net.get("PersonalHotspot")),
             "captive": _flag(captive.get("CaptiveNetwork")) if captive else _flag(net.get("Captive")),
-            "disabled": _flag(net.get("Disabled")),
+            "captive_login": _ns(captive.get("CaptiveWebSheetLoginDate")),
+            "disabled": _flag(net.get("Disabled")), "auto_join_disabled": _flag(net.get("AutoJoinDisabled")),
+            "public": _flag(net.get("Public")), "moving": _flag(net.get("Moving")),
+            "managed_by_mdm": _flag(net.get("ManagedByMDM")),
+            "private_mac": _str(net.get("CachedPrivateMACAddress")),
+            "private_mac_updated": _ns(net.get("CachedPrivateMACAddressUpdatedAt")),
+            "last_disconnect": _ns(net.get("LastDisconnectTimestamp")),
+            "last_disconnect_reason": _int(net.get("LastDisconnectReason")), "passpoint": passpoint,
             "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
             "preferred": None, "same_record_as": None, "from_update_history": False, "archived": None,
             "archived_version": None,

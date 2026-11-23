@@ -3380,19 +3380,28 @@ def mac_network_lines(finding: dict) -> list[str]:
 
 def _mac_wifi_lines(net: dict) -> list[str]:
     """One remembered Wi-Fi network (macsys._wifi_network) as text lines."""
-    name = net.get("name")
-    name = "(no name)" if name is None else f"'{name}'"     # escaped with the whole line (_registry_view)
+    name, passpoint = net.get("name"), net.get("passpoint") or {}
+    if name is not None:
+        name = f"'{name}'"                                   # escaped with the whole line (_registry_view)
+    elif passpoint:                                         # a Passpoint (Hotspot 2.0) profile has no SSID
+        name = "(Passpoint" + (f" '{passpoint['display_name']}'" if passpoint.get("display_name") else "") + \
+            (f", domain {passpoint['domain']}" if passpoint.get("domain") else "") + ")"
+    else:
+        name = "(no name)"
     security = net.get("security")
     security = ", ".join(map(str, security)) if isinstance(security, list) else security
     times = [(label, net.get(field)) for label, field in (
         ("added", "added"), ("updated", "updated"), ("joined by the user", "joined_by_user"),
         ("joined by the system", "joined_by_system"), ("last connected", "last_connected"),
         ("last auto-join", "last_auto_join"), ("last manual join", "last_manual_join"),
-        ("last seen", "last_discovered"))]
+        ("last seen", "last_discovered"), ("last disconnected", "last_disconnect"),
+        ("captive portal login", "captive_login"))]
     marks = [word for word, field in (("hidden", "hidden"), ("possibly hidden", "possibly_hidden"),
                                       ("personal hotspot", "personal_hotspot"),
                                       ("captive portal", "captive"), ("disabled", "disabled"),
-                                      ("temporarily disabled", "temporarily_disabled")) if net.get(field)]
+                                      ("temporarily disabled", "temporarily_disabled"),
+                                      ("auto-join off", "auto_join_disabled"), ("public", "public"),
+                                      ("moving", "moving"), ("managed by MDM", "managed_by_mdm")) if net.get(field)]
     head = f"  {name}" + (f" (SSID bytes {net['ssid_hex']})" if net.get("ssid_hex") else "")
     head += f": security {security if security not in (None, '') else '-'}"
     if net.get("preferred"):
@@ -3405,10 +3414,20 @@ def _mac_wifi_lines(net: dict) -> list[str]:
             (f", archived {_time(net['archived'])}" if net.get("archived") else "") + ")"
     lines = [head + "".join(f"  [{m}]" for m in marks)]
     shown = [f"{label} {_time(value)}" for label, value in times if value is not None]
+    if net.get("last_disconnect_reason") is not None:
+        shown.append(f"disconnect reason {net['last_disconnect_reason']}")
     if shown:
         lines.append("    " + "; ".join(shown))
+    if net.get("private_mac"):
+        lines.append(f"    private MAC address {net['private_mac']}" + (
+            f", since {_time(net['private_mac_updated'])}" if net.get("private_mac_updated") is not None else ""))
+    if passpoint.get("realms"):
+        lines.append("    Passpoint realms: " + ", ".join(passpoint["realms"]) + (
+            f" ({passpoint['realms_count']} in all)" if passpoint["realms_count"] > len(passpoint["realms"]) else ""))
     for ap in net.get("access_points") or []:
         line = f"    access point {ap.get('bssid') or '-'}"
+        if ap.get("channel") is not None:
+            line += f", channel {ap['channel']}"
         if ap.get("last_associated") is not None:
             line += f", last joined {_time(ap['last_associated'])}"
         if ap.get("latitude") is not None and ap.get("longitude") is not None:

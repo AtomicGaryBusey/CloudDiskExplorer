@@ -399,7 +399,7 @@ def test_remembered_wifi_networks_from_both_lists(tmp_path, monkeypatch):
         _ns_of(2026, 1, 2, 3, 4, 5), _ns_of(2026, 1, 2, 3, 4, 6), _ns_of(2026, 3, 1, 8), _ns_of(2026, 3, 2, 9))
     assert cafe["access_points"] == [{"bssid": "02:00:5e:10:00:01", "last_associated": _ns_of(2026, 3, 1, 8, 0, 1),
                                       "latitude": 51.5, "longitude": -0.12, "location_accuracy": 35.0,
-                                      "location_time": _ns_of(2026, 3, 1, 7, 59)}]
+                                      "location_time": _ns_of(2026, 3, 1, 7, 59), "channel": None}]
     assert cafe["other_bssids"] == ["02:00:5e:10:00:02"]
     assert cafe["channels"] == [{"channel": 36, "time": _ns_of(2026, 3, 1, 8, 0, 2)}]
     assert cafe["keys_not_read"] == ["SomethingNew"]                     # a key no reader knows is named, not dropped
@@ -482,6 +482,55 @@ def test_the_network_command_marks_an_earlier_version(tmp_path, monkeypatch, cap
     assert "'Gone': security WEP; from an earlier version of the list (its UpdateHistory, version 14, archived " \
            "2019-01-01T00:00:00Z)" in out
     assert "'Old': security Open; preferred #2  [possibly hidden]" in out          # the list itself: no such mark
+
+
+KNOWN_27 = {   # the keys macOS 27.2.1 writes (research log 102); every value is made up
+    "wifi.network.ssid.Example Train": {
+        "SSID": b"Example Train", "SupportedSecurityTypes": "Open", "AddedAt": datetime(2026, 5, 1),
+        "Hidden": True, "Public": True, "Moving": True, "AutoJoinDisabled": True, "ManagedByMDM": False,
+        "CaptiveProfile": {"CaptiveNetwork": True, "CaptiveWebSheetLoginDate": datetime(2026, 5, 1, 9, 30)},
+        "CachedPrivateMACAddress": "06:00:5e:10:00:09", "CachedPrivateMACAddressUpdatedAt": datetime(2026, 5, 1, 9),
+        "LastDisconnectTimestamp": datetime(2026, 5, 1, 11), "LastDisconnectReason": 8,
+        "BSSList": [{"BSSID": "02:00:5e:10:00:07", "Channel": 149, "LastAssociatedAt": datetime(2026, 5, 1, 9, 1)}],
+        "__OSSpecific__": {"ChannelHistory": [], "CollocatedGroup": [], "RoamingProfileType": "Single",
+                           "TemporarilyDisabled": False},
+        "SystemMode": True},
+    "wifi.network.passpoint.example": {
+        "SupportedSecurityTypes": "WPA2 Enterprise", "AddedAt": datetime(2026, 6, 1),
+        "PasspointDisplayName": "Example\x1b[31m", "PasspointDomain": "hotspot.example",
+        "PasspointNAIRealmList": ["realm.example", 7], "Hidden": False, "__OSSpecific__": {}},
+}
+
+
+def test_the_keys_macos_27_writes(tmp_path, monkeypatch, capsys):
+    """On a real Mac (macOS 27.2.1) Hidden and CaptiveProfile are top-level keys, and a Passpoint profile has no
+    SSID: each is read, and the Passpoint profile is named by its display name and domain."""
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: plistlib.dumps(KNOWN_27, fmt=plistlib.FMT_BINARY)})
+    (found,) = macsys.find_network(None, None, ix)
+    train, hotspot = sorted(found["wifi"], key=lambda n: n["key"], reverse=True)
+    assert (train["hidden"], train["public"], train["moving"], train["auto_join_disabled"], train["captive"]) == \
+        (True, True, True, True, True)
+    assert (train["managed_by_mdm"], train["captive_login"]) == (False, _ns_of(2026, 5, 1, 9, 30))
+    assert (train["private_mac"], train["private_mac_updated"]) == ("06:00:5e:10:00:09", _ns_of(2026, 5, 1, 9))
+    assert (train["last_disconnect"], train["last_disconnect_reason"]) == (_ns_of(2026, 5, 1, 11), 8)
+    assert train["access_points"][0]["channel"] == 149 and train["passpoint"] is None
+    assert train["keys_not_read"] == ["SystemMode"]
+    assert hotspot["name"] is None and hotspot["hidden"] is False
+    assert hotspot["passpoint"] == {"display_name": "Example\x1b[31m", "domain": "hotspot.example",
+                                    "realms": ["realm.example"], "realms_count": 2}
+    monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([], False))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=ix,
+                                    close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli.cmd_network(types.SimpleNamespace(json=False))
+    out = capsys.readouterr().out
+    assert "'Example Train': security Open  [hidden]  [captive portal]  [auto-join off]  [public]  [moving]" in out
+    assert "last disconnected 2026-05-01T11:00:00Z; captive portal login 2026-05-01T09:30:00Z; disconnect reason 8" \
+        in out
+    assert "private MAC address 06:00:5e:10:00:09, since 2026-05-01T09:00:00Z" in out
+    assert "access point 02:00:5e:10:00:07, channel 149, last joined" in out
+    assert "(Passpoint 'Example" in out and "domain hotspot.example): security WPA2 Enterprise" in out
+    assert "Passpoint realms: realm.example (2 in all)" in out and "\x1b" not in out
 
 
 def test_no_wifi_list_gives_an_empty_list(mac):

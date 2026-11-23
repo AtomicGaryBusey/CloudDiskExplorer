@@ -49,7 +49,11 @@ def main(out: Path) -> int:
     for path, count in sorted(by_file.items()):
         print(f"  {path}: {count}")
     print(f"notes: {len(notes)}")
-    unnamed = [n for n in current if not n.get("name")]
+    passpoint = [n for n in current if not n.get("name") and n.get("passpoint")]
+    unnamed = [n for n in current if not n.get("name") and not n.get("passpoint")]
+    if passpoint:   # Hotspot 2.0 profiles have no SSID, and networksetup does not list them
+        print(f"Passpoint profiles: {len(passpoint)} ({sum(bool(n['passpoint'].get('display_name')) for n in passpoint)}"
+              f" with a display name)")
     if unnamed:
         problems.append(f"{len(unnamed)} network(s) cdexp read with no name")
     preferred = out / "truth" / "preferred.txt"
@@ -57,10 +61,11 @@ def main(out: Path) -> int:
         problems.append("no networksetup list (no Wi-Fi device found)")
     else:
         lines = preferred.read_text(encoding="utf-8", errors="replace").splitlines()
-        apple = [line.strip() for line in lines[1:] if line.startswith("\t")]   # a heading, then one per line
-        known = [n["name"] for n in current if n["file"] == M.WIFI_KNOWN]
-        ours = set(known) if known else {n["name"] for n in current}
-        print(f"networksetup lists {len(apple)}; cdexp read {len(ours)} distinct names from "
+        # a heading, then one per line after a tab: only the tab is taken off, since a name may end in spaces
+        apple = [line[1:] for line in lines[1:] if line.startswith("\t")]
+        known = [n["name"] for n in current if n["file"] == M.WIFI_KNOWN and n.get("name") is not None]
+        ours = set(known) if known else {n["name"] for n in current if n.get("name") is not None}
+        print(f"networksetup lists {len(apple)} ({len(set(apple))} distinct); cdexp read {len(ours)} distinct names from "
               f"{'the newer list' if known else 'the older list'}")
         missing, extra = set(apple) - ours, ours - set(apple)
         if missing:

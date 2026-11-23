@@ -100,10 +100,11 @@ KNOWN: list[Limit] = [
           "tests/test_ext_journal.py::test_reallocated_blocks_are_said_to_be_in_use", "a91f4c88"),
     Limit("reiser-f2fs-live-overlap", "reiserfs-deleted, f2fs-deleted", "a deleted file's blocks may be held by a "
           "live file", "the live_overlap column, and a note", None),
-    Limit("macos-wifi-unchecked", "network (macOS)", "the remembered Wi-Fi networks are read by the key names "
-          "other tools document (mac_apt); the reading is not checked against macOS's own list on a real Mac, whose "
-          "Wi-Fi files only a program with Full Disk Access can read", "a note: \"Wi-Fi networks: read by the key "
-          "names other tools document (mac_apt); not yet checked against macOS's own list on a real Mac\"",
+    Limit("macos-wifi-unchecked", "network (macOS)", "the remembered Wi-Fi networks' names are checked against "
+          "networksetup on a real Mac (macOS 27.2.1); their times, access points, places and private MAC addresses "
+          "are read by key name, and no Apple tool shows them to check against", "a note: \"Wi-Fi networks: the "
+          "names are checked against networksetup on a real Mac (macOS 27.2.1); the times, access points, places and "
+          "private MAC addresses are read by key name and not checked against an Apple tool (none shows them)\"",
           "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
     Limit("macos-periodic-unchecked", "persistence (macOS)", "periodic scripts and settings are read by the layout "
           "periodic(8) documents for older macOS and not checked on a real Mac (macOS 27 has no periodic; cron and at "

@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `network` reads the Wi-Fi keys a real Mac writes (2026-11-23)
+On a real Mac running macOS 27.2.1, cdexp read every remembered network that `networksetup` lists, byte for byte.
+The check found that macOS writes some keys differently from mac_apt's documentation: it uses `Hidden` and a
+top-level `CaptiveProfile`, so cdexp never showed the "hidden" and "captive portal" marks. Both forms are read now.
+New fields are read as well: the private MAC address the Mac used on each network and since when, when it last
+disconnected and why, when a captive portal's login page was last completed, auto-join off, public, moving, managed
+by MDM, and each access point's channel. A Passpoint (Hotspot 2.0) profile, which has no SSID, is named by its
+display name and domain, with its realms, instead of "(no name)". The note and limit `macos-wifi-unchecked` now say
+what is still unchecked: the times, access points, places and private addresses, which no Apple tool shows (research
+log 102).
+
 ### `network` reads the earlier versions of a Mac's older Wi-Fi list (2026-11-23)
 The older Wi-Fi list (`com.apple.airport.preferences.plist`) keeps earlier versions of itself in its
 `UpdateHistory`, each archived when macOS upgraded the file's format. `network` now lists their networks too, each
@@ -50,13 +61,15 @@ ssh-agent of the tool's own and never touches disk. Anyone can check a release w
 `tools/mac-wifi-collector` builds a small macOS app, like the cron collector, that copies a Mac's remembered Wi-Fi
 network files and saves the list `networksetup -listpreferredwirelessnetworks` gives. `check.py` then reads the
 copies with `network`'s own code and compares the names, printing counts only. It needs Full Disk Access for the
-run, and root for the copy. It does not read the keychain, so it copies no Wi-Fi password.
+run, and root for the copy. It asks for the password in its own dialog and gives it to `sudo` once, because
+AppleScript's administrator prompt runs the copy without the app's Full Disk Access. It does not read the keychain,
+so it copies no Wi-Fi password.
 
 ### A one-purpose app to check cron and at on a real Mac (2026-11-23)
 `tools/mac-cron-collector` builds a small macOS app for research and validation. It can make a test crontab and
 two at jobs, copy a Mac's cron and at files with what Apple's own tools say about them, and remove the test entries
-again. `check.py` then compares cdexp's reading of the copies with Apple's tools. It needs Full Disk Access for the
-run, and root for the copy. Everything it runs is compiled into it, so its code signature covers what runs as root.
+again. `check.py` then compares cdexp's reading of the copies with Apple's tools. It needs root for the copy, and
+not Full Disk Access: on macOS 27.2.1, root alone read those files. Everything it runs is compiled into it, so its code signature covers what runs as root.
 
 ### The first file read on a Mac volume no longer lists the whole volume (2026-11-23)
 Reading a file on an APFS volume, or on a Mac's merged volume (`LABEL:apfsS+apfsD`), first listed every file on

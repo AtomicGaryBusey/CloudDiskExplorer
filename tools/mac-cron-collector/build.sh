@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds CdexpCronCollector.app in DEST, signed ad hoc (Full Disk Access is given to that exact build).
+# Builds CdexpCronCollector.app in DEST, signed ad hoc.
 #   tools/mac-cron-collector/build.sh DEST
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 DEST=${1:?usage: build.sh DEST}
 APP="$DEST/CdexpCronCollector.app"
 if [ -e "$APP" ]; then
-    echo "$APP exists: remove it first (and its Full Disk Access entry, which names that build)" >&2
+    echo "$APP exists: remove it first" >&2
     exit 1
 fi
 mkdir -p "$APP/Contents/MacOS"

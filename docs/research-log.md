@@ -2193,7 +2193,7 @@ on it lists the same rows as before. The tests use made-up crontabs, at jobs, pe
 not permitted`. macOS's privacy protection covers these places for that agent.
 
 **Checked on a real Mac, macOS 27.2.1 (the owner's MacBook, the same day).** `tools/mac-cron-collector`, a
-one-purpose app given Full Disk Access for the run, made a marked test crontab (three jobs: five time fields, a
+one-purpose app run as root (see the correction below), made a marked test crontab (three jobs: five time fields, a
 step and range form, `@reboot`) and two at jobs (queues a and c, 30 and 45 days out), copied the cron and at files
 as root, and removed the test entries again. `check.py` compared cdexp's reading of the copies with Apple's tools:
 - **cron:** the tab file `/private/var/at/tabs/USER` (root, mode 600) begins with three comment lines that
@@ -2212,7 +2212,62 @@ as root, and removed the test entries again. `check.py` compared cdexp's reading
 **Not checked:** `/etc/crontab` with a USER field on a real Mac (none there, and the test did not write one), and
 periodic, which macOS 27 does not have. A finding with periodic rows says so (limit `macos-periodic-unchecked`).
 
-## 102. Open questions
+**Correction (2026-11-23):** Full Disk Access was not in effect for that run, so root alone read the cron and at
+files. Adding the app to the list had seemed to work but added nothing, because the app was in `/private/tmp`
+(entry 102). Its root step also ran through AppleScript's helper, which does not carry an app's access.
+
+## 102. Remembered Wi-Fi networks on a real Mac (2026-11-23)
+
+Entry 100 read the Wi-Fi lists by mac_apt's key names, with no real list to check against. This entry checks them on
+the owner's MacBook, macOS 27.2.1 (build 26B131), with the owner's agreement. `tools/mac-wifi-collector` copied the
+three files as root and saved `networksetup -listpreferredwirelessnetworks` beside them. `check.py` compared the two.
+The copies were deleted after the comparison, and no name, address or place from them is in the repository.
+
+**Getting the files.** Both need root and Full Disk Access in one process. That took three tries:
+- **An app in `/private/tmp`.** Adding it to Full Disk Access seemed to work in System Settings, but no entry
+  appeared in the list. The same app copied to `~/Applications` could be added.
+- **AppleScript's `with administrator privileges`, with the app in the list.** The copy ran as root and was refused
+  (`Operation not permitted`). The command runs through a helper macOS starts, and macOS judges that helper on its
+  own, without the app's access.
+- **`sudo -S` started by the app,** with the password from the app's own dialog on standard input. This worked: the
+  app stays the program macOS checks.
+
+**What the Mac had:**
+- **The newer list:** 39 networks. 38 have keys `wifi.network.ssid.NAME`, and one is a Passpoint (Hotspot 2.0)
+  profile, keyed `wifi.network.passpoint.OPERATOR`. That one has no `SSID` but has `PasspointDisplayName`,
+  `PasspointDomain` and `PasspointNAIRealmList`.
+- **The older list:** `PreferredOrder` empty, no `KnownNetworks`. Its `.backup` holds only `Counter`.
+
+**Names:** cdexp reads every name `networksetup` lists, byte for byte: 38 of 38. Two of the names differ only by
+trailing spaces. The first comparison stripped them and reported a mismatch, which was the check's own error. The
+Passpoint profile is the one network `networksetup` does not list. cdexp now names it by its display name and domain.
+
+**Keys that differ from mac_apt's:**
+- **`Hidden`** (all 39 networks) is written in place of `HiddenNetwork`. cdexp read only `HiddenNetwork`, so "hidden"
+  was never shown.
+- **`CaptiveProfile`** (36) is at the top level, not in `__OSSpecific__`. Some also hold `CaptiveWebSheetLoginDate`
+  and `NetworkWasCaptive`. cdexp looked only in `__OSSpecific__`, so "captive portal" was never shown.
+- `__OSSpecific__` holds only `ChannelHistory`, `CollocatedGroup`, `RoamingProfileType` and `TemporarilyDisabled`.
+  There was no `BSSIDList` on this Mac.
+
+All of those are read now, with these new fields: `AutoJoinDisabled`, `Public`, `Moving` and `ManagedByMDM` (flags);
+`CachedPrivateMACAddress` (26 networks; the private address this Mac used on that network, which a router's logs
+would show) with `CachedPrivateMACAddressUpdatedAt`; `LastDisconnectTimestamp` and `LastDisconnectReason` (a number;
+its meaning is not documented); the Passpoint fields; and each access point's `Channel` (152 of 152). The access
+points also carry `ChannelFlags`, `DHCPServerID`, `IPv4NetworkSignature`, `IPv6NetworkSignature` and
+`AWDLRealTimeModeTimestamp`, which are not read yet.
+
+Still not read, and named on each network's `not read:` line: `SystemMode`, `JoinedBySystemAtWeek`,
+`BrokenBackhaulState` and its time (the key is spelled `BrokenBackhaulStateUdatedAt`), `CachedNetworkID`,
+`PayloadUUID`, `UserPreferredNetworkNames`, `is2GHzBssPresent`, `PrivateMACAddressEvaluatedAt`, `SeamlessSSIDList`.
+
+**Order:** the order `networksetup` gives is not `PreferredOrder` (which is empty), and no recorded time sorts the
+networks in that order (added, updated, joined by the user, last seen). Where it comes from is not known.
+
+**Not checked:** the times, access points, places and private addresses. No Apple tool shows them, so there is
+nothing to compare against. The limit `macos-wifi-unchecked` and its note now say exactly that.
+
+## 103. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -5,9 +5,8 @@
 //   open -W CdexpCronCollector.app --args collect OUT   the copies and Apple's tools' output, as root (asks)
 //   open -W CdexpCronCollector.app --args clean OUT     removes exactly what seed made
 //
-// It needs Full Disk Access for the run (macOS's privacy protection covers /usr/lib/cron), given in System Settings
-// and taken away after. Everything it runs is in this file, so the code signature covers it: no script is read from
-// disk. It reads only the paths below, writes only into OUT (an empty folder you own), and opens no network.
+// It does not need Full Disk Access: on macOS 27.2.1 root alone read /usr/lib/cron (README.md). Everything it runs is
+// in this file, so the code signature covers it: no script is read from disk. It reads only the paths below, writes only into OUT (an empty folder you own), and opens no network.
 
 import Foundation
 

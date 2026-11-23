@@ -7,7 +7,14 @@
 // Settings and taken away after. Everything it runs is in this file, so the code signature covers it: no script is
 // read from disk. It reads only the paths below, writes only into OUT (an empty folder you own), and opens no
 // network. It changes no setting and joins or forgets no network.
+//
+// Root and Full Disk Access must hold in one process. AppleScript's "with administrator privileges" runs the
+// command through a helper macOS starts, which macOS judges on its own, without this app's Full Disk Access (seen
+// on macOS 27.2.1: root, and still "Operation not permitted"). So the app asks for the password itself and gives it
+// to sudo on its standard input; sudo, started by the app, keeps the app's Full Disk Access. The password is kept
+// only in memory, for that one call.
 
+import AppKit
 import Foundation
 
 // Run as root: $1 is OUT, $2 the user to give the copies back to. Every expansion is quoted.
@@ -39,11 +46,6 @@ date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/truth/collected-at.txt"
 echo done > "$OUT/done.txt"
 chown -R "$OWNER" "$OUT"
 """
-
-/// A Swift string as an AppleScript string literal.
-func appleScriptLiteral(_ text: String) -> String {
-    "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-}
 
 func note(_ out: String?, _ text: String) {
     FileHandle.standardError.write((text + "\n").data(using: .utf8)!)
@@ -86,13 +88,42 @@ guard !user.isEmpty, user.unicodeScalars.allSatisfy({ plain.contains($0) && $0 !
     fail(out, "an unusual user name: \(user)")
 }
 
-// as root: macOS asks for an administrator's name and password itself
-let source = "do shell script \"/bin/sh -c \" & quoted form of \(appleScriptLiteral(collectScript)) & "
-    + "\" collector \" & quoted form of \(appleScriptLiteral(out)) & \" \" & "
-    + "quoted form of \(appleScriptLiteral(user)) with administrator privileges"
-var error: NSDictionary?
-NSAppleScript(source: source)?.executeAndReturnError(&error)
-if let error = error {
-    fail(out, "collect: \(error)")
+/// The user's password, asked in the app's own window (a secure field), or nil when cancelled.
+func askPassword() -> String? {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = "cdexp Wi-Fi collector"
+    alert.informativeText = "To copy this Mac's Wi-Fi network files as root, enter the password of \(user). "
+        + "It is given to sudo once and not kept."
+    alert.addButton(withTitle: "Copy")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    alert.accessoryView = field
+    alert.window.initialFirstResponder = field
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    return field.stringValue
+}
+
+guard var password = askPassword(), !password.isEmpty else {
+    fail(out, "cancelled")
+}
+// sudo -S reads the password from standard input; -k ignores any cached credentials; -p "" prints no prompt
+let sudo = Process()
+sudo.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+sudo.arguments = ["-S", "-k", "-p", "", "/bin/sh", "-c", collectScript, "collector", out, user]
+let input = Pipe(), errors = Pipe()
+sudo.standardInput = input
+sudo.standardOutput = FileHandle.nullDevice
+sudo.standardError = errors
+do { try sudo.run() } catch { fail(out, "sudo: \(error)") }
+input.fileHandleForWriting.write((password + "\n").data(using: .utf8)!)
+input.fileHandleForWriting.closeFile()
+password = String(repeating: "\0", count: password.count)
+let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+sudo.waitUntilExit()
+if sudo.terminationStatus != 0 {
+    fail(out, "collect: sudo exit \(sudo.terminationStatus): \(said.trimmingCharacters(in: .whitespacesAndNewlines))")
 }
 note(out, "collect: done")

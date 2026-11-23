@@ -19,14 +19,17 @@ read from disk, so its code signature covers everything that runs as root.
 ## Use it
 
 1. Build it: `tools/mac-cron-collector/build.sh DEST`. That makes `DEST/CdexpCronCollector.app`, signed ad hoc.
-2. Give it Full Disk Access: System Settings > Privacy & Security > Full Disk Access > **+** > that app. macOS's
-   privacy protection covers `/usr/lib/cron`. The access is given to that exact build.
+2. Full Disk Access is not needed. On macOS 27.2.1, root alone read `/usr/lib/cron`. The one run on a real Mac
+   (research log 101) did not in fact have that access, for two reasons. First, the app was in `/private/tmp`, and
+   adding an app from there to the list adds nothing. Second, AppleScript's `with administrator privileges` runs
+   the root step through a helper that does not carry the app's access. Writing there as root was refused on a
+   virtual Mac, but this app writes only as you, through `crontab` and `at`.
 3. Run each mode with `open`, so that the app, not Terminal, is the program macOS checks:
    `open -W DEST/CdexpCronCollector.app --args seed OUT1`, then `collect OUT2`, then `clean OUT3`. Each mode writes
    what it did to `OUT/app.txt`.
 4. Compare: `.venv/bin/python tools/mac-cron-collector/check.py OUT2`. It prints counts and mismatches, not the
    commands.
-5. Remove the app from Full Disk Access (select it, **-**), then delete the app.
+5. Delete the app.
 
 ## Data
 
