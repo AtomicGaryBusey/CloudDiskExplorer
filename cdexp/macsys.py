@@ -1,0 +1,324 @@
+"""macOS's own record of the computer, its accounts and its network: what `system`, `accounts` and `network` read on a
+Mac volume, as winsys.py reads Windows' registry and linuxusers.py and linuxnet.py a Linux root's /etc.
+
+- System: /System/Library/CoreServices/SystemVersion.plist (product, version, build); the computer name and the
+  local host name in /Library/Preferences/SystemConfiguration/preferences.plist (`System/System/ComputerName`,
+  `System/Network/HostNames/LocalHostName`, and `System/System/HostName` when one was set), and the model; when
+  Setup Assistant finished (the birth time of /private/var/db/.AppleSetupDone, which it makes); the macOS
+  installs and updates in /Library/Receipts/InstallHistory.plist; and the login window's last user
+  (/Library/Preferences/com.apple.loginwindow.plist).
+- Accounts: the local directory, /private/var/db/dslocal/nodes/Default: each users/NAME.plist (every attribute an
+  array) and groups/NAME.plist. A user's creation time, last password change and failed logins are in its
+  `accountPolicyData`, a plist of its own. Its password is in `ShadowHashData`, which is never shown: only the kinds
+  of hash it holds (SALTED-SHA512-PBKDF2, SRP-...), as `authentication_authority` lists them.
+- Network: the network services of preferences.plist (each one's name, interface, IPv4 and IPv6 methods and any
+  manual addresses, DNS servers), in the current set's order; each interface's MAC address
+  (/Library/Preferences/SystemConfiguration/NetworkInterfaces.plist); and the DHCP leases
+  (/private/var/db/dhcpclient/leases/INTERFACE.plist: the address, when the lease began and for how long, the
+  router's address and MAC).
+
+Times in a plist are UTC. Checked on a macOS 27.0.1 virtual Mac against sw_vers, scutil, dscl, id, networksetup and
+ipconfig (docs/research-log.md 99). A user's groups are worked out as `id` gives them: the groups naming it, its
+primary group, the built-in everyone and localaccounts, and the groups nesting those (`nestedgroups`). Not read yet:
+remembered Wi-Fi networks (no Wi-Fi on that Mac to check against).
+"""
+
+from __future__ import annotations
+
+import plistlib
+from datetime import datetime, timezone
+
+from . import files
+
+SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
+PREFERENCES = "/Library/Preferences/SystemConfiguration/preferences.plist"
+INTERFACES = "/Library/Preferences/SystemConfiguration/NetworkInterfaces.plist"
+SETUP_DONE = "/private/var/db/.AppleSetupDone"
+INSTALL_HISTORY = "/Library/Receipts/InstallHistory.plist"
+LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow.plist"
+DSLOCAL = "/private/var/db/dslocal/nodes/Default"
+LEASES = "/private/var/db/dhcpclient/leases"
+MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
+MAX_RECORDS = 2000              # user or group records read from the local directory
+MAX_LEASES = 64
+SERVICE_ACCOUNT_UID = 500       # below it, and names starting with "_": macOS's own accounts
+# everyone and localaccounts: their records name no member; opendirectoryd puts every local account in both
+BUILT_IN = {"ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C", "ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000003D"}
+
+
+def _live(index, path: str):
+    rows = [row for row in index.lookup_all(path, case_insensitive=True) if not row["deleted"]]
+    return rows[0] if rows else None
+
+
+def _children(index, folder: str, limit: int, notes: list) -> tuple[list, list]:
+    """(live, deleted) entries of a folder, by name; past `limit` the rest are said, not read."""
+    row = _live(index, folder)
+    if row is None or row["kind"] != "dir":
+        return [], []
+    found = list(index.db.execute("SELECT * FROM entries WHERE parent_path = ? ORDER BY deleted, name LIMIT ?",
+                                  (row["path"], limit + 1)))
+    if len(found) > limit:
+        notes.append(f"{row['path']}: more than {limit} entries: only the first {limit} are read")
+        found = found[:limit]
+    return [r for r in found if not r["deleted"]], [r for r in found if r["deleted"]]
+
+
+def _plist(volume, disk, row, notes: list):
+    """A plist file's contents, or None (said in `notes` when it exists and cannot be read)."""
+    if row is None or row["kind"] != "file":
+        return None
+    if (row["size"] or 0) > MAX_PLIST:
+        notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_PLIST}: not read")
+        return None
+    try:
+        raw = b"".join(files.stream(volume, disk, row))
+        return plistlib.loads(raw)
+    except Exception as exc:
+        notes.append(f"{row['path']}: not read: {type(exc).__name__}: {str(exc)[:200]}")
+        return None
+
+
+def _str(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _first(record: dict, key: str) -> str | None:
+    """A local directory attribute's first value (each is an array of strings)."""
+    value = record.get(key)
+    if isinstance(value, list) and value:
+        value = value[0]
+    return _str(value)
+
+
+def _int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ns(value) -> int | None:
+    """A plist date (UTC, naive) or a time in seconds since 1970 (accountPolicyData's reals) as ns since 1970."""
+    if isinstance(value, datetime):
+        moment = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        delta = moment - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return round(value * 1_000_000) * 1000      # a double: microseconds are all it holds at present-day times
+    return None
+
+
+def _mac(value) -> str | None:
+    if isinstance(value, (bytes, bytearray)) and len(value) == 6:
+        return ":".join(f"{b:02x}" for b in value)
+    return None
+
+
+def is_macos(index) -> bool:
+    """Whether the volume holds macOS (its system volume, its Data volume, or both merged)."""
+    return any(_live(index, p) is not None for p in (SYSTEM_VERSION, DSLOCAL, PREFERENCES))
+
+
+def _names(prefs) -> dict:
+    system = prefs.get("System") if isinstance(prefs, dict) else None
+    system = system if isinstance(system, dict) else {}
+    own = system.get("System") if isinstance(system.get("System"), dict) else {}
+    network = system.get("Network") if isinstance(system.get("Network"), dict) else {}
+    hosts = network.get("HostNames") if isinstance(network.get("HostNames"), dict) else {}
+    return {"computer_name": _str(own.get("ComputerName")), "local_host_name": _str(hosts.get("LocalHostName")),
+            "host_name": _str(own.get("HostName"))}
+
+
+def find_system(volume, disk, index) -> list[dict]:
+    """The macOS on the volume: [] when there is none."""
+    if not is_macos(index):
+        return []
+    notes: list = []
+    version = _plist(volume, disk, _live(index, SYSTEM_VERSION), notes)
+    version = version if isinstance(version, dict) else {}
+    prefs = _plist(volume, disk, _live(index, PREFERENCES), notes)
+    setup = _live(index, SETUP_DONE)
+    history = _plist(volume, disk, _live(index, INSTALL_HISTORY), notes)
+    installs = []
+    for entry in history if isinstance(history, list) else []:
+        name = _str(entry.get("displayName")) if isinstance(entry, dict) else None
+        if name and (name.startswith(("macOS", "Mac OS X", "OS X")) or name.endswith(" Update")):
+            installs.append({"name": name, "version": _str(entry.get("displayVersion")), "time": _ns(entry.get("date")),
+                             "process": _str(entry.get("processName"))})
+    login = _plist(volume, disk, _live(index, LOGIN_WINDOW), notes)
+    login = login if isinstance(login, dict) else {}
+    if not version:
+        notes.append(f"no {SYSTEM_VERSION}: the system volume is not part of this one (a Data volume alone?); the "
+                     "version is not known from it")
+    return [{"system": "macos", "artifact": SYSTEM_VERSION if version else PREFERENCES,
+             "product": _str(version.get("ProductName")),
+             "version": _str(version.get("ProductUserVisibleVersion")) or _str(version.get("ProductVersion")),
+             "build": _str(version.get("ProductBuildVersion")), **_names(prefs),
+             "model": _str(prefs.get("Model")) if isinstance(prefs, dict) else None,
+             "setup_done": setup["btime"] if setup is not None else None,
+             "os_installs": installs, "last_user": _str(login.get("lastUserName")),
+             "notes": notes}]
+
+
+def _policy(record: dict, notes: list, name: str) -> dict:
+    """A user's accountPolicyData: creation, last password change, failed logins."""
+    raw = record.get("accountPolicyData")
+    raw = raw[0] if isinstance(raw, list) and raw else raw
+    if not isinstance(raw, (bytes, bytearray)):
+        return {}
+    try:
+        data = plistlib.loads(bytes(raw))
+    except Exception as exc:
+        notes.append(f"{name}: accountPolicyData not read: {type(exc).__name__}")
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {"created": _ns(data.get("creationTime")), "password_set": _ns(data.get("passwordLastSetTime")),
+            "failed_logins": _int(data.get("failedLoginCount")),
+            "last_failed_login": _ns(data.get("failedLoginTimestamp"))}
+
+
+def _hash_kinds(record: dict) -> list[str]:
+    """The kinds of password hash an account holds, from authentication_authority's ShadowHash entry; the hashes
+    themselves (ShadowHashData) are never read out."""
+    for item in record.get("authentication_authority") or []:
+        if isinstance(item, str) and item.startswith(";ShadowHash;"):
+            listed = item.partition("HASHLIST:<")[2].partition(">")[0]
+            return [k for k in listed.split(",") if k] if listed else ["ShadowHash"]
+    return []
+
+
+def find_accounts(volume, disk, index) -> list[dict]:
+    """The local accounts and groups of the macOS on the volume: [] when it has no local directory."""
+    if _live(index, DSLOCAL) is None:
+        return []
+    notes: list = []
+    group_rows, gone_groups = _children(index, DSLOCAL + "/groups", MAX_RECORDS, notes)
+    groups = []
+    for row in group_rows:
+        if not row["name"].endswith(".plist"):
+            continue
+        record = _plist(volume, disk, row, notes)
+        if not isinstance(record, dict):
+            if record is not None:
+                notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
+            continue
+        groups.append({"name": _first(record, "name") or row["name"][:-6], "gid": _int(_first(record, "gid")),
+                       "users": [u for u in record.get("users") or [] if isinstance(u, str)],
+                       "member_uids": [u for u in record.get("groupmembers") or [] if isinstance(u, str)],
+                       "nested": [u for u in record.get("nestedgroups") or [] if isinstance(u, str)],
+                       "generated_uid": _first(record, "generateduid"), "file": row["path"]})
+    by_gid = {g["gid"]: g["name"] for g in groups if g["gid"] is not None}
+
+    def membership(name: str, guid: str | None, gid: int | None) -> list[str]:
+        """Every group the account is in, as `id` gives them: those naming it or its GeneratedUID, its primary group,
+        the built-in everyone and localaccounts, which name no one (opendirectoryd puts each local account in them),
+        and every group that nests one of those, through any depth (a nesting loop is followed once)."""
+        held = {g["generated_uid"] for g in groups if g["generated_uid"] and
+                (name in g["users"] or (guid and guid in g["member_uids"]) or (gid is not None and g["gid"] == gid)
+                 or g["generated_uid"] in BUILT_IN)}
+        while True:
+            more = {g["generated_uid"] for g in groups if g["generated_uid"] and g["generated_uid"] not in held
+                    and held.intersection(g["nested"])}
+            if not more:
+                break
+            held |= more
+        return sorted(g["name"] for g in groups if g["generated_uid"] in held)
+    user_rows, gone_users = _children(index, DSLOCAL + "/users", MAX_RECORDS, notes)
+    users = []
+    for row in user_rows:
+        if not row["name"].endswith(".plist"):
+            continue
+        record = _plist(volume, disk, row, notes)
+        if not isinstance(record, dict):
+            if record is not None:
+                notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
+            continue
+        name = _first(record, "name") or row["name"][:-6]
+        uid, gid = _int(_first(record, "uid")), _int(_first(record, "gid"))
+        guid = _first(record, "generateduid")
+        authority = [a for a in record.get("authentication_authority") or [] if isinstance(a, str)]
+        users.append({
+            "name": name, "aliases": [n for n in (record.get("name") or [])[1:] if isinstance(n, str)],
+            "uid": uid, "gid": gid, "primary_group": by_gid.get(gid), "real_name": _first(record, "realname"),
+            "home": _first(record, "home"), "shell": _first(record, "shell"), "generated_uid": guid,
+            "service": uid is not None and uid < SERVICE_ACCOUNT_UID and uid != 0 or name.startswith("_"),
+            "hidden": _first(record, "IsHidden") in ("1", "YES", "true"),
+            "password_hashes": _hash_kinds(record), "secure_token": ";SecureToken;" in authority,
+            "disabled": any(a.startswith(";DisabledUser;") for a in authority),
+            "hint": _first(record, "hint"),
+            "groups": membership(name, guid, gid),
+            "groups_direct": sorted(g["name"] for g in groups
+                                    if name in g["users"] or (guid and guid in g["member_uids"])),
+            "file": row["path"], "file_written": row["mtime"], **_policy(record, notes, name)})
+    deleted = [r["path"] for r in gone_users + gone_groups if r["name"].endswith(".plist")]
+    if deleted:
+        notes.append(f"{len(deleted)} deleted record file(s) in the local directory (an account or group removed; "
+                     "read where their data still is with cat --deleted): " + ", ".join(deleted[:20])
+                     + (" and more" if len(deleted) > 20 else ""))
+    return [{"system": "macos", "artifact": DSLOCAL, "users": users, "groups": groups, "deleted_records": deleted,
+             "notes": notes}]
+
+
+def _service(service_id: str, service: dict) -> dict:
+    interface = service.get("Interface") if isinstance(service.get("Interface"), dict) else {}
+    ipv4 = service.get("IPv4") if isinstance(service.get("IPv4"), dict) else {}
+    ipv6 = service.get("IPv6") if isinstance(service.get("IPv6"), dict) else {}
+    dns = service.get("DNS") if isinstance(service.get("DNS"), dict) else {}
+
+    def strings(d, key):
+        return [v for v in d.get(key) or [] if isinstance(v, str)]
+    return {"id": service_id, "name": _str(service.get("UserDefinedName")) or _str(interface.get("UserDefinedName")),
+            "device": _str(interface.get("DeviceName")), "type": _str(interface.get("Type")),
+            "hardware": _str(interface.get("Hardware")), "hidden": interface.get("HiddenConfiguration") is True,
+            "ipv4": _str(ipv4.get("ConfigMethod")), "ipv4_addresses": strings(ipv4, "Addresses"),
+            "ipv4_masks": strings(ipv4, "SubnetMasks"), "ipv4_router": _str(ipv4.get("Router")),
+            "ipv6": _str(ipv6.get("ConfigMethod")), "ipv6_addresses": strings(ipv6, "Addresses"),
+            "dns": strings(dns, "ServerAddresses"), "search": strings(dns, "SearchDomains")}
+
+
+def find_network(volume, disk, index) -> list[dict]:
+    """The network settings of the macOS on the volume: [] when it has none of their files."""
+    prefs_row, interfaces_row = _live(index, PREFERENCES), _live(index, INTERFACES)
+    lease_rows, _ = _children(index, LEASES, MAX_LEASES, [])
+    if prefs_row is None and interfaces_row is None and not lease_rows:
+        return []
+    notes: list = []
+    prefs = _plist(volume, disk, prefs_row, notes)
+    prefs = prefs if isinstance(prefs, dict) else {}
+    services_all = prefs.get("NetworkServices") if isinstance(prefs.get("NetworkServices"), dict) else {}
+    order: list = []
+    current = _str(prefs.get("CurrentSet")) or ""
+    sets = prefs.get("Sets") if isinstance(prefs.get("Sets"), dict) else {}
+    chosen = sets.get(current.rpartition("/")[2]) if isinstance(sets.get(current.rpartition("/")[2]), dict) else {}
+    try:
+        order = [s for s in chosen["Network"]["Global"]["IPv4"]["ServiceOrder"] if isinstance(s, str)]
+    except (KeyError, TypeError):
+        order = []
+    ids = [s for s in order if s in services_all] + sorted(s for s in services_all if s not in order)
+    services = [_service(s, services_all[s]) for s in ids if isinstance(services_all[s], dict)]
+    interfaces = []
+    listed = _plist(volume, disk, interfaces_row, notes)
+    for item in (listed.get("Interfaces") or []) if isinstance(listed, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        info = item.get("SCNetworkInterfaceInfo") if isinstance(item.get("SCNetworkInterfaceInfo"), dict) else {}
+        interfaces.append({"device": _str(item.get("BSD Name")), "mac": _mac(item.get("IOMACAddress")),
+                           "name": _str(info.get("UserDefinedName")), "type": _str(item.get("SCNetworkInterfaceType")),
+                           "builtin": item.get("IOBuiltin") is True, "hidden": item.get("HiddenConfiguration") is True})
+    leases = []
+    for row in lease_rows:
+        if row["kind"] != "file" or not row["name"].endswith(".plist"):
+            continue
+        lease = _plist(volume, disk, row, notes)
+        if not isinstance(lease, dict):
+            continue
+        start, length = _ns(lease.get("LeaseStartDate")), _int(lease.get("LeaseLength"))
+        leases.append({"interface": row["name"][:-6].partition("-")[0], "address": _str(lease.get("IPAddress")),
+                       "start": start, "length": length,
+                       "end": start + length * 1_000_000_000 if start is not None and length is not None else None,
+                       "router": _str(lease.get("RouterIPAddress")), "router_mac": _mac(lease.get("RouterHardwareAddress")),
+                       "file": row["path"]})
+    return [{"system": "macos", "artifact": PREFERENCES if prefs_row is not None else INTERFACES, **_names(prefs),
+             "services": services, "interfaces": interfaces, "leases": leases, "notes": notes}]

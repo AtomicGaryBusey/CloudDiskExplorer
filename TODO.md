@@ -945,7 +945,11 @@ the owner on 2026-10-27.
   `.bom` file list too, `installs --files [--check]`, checked against `lsbom` on 192 BOMs: research log 85; the hard
   link and `VIndex` trees and fat binaries' per-architecture records not read), ~~`.DS_Store` (folder listings, including
   deleted names)~~ (done 2026-10-31: `cdexp ds-store`; checked on a macOS 27 Mac's 225 files by their own record
-  counts, not against an independent reader; the comment and put-back codes not seen on the VM). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
+  counts, not against an independent reader; the comment and put-back codes not seen on the VM), ~~`system`, `accounts`
+  and `network` on a Mac~~ (done 2026-11-22: `cdexp/macsys.py`, checked against `sw_vers`, `dscl`, `id`, `networksetup`
+  and `ipconfig` on the macOS 27.0.1 VM, research log 99; not yet: remembered Wi-Fi networks,
+  `com.apple.wifi.known-networks.plist` on macOS 11 and later and the airport preferences' `KnownNetworks` before,
+  to be checked on a Mac with Wi-Fi). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a

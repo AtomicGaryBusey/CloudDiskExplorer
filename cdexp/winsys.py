@@ -649,6 +649,18 @@ def _each_installation(index, name: str):
     return [(row, timezone.location(row["path"])) for row in rows], more
 
 
+def _macos(name: str, volume, disk, index) -> list[dict]:
+    """The macOS on the same volume, if any (macsys.py): its system, accounts or network. A failure is one error
+    finding, as an unreadable hive is."""
+    from . import macsys
+
+    try:
+        return getattr(macsys, f"find_{name}")(volume, disk, index)
+    except Exception as exc:   # a crafted plist can fail anywhere in the parser
+        return [{"system": "macos", "artifact": macsys.DSLOCAL if name == "accounts" else macsys.PREFERENCES,
+                 "location": None, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}]
+
+
 def find_accounts(volume, disk, index) -> list[dict]:
     """The accounts in every SAM hive on the volume, and of a Linux root's /etc/passwd (linuxusers.py); an unreadable
     hive is one error finding, not a failure."""
@@ -674,7 +686,7 @@ def find_accounts(volume, disk, index) -> list[dict]:
     except Exception as exc:   # crafted text can fail anywhere in the parser
         found.append({"system": "linux", "artifact": "/etc/passwd", "location": None,
                       "error": f"/etc/passwd: {type(exc).__name__}: {str(exc)[:200]}"})
-    return found
+    return found + _macos("accounts", volume, disk, index)
 
 
 def find_network(volume, disk, index) -> list[dict]:
@@ -710,7 +722,7 @@ def find_network(volume, disk, index) -> list[dict]:
     except Exception as exc:   # crafted text can fail anywhere in the parser
         found.append({"system": "linux", "artifact": "/etc", "location": None,
                       "error": f"/etc: {type(exc).__name__}: {str(exc)[:200]}"})
-    return found
+    return found + _macos("network", volume, disk, index)
 
 
 def find_system(volume, disk, index) -> list[dict]:
@@ -753,7 +765,7 @@ def find_system(volume, disk, index) -> list[dict]:
         found.append({"artifact": None, "location": "elsewhere",
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SOFTWARE; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
-    return found
+    return found + _macos("system", volume, disk, index)
 
 
 def find_usb(volume, disk, index) -> list[dict]:

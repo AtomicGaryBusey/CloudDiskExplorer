@@ -2105,7 +2105,34 @@ against RARLAB's `unrar`.
 Not checked: RAR 3/4 encrypted volume sets; a RAR 7 dictionary that is a power of two (8 GiB and up needs more
 memory than this machine has to pack); `unrar` on Windows and Linux.
 
-## 99. Open questions
+## 99. macOS's system, accounts and network against Apple's own tools (2026-11-22)
+
+`system`, `accounts` and `network` read only Windows' hives and a Linux root's /etc; on a Mac volume each found
+nothing. Read now from macOS's own files (`cdexp/macsys.py`) and checked on the cdexp-macOS virtual Mac (macOS 27.0.1,
+build 26A434): its disk read with the VM stopped, against what Apple's tools gave inside it just before (`sw_vers`,
+`scutil`, `dscl`, `id`, `networksetup`, `ipconfig getpacket`, `ifconfig`, `ls -lT`, run through `prlctl exec`).
+
+- **System:** product, version and build as `sw_vers`; computer name and local host name as `scutil` (no HostName
+  set, as `scutil --get HostName` says). `.AppleSetupDone`'s birth time is when Setup Assistant finished: 18:22:58 UTC,
+  as `ls -lT` gave in the VM's local time, one second after the account was made. InstallHistory.plist's first entry
+  is the macOS install (17:46:25 UTC); its other entries are data and tool updates, left to `installs`.
+- **Accounts:** every attribute `dscl` read for the one person's account (uid, primary group, real name, home, shell,
+  GeneratedUID, the hash kinds in `authentication_authority`, SecureToken), and its creation time, last password
+  change and failed login count from `accountPolicyData`, to the microsecond. The groups: `id` gave 16, of which only
+  3 name the account. The rest come from its primary group (staff), from `everyone` and `localaccounts`, whose records
+  name no member (opendirectoryd puts every local account in them), and from groups that nest one of those by
+  GeneratedUID (`nestedgroups`: `_lpadmin` and the `com.apple.access_*` groups nest admin; `_lpoperator` nests
+  `_lpadmin`; the sharepoint group nests everyone). Worked out that way, the same 16. root, checked the same way
+  afterwards: the same 23 as `id root`. `ShadowHashData` (the hash) is
+  never read out; only its kinds are shown.
+- **Network:** both services in the current set's order, the second (`en1`) marked hidden, which is why `networksetup
+  -listnetworkserviceorder` lists only the first; both MAC addresses as `networksetup -listallhardwareports`; the
+  lease as `ipconfig getpacket en0` (address, router, 1,800 s), its start in UTC at the VM's boot.
+
+Not checked, so not read: remembered Wi-Fi networks (the virtual Mac has no Wi-Fi, and its airport preferences hold
+none). macOS keeps no registry of USB devices; `usb` says so on a Mac volume.
+
+## 100. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

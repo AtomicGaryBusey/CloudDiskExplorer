@@ -5,6 +5,22 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `system`, `accounts` and `network` read macOS (2026-11-22)
+On a Mac volume these three found nothing before, since they read only Windows' hives and a Linux root's /etc.
+They now read macOS's own files (`cdexp/macsys.py`):
+- **`system`:** the product, version and build; the computer and host names, and the model; when Setup Assistant
+  finished; the macOS installs; and the last user at the login window.
+- **`accounts`:** the local directory. For each account: its IDs and names, home and shell; its creation time, last
+  password change and failed logins; and the kinds of password hash it holds, never the hash itself. Its groups are
+  worked out as `id` gives them, nested and built-in groups included. Deleted record files are named.
+- **`network`:** each network service in the order macOS tries them, with its addresses and DNS servers; each
+  interface's MAC address; and the DHCP leases.
+- **`usb`:** on a Mac, it says that macOS keeps no registry of USB devices, and to look in the unified logs.
+
+Checked on a macOS 27.0.1 virtual Mac against `sw_vers`, `scutil`, `dscl`, `id`, `networksetup` and `ipconfig`.
+Every value matched, and so did the same 16 groups `id` gave (research log 99). Remembered Wi-Fi networks are not
+read yet: no Mac with Wi-Fi was at hand to check them against.
+
 ### The examination record names the libraries used (2026-11-22)
 Each line of a case's record now names the versions of the libraries its build read data with, as a digest. The
 versions themselves are written once per set, in a chained `libraries` line, so a library upgraded in the middle of

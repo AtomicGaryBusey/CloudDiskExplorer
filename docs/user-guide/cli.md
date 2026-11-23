@@ -1694,6 +1694,8 @@ counts them (`moved`). The tools rewrite a file in its order and append new acco
 hand; only the fewest accounts that explain the new order are named, so one added or removed above, which shifts
 every later line, moves none. There, `php` went from line 29 up to line 12, among the system accounts.
 
+**macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
+
 ### network
 
 The computer's name, network adapters and remembered networks of each Windows installation on a volume, and a Linux
@@ -1753,6 +1755,8 @@ to 64, and a note says so. A
 image. On the OSDFCon 2019 web server: host name `VulnOSv2`, `eth0` on DHCP, and ten leases, one of 192.168.56.104 in
 2016 and nine of 192.168.210.135 from 09:41 to 11:54 UTC on 2019-10-05, the day of the attack.
 
+**macOS.** From `/Library/Preferences/SystemConfiguration/preferences.plist`: the computer name and local host name, and each network service in the order macOS tries them, with its interface, IPv4 and IPv6 methods, manual addresses, router and DNS servers (a hidden service is marked so: System Settings does not list it); each interface's MAC address (`NetworkInterfaces.plist`); and the DHCP leases in `/private/var/db/dhcpclient/leases` (the address, when the lease began and for how long, the router's address and MAC). Checked on a macOS 27.0.1 virtual Mac against `scutil`, `networksetup` and `ipconfig getpacket`. Remembered Wi-Fi networks are not read yet.
+
 ### usb
 
 The USB storage devices each Windows installation on a volume saw.
@@ -1794,6 +1798,8 @@ the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each on
 B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. On the Africa DFIR 2021 Windows 10
 desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
 Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
+
+**macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 
 ### system
 
@@ -1846,6 +1852,8 @@ On NIST's Hacking Case:
   last shutdown:   2004-08-27T15:46:33Z (/WINDOWS/system32/config/system, ControlSet001\Control\Windows ShutdownTime)
   programs:        13 (Uninstall keys with a DisplayName)
 ```
+
+**macOS.** From `/System/Library/CoreServices/SystemVersion.plist` (product, version, build), the computer and host names and the model in `/Library/Preferences/SystemConfiguration/preferences.plist`, when Setup Assistant finished (the birth time of `/private/var/db/.AppleSetupDone`, which it makes), each macOS install and update in `/Library/Receipts/InstallHistory.plist`, and the login window's last user. Installed programs are [`installs`](#installs)' (every install and package receipt). Checked on a macOS 27.0.1 virtual Mac against `sw_vers`, `scutil` and the file's own time. A Data volume alone has no SystemVersion.plist: the version is not known from it, and a note says so.
 
 ### reg
 

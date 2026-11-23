@@ -234,7 +234,10 @@ file); `cdexp grep` searches the contents of a volume's files in one job (text, 
 expressions); `cdexp yara` scans them with YARA rules (YARA-X; checked against classic yara); `cdexp spotlight` reads Spotlight's stores (each file's kind, dates, last use, use count and download source,
 deleted files' too, with their paths, checked against the volume's own inodes); `cdexp quarantine`
 gives each download's source (its quarantine and where-from attributes joined to the user's events); `cdexp
-biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded). Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
+biome` reads Biome's streams (apps in focus, web usage, Safari visits, menu items, and every other stream decoded);
+`cdexp system`, `accounts` and `network` read a Mac as they read Windows and Linux (version and build, setup and
+install times; each account with its groups as `id` gives them and its creation and password times, never its hash;
+network services, MAC addresses and DHCP leases), checked against `sw_vers`, `dscl`, `id`, `networksetup` and `ipconfig`. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,

@@ -812,6 +812,8 @@ The local accounts and groups in each Windows installation's SAM hive on this vo
 [`cdexp accounts`](../user-guide/cli.md#accounts) reads them. Needs the volume's index. Password hashes are never
 read.
 
+On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact` (the local directory, `/private/var/db/dslocal/nodes/Default`), `users`, `groups`, `deleted_records` and `notes`. A user: `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`, `generated_uid`, `service` (one of macOS's own: uid under 500 but not root, or a name starting with `_`), `hidden`, `disabled`, `secure_token`, `password_hashes` (the kinds of hash only: the hashes are never read out), `hint`, `groups` (as `id` gives them, nested groups included), `groups_direct`, `created`, `password_set`, `failed_logins`, `last_failed_login` (ns since 1970), `file` and `file_written`. A group: `name`, `gid`, `users`, `member_uids`, `nested`, `generated_uid` and `file`.
+
 Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding:
 
 ```json
@@ -864,6 +866,8 @@ Errors: common volume errors, `409 not_indexed`.
 The computer name, network adapters and remembered networks of each Windows installation on this volume, as
 [`cdexp network`](../user-guide/cli.md#network) reads them, from each SYSTEM hive and the SOFTWARE hive beside it.
 
+On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact`, `computer_name`, `local_host_name`, `host_name`, `services` (in the order macOS tries them: `id`, `name`, `device`, `type`, `hardware`, `hidden`, `ipv4`, `ipv4_addresses`, `ipv4_masks`, `ipv4_router`, `ipv6`, `ipv6_addresses`, `dns`, `search`), `interfaces` (`device`, `mac`, `name`, `type`, `builtin`, `hidden`), `leases` (`interface`, `address`, `start`, `length` in seconds, `end`, `router`, `router_mac`, `file`) and `notes`.
+
 Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
 `replay`, `software` (the SOFTWARE hive's path, or `null`), `control_set`, `computer_name`, `host_name`, `domain`,
 `notes`, and:
@@ -899,6 +903,8 @@ The product, version, registered owner, install date, last shutdown and installe
 installation on this volume, as [`cdexp system`](../user-guide/cli.md#system) reads them, from each SOFTWARE hive and
 the SYSTEM hive beside it.
 
+On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact`, `product`, `version`, `build`, `computer_name`, `local_host_name`, `host_name`, `model`, `setup_done` (ns since 1970), `os_installs` (`name`, `version`, `time`, `process`), `last_user` and `notes`.
+
 Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
 `replay`, `system` (the SYSTEM hive's path, or `null`), `notes`, and:
 
@@ -931,6 +937,8 @@ Errors: common volume errors, `409 not_indexed`.
 The USB storage devices of each Windows installation on this volume, as [`cdexp usb`](../user-guide/cli.md#usb) reads
 them (feature `usb`). Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`; a finding has `artifact`,
 `location`, `logs`, `replay`, `software`, `setupapi` (the log's path or `null`), `control_set`, `notes`, and:
+
+On a macOS volume with no Windows `found` is empty: macOS keeps no registry of the USB devices it saw (`cdexp usb` says to look in the unified logs).
 
 - `devices`: `{"key", "class", "type", "vendor", "product", "revision", "serial", "serial_from_device",
   "friendly_name", "parent_id_prefix", "vid", "pid", "key_written", "installed", "first_installed", "last_arrival",

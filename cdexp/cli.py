@@ -3282,8 +3282,101 @@ def linux_accounts_lines(finding: dict) -> list[str]:
     return lines
 
 
+def _mac_header(finding: dict, what: str) -> list[str]:
+    lines = [f"macOS {what}: {finding.get('artifact') or '-'}"]
+    if finding.get("error"):
+        lines.append(f"  error: {finding['error']}")
+    return lines
+
+
+def mac_system_lines(finding: dict) -> list[str]:
+    """A macOS `system` finding (macsys.py) as text lines."""
+    lines = _mac_header(finding, "system")
+    if finding.get("error"):
+        return lines
+    product = " ".join(p for p in (finding.get("product"), finding.get("version")) if p) or "-"
+    lines.append(f"product:         {product}" + (f" (build {finding['build']})" if finding.get("build") else ""))
+    lines.append(f"computer name:   {finding.get('computer_name') or '-'}")
+    lines.append(f"local host name: {finding.get('local_host_name') or '-'}"
+                 + (f"; host name {finding['host_name']}" if finding.get("host_name") else ""))
+    if finding.get("model"):
+        lines.append(f"model:           {finding['model']}")
+    lines.append(f"setup finished:  {_time(finding.get('setup_done'))} (.AppleSetupDone made)")
+    for item in finding.get("os_installs") or []:
+        lines.append(f"installed:       {item['name']} at {_time(item['time'])}"
+                     + (f" (by {item['process']})" if item.get("process") else "") + " (InstallHistory.plist)")
+    if finding.get("last_user"):
+        lines.append(f"last user:       {finding['last_user']} (the login window's)")
+    lines.append("programs:        cdexp installs lists every install and package receipt")
+    return lines + [f"note:            {n}" for n in finding.get("notes") or []]
+
+
+def mac_accounts_lines(finding: dict) -> list[str]:
+    """A macOS `accounts` finding (macsys.py) as text lines: the people's accounts in full, macOS's own counted."""
+    lines = _mac_header(finding, "local directory")
+    if finding.get("error"):
+        return lines
+    users = finding.get("users") or []
+    service = [u for u in users if u.get("service")]
+    lines.append(f"accounts:        {len(users) - len(service)}, and {len(service)} of macOS's own (uid under 500 "
+                 f"or a name starting with _; --json has them)")
+    for u in users:
+        if u.get("service"):
+            continue
+        flags = [f for f, on in (("hidden", u.get("hidden")), ("disabled", u.get("disabled")),
+                                 ("SecureToken", u.get("secure_token"))) if on]
+        lines.append(f"  {u['name']}  uid {u.get('uid')}, group {u.get('primary_group') or u.get('gid')}"
+                     + (f"  ({', '.join(flags)})" if flags else ""))
+        lines.append(f"    name {u.get('real_name') or '-'}, home {u.get('home') or '-'}, shell {u.get('shell') or '-'}")
+        lines.append(f"    created {_time(u.get('created'))}, password set {_time(u.get('password_set'))}, "
+                     f"failed logins {u.get('failed_logins') if u.get('failed_logins') is not None else '-'}"
+                     + (f" (last {_time(u['last_failed_login'])})" if u.get("last_failed_login") else ""))
+        lines.append(f"    password hashes: {', '.join(u.get('password_hashes') or []) or 'none'} (never shown)"
+                     + (f"; hint {u['hint']!r}" if u.get("hint") else ""))
+        lines.append(f"    groups: {', '.join(u.get('groups') or []) or '-'}")
+        lines.append(f"    GeneratedUID {u.get('generated_uid') or '-'}; record {u['file']}")
+    admins = next((g for g in finding.get("groups") or [] if g["name"] == "admin"), None)
+    if admins is not None:
+        lines.append(f"admin group:     {', '.join(admins['users']) or '-'} (named in the group's record)")
+    lines.append(f"groups:          {len(finding.get('groups') or [])} (--json has them)")
+    return lines + [f"note:            {n}" for n in finding.get("notes") or []]
+
+
+def mac_network_lines(finding: dict) -> list[str]:
+    """A macOS `network` finding (macsys.py) as text lines."""
+    lines = _mac_header(finding, "network settings")
+    if finding.get("error"):
+        return lines
+    lines.append(f"computer name:   {finding.get('computer_name') or '-'}; local host name "
+                 f"{finding.get('local_host_name') or '-'}" + (f"; host name {finding['host_name']}"
+                                                                if finding.get("host_name") else ""))
+    macs = {i["device"]: i for i in finding.get("interfaces") or [] if i.get("device")}
+    lines.append(f"services:        {len(finding.get('services') or [])}, in the order macOS tries them")
+    for s in finding.get("services") or []:
+        mac = (macs.get(s.get("device")) or {}).get("mac")
+        parts = [f"IPv4 {s.get('ipv4') or '-'}"] + [f"address {a}" for a in s.get("ipv4_addresses") or []]
+        if s.get("ipv4_router"):
+            parts.append(f"router {s['ipv4_router']}")
+        parts.append(f"IPv6 {s.get('ipv6') or '-'}")
+        if s.get("dns"):
+            parts.append(f"DNS {', '.join(s['dns'])}")
+        lines.append(f"  {s.get('name') or s['id']}: {s.get('device') or '-'}" + (f" ({mac})" if mac else "")
+                     + f", {'; '.join(parts)}" + ("  [hidden]" if s.get("hidden") else ""))
+    for i in finding.get("interfaces") or []:
+        if i.get("device") not in {s.get("device") for s in finding.get("services") or []}:
+            lines.append(f"  interface {i.get('device') or '-'} ({i.get('mac') or '-'}): {i.get('name') or '-'}, no service")
+    lines.append(f"DHCP leases:     {len(finding.get('leases') or [])}")
+    for lease in finding.get("leases") or []:
+        lines.append(f"  {lease['interface']}: {lease.get('address') or '-'} from {_time(lease.get('start'))} for "
+                     f"{lease.get('length')} s" + (f", router {lease['router']}" if lease.get("router") else "")
+                     + (f" ({lease['router_mac']})" if lease.get("router_mac") else "") + f"  [{lease['file']}]")
+    return lines + [f"note:            {n}" for n in finding.get("notes") or []]
+
+
 def accounts_lines(finding: dict) -> list[str]:
     """An `accounts` finding as text lines."""
+    if finding.get("system") == "macos":
+        return mac_accounts_lines(finding)
     if finding.get("system") == "linux":
         return linux_accounts_lines(finding)
     lines = _hive_header(finding)
@@ -3375,6 +3468,8 @@ def linux_network_lines(finding: dict) -> list[str]:
 
 def network_lines(finding: dict) -> list[str]:
     """A `network` finding as text lines."""
+    if finding.get("system") == "macos":
+        return mac_network_lines(finding)
     if finding.get("system") == "linux":
         return linux_network_lines(finding)
     lines = _hive_header(finding)
@@ -3420,6 +3515,8 @@ def network_lines(finding: dict) -> list[str]:
 
 def system_lines(finding: dict) -> list[str]:
     """A `system` finding as text lines."""
+    if finding.get("system") == "macos":
+        return mac_system_lines(finding)
     lines = _hive_header(finding)
     if finding.get("error"):
         return lines
@@ -3478,9 +3575,20 @@ def system_lines(finding: dict) -> list[str]:
     return lines + _replay_line(finding)
 
 
-def _registry_view(args, find, lines, what: str):
+MAC_USB = ("macOS keeps no registry of the USB devices it saw, as Windows does: its unified logs (`cdexp unified-log`) "
+           "are where a device's arrival is recorded")
+
+
+def _registry_view(args, find, lines, what: str, mac_hint: str | None = None):
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
+    if mac_hint and not found:
+        from . import macsys
+
+        if macsys.is_macos(session.index):
+            print(f"volume {session.volume.label} ({session.volume.fs_type}): {mac_hint}")
+            session.close()
+            return
     if args.json:
         print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
                          indent=2, default=str))
@@ -3498,7 +3606,8 @@ def cmd_accounts(args):
     /etc/passwd, shadow, group and sudoers."""
     from . import winsys
 
-    _registry_view(args, winsys.find_accounts, accounts_lines, "SAM hive (.../System32/config/SAM) or /etc/passwd")
+    _registry_view(args, winsys.find_accounts, accounts_lines,
+                   "SAM hive (.../System32/config/SAM), /etc/passwd or macOS local directory")
 
 
 def cmd_network(args):
@@ -3506,7 +3615,7 @@ def cmd_network(args):
     from . import winsys
 
     _registry_view(args, winsys.find_network, network_lines,
-                   "SYSTEM hive (.../System32/config/SYSTEM) or Linux /etc")
+                   "SYSTEM hive (.../System32/config/SYSTEM), Linux /etc or macOS network settings")
 
 
 def cmd_system(args):
@@ -3514,7 +3623,8 @@ def cmd_system(args):
     on a volume."""
     from . import winsys
 
-    _registry_view(args, winsys.find_system, system_lines, "SOFTWARE hive (.../System32/config/SOFTWARE)")
+    _registry_view(args, winsys.find_system, system_lines,
+                   "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist")
 
 
 def usb_lines(finding: dict) -> list[str]:
@@ -3591,7 +3701,7 @@ def cmd_usb(args):
     """The USB storage devices each Windows installation on a volume saw (see usb.py)."""
     from . import winsys
 
-    _registry_view(args, winsys.find_usb, usb_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
+    _registry_view(args, winsys.find_usb, usb_lines, "SYSTEM hive (.../System32/config/SYSTEM)", mac_hint=MAC_USB)
 
 
 def cmd_mail(args):
