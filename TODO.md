@@ -952,10 +952,12 @@ the owner on 2026-10-27.
   files need Full Disk Access to copy, and the owner declined giving it to Terminal, which starts the agents. The
   narrower way, for the owner to decide: a one-purpose app that only copies the file, given Full Disk Access for
   one run and then removed. The older list's UpdateHistory, earlier versions of it, is not read). dissect.target ships macOS plugins to port from (not installed here; check which).
-  Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
-  (`apple.MergedFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
-  plists, nearly all of it that walk; every analysis reading files there pays it once. Opening a file by its index
-  row without the full merge would avoid it.
+  ~~Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
+  (`apple.MergedMacFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
+  plists, nearly all of it that walk~~ (done 2026-11-23: a file is opened by its index row's inode number,
+  `open_ref`, on a single APFS volume and a merged one; `accounts`, `system`, `network` and `installs` on the VM
+  27 s to 0.4 s each, the same output. Still through the listing: extended attributes, `files.open_entry` with a
+  stream name, and `owner`).
   ~~Memory, found 2026-11-22: plistlib's XML parser holds every value it parsed until a cycle collection~~ (done
   2026-11-22: one loader, `cdexp/plists.py`, for every plist read; ten parses of a 4.5 MiB XML plist held 91 MiB
   with plistlib alone and under 8 MiB through it; a test fails if any reader parses with plistlib directly). *Fixture:* pull

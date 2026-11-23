@@ -23,6 +23,9 @@ class Reader:
     def open(self, entry):
         return io.BytesIO(self.contents[entry.ref])
 
+    def open_ref(self, ref):
+        return io.BytesIO(self.contents[ref])
+
     def open_stream(self, entry, name):
         return io.BytesIO(f"{name} of {entry.ref}".encode())
 
@@ -85,6 +88,38 @@ def test_what_a_firmlink_hides_or_misses_is_said():
     assert any("/Users holds 1 entries on the system volume" in p for p in fs.problems)   # ... and said
     assert "/opt" in paths                         # a firmlink whose target is missing: the system folder stays
     assert any("firmlink /opt names /opt, which the Data volume does not have" in p for p in fs.problems)
+
+
+class Unwalked(Reader):
+    def entries(self):
+        raise AssertionError("walked the volume")
+
+
+def test_a_file_is_opened_by_its_reference_without_walking_either_volume():
+    fs = _merged([], [])
+    fs.system = Unwalked("Macintosh HD", [], fs.system.contents)
+    fs.data = Unwalked("Data", [], fs.data.contents)
+    assert fs.open_ref(10).read() == b"system ls"
+    assert fs.open_ref(20 | DATA_TAG).read() == b"alice's notes"
+    assert fs.open_ref(22 | MOUNT_TAG).read() == b"loose"
+
+
+def test_once_listed_a_reference_is_opened_as_the_listing_has_it():
+    fs = _merged(SYSTEM, DATA)
+    by_path = {e.path: e for e in fs.entries()}
+    for e in by_path.values():
+        if e.kind == "file":
+            assert fs.open_ref(e.ref).read() == fs.open(e).read(), e.path
+    with pytest.raises(apple.AppleError, match="no inode"):
+        fs.open_ref(11)                     # hidden under a firmlink: not in the merged view
+
+
+@pytest.mark.parametrize("ref", [20 | DATA_TAG | MOUNT_TAG, (1 << 60) | DATA_TAG, 1 << 60, 0])
+def test_a_reference_no_volume_gives_is_looked_up_in_the_listing(ref):
+    fs = _merged(SYSTEM, DATA)
+    with pytest.raises(apple.AppleError, match="no inode"):
+        fs.open_ref(ref)
+    assert fs._entries is not None          # listed, as open() would, rather than guessed at
 
 
 def test_merged_data_label():

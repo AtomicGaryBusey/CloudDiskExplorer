@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The first file read on a Mac volume no longer lists the whole volume (2026-11-23)
+Reading a file on an APFS volume, or on a Mac's merged volume (`LABEL:apfsS+apfsD`), first listed every file on
+the volume: on a merged volume, both of them. That took about 30 s for each volume of a macOS 27 virtual Mac, so
+`accounts`, `system`, `network` and `installs` there each took 27 s, nearly all of it that listing. A file is now
+opened by the inode number its index row holds, and on a merged volume the row's reference also says which volume
+holds it. Each of those commands now takes 0.4 s, with the same output, and four files read through each kind of
+reference have the same bytes as before. A reference no real volume gives (an inode number of 60 bits or more, or
+both of the merged view's tags) is still looked up in the full listing. Extended attributes are still read through
+the listing.
+
 ### Every plist is read through one loader (2026-11-22)
 plistlib's XML parser keeps everything it parsed in memory until Python's cycle collector next runs, and a plist of
 strings does not prompt it. Thirty 4 MiB XML plists held 274 MiB after they were parsed. The macOS `system`,

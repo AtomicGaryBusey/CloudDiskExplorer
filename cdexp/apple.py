@@ -901,6 +901,16 @@ class ApfsFS:
     def open(self, entry: Entry):
         return self.volume.inode(entry.ref).open()
 
+    def open_ref(self, ref: int):
+        """A file's data by the inode number the index recorded for it, as open() reads it, without first walking
+        the whole volume as entry() does (30 s for each volume of a macOS 27 VM)."""
+        if not 0 < ref < OID_LIMIT:
+            raise AppleError(f"no inode {ref}")
+        try:
+            return self.volume.inode(ref).open()
+        except Exception as exc:
+            raise AppleError(f"inode {ref} not readable: {str(exc)[:200]}") from None
+
     def open_stream(self, entry: Entry, name: str):
         """An extended attribute's value (com.apple.ResourceFork: the resource fork), read like a file's data."""
         found = next((s for s in entry.streams if s.name == name), None)
@@ -920,6 +930,7 @@ class ApfsFS:
 DATA_TAG = 1 << 62    # merged view: a Data volume entry shown at a firmlink, its inode number with this bit
 MOUNT_TAG = 1 << 61   # merged view: a Data volume entry shown under /System/Volumes/Data
 DATA_MOUNT = "/System/Volumes/Data"
+OID_LIMIT = 1 << 60   # APFS object IDs, inode numbers among them, are 60 bits (OBJ_ID_MASK): below both tags
 
 
 def apfs_groups(fh) -> list[tuple[int, int]]:
@@ -1059,6 +1070,17 @@ class MergedMacFS:
     def open(self, entry: Entry):
         reader, own = self.owner(entry)
         return reader.open(own)
+
+    def open_ref(self, ref: int):
+        """A file's data by its merged reference, as open() reads it. Before the merged listing is built, the reference
+        names its volume itself (a tag: Data; none: the system volume) and the inode number below the tags, so the
+        file is opened without walking both volumes first. A reference no real volume gives (an inode number of 60
+        bits or more, or both tags) is looked up in the listing, as open() does."""
+        own = ref & ~(DATA_TAG | MOUNT_TAG)
+        if self._entries is None and 0 < own < OID_LIMIT and ref & (DATA_TAG | MOUNT_TAG) != DATA_TAG | MOUNT_TAG:
+            return (self.system if own == ref else self.data).open_ref(own)
+        reader, found = self.owner(self.entry(ref))
+        return reader.open(found)
 
     def open_stream(self, entry: Entry, name: str):
         reader, own = self.owner(entry)

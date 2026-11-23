@@ -258,8 +258,11 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         from .vmfs import VmfsError
 
         try:
-            found = fs.entry(entry["ref"])
-            fh = fs.open(found)
+            if volume.fs_type == "apfs" and entry["ref"] is not None:
+                fh = fs.open_ref(entry["ref"])   # by inode number: entry() would first walk the whole volume
+            else:
+                found = fs.entry(entry["ref"])
+                fh = fs.open(found)
         except (OpticalError, UdfError, AppleError, ReiserError, F2fsError, ErofsError, SquashfsError,
                 BtrfsError, VmfsError, UfsError, CramfsError, Jffs2Error, QnxError) as exc:
             raise ContentsUnavailable(str(exc)) from None

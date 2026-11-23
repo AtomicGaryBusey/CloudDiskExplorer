@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("dissect.apfs")
 
-from cdexp import cli, index, ops  # noqa: E402
+from cdexp import cli, files, index, ops  # noqa: E402
 from cdexp.disk import volumes  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -96,3 +96,18 @@ def test_stat_shows_date_added_in_nanoseconds(indexed, capsys):
     assert lines["created"] == "2019-06-01T12:00:00.000000000Z  (whole second)"
     added = TIMES["files"]["/t-fakebirth"]["added"]   # a double from Foundation: the first six digits
     assert re.fullmatch(cli._time_full(int(added * 1e6) * 1000, True)[:26] + r"\d{3}Z", lines["added to its folder"])
+
+
+def test_a_file_is_read_by_its_inode_without_walking_the_volume(indexed, monkeypatch):
+    """The first read used to list the whole volume (entry()), 30 s for each volume of a macOS 27 VM."""
+    dmg, _, idx = indexed
+    disk = cli.open_any(str(dmg))
+    fresh = next(v for v in volumes(disk) if f"'{TIMES['volume']}'" in v.description)
+    walks = []
+    walk = type(fresh.fs).entries
+    monkeypatch.setattr(type(fresh.fs), "entries", lambda self: walks.append(1) or walk(self))
+    rows = [r for r in (idx.lookup(p) for p in TIMES["files"]) if r["kind"] == "file"]
+    read = {r["path"]: b"".join(files.stream(fresh, disk, r)) for r in rows}
+    assert walks == [] and any(read.values())
+    assert read == {r["path"]: fresh.fs.open(fresh.fs.entry(r["ref"])).read() for r in rows}
+    assert walks
