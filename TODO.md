@@ -59,7 +59,7 @@ NIST CFTT, SWGDE 18-Q-001 v2.1, ASTM E3016-18, ISO/IEC 27041/27042/17025 and US 
 validation reports, an error mitigation analysis, a limitations register and practitioner material. Can start
 alone: phase 1 (the exact build, commit included, in the version and stamped on every output: manifest, analysis
 outputs, audit log, index; a limitations register drawn from this file and the docs) and phase 2 (validation
-reports from existing tests). Needs the owner: numbered signed releases, CFReDS / NIST Federated Testing / NSRL
+reports from existing tests). Needs the owner: (numbered signed releases: done 2026-11-23), CFReDS / NIST Federated Testing / NSRL
 downloads, outreach to NIST CFTT or a validating lab, encryption at rest of the cache, legal review of practitioner
 material.
 Since 2026-11-21: ANAB AR 3125 (2023) read in full and mapped (its 7.2.2.2 note makes each new build a method change
@@ -123,7 +123,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    - Ground-truth counts in more tests: only 4 record them.
    - Repeatability: run the reports twice and compare.
    - Reproducibility across platforms (item 8).
-   - The reports in CI on each release (needs the owner's release process).
+   - The reports in CI on each release (the release process exists since 2026-11-23: `tools/release.py build`
+     runs every report on the release commit; CI runs only by hand).
    - CFTT and CFReDS datasets (need the owner).
 8. (Done 2026-11-22: `cdexp reproduce`, `cdexp/reproduce.py`. Build 5e736b3d gave identical evidence output on
    macOS, Linux and Windows 11 ARM64; results in docs/platforms.md "Reproducibility".) The owner allowed the
@@ -165,7 +166,10 @@ Can be done alone, in this order (each needs the one before it only where said):
     - The plan's D3 to D8: contraband handling, CJIS deployment notes, SOPs, a guide to the wording of findings,
       and what a lab must still do.
 
-Need the owner: numbered signed releases whose notes list the functions changed; encryption at rest of the cache
+(Done 2026-11-23, the owner's decision: numbered signed releases whose notes list the functions changed,
+`tools/release.py`, docs/releasing.md. Left: the owner adds release/release-key.pub to GitHub and Forgejo as a
+signing key for the Verified badge; release pages when the owner wants them; the reports in CI per release.)
+Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
 practitioner material.
 
@@ -256,7 +260,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   one, past short gaps; an assumption, said per entry). Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. The small items are done (2026-10-23: `$LogFile`'s plain
   reason and second restart page, `cat --ea` and EA hashes, the slack account, `timeline --fractions`, check-times'
   `records` check and no-log note; check-image ETA 2026-10-22; the index-slack legend dropped, its ask lost). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
-  `evtx`; the Windows 11 fixture from make-evtx-windows.ps1 made 2026-10-24 (19 tests pass with it; each event's time checked against the clock the script read, evtx-windows.json) but **not committed: its events name the VM's computer, ALEXHARMONFF99; the owner to say whether it may go in the repository** (kept in tests/fixtures/ on the Mac, untracked); carving chunks from free space done 2026-10-23: `evtx --free`), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
+  `evtx`; the Windows 11 fixture from make-evtx-windows.ps1 made 2026-10-24 (19 tests pass with it; each event's time checked against the clock the script read, evtx-windows.json) committed by mistake on 2026-10-30 (1110ecdf) with the VM's real computer name in its events; the owner chose (2026-11-23) to regenerate it under a neutral computer name and to fix the tip only, leaving the old name in the private history (revisit before the repository is ever made public); carving chunks from free space done 2026-10-23: `evtx --free`), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), (`.evt` done 2026-10-23: read by `evtx`), (pcap done 2026-10-23: `pcap`, conversations and DNS, HTTP and TLS names; no reassembly, no file carving from streams). Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).

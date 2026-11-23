@@ -301,6 +301,9 @@ index can be rebuilt from the page cache, and the cache holds the bytes read (go
    this is a requirement, not a convenience: under ANAB AR 3125 (7.2.2.2, note) a change to data analysis is a
    change to the validated method, so the lab must be able to tell, from the release notes, which functions a new
    release changed.
+   Done on 2026-11-23, on the owner's decision (`tools/release.py`, `cdexp/release.py`, docs/releasing.md): signed
+   tags and a signed SHA256SUMS by an SSH key held in 1Password; the lock files; the notes' changed functions
+   found from the code each function's tests ran, against the last tag.
 4. **Reproduce a run.** A documented procedure, and a test, showing that the same release on the same image gives
    byte-identical analysis output (or states what legitimately differs: run times, temporary paths).
 5. **Examination record.** A per-case log the tool writes as it works: each command or GUI action, its options,
@@ -449,7 +452,8 @@ Material for the practitioner, written for their use, not as assurance by the pr
 
 ## 9. Decisions for the owner
 
-- Whether to start numbered, signed releases (the unit a practitioner validates).
+- ~~Whether to start numbered, signed releases~~ (decided 2026-11-23: yes; signed tags, published as tags only for
+  now).
 - Downloads: CFReDS images beyond those already kept, NIST Federated Testing suites, NSRL RDS sample.
 - Outreach: NIST CFTT, a validating laboratory, publication.
 - Whether to encrypt the local cache and index at rest (CJIS-type deployments).

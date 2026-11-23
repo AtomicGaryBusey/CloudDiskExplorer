@@ -393,6 +393,10 @@ The install adds two commands: `CloudDiskExplorer` (with no arguments it opens t
 a short alias used in the examples below. Anything saved by older versions (named `azvhd`) is moved
 over automatically on first run.
 
+For casework, install a numbered release: its tag and checksum file are signed, its lock file pins every
+dependency by hash, and its notes say which validated functions changed since the last release
+([docs/releasing.md](docs/releasing.md) says how to check one).
+
 ```sh
 uv pip install -e .                       # or: pip install -e .
 cdexp add web01 @disk.sas                 # save the URL under a short name (file mode 0600)

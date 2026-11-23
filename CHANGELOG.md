@@ -36,6 +36,16 @@ that backtracked on a long line (20,000 spaces took 4.9 s). After the review of 
 sh splits them (a `#` inside a word is not a comment), the whole line is read, and a value that cannot be read
 or that uses shell expansion is a note.
 
+### Numbered, signed releases (2026-11-23)
+`tools/release.py` makes a release: a number, a signed tag, and a folder with the wheel and sdist, lock files of
+every dependency with its hashes, each function's validation report, notes, and `SHA256SUMS` signed by the release
+key. The validation runs on the release commit, in a new environment made from the lock alone. The notes list which
+validated functions changed since the previous release, found from the code each function's tests ran, compared
+with the last tag; changed code that no validated function's tests ran is listed too. That is what ANAB AR 3125
+7.2.2.2 asks of a lab before it uses a new build. The key is an SSH key held in 1Password; it signs from an
+ssh-agent of the tool's own and never touches disk. Anyone can check a release with `ssh-keygen`, `git` and
+`shasum` (docs/releasing.md).
+
 ### A one-purpose app to check the Wi-Fi lists on a real Mac (2026-11-23)
 `tools/mac-wifi-collector` builds a small macOS app, like the cron collector, that copies a Mac's remembered Wi-Fi
 network files and saves the list `networksetup -listpreferredwirelessnetworks` gives. `check.py` then reads the

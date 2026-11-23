@@ -35,6 +35,7 @@ from . import build
 
 PACKAGE = Path(__file__).resolve().parent
 RESULTS_ENV = "CDEXP_VALIDATION_RESULTS"     # where the plugin writes each test's outcome
+CODE_ENV = "CDEXP_VALIDATION_CODE"           # where the plugin writes the code each test ran (releases)
 GROUND_TRUTH = "ground_truth"                # the user property a test records its counts under
 
 
@@ -394,6 +395,130 @@ def text(only: set[str] | None = None) -> str:
 _COLLECTED: list[dict] = []
 
 
+class _CodeTracer:
+    """The code each test runs: every Python code object (a function, method, class body or module) started while
+    a test runs, its setup and teardown included. Used by releases to tell which validated functions a change
+    touches (cdexp/release.py). With sys.monitoring (Python 3.12 and later) each code object is reported once per
+    test and then switched off until the next test, so the cost is small; before 3.12 a profile hook sees every
+    call. Code run in a subprocess a test starts is not seen."""
+
+    def __init__(self):
+        self.current: str | None = None
+        self.ran: dict[str, set] = {}
+        self.monitoring = getattr(sys, "monitoring", None)
+        self.tool = None
+
+    def start(self) -> None:
+        mon = self.monitoring
+        if mon is not None:
+            for tool in (4, 3, 5):                  # ids 0-2 are the debugger's, coverage's and the profiler's
+                try:
+                    mon.use_tool_id(tool, "cdexp-validation")
+                except ValueError:
+                    continue
+                self.tool = tool
+                mon.register_callback(tool, mon.events.PY_START, self._started)
+                mon.set_events(tool, mon.events.PY_START)
+                return
+        import threading
+
+        threading.setprofile(self._profile)
+        sys.setprofile(self._profile)
+
+    def stop(self) -> None:
+        if self.tool is not None:
+            self.monitoring.set_events(self.tool, 0)
+            self.monitoring.register_callback(self.tool, self.monitoring.events.PY_START, None)
+            self.monitoring.free_tool_id(self.tool)
+            self.tool = None
+        else:
+            import threading
+
+            sys.setprofile(None)
+            threading.setprofile(None)
+
+    def _note(self, code) -> None:
+        if self.current is not None:
+            self.ran[self.current].add((code.co_filename, code.co_firstlineno,
+                                        getattr(code, "co_qualname", code.co_name)))
+
+    def _started(self, code, _offset):
+        self._note(code)
+        return self.monitoring.DISABLE
+
+    def _profile(self, frame, event, _arg):
+        if event == "call":
+            self._note(frame.f_code)
+
+    def begin(self, node: str) -> None:
+        self.current = node
+        self.ran.setdefault(node, set())
+        if self.tool is not None:
+            self.monitoring.restart_events()
+
+    def end(self) -> None:
+        self.current = None
+
+    def summary(self) -> dict:
+        """{"tests": {node: {"code": [[file, first line, name]], "libraries": [distribution]}},
+        "versions": {distribution: version}}: a file inside the cdexp package is given relative to the source
+        root (cdexp/x.py); a file of an installed distribution by that distribution's name only."""
+        from importlib.metadata import distributions
+
+        root = PACKAGE.parent.resolve()
+        owner: dict[str, tuple[str, str]] = {}
+        for dist in distributions():
+            name = dist.metadata["Name"]
+            for f in dist.files or ():
+                if str(f).endswith(".py"):
+                    try:
+                        owner[str(Path(dist.locate_file(f)).resolve())] = (name, dist.version)
+                    except Exception:
+                        continue
+        resolved: dict[str, str] = {}
+        tests, versions = {}, {}
+        for node, ran in self.ran.items():
+            code, libraries = set(), set()
+            for filename, line, name in ran:
+                if filename not in resolved:
+                    try:
+                        resolved[filename] = str(Path(filename).resolve())
+                    except Exception:
+                        resolved[filename] = filename
+                path = resolved[filename]
+                if path.startswith(str(PACKAGE.resolve()) + os.sep):
+                    if path != str(Path(__file__).resolve()):      # this plugin's own code is not the method's
+                        code.add((Path(path).relative_to(root).as_posix(), line, name))
+                elif path in owner:
+                    dist, version = owner[path]
+                    if dist not in _TEST_FRAMEWORK:
+                        libraries.add(dist)
+                        versions[dist] = version
+            tests[node] = {"code": sorted(code), "libraries": sorted(libraries)}
+        return {"tests": tests, "versions": versions}
+
+
+_TRACER: _CodeTracer | None = None
+_TEST_FRAMEWORK = {"CloudDiskExplorer", "pytest", "pluggy", "iniconfig", "packaging"}   # not the method
+
+
+def pytest_sessionstart(session):
+    global _TRACER
+    if os.environ.get(CODE_ENV):
+        _TRACER = _CodeTracer()
+        _TRACER.start()
+
+
+def pytest_runtest_logstart(nodeid, location):
+    if _TRACER is not None:
+        _TRACER.begin(nodeid)
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    if _TRACER is not None:
+        _TRACER.end()
+
+
 def _message(report) -> str:
     if report.skipped and isinstance(report.longrepr, tuple):
         return str(report.longrepr[2])
@@ -418,6 +543,10 @@ def pytest_sessionfinish(session, exitstatus):
     target = os.environ.get(RESULTS_ENV)
     if target:
         Path(target).write_text(json.dumps(_COLLECTED, default=str), encoding="utf-8")
+    code = os.environ.get(CODE_ENV)
+    if code and _TRACER is not None:
+        _TRACER.stop()
+        Path(code).write_text(json.dumps(_TRACER.summary()), encoding="utf-8")
 
 
 # -- running and reporting ---------------------------------------------------------------------------------------
@@ -608,8 +737,12 @@ def select(ids: list[str] | None) -> list[Function]:
     return [by_id[i] for i in ids]
 
 
-def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=print) -> dict:
-    """Run the cited tests and write one report per function into output_dir; returns the index."""
+def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=print,
+        code_map: Path | None = None) -> dict:
+    """Run the cited tests and write one report per function into output_dir; returns the index.
+
+    code_map: also record the code each function's tests ran, into that file (a release's functions-code.json;
+    see code_by_function)."""
     root = source_root()
     chosen = select(ids)
     extra = independent()
@@ -618,6 +751,10 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     output_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="cdexp-validation-", dir=temp))
     results_file = work / "results.json"
+    code_file = work / "code.json"
+    env = {**os.environ, RESULTS_ENV: str(results_file)}
+    if code_map is not None:
+        env[CODE_ENV] = str(code_file)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "cdexp.validation", "-p", "no:cacheprovider",
                "--basetemp", str(work / "t"), *nodes]
     rerun = "cdexp validation --run --output-dir DIR" + "".join(f" --function {f.id}" for f in chosen) \
@@ -625,9 +762,9 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     started = _now()
     log(f"running {len(nodes)} test(s) for {len(chosen)} function(s)")
     try:
-        done = subprocess.run(command, cwd=root, env={**os.environ, RESULTS_ENV: str(results_file)},
-                              capture_output=True, text=True)
+        done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
         results = json.loads(results_file.read_text(encoding="utf-8")) if results_file.is_file() else []
+        traced = json.loads(code_file.read_text(encoding="utf-8")) if code_file.is_file() else None
     finally:
         shutil.rmtree(work, ignore_errors=True)
     finished = _now()
@@ -650,7 +787,34 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
                                      "verdict": report["verdict"]})
         log(f"{function.id}: {report['verdict']}")
     (output_dir / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    if code_map is not None:
+        if traced is None:
+            raise SystemExit("the tests' code was not recorded: see pytest.log")
+        mapped = {"build": context["build"], "platform": context["platform"],
+                  "functions": code_by_function(chosen, extra, traced)}
+        Path(code_map).write_text(json.dumps(mapped, indent=1), encoding="utf-8")
     return index
+
+
+def code_by_function(chosen: list[Function], extra: dict, traced: dict) -> dict:
+    """{function id: {"code": {file: [[first line, name]]}, "libraries": {distribution: version}}}: what the tests
+    of each function's test files ran. A test file, not a test: a module-scoped fixture runs inside the first test
+    that asks for it, and that may be another function's, so a function is given everything its test files' cited
+    tests ran (more, never less)."""
+    out = {}
+    for function in chosen:
+        files = {node.split("::", 1)[0] for r in function.requirements for node in (*r.tests, *extra.get(r.id, []))}
+        code: dict[str, set] = {}
+        libraries: set[str] = set()
+        for node, ran in traced["tests"].items():
+            if node.split("::", 1)[0] not in files:
+                continue
+            for file, line, name in ran["code"]:
+                code.setdefault(file, set()).add((line, name))
+            libraries.update(ran["libraries"])
+        out[function.id] = {"code": {f: sorted(v) for f, v in sorted(code.items())},
+                            "libraries": {d: traced["versions"].get(d) for d in sorted(libraries)}}
+    return out
 
 
 def record(record_property, what: str, expected: set, found: set, false_positives: bool = True) -> None:
