@@ -2449,6 +2449,13 @@ It reads four sources and joins them:
     `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and
     `periodic.conf.local`, which change Apple's defaults.
 
+  - **cron allow**, **cron deny**, **at allow**, **at deny**: each user named in `/usr/lib/cron/cron.allow`,
+    `cron.deny`, `at.allow` and `at.deny`. With an allow file, only the users it names may use that tool, and its
+    deny file is not in effect (the row says so). Without one, every user the deny file does not name may. With
+    neither, only root may use at, and for cron it is site-dependent. A line counts only when it holds the name alone:
+    any other is a row that says so. A note sums up who may use each. macOS ships `cron.deny` naming `Guest` and an
+    empty `at.deny`, and the note says when the files are as shipped.
+
   cron and at were checked on a Mac running macOS 27.2.1, against Apple's own `crontab -l`, `atq` and `at -c`, with a
   test crontab and two at jobs (research log 101). periodic is not checked, since macOS 27 has none: a note says so
   whenever a periodic row is listed.

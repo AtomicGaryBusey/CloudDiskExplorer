@@ -940,8 +940,8 @@ the owner on 2026-10-27.
   Management and login hooks, checked against `sfltool dumpbtm` on the macOS 27.0.1 VM; ~~cron and periodic~~ (done
   2026-11-23: cron, at and periodic, `cdexp/macsched.py`, from the VM's own cron, at and atrun, research log 101; checked
   the same day on a real Mac, macOS 27.2.1, with `tools/mac-cron-collector` (a test crontab and two at jobs, against `crontab -l`, `atq` and `at -c`; the VM refused writing them); not checked: `/etc/crontab` on a real Mac;
-  periodic is not on macOS 27, so read by periodic(8)'s layout; cron.allow and cron.deny, at.allow and at.deny not
-  read; emond not read); not yet: configuration profiles, macOS 12 and earlier's
+  periodic is not on macOS 27, so read by periodic(8)'s layout; ~~cron.allow and cron.deny, at.allow and at.deny~~
+  (done 2026-11-23, by crontab(1) and at(1) on the VM); emond not read); not yet: configuration profiles, macOS 12 and earlier's
   `backgrounditems.btm`, and whether a removed job's record survives a restart), ~~plist recent items~~ (done 2026-10-31: `cdexp recent`, shared file lists and the Finder's recent folders,
   bookmarks checked against Foundation on the macOS 27.0.1 VM; the pre-10.13 `com.apple.recentitems.plist` not
   read) and ~~install history~~ (done 2026-10-31: `cdexp installs`, checked against `pkgutil`; each package's

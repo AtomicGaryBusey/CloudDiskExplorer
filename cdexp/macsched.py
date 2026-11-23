@@ -6,11 +6,16 @@ What macOS runs them from, as the macOS 27.0.1 VM's own programs name it:
   launchd starts cron when /etc/crontab exists or a crontab is put in tabs (KeepAlive PathState, QueueDirectories).
 - at (/usr/bin/at, /usr/libexec/atrun, launchd job com.apple.atrun): queued jobs in /usr/lib/cron/jobs. Each file is
   named "%c%5lx%8lx": the queue letter, the job number and the time to run in minutes since 1970, in hex; it begins
-  "#!/bin/sh" and "# atrun uid=N gid=N". com.apple.atrun's own plist disables it, so a queued job runs only where launchd's override enables
-  it.
+  "#!/bin/sh" and "# atrun uid=N gid=N". com.apple.atrun's own plist disables it, so a queued job runs only where
+  launchd's override enables it.
 - periodic (/usr/sbin/periodic, on older macOS; not on the macOS 27 VM): the scripts in
   /etc/periodic/daily, weekly and monthly, and in the folders periodic.conf's local_periodic names
   (/usr/local/etc/periodic by default); /etc/periodic.conf and periodic.conf.local change its settings.
+
+Who may use cron and at (crontab(1) and at(1) on the VM): with /usr/lib/cron/cron.allow (at.allow) only the users it
+lists; without it, every user cron.deny (at.deny) does not list; with neither, at allows only root and cron is
+"site-dependent". A user is listed only by a line holding the name alone. macOS ships cron.deny naming Guest and an
+empty at.deny (the VM, and a macOS 27.2.1 Mac), so every user but Guest may use cron, and every user at.
 
 cron and at were checked on a real Mac running macOS 27.2.1 (2026-11-23, tools/mac-cron-collector: a test crontab
 and two at jobs, copied as root): the jobs read from the tab file are those `crontab -l` lists (it leaves out the
@@ -35,6 +40,8 @@ PERIODIC_CONF = ("/private/etc/defaults/periodic.conf", "/private/etc/periodic.c
                  "/private/etc/periodic.conf.local")
 LOCAL_PERIODIC = "/usr/local/etc/periodic"
 ATRUN = "/System/Library/LaunchDaemons/com.apple.atrun.plist"
+ACCESS = "/private/var/at"
+STOCK_DENY = {"cron": ["Guest"], "at": []}     # what macOS ships in cron.deny and at.deny
 AT_NAME = re.compile(r"^([a-zA-Z=])([0-9a-f]{5})([0-9a-f]{8})$")
 AT_HEADER = re.compile(r"^# atrun uid=(\d+) gid=(\d+)$", re.M)
 MAX_LOCAL_FOLDERS = 16
@@ -77,7 +84,7 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
     queue, number, minutes = found[1], int(found[2], 16), int(found[3], 16)
     try:
         when = datetime.datetime.fromtimestamp(minutes * 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except (ValueError, OverflowError, OSError):     # 8 hex digits of minutes reach past year 9999 (the security review)
+    except (ValueError, OverflowError, OSError):     # 8 hex digits of minutes reach past 9999 (security review)
         when = f"minute {minutes} since 1970 (past what a date can show)"
     header = AT_HEADER.search((reader.text(row) or "")[:4096])
     user = None
@@ -87,6 +94,42 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
     reader.add(row, "at job", user=user, label=f"job {number} (queue {queue})", schedule=f"once, at {when}",
                disabled=atrun, note="its commands are the file's last lines: read it with cat"
                + ("" if header else "; no '# atrun uid=' line, which at writes"))
+
+
+def _access(reader: _MacReader) -> list[str]:
+    """Rows for each name in cron.allow, cron.deny, at.allow and at.deny, and a note per tool on who may use it."""
+    said = []
+    for tool in ("cron", "at"):
+        found = {}
+        for which in ("allow", "deny"):
+            row = reader.live(f"{ACCESS}/{tool}.{which}")
+            if row is None or row["kind"] != "file":
+                continue
+            names = []
+            for number, line in enumerate((reader.text(row) or "").splitlines(), 1):
+                line = line[:L.MAX_LINE]
+                if not line.strip():
+                    continue
+                if line != line.strip() or " " in line or "\t" in line:
+                    reader.add(row, f"{tool} {which}", label=line.strip()[:200], line=number,
+                               note=f"not a name to {tool}: a line counts only when it holds the name alone")
+                    continue
+                names.append(line)
+                reader.add(row, f"{tool} {which}", label=line[:200], line=number,
+                           disabled=("allowed" if which == "allow" else "denied") + f" to use {tool}",
+                           note=f"not in effect: {tool}.allow exists" if which == "deny" and "allow" in found
+                           else None)
+            found[which] = names
+        if "allow" in found:
+            said.append(f"{tool}: only the {len(found['allow'])} user(s) {tool}.allow lists may use it")
+        elif "deny" in found:
+            stock = found["deny"] == STOCK_DENY[tool]
+            said.append(f"{tool}: every user {tool}.deny does not list may use it"
+                        + (" (as macOS ships it)" if stock else f" ({len(found['deny'])} listed)"))
+        elif found == {} and reader.live(ACCESS) is not None:
+            said.append(f"{tool}: neither {tool}.allow nor {tool}.deny, so "
+                        + ("only root may use it" if tool == "at" else "who may use it is site-dependent (crontab(1))"))
+    return said
 
 
 def _periodic_folders(reader: _MacReader) -> list[str]:
@@ -178,10 +221,14 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
             if row["kind"] == "file" and not row["name"].startswith("."):
                 part(row["path"], lambda row=row: _at_job(reader, row, users, atrun))
 
+    access: list[str] = []
     part("cron", cron)
     part("at", at)
+    part("who may use cron and at", lambda: access.extend(_access(reader)))
     part("periodic", lambda: _periodic(reader))
     rows = [row for row in reader.rows if row is not None]
     if any(row["kind"].startswith("periodic") for row in rows):
         reader.notes.append(UNCHECKED)
+    if access:
+        reader.notes.append("who may use cron and at, from their allow and deny files: " + "; ".join(access))
     return rows, reader.notes

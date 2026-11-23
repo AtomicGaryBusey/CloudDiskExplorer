@@ -331,3 +331,27 @@ def test_an_unreadable_local_periodic_is_a_note(tmp_path, monkeypatch):
                                    row.endswith(".local") else None)
     assert M._periodic_folders(reader) == [M.LOCAL_PERIODIC]
     assert any("not read as sh would" in n and "/opt/x" in n for n in reader.notes)
+
+
+def test_who_may_use_cron_and_at_as_macos_ships_it(tmp_path, monkeypatch):
+    result = _mac_scheduled(tmp_path, monkeypatch, {"/private/var/at/cron.deny": b"Guest\n",
+                                                   "/private/var/at/at.deny": b""})
+    rows = [r for r in result.rows if r["kind"] in ("cron deny", "at deny", "cron allow", "at allow")]
+    assert [(r["kind"], r["label"], r["disabled"], r["note"]) for r in rows] == \
+        [("cron deny", "Guest", "denied to use cron", None)]
+    note = next(n for n in result.notes if n.startswith("who may use cron and at"))
+    assert "cron: every user cron.deny does not list may use it (as macOS ships it)" in note
+    assert "at: every user at.deny does not list may use it (as macOS ships it)" in note
+
+
+def test_an_allow_file_decides_and_a_padded_name_does_not_count(tmp_path, monkeypatch):
+    result = _mac_scheduled(tmp_path, monkeypatch, {"/private/var/at/cron.allow": b"eve\n bad\n\n",
+                                                   "/private/var/at/cron.deny": b"Guest\n"})
+    rows = {(r["kind"], r["label"]): r for r in result.rows}
+    assert rows[("cron allow", "eve")]["disabled"] == "allowed to use cron"
+    bad = rows[("cron allow", "bad")]
+    assert "holds the name alone" in bad["note"] and bad["disabled"] is None
+    assert rows[("cron deny", "Guest")]["note"] == "not in effect: cron.allow exists"
+    note = next(n for n in result.notes if n.startswith("who may use cron and at"))
+    assert "cron: only the 1 user(s) cron.allow lists may use it" in note
+    assert "at: neither at.allow nor at.deny, so only root may use it" in note

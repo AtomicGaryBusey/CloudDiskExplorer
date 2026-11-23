@@ -4844,7 +4844,7 @@ def run_persistence(session, opts, log) -> Result:
             result.notes.append("cron jobs, at jobs and periodic scripts follow the launchd rows: a cron job's "
                                 "schedule is its time fields, an at job's the one time it runs (UTC), a periodic "
                                 "script's daily, weekly or monthly; an at job's disabled says whether atrun, which "
-                                "runs them, is enabled")
+                                "runs them, is enabled; a cron or at allow or deny row is a user its file names")
         if not jobs and not btm and not scheduled:
             result.notes.append("no launchd jobs, background items, cron jobs or at jobs found (open the Data volume, "
                                 "or macOS as it boots)")
