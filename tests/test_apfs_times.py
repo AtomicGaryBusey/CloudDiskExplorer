@@ -111,3 +111,23 @@ def test_a_file_is_read_by_its_inode_without_walking_the_volume(indexed, monkeyp
     assert walks == [] and any(read.values())
     assert read == {r["path"]: fresh.fs.open(fresh.fs.entry(r["ref"])).read() for r in rows}
     assert walks
+
+
+def test_an_extended_attribute_is_read_by_its_inode_without_walking_the_volume(indexed, monkeypatch):
+    import json
+
+    dmg, _, idx = indexed
+    disk = cli.open_any(str(dmg))
+    fresh = next(v for v in volumes(disk) if f"'{TIMES['volume']}'" in v.description)
+    walks = []
+    walk = type(fresh.fs).entries
+    monkeypatch.setattr(type(fresh.fs), "entries", lambda self: walks.append(1) or walk(self))
+    rows = [r for r in idx.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams NOT IN ('', '{}')")]
+    pairs = [(r, name) for r in rows for name in json.loads(r["streams"])]
+    assert pairs
+    read = {(r["path"], name): b"".join(files.stream(fresh, disk, r, size=json.loads(r["streams"])[name], ads=name))
+            for r, name in pairs}
+    assert walks == []
+    listed = {(r["path"], name): fresh.fs.open_stream(fresh.fs.entry(r["ref"]) if r["path"] != "/" else
+                                                      fresh.fs.root_entry, name).read() for r, name in pairs}
+    assert walks and read == listed

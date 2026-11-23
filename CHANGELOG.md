@@ -36,8 +36,10 @@ the volume: on a merged volume, both of them. That took about 30 s for each volu
 opened by the inode number its index row holds, and on a merged volume the row's reference also says which volume
 holds it. Each of those commands now takes 0.4 s, with the same output, and four files read through each kind of
 reference have the same bytes as before. A reference no real volume gives (an inode number of 60 bits or more, or
-both of the merged view's tags) is still looked up in the full listing. Extended attributes are still read through
-the listing.
+both of the merged view's tags) is still looked up in the full listing. Extended attributes are opened the same
+way: `quarantine`, which reads each file's `com.apple.quarantine` attribute, went from 31 s to 1.2 s on the virtual
+Mac, and 16 attributes of every kind of reference (system, Data at a firmlink, Data under `/System/Volumes/Data`;
+files, folders and links) read the same bytes as before.
 
 ### Every plist is read through one loader (2026-11-22)
 plistlib's XML parser keeps everything it parsed in memory until Python's cycle collector next runs, and a plist of

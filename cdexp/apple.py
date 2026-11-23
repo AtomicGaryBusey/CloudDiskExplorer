@@ -916,8 +916,15 @@ class ApfsFS:
         found = next((s for s in entry.streams if s.name == name), None)
         if found is None:
             raise AppleError(f"no extended attribute named {name!r}")
+        return self.open_stream_ref(entry.ref, name)
+
+    def open_stream_ref(self, ref: int, name: str):
+        """An extended attribute by its inode number and its name as listed, as open_stream() reads it, without first
+        walking the whole volume (`quarantine` on a macOS 27 VM: 31 s, nearly all of it that walk)."""
+        if not 0 < ref < OID_LIMIT:
+            raise AppleError(f"no inode {ref}")
         try:
-            x = self._listed_xattrs(self.volume.inode(entry.ref)).get(name)
+            x = self._listed_xattrs(self.volume.inode(ref)).get(name)
             if x is not None:
                 return x.open()
         except Exception as exc:
@@ -1076,11 +1083,28 @@ class MergedMacFS:
         names its volume itself (a tag: Data; none: the system volume) and the inode number below the tags, so the
         file is opened without walking both volumes first. A reference no real volume gives (an inode number of 60
         bits or more, or both tags) is looked up in the listing, as open() does."""
-        own = ref & ~(DATA_TAG | MOUNT_TAG)
-        if self._entries is None and 0 < own < OID_LIMIT and ref & (DATA_TAG | MOUNT_TAG) != DATA_TAG | MOUNT_TAG:
-            return (self.system if own == ref else self.data).open_ref(own)
+        direct = self._direct(ref)
+        if direct is not None:
+            return direct[0].open_ref(direct[1])
         reader, found = self.owner(self.entry(ref))
         return reader.open(found)
+
+    def open_stream_ref(self, ref: int, name: str):
+        """An extended attribute by its merged reference, as open_stream() reads it; the reference read as open_ref()
+        reads it."""
+        direct = self._direct(ref)
+        if direct is not None:
+            return direct[0].open_stream_ref(direct[1], name)
+        reader, found = self.owner(self.entry(ref))
+        return reader.open_stream(found, name)
+
+    def _direct(self, ref: int):
+        """(the volume, its own inode number) a merged reference names, before the merged listing is built; None for
+        a reference no real volume gives, which is looked up in the listing."""
+        own = ref & ~(DATA_TAG | MOUNT_TAG)
+        if self._entries is None and 0 < own < OID_LIMIT and ref & (DATA_TAG | MOUNT_TAG) != DATA_TAG | MOUNT_TAG:
+            return (self.system if own == ref else self.data), own
+        return None
 
     def open_stream(self, entry: Entry, name: str):
         reader, own = self.owner(entry)

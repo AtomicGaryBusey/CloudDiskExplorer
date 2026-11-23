@@ -959,8 +959,8 @@ the owner on 2026-10-27.
   (`apple.MergedMacFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk~~ (done 2026-11-23: a file is opened by its index row's inode number,
   `open_ref`, on a single APFS volume and a merged one; `accounts`, `system`, `network` and `installs` on the VM
-  27 s to 0.4 s each, the same output. Still through the listing: extended attributes, `files.open_entry` with a
-  stream name, and `owner`).
+  27 s to 0.4 s each, the same output; extended attributes too, `open_stream_ref`, the same day: `quarantine` 31 s to
+  1.2 s. Still through the listing: `owner`, and HFS+ volumes).
   ~~Memory, found 2026-11-22: plistlib's XML parser holds every value it parsed until a cycle collection~~ (done
   2026-11-22: one loader, `cdexp/plists.py`, for every plist read; ten parses of a 4.5 MiB XML plist held 91 MiB
   with plistlib alone and under 8 MiB through it; a test fails if any reader parses with plistlib directly). *Fixture:* pull

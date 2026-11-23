@@ -26,6 +26,9 @@ class Reader:
     def open_ref(self, ref):
         return io.BytesIO(self.contents[ref])
 
+    def open_stream_ref(self, ref, name):
+        return io.BytesIO(f"{name} of {ref}".encode())
+
     def open_stream(self, entry, name):
         return io.BytesIO(f"{name} of {entry.ref}".encode())
 
@@ -102,6 +105,9 @@ def test_a_file_is_opened_by_its_reference_without_walking_either_volume():
     assert fs.open_ref(10).read() == b"system ls"
     assert fs.open_ref(20 | DATA_TAG).read() == b"alice's notes"
     assert fs.open_ref(22 | MOUNT_TAG).read() == b"loose"
+    # an extended attribute the same way, from the volume that holds it, by its own inode number
+    assert fs.open_stream_ref(20 | DATA_TAG, "x").read() == b"x of 20"
+    assert fs.open_stream_ref(10, "x").read() == b"x of 10"
 
 
 def test_once_listed_a_reference_is_opened_as_the_listing_has_it():
@@ -120,6 +126,8 @@ def test_a_reference_no_volume_gives_is_looked_up_in_the_listing(ref):
     with pytest.raises(apple.AppleError, match="no inode"):
         fs.open_ref(ref)
     assert fs._entries is not None          # listed, as open() would, rather than guessed at
+    with pytest.raises(apple.AppleError, match="no inode"):
+        fs.open_stream_ref(ref, "x")        # looked up in the listing too
 
 
 def test_merged_data_label():

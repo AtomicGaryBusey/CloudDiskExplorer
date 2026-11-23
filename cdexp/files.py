@@ -209,6 +209,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         from .apple import AppleError
 
         try:
+            if volume.fs_type == "apfs" and entry["ref"] is not None:
+                return fs.open_stream_ref(entry["ref"], stream), [], 1   # by inode number: no walk of the volume
             fs.entries()
             found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
             return fs.open_stream(found, stream), [], 1   # an extended attribute: read through the reader
