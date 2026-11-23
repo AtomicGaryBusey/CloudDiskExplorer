@@ -296,3 +296,28 @@ def test_no_cap_hides_an_accounts_membership(tmp_path, monkeypatch):
     assert admin["users"] == ["examiner"] and admin["other_users_count"] == len(padding)
     assert len(admin["other_users"]) == macsys.MAX_OTHER_MEMBERS
     assert any(f"{len(padding)} names that are no local account" in n for n in found["notes"])
+
+
+def test_memory_holds_one_record_at_a_time(tmp_path, monkeypatch):
+    """The commit security review of 0c1b764a: every user's whole record (its picture too) and every group's whole
+    nestedgroups list were held until the end, and plistlib's XML parser keeps each value it parsed until a cycle
+    collection. Each is now cut to what is shown as it is read, and a large XML plist's parser is collected."""
+    import tracemalloc
+
+    contents = dict(CONTENTS)
+    for i in range(30):
+        contents[f"{DS}/users/p{i:02}.plist"] = _user(f"p{i}", 700 + i, guid=f"P{i}", jpegphoto=[bytes(1 << 20)])
+    for i in range(10):
+        contents[f"{DS}/groups/n{i:02}.plist"] = _group(f"n{i}", 3000 + i, f"N{i}",
+                                                       nested=[f"UNKNOWN-{i}-{j}" for j in range(20_000)])
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    ix = _index(tmp_path, contents)
+    tracemalloc.start()
+    try:
+        (found,) = macsys.find_accounts(None, None, ix)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 20 << 20, peak      # 30 MiB of pictures, 200,000 nesting entries: 63 MiB before, 4 MiB now
+    assert next(g for g in found["groups"] if g["name"] == "n0")["nested_unknown_count"] == 20_000
+    assert next(u for u in found["users"] if u["name"] == "p0")["groups"]

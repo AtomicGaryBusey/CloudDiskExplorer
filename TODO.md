@@ -953,7 +953,11 @@ the owner on 2026-10-27.
   Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
   (`apple.MergedFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk; every analysis reading files there pays it once. Opening a file by its index
-  row without the full merge would avoid it. *Fixture:* pull
+  row without the full merge would avoid it.
+  Memory, found 2026-11-22: plistlib's XML parser holds every value it parsed until a cycle collection (its expat
+  handlers refer back to it), which a string-heavy plist does not prompt. macsys collects after each XML plist over
+  256 KiB; persistence, installs, recent, quarantine, tcc, timezone and the other readers of evidence plists do not
+  yet. Measure on a large crafted plist, then share one loader. *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a

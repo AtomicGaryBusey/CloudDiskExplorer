@@ -25,6 +25,7 @@ remembered Wi-Fi networks (no Wi-Fi on that Mac to check against).
 
 from __future__ import annotations
 
+import gc
 import plistlib
 from datetime import datetime, timezone
 
@@ -39,6 +40,7 @@ LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow.plist"
 DSLOCAL = "/private/var/db/dslocal/nodes/Default"
 LEASES = "/private/var/db/dhcpclient/leases"
 MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
+XML_COLLECT = 256 << 10         # an XML plist larger than this has its parser's reference cycle collected
 MAX_RECORDS = 2000              # user or group records read from the local directory
 MAX_LEASES = 64
 MAX_OTHER_MEMBERS = 1000        # a group's names that are no local account, listed (all are counted)
@@ -74,7 +76,13 @@ def _plist(volume, disk, row, notes: list):
         return None
     try:
         raw = b"".join(files.stream(volume, disk, row))
-        return plistlib.loads(raw)
+        value = plistlib.loads(raw)
+        if len(raw) > XML_COLLECT and not raw.startswith(b"bplist"):
+            # plistlib's XML parser and its expat handlers refer to each other, so every value parsed stays until the
+            # cycle collector runs, which strings do not prompt: 30 groups of 50,000 nesting entries held 145 MiB
+            # after the call (the commit security review of 0c1b764a). Collected after each large one.
+            gc.collect()
+        return value
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {type(exc).__name__}: {str(exc)[:200]}")
         return None
@@ -252,7 +260,7 @@ def find_accounts(volume, disk, index) -> list[dict]:
         return []
     notes: list = []
     user_rows, gone_users = _children(index, DSLOCAL + "/users", MAX_RECORDS, notes)
-    records = []
+    users = []
     for row in user_rows:
         if not row["name"].endswith(".plist"):
             continue
@@ -261,17 +269,39 @@ def find_accounts(volume, disk, index) -> list[dict]:
             if record is not None:
                 notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
             continue
-        records.append((row, record, _first(record, "name") or row["name"][:-6], _first(record, "generateduid")))
+        # cut to what is shown at once: a record holds the account's picture (700 KB on the test Mac), and 2,000 of
+        # them held to the end was gigabytes (the commit security review of 0c1b764a)
+        name = _first(record, "name") or row["name"][:-6]
+        uid, gid = _int(_first(record, "uid")), _int(_first(record, "gid"))
+        authority = [a for a in record.get("authentication_authority") or [] if isinstance(a, str)]
+        users.append({
+            "name": name, "aliases": [n for n in (record.get("name") or [])[1:] if isinstance(n, str)],
+            "uid": uid, "gid": gid, "primary_group": None,
+            "real_name": _first(record, "realname"), "home": _first(record, "home"), "shell": _first(record, "shell"),
+            "generated_uid": _first(record, "generateduid"),
+            "service": uid is not None and uid < SERVICE_ACCOUNT_UID and uid != 0 or name.startswith("_"),
+            "hidden": _first(record, "IsHidden") in ("1", "YES", "true"),
+            "password_hashes": _hash_kinds(record), "secure_token": ";SecureToken;" in authority,
+            "disabled": any(a.startswith(";DisabledUser;") for a in authority),
+            "hint": _first(record, "hint"), "groups": [], "groups_direct": [],
+            "file": row["path"], "file_written": row["mtime"], **_policy(record, notes, name)})
+        del record
     # Every entry of a group naming one of these accounts is kept; the others (a directory server's users, names
     # since removed) are listed up to MAX_OTHER_MEMBERS and counted, so no cap can hide an account's membership
     # (the commit security review of 6c351aa5)
-    account_names = {name for _, _, name, _ in records}
-    account_guids = {guid for _, _, _, guid in records if guid}
+    account_names = {u["name"] for u in users}
+    account_guids = {u["generated_uid"] for u in users if u["generated_uid"]}
     group_rows, gone_groups = _children(index, DSLOCAL + "/groups", MAX_RECORDS, notes)
-    groups, nested_guids = [], []
+    group_rows = [r for r in group_rows if r["name"].endswith(".plist")]
+    # the groups' own GeneratedUIDs first, so that of each group's nestedgroups only the entries naming a group here
+    # are kept (the commit security review of 0c1b764a: every list held whole until all were read)
+    group_guids = set()
     for row in group_rows:
-        if not row["name"].endswith(".plist"):
-            continue
+        record = _plist(volume, disk, row, [])
+        if isinstance(record, dict) and _first(record, "generateduid"):
+            group_guids.add(_first(record, "generateduid"))
+    groups = []
+    for row in group_rows:
         record = _plist(volume, disk, row, notes)
         if not isinstance(record, dict):
             if record is not None:
@@ -284,24 +314,24 @@ def find_accounts(volume, disk, index) -> list[dict]:
         if len(others) > MAX_OTHER_MEMBERS:
             notes.append(f"{row['path']}: {len(others)} names that are no local account: the first "
                          f"{MAX_OTHER_MEMBERS} listed (other_users), the rest counted")
+        nested = {u for u in record.get("nestedgroups") or [] if isinstance(u, str)}
+        known = sorted(nested & group_guids)
         groups.append({"name": _first(record, "name") or row["name"][:-6], "gid": _int(_first(record, "gid")),
                        "users": [u for u in names if u in account_names],
                        "member_uids": [u for u in uids if u in account_guids],
                        "other_users": others[:MAX_OTHER_MEMBERS], "other_users_count": len(others),
                        "other_member_uids_count": len(other_uids),
+                       "nested": known, "nested_unknown_count": len(nested) - len(known),
                        "generated_uid": _first(record, "generateduid"), "file": row["path"]})
-        nested_guids.append({u for u in record.get("nestedgroups") or [] if isinstance(u, str)})
+        del record, names, uids, others, other_uids, nested
     by_guid: dict = {}
     for i, g in enumerate(groups):
         if g["generated_uid"]:
             by_guid.setdefault(g["generated_uid"], []).append(i)
     nesting: list[set] = [set() for _ in groups]       # a group: the groups that nest it (only groups that are here)
-    for outer, inner_guids in enumerate(nested_guids):
-        known = [u for u in inner_guids if u in by_guid]
-        groups[outer]["nested"] = sorted(known)
-        groups[outer]["nested_unknown_count"] = len(inner_guids) - len(known)
-        for inner_guid in known:
-            for inner in by_guid[inner_guid]:
+    for outer, g in enumerate(groups):
+        for inner_guid in g["nested"]:
+            for inner in by_guid.get(inner_guid, ()):
                 nesting[inner].add(outer)
     containing = _containing(groups, nesting)
     named: dict = {}            # an account name or GeneratedUID: the groups that list it
@@ -320,10 +350,8 @@ def find_accounts(volume, disk, index) -> list[dict]:
     def names_of(bits: int) -> list[str]:
         return sorted({groups[i]["name"] for i in range(len(groups)) if bits >> i & 1})
 
-    users = []
-    for row, record, name, guid in records:
-        uid, gid = _int(_first(record, "uid")), _int(_first(record, "gid"))
-        authority = [a for a in record.get("authentication_authority") or [] if isinstance(a, str)]
+    for user in users:
+        name, guid, gid = user["name"], user["generated_uid"], user["gid"]
         direct = named.get(name, set()) | (named.get(guid, set()) if guid else set())
         # as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in everyone and
         # localaccounts (they name no one; opendirectoryd puts each local account in them), and every group nesting
@@ -331,18 +359,9 @@ def find_accounts(volume, disk, index) -> list[dict]:
         bits = built_in
         for i in list(direct) + by_gid.get(gid, []):
             bits |= containing[i]
-        users.append({
-            "name": name, "aliases": [n for n in (record.get("name") or [])[1:] if isinstance(n, str)],
-            "uid": uid, "gid": gid, "primary_group": groups[by_gid[gid][0]]["name"] if by_gid.get(gid) else None,
-            "real_name": _first(record, "realname"), "home": _first(record, "home"), "shell": _first(record, "shell"),
-            "generated_uid": guid,
-            "service": uid is not None and uid < SERVICE_ACCOUNT_UID and uid != 0 or name.startswith("_"),
-            "hidden": _first(record, "IsHidden") in ("1", "YES", "true"),
-            "password_hashes": _hash_kinds(record), "secure_token": ";SecureToken;" in authority,
-            "disabled": any(a.startswith(";DisabledUser;") for a in authority),
-            "hint": _first(record, "hint"), "groups": names_of(bits),
-            "groups_direct": sorted({groups[i]["name"] for i in direct}),
-            "file": row["path"], "file_written": row["mtime"], **_policy(record, notes, name)})
+        user["primary_group"] = groups[by_gid[gid][0]]["name"] if by_gid.get(gid) else None
+        user["groups"] = names_of(bits)
+        user["groups_direct"] = sorted({groups[i]["name"] for i in direct})
     deleted = [r["path"] for r in gone_users + gone_groups if r["name"].endswith(".plist")]
     if deleted:
         notes.append(f"{len(deleted)} deleted record file(s) in the local directory (an account or group removed; "
