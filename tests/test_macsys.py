@@ -321,3 +321,24 @@ def test_memory_holds_one_record_at_a_time(tmp_path, monkeypatch):
     assert peak < 20 << 20, peak      # 30 MiB of pictures, 200,000 nesting entries: 63 MiB before, 4 MiB now
     assert next(g for g in found["groups"] if g["name"] == "n0")["nested_unknown_count"] == 20_000
     assert next(u for u in found["users"] if u["name"] == "p0")["groups"]
+
+
+def test_a_large_plist_that_fails_part_way_is_not_kept(tmp_path, monkeypatch):
+    """The commit security review of 557c30b7: the collection after a large XML plist was skipped when the parse
+    failed, so a directory of large plists cut short kept every value parsed before the error."""
+    import tracemalloc
+
+    contents = dict(CONTENTS)
+    whole = _group("cut", 1, "G-CUT", nested=[f"UNKNOWN-{j}" for j in range(20_000)])
+    for i in range(10):
+        contents[f"{DS}/groups/cut{i}.plist"] = whole[:-200]              # no closing tags: the parse fails at the end
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    ix = _index(tmp_path, contents)
+    tracemalloc.start()
+    try:
+        (found,) = macsys.find_accounts(None, None, ix)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 12 << 20, peak
+    assert sum("cut" in n and "not read" in n for n in found["notes"]) == 10

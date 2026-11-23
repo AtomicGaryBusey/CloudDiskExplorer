@@ -74,18 +74,21 @@ def _plist(volume, disk, row, notes: list):
     if (row["size"] or 0) > MAX_PLIST:
         notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_PLIST}: not read")
         return None
+    raw = b""
     try:
         raw = b"".join(files.stream(volume, disk, row))
-        value = plistlib.loads(raw)
-        if len(raw) > XML_COLLECT and not raw.startswith(b"bplist"):
-            # plistlib's XML parser and its expat handlers refer to each other, so every value parsed stays until the
-            # cycle collector runs, which strings do not prompt: 30 groups of 50,000 nesting entries held 145 MiB
-            # after the call (the commit security review of 0c1b764a). Collected after each large one.
-            gc.collect()
-        return value
+        return plistlib.loads(raw)
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {type(exc).__name__}: {str(exc)[:200]}")
         return None
+    finally:
+        if len(raw) > XML_COLLECT and not raw.startswith(b"bplist"):
+            # plistlib's XML parser and its expat handlers refer to each other, so every value parsed stays until the
+            # cycle collector runs, which strings do not prompt: 30 groups of 50,000 nesting entries held 145 MiB
+            # after the call (the commit security review of 0c1b764a). Collected after each large one, a plist that
+            # failed part way included (the review of 557c30b7): by `finally` the exception and its traceback are
+            # gone, so what the parser held can be freed.
+            gc.collect()
 
 
 def _str(value) -> str | None:
