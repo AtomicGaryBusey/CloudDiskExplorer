@@ -953,8 +953,8 @@ the owner on 2026-10-27.
   and `ipconfig` on the macOS 27.0.1 VM, research log 99; remembered Wi-Fi networks
   done the same day from mac_apt's key names, research log 100. Not yet checked against a real Mac's list: both
   files need Full Disk Access to copy, and the owner declined giving it to Terminal, which starts the agents. The
-  narrower way, for the owner to decide: a one-purpose app that only copies the file, given Full Disk Access for
-  one run and then removed. ~~The older list's UpdateHistory, earlier versions of it, is not read~~ (done 2026-11-23: each earlier version's networks, marked `from_update_history`, by mac_apt's reading; none on the VM to check against)). dissect.target ships macOS plugins to port from (not installed here; check which).
+  narrower way, agreed by the owner 2026-11-23: `tools/mac-wifi-collector` (built; waiting for the owner to
+  give it Full Disk Access for one run, then remove it). ~~The older list's UpdateHistory, earlier versions of it, is not read~~ (done 2026-11-23: each earlier version's networks, marked `from_update_history`, by mac_apt's reading; none on the VM to check against)). dissect.target ships macOS plugins to port from (not installed here; check which).
   ~~Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
   (`apple.MergedMacFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk~~ (done 2026-11-23: a file is opened by its index row's inode number,

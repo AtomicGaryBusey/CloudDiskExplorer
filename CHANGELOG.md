@@ -36,6 +36,12 @@ that backtracked on a long line (20,000 spaces took 4.9 s). After the review of 
 sh splits them (a `#` inside a word is not a comment), the whole line is read, and a value that cannot be read
 or that uses shell expansion is a note.
 
+### A one-purpose app to check the Wi-Fi lists on a real Mac (2026-11-23)
+`tools/mac-wifi-collector` builds a small macOS app, like the cron collector, that copies a Mac's remembered Wi-Fi
+network files and saves the list `networksetup -listpreferredwirelessnetworks` gives. `check.py` then reads the
+copies with `network`'s own code and compares the names, printing counts only. It needs Full Disk Access for the
+run, and root for the copy. It does not read the keychain, so it copies no Wi-Fi password.
+
 ### A one-purpose app to check cron and at on a real Mac (2026-11-23)
 `tools/mac-cron-collector` builds a small macOS app for research and validation. It can make a test crontab and
 two at jobs, copy a Mac's cron and at files with what Apple's own tools say about them, and remove the test entries

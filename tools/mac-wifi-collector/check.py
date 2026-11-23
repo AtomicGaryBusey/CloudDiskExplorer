@@ -1,0 +1,78 @@
+"""Compare cdexp's reading of a Mac's remembered Wi-Fi networks (cdexp/macsys.py) with what Apple's own
+`networksetup -listpreferredwirelessnetworks` said, from the folder the Wi-Fi collector filled. Prints counts and
+mismatches, never a network's name.
+
+    .venv/bin/python tools/mac-wifi-collector/check.py OUT
+"""
+
+from __future__ import annotations
+
+import collections
+import sys
+from pathlib import Path
+
+from cdexp import macsys as M, plists
+
+
+def networks_read(files: Path) -> tuple[list[dict], list[str], list[str]]:
+    """(networks, files read, notes): macsys's reading of the copies, through its own _wifi."""
+
+    def live(_index, path):
+        local = files / path.lstrip("/")
+        if not local.is_file():
+            return None
+        return {"path": path, "name": local.name, "kind": "file", "size": local.stat().st_size, "deleted": 0,
+                "local": str(local)}
+
+    def plist(_volume, _disk, row, notes):
+        if row is None:
+            return None
+        try:
+            return plists.loads(Path(row["local"]).read_bytes())
+        except Exception as exc:
+            notes.append(f"{row['path']}: not read: {type(exc).__name__}")
+            return None
+
+    M._live, M._plist = live, plist
+    notes: list[str] = []
+    networks, read = M._wifi(None, None, None, notes)
+    return networks, read, notes
+
+
+def main(out: Path) -> int:
+    problems: list[str] = []
+    networks, read, notes = networks_read(out / "files")
+    current = [n for n in networks if not n.get("from_update_history")]
+    by_file = collections.Counter(n["file"] for n in current)
+    print(f"files read: {len(read)}; networks: {len(networks)} "
+          f"({len(networks) - len(current)} from UpdateHistory)")
+    for path, count in sorted(by_file.items()):
+        print(f"  {path}: {count}")
+    print(f"notes: {len(notes)}")
+    unnamed = [n for n in current if not n.get("name")]
+    if unnamed:
+        problems.append(f"{len(unnamed)} network(s) cdexp read with no name")
+    preferred = out / "truth" / "preferred.txt"
+    if not preferred.exists():
+        problems.append("no networksetup list (no Wi-Fi device found)")
+    else:
+        lines = preferred.read_text(encoding="utf-8", errors="replace").splitlines()
+        apple = [line.strip() for line in lines[1:] if line.startswith("\t")]   # a heading, then one per line
+        known = [n["name"] for n in current if n["file"] == M.WIFI_KNOWN]
+        ours = set(known) if known else {n["name"] for n in current}
+        print(f"networksetup lists {len(apple)}; cdexp read {len(ours)} distinct names from "
+              f"{'the newer list' if known else 'the older list'}")
+        missing, extra = set(apple) - ours, ours - set(apple)
+        if missing:
+            problems.append(f"{len(missing)} network(s) networksetup lists that cdexp did not read")
+        if extra:
+            print(f"  {len(extra)} name(s) cdexp read that networksetup does not list (not a mismatch by itself: "
+                  f"networksetup may leave some out)")
+    print(f"{len(problems)} problem(s)")
+    for p in problems:
+        print("  " + p)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1])))
