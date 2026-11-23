@@ -22,6 +22,12 @@ that backtracked on a long line (20,000 spaces took 4.9 s). After the review of 
 sh splits them (a `#` inside a word is not a comment), the whole line is read, and a value that cannot be read
 or that uses shell expansion is a note.
 
+### A one-purpose app to check cron and at on a real Mac (2026-11-23)
+`tools/mac-cron-collector` builds a small macOS app for research and validation. It can make a test crontab and
+two at jobs, copy a Mac's cron and at files with what Apple's own tools say about them, and remove the test entries
+again. `check.py` then compares cdexp's reading of the copies with Apple's tools. It needs Full Disk Access for the
+run, and root for the copy. Everything it runs is compiled into it, so its code signature covers what runs as root.
+
 ### The first file read on a Mac volume no longer lists the whole volume (2026-11-23)
 Reading a file on an APFS volume, or on a Mac's merged volume (`LABEL:apfsS+apfsD`), first listed every file on
 the volume: on a merged volume, both of them. That took about 30 s for each volume of a macOS 27 virtual Mac, so

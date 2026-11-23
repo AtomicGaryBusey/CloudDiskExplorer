@@ -939,7 +939,7 @@ the owner on 2026-10-27.
   ~~launchd/login-items persistence~~ (done 2026-10-31: `cdexp persistence`, launchd jobs, overrides, Background Task
   Management and login hooks, checked against `sfltool dumpbtm` on the macOS 27.0.1 VM; ~~cron and periodic~~ (done
   2026-11-23: cron, at and periodic, `cdexp/macsched.py`, from the VM's own cron, at and atrun, research log 101; not
-  checked against a real crontab or at job: writing them was refused, "Operation not permitted", from `prlctl exec`;
+  checked against a real crontab or at job: writing them was refused, "Operation not permitted", from `prlctl exec`; `tools/mac-cron-collector` (2026-11-23, at the owner's request) seeds, copies and compares them on a real Mac, and waits for the owner to give it Full Disk Access for one run;
   periodic is not on macOS 27, so read by periodic(8)'s layout; cron.allow and cron.deny, at.allow and at.deny not
   read; emond not read); not yet: configuration profiles, macOS 12 and earlier's
   `backgrounditems.btm`, and whether a removed job's record survives a restart), ~~plist recent items~~ (done 2026-10-31: `cdexp recent`, shared file lists and the Finder's recent folders,
