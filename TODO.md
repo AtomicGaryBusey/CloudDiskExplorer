@@ -958,9 +958,11 @@ the owner on 2026-10-27.
   done the same day from mac_apt's key names, research log 100. ~~Not yet checked against a real Mac's list~~ (done 2026-11-23 with `tools/mac-wifi-collector` on the owner's
   macOS 27.2.1 MacBook: every name `networksetup` lists, 38 of 38, and a Passpoint profile it does not; `Hidden` and a
   top-level `CaptiveProfile` were not read and are now, with the private MAC address, last disconnect, channel and
-  more, research log 102. Left: the order `networksetup` gives is in neither file and not known; the access points'
-  `ChannelFlags`, DHCP server IDs and network signatures, and `SystemMode`, `UserPreferredNetworkNames` and the
-  others named on `not read:` lines, are not read; the meaning of `LastDisconnectReason`'s numbers is not known). ~~The older list's UpdateHistory, earlier versions of it, is not read~~ (done 2026-11-23: each earlier version's networks, marked `from_update_history`, by mac_apt's reading; none on the VM to check against)). dissect.target ships macOS plugins to port from (not installed here; check which).
+  more, research log 102. Every key the real file had is read, and every other key Apple's CoreWiFi names is given under `more`
+  as the type found (2026-11-23, sources in the README). Left: the order `networksetup` gives is in neither file and
+  not known; the meaning of `LastDisconnectReason`'s numbers and of `JoinedBySystemAtWeek` (a week number from what
+  date?) is not known; the `more` keys and the message tracer are not checked against a real file: run the collector
+  once more (it now copies the message tracer) and `check.py`; Wi-Fi events in the unified log are not read). ~~The older list's UpdateHistory, earlier versions of it, is not read~~ (done 2026-11-23: each earlier version's networks, marked `from_update_history`, by mac_apt's reading; none on the VM to check against)). dissect.target ships macOS plugins to port from (not installed here; check which).
   ~~Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
   (`apple.MergedMacFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
   plists, nearly all of it that walk~~ (done 2026-11-23: a file is opened by its index row's inode number,

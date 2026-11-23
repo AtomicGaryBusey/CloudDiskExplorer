@@ -399,7 +399,9 @@ def test_remembered_wifi_networks_from_both_lists(tmp_path, monkeypatch):
         _ns_of(2026, 1, 2, 3, 4, 5), _ns_of(2026, 1, 2, 3, 4, 6), _ns_of(2026, 3, 1, 8), _ns_of(2026, 3, 2, 9))
     assert cafe["access_points"] == [{"bssid": "02:00:5e:10:00:01", "last_associated": _ns_of(2026, 3, 1, 8, 0, 1),
                                       "latitude": 51.5, "longitude": -0.12, "location_accuracy": 35.0,
-                                      "location_time": _ns_of(2026, 3, 1, 7, 59), "channel": None}]
+                                      "location_time": _ns_of(2026, 3, 1, 7, 59), "channel": None,
+                                      "channel_flags": None, "dhcp_server": None, "dhcpv6_server": None,
+                                      "ipv4_signature": None, "ipv6_signature": None, "awdl_time": None}]
     assert cafe["other_bssids"] == ["02:00:5e:10:00:02"]
     assert cafe["channels"] == [{"channel": 36, "time": _ns_of(2026, 3, 1, 8, 0, 2)}]
     assert cafe["keys_not_read"] == ["SomethingNew"]                     # a key no reader knows is named, not dropped
@@ -514,7 +516,7 @@ def test_the_keys_macos_27_writes(tmp_path, monkeypatch, capsys):
     assert (train["private_mac"], train["private_mac_updated"]) == ("06:00:5e:10:00:09", _ns_of(2026, 5, 1, 9))
     assert (train["last_disconnect"], train["last_disconnect_reason"]) == (_ns_of(2026, 5, 1, 11), 8)
     assert train["access_points"][0]["channel"] == 149 and train["passpoint"] is None
-    assert train["keys_not_read"] == ["SystemMode"]
+    assert train["keys_not_read"] == [] and train["system_mode"] is True
     assert hotspot["name"] is None and hotspot["hidden"] is False
     assert hotspot["passpoint"] == {"display_name": "Example\x1b[31m", "domain": "hotspot.example",
                                     "realms": ["realm.example"], "realms_count": 2}
@@ -531,6 +533,92 @@ def test_the_keys_macos_27_writes(tmp_path, monkeypatch, capsys):
     assert "access point 02:00:5e:10:00:07, channel 149, last joined" in out
     assert "(Passpoint 'Example" in out and "domain hotspot.example): security WPA2 Enterprise" in out
     assert "Passpoint realms: realm.example (2 in all)" in out and "\x1b" not in out
+
+
+KNOWN_RICH = {   # every key CoreWiFi names that a real Mac's file did not have, and the rest it had; made up
+    "wifi.network.ssid.Example Home": {
+        "SSID": b"Example Home", "SupportedSecurityTypes": "WPA3 Personal", "AddedAt": datetime(2026, 7, 1),
+        "SystemMode": True, "JoinedBySystemAtWeek": 1350, "is2GHzBssPresent": True,
+        "BrokenBackhaulState": "not broken", "BrokenBackhaulStateUdatedAt": datetime(2026, 7, 2),
+        "CachedNetworkID": bytes(range(32)), "PayloadUUID": "00000000-0000-4000-8000-000000000001",
+        "PrivateMACAddressEvaluatedAt": datetime(2026, 7, 3),
+        "UserPreferredNetworkNames": {"Example Phone\x1b[2J": datetime(2026, 7, 4)},
+        "SeamlessSSIDList": [b"Example Home 5G", b"\xff\x1b"],
+        "__OSSpecific__": {"RoamingProfileType": "Multi", "CollocatedGroup": ["wifi.network.ssid.Example Shed"],
+                           "ChannelHistory": [], "TemporarilyDisabled": False},
+        "ReceivedFromDeviceName": "Example's iPad\x1b[31m", "ReceivedFromDeviceAt": datetime(2026, 7, 5),
+        "RemovedAt": datetime(2026, 8, 1), "TotalNetworkUsage": 12.5, "LowDataMode": False,
+        "NetworkOfInterestHomeState": 1, "CachedNetworkIDx": 1,
+        "EAPClientConfiguration": {"UserName": "secret-user", "TLSTrustedServerNames": ["a"]},
+        "DiscoveredDevices": [{"x": 1}, "dev", b"\x01"],
+        "BSSList": [{"BSSID": "02:00:5e:10:00:08", "Channel": 36, "ChannelFlags": 1040,
+                     "DHCPServerID": bytes([192, 0, 2, 1]), "DHCPv6ServerID": b"\x00\x01",
+                     "IPv4NetworkSignature": "IPv4.Router=192.0.2.1;IPv4.RouterHardwareAddress=02:00:5e:10:00:08",
+                     "AWDLRealTimeModeTimestamp": datetime(2026, 7, 6)}]},
+}
+AIRPORT_27 = {"Version": 7200, "Counter": 3, "PreferredOrder": [], "RememberJoinedNetworks": True,
+              "RequireAdminNetworkChange": False, "PrivateMACAddressModeSystemSetting": 1,
+              "DeviceUUID": "00000000-0000-4000-8000-000000000002",
+              "PrivateMACAddressDeviceKey": b"k" * 32, "PrivateMACAddressRotationKey": b"r" * 16,
+              "PrivateMACAddressRotationKeyTimestamp": datetime(2026, 6, 1)}
+TRACER = {"AssociationSSIDMap": {"<4578616d706c65>": 4, "Plain\x1b[1m": 1}, "RoamSSIDMap": {"<4578616d706c65>": 2},
+          "FailedJoinSSIDMap": {"<4f74686572>": 3}, "LastSubmissionTimestamp": datetime(2026, 7, 7),
+          "PendingList": [{}, {}]}
+
+
+def test_every_key_corewifi_names_is_read(tmp_path, monkeypatch, capsys):
+    """The keys a real Mac had are named fields; the others Apple's CoreWiFi names are given in `more` as the type
+    found (a dictionary by its key names only); the older list's key material by its size only; and the message
+    tracer's counts by network."""
+    ix = _wifi_mac(tmp_path, monkeypatch, {
+        macsys.WIFI_KNOWN: plistlib.dumps(KNOWN_RICH, fmt=plistlib.FMT_BINARY),
+        macsys.AIRPORT: plistlib.dumps(AIRPORT_27), macsys.MESSAGE_TRACER: plistlib.dumps(TRACER, fmt=plistlib.FMT_BINARY)})
+    (found,) = macsys.find_network(None, None, ix)
+    home = next(n for n in found["wifi"] if n["name"] == "Example Home")
+    assert (home["system_mode"], home["joined_by_system_week"], home["two_ghz_seen"], home["roaming_profile"]) == \
+        (True, 1350, True, "Multi")
+    assert (home["broken_backhaul"], home["broken_backhaul_updated"]) == ("not broken", _ns_of(2026, 7, 2))
+    assert home["network_id"] == bytes(range(32)).hex() and home["profile_uuid"].endswith("0001")
+    assert home["private_mac_evaluated"] == _ns_of(2026, 7, 3)
+    assert home["user_preferred_names"] == [{"name": "Example Phone\x1b[2J", "time": _ns_of(2026, 7, 4)}]
+    assert home["seamless_ssids"][0] == "Example Home 5G" and home["seamless_ssids_count"] == 2
+    assert home["collocated"] == ["Example Shed"]
+    more = {m["key"]: m for m in home["more"]}
+    assert more["ReceivedFromDeviceName"] == {"key": "ReceivedFromDeviceName", "type": "text",
+                                              "value": "Example's iPad\x1b[31m"}
+    assert more["RemovedAt"]["type"] == "time" and more["RemovedAt"]["value"] == _ns_of(2026, 8, 1)
+    assert more["TotalNetworkUsage"]["value"] == 12.5 and more["LowDataMode"]["value"] is False
+    assert more["EAPClientConfiguration"] == {"key": "EAPClientConfiguration", "type": "dictionary", "count": 2,
+                                              "value": ["TLSTrustedServerNames", "UserName"]}   # no value given
+    assert more["DiscoveredDevices"] == {"key": "DiscoveredDevices", "type": "list", "count": 3, "value": ["dev", "01"]}
+    assert home["keys_not_read"] == ["CachedNetworkIDx"]
+    ap = home["access_points"][0]
+    assert (ap["channel"], ap["channel_flags"], ap["dhcp_server"], ap["dhcpv6_server"]) == (36, 1040, "192.0.2.1", "0001")
+    assert ap["ipv4_signature"].startswith("IPv4.Router=192.0.2.1") and ap["awdl_time"] == _ns_of(2026, 7, 6)
+    settings = found["wifi_settings"]
+    assert (settings["remember_joined"], settings["admin_for_network_change"], settings["private_mac_mode"]) == \
+        (True, False, 1)
+    assert settings["PrivateMACAddressDeviceKey"] == {"present": True, "size": 32}           # never its bytes
+    assert settings["private_mac_rotation_key_time"] == _ns_of(2026, 6, 1)
+    counts = {r["name"]: r for r in found["wifi_counts"]["counts"]}
+    assert (counts["Example"]["associations"], counts["Example"]["roams"], counts["Other"]["failed_joins"]) == (4, 2, 3)
+    assert found["wifi_counts"]["pending"] == 2 and found["wifi_counts"]["last_submitted"] == _ns_of(2026, 7, 7)
+    monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([], False))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=ix,
+                                    close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli.cmd_network(types.SimpleNamespace(json=False))
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "secret-user" not in out and "kkkk" not in out
+    assert "roaming profile Multi; JoinedBySystemAtWeek 1350; backhaul not broken (2026-07-02T00:00:00Z)" in out
+    assert "other networks at the same place: 'Example Shed'" in out
+    assert "seamless with: 'Example Home 5G', '\\xff" in out
+    assert "RemovedAt: 2026-08-01T00:00:00Z" in out and "ReceivedFromDeviceName: \"Example's iPad" in out
+    assert "EAPClientConfiguration: dictionary of 2: TLSTrustedServerNames, UserName" in out
+    assert "channel 36, DHCP server 192.0.2.1, IPv4 signature IPv4.Router=192.0.2.1" in out
+    assert "PrivateMACAddressDeviceKey present (32 bytes)" in out and "remember joined True" in out
+    assert "Wi-Fi counts:    3 network(s)" in out and "'Example': joined 4, roamed 2" in out
+    assert "'Other': failed to join 3" in out
 
 
 def test_no_wifi_list_gives_an_empty_list(mac):
@@ -579,6 +667,32 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     assert {n["same_record_as"] for n in same} - {None} == {same[0]["key"]}
     assert any("499 keys share another network's record: each is listed" in n for n in found["notes"])
     assert any(f"more than {macsys.MAX_WIFI_ITEMS} access points" in n for n in found["notes"])
+
+
+def test_the_newer_fields_share_the_file_s_allowance(tmp_path, monkeypatch):
+    """The same for the fields added from CoreWiFi's key names: every network can point every one of them at one
+    long list or dictionary, and only the file's allowance of items is built."""
+    import time
+
+    long_list = [b"x" * 32] * 200_000
+    long_dict = {f"n{i}": datetime(2026, 1, 1) for i in range(30_000)}
+    record = {k: long_list for k in macsys.WIFI_MORE_KEYS}
+    record.update({"UserPreferredNetworkNames": long_dict, "SeamlessSSIDList": long_list,
+                   "__OSSpecific__": {"CollocatedGroup": ["wifi.network.ssid." + "y" * 10_000] * 200_000}})
+    nets = {f"wifi.network.ssid.n{i}": {**record, "SSID": f"n{i}".encode()} for i in range(1500)}
+    data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
+    assert len(data) < macsys.MAX_PLIST
+    ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
+    began = time.monotonic()
+    (found,) = macsys.find_network(None, None, ix)
+    assert time.monotonic() - began < 10
+    built = sum(len(n["user_preferred_names"]) + len(n["seamless_ssids"]) + len(n["collocated"])
+                + sum(1 + len(m["value"]) for m in n["more"]) for n in found["wifi"])
+    assert built <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS + macsys.MAX_WIFI_LIST + 1
+    first = found["wifi"][0]
+    assert first["user_preferred_names_count"] == 30_000 and len(first["user_preferred_names"]) == macsys.MAX_BSS
+    assert 0 < len(first["collocated"][0]) <= macsys.MAX_WIFI_TEXT
+    assert all(m["count"] == 200_000 for m in first["more"])
 
 
 def test_earlier_versions_share_the_file_s_caps(tmp_path, monkeypatch):

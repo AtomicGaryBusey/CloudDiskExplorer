@@ -32,7 +32,8 @@ copy() {
 }
 for f in /Library/Preferences/com.apple.wifi.known-networks.plist \\
          /Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist \\
-         /Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist.backup; do
+         /Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist.backup \\
+         /Library/Preferences/SystemConfiguration/com.apple.wifi.message-tracer.plist; do
   if [ -f "$f" ] && [ ! -L "$f" ]; then copy "$f"; else echo "$f: not a plain file" >> "$OUT/stat.txt"; fi
 done
 networksetup -listallhardwareports > "$OUT/truth/hardwareports.txt"

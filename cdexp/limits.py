@@ -104,8 +104,14 @@ KNOWN: list[Limit] = [
           "networksetup on a real Mac (macOS 27.2.1); their times, access points, places and private MAC addresses "
           "are read by key name, and no Apple tool shows them to check against", "a note: \"Wi-Fi networks: the "
           "names are checked against networksetup on a real Mac (macOS 27.2.1); the times, access points, places and "
-          "private MAC addresses are read by key name and not checked against an Apple tool (none shows them)\"",
+          "private MAC addresses are read by key name and not checked against an Apple tool (none shows them); the "
+          "keys under `more` are named by Apple's CoreWiFi and given as the type found\"",
           "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
+    Limit("macos-wifi-counts-unchecked", "network (macOS)", "com.apple.wifi.message-tracer.plist (counts of joins, "
+          "roams and failed joins by network) is read by the key names osxripper and MARS read, documented to macOS "
+          "11; it is not checked on a real Mac", "a note: \"Wi-Fi counts: com.apple.wifi.message-tracer.plist is read "
+          "by the key names osxripper and MARS read (documented to macOS 11); not checked on a real Mac\"",
+          "tests/test_macsys.py::test_every_key_corewifi_names_is_read"),
     Limit("macos-periodic-unchecked", "persistence (macOS)", "periodic scripts and settings are read by the layout "
           "periodic(8) documents for older macOS and not checked on a real Mac (macOS 27 has no periodic; cron and at "
           "were checked on macOS 27.2.1)", "a note: \"periodic scripts and settings are read by the layout periodic(8) "

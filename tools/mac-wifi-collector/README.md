@@ -11,6 +11,8 @@ against a real Mac. It is not part of cdexp, and it does not read disk images. I
 
 - `/Library/Preferences/com.apple.wifi.known-networks.plist` (macOS 11 and later)
 - `/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist` and its `.backup`
+- `/Library/Preferences/SystemConfiguration/com.apple.wifi.message-tracer.plist` (counts of joins, roams and failed
+  joins, documented up to macOS 11)
 
 into `OUT/files`, with each file's owner, mode, size and times in `OUT/stat.txt`. It saves Apple's view in
 `OUT/truth`: `networksetup -listallhardwareports`, `networksetup -listpreferredwirelessnetworks` for the Wi-Fi

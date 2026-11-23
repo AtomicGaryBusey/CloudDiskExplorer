@@ -50,6 +50,8 @@ LEASES = "/private/var/db/dhcpclient/leases"
 WIFI_KNOWN = "/Library/Preferences/com.apple.wifi.known-networks.plist"
 AIRPORT = "/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist"
 AIRPORT_BACKUP = AIRPORT + ".backup"    # an earlier copy macOS keeps beside it (the virtual Mac has both)
+# per-network counts of joins, roams and failed joins (osxripper and MARS read it; documented to macOS 11)
+MESSAGE_TRACER = "/Library/Preferences/SystemConfiguration/com.apple.wifi.message-tracer.plist"
 MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
 MAX_RECORDS = 2000              # user or group records read from the local directory
 MAX_LEASES = 64
@@ -398,7 +400,8 @@ def _service(service_id: str, service: dict) -> dict:
 
 UNCHECKED_WIFI = ("Wi-Fi networks: the names are checked against networksetup on a real Mac (macOS 27.2.1); the times, "
                   "access points, places and private MAC addresses are read by key name and not checked against an "
-                  "Apple tool (none shows them)")
+                  "Apple tool (none shows them); the keys under `more` are named by Apple's CoreWiFi and given as the "
+                  "type found")
 WIFI_KEYS = {"SSID", "SSIDString", "SupportedSecurityTypes", "SecurityType", "AddedAt", "UpdatedAt", "JoinedByUserAt",
              "JoinedBySystemAt", "LastDiscoveredAt", "LastConnected", "LastAutoJoinAt", "LastManualJoinAt",
              "AddReason", "HiddenNetwork", "PossiblyHiddenNetwork", "PersonalHotspot", "Disabled",
@@ -406,7 +409,45 @@ WIFI_KEYS = {"SSID", "SSIDString", "SupportedSecurityTypes", "SecurityType", "Ad
              # what macOS 27.2.1 writes beside them (checked on a real Mac: research log 102)
              "Hidden", "CaptiveProfile", "AutoJoinDisabled", "Public", "Moving", "ManagedByMDM",
              "CachedPrivateMACAddress", "CachedPrivateMACAddressUpdatedAt", "LastDisconnectTimestamp",
-             "LastDisconnectReason", "PasspointDisplayName", "PasspointDomain", "PasspointNAIRealmList"}
+             "LastDisconnectReason", "PasspointDisplayName", "PasspointDomain", "PasspointNAIRealmList",
+             "SystemMode", "JoinedBySystemAtWeek", "is2GHzBssPresent", "BrokenBackhaulState",
+             "BrokenBackhaulStateUdatedAt", "CachedNetworkID", "PayloadUUID", "PrivateMACAddressEvaluatedAt",
+             "UserPreferredNetworkNames", "SeamlessSSIDList", "CollocatedGroup", "RoamingProfileType"}
+# The other keys Apple's CoreWiFi (CWFNetworkProfile) names for a network record, by their names only: their types
+# were not seen on a real Mac, so each is given as the type found (_plain), never assumed (research log 102).
+WIFI_MORE_KEYS = (
+    # where the network came from
+    "AddedByVersion", "RemovedAt", "RemovedByVersion", "ReceivedFromDeviceAt", "ReceivedFromDeviceID",
+    "ReceivedFromDeviceName", "ReceivedFromDeviceFlags", "BundleID", "PayloadIdentifier",
+    "PayloadIdentifierTelemetryApproved", "WalletIdentifier", "CarPlayNetwork", "CarPlayUUID", "ExpirationDate",
+    "SIMIdentifiers",
+    # places and use
+    "NetworkOfInterestHomeState", "NetworkOfInterestHomeStateUpdatedAt", "NetworkOfInterestWorkState",
+    "NetworkOfInterestWorkStateUpdatedAt", "LocationOfInterestType", "NetworkAtLocationOfInterestType",
+    "TotalNetworkUsage", "LowDataMode", "DiscoveredDevices", "HomeForceFixDate",
+    # joining
+    "NetworkDisabledUntilDate", "DisableAutojoinUntilFirstUserJoin", "PasswordSharingDisabled", "WasHiddenBefore",
+    "PotentiallyCaptive", "PotentiallyMoving", "PublicAirPlayNetwork", "ProminentDisplay", "NearbyShareableStatus",
+    "Standalone6G", "Was6GHzOnlyAt", "Was6GHzOnlyAtWeek", "Disable6EMode", "Disable6EModeTimestamp",
+    "TransitionDisabledFlags", "NetworkGroupID", "NetworkGroupPriority", "NANServiceID", "BlueAtlasNetwork",
+    "SSIDHarvestStatus", "OTASystemInfoBeaconProbeList",
+    # quality, as macOS judged it
+    "NetworkQualityDate", "NetworkQualityResponsiveness", "QualityScore", "HighQuality", "LowQuality",
+    "PopularityScore", "HighPopularity", "LowPopularity", "DNSFailures", "TCPGood", "DeploymentIssues",
+    "DNSHeuristicsFailureStateInfo", "DNSHeuristicsFilteredNetwork", "FilteredNetwork",
+    # privacy
+    "PrivateMACAddressModeUserSetting", "PrivateMACAddressModeUserSettingUpdatedAt",
+    "PrivateMACAddressModeConfigurationProfileSetting", "PrivateMACAddressEvaluationState", "PrivacyProxyEnabled",
+    "PrivacyProxyBlockedReason",
+    # Passpoint and enterprise (EAP) settings: a dictionary is given by its key names only
+    "PasspointAccountName", "PasspointHomeOperatorNetwork", "PasspointProvisionedNetwork", "PasspointRCList",
+    "PasspointSPRoamingEnabled", "PasspointCellularNetworkInfo", "UserPreferredPasspointDomains", "EAPProfile",
+    "EAPClientConfiguration", "AcceptEAPTypes", "InnerAcceptEAPTypes", "TLSTrustedServerNames",
+    "TLSCertificateIsRequired", "EAPSIMAKAEncryptedIdentityEnabled", "WEPSubtype", "WAPISubtype",
+)
+WIFI_MORE_SET = frozenset(WIFI_MORE_KEYS)
+MAX_WIFI_TEXT = 256             # characters of one text value given in `more`
+MAX_WIFI_LIST = 20              # items of one list value given in `more` (all are counted)
 
 
 def _ssid(value, key: str) -> tuple[str | None, str | None]:
@@ -452,6 +493,41 @@ def _real(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _scalar(value):
+    """A plist value that is not a list or a dictionary, as JSON: (type, value)."""
+    if isinstance(value, bool):
+        return "flag", value
+    if isinstance(value, (int, float)):
+        return "number", value
+    if isinstance(value, datetime):
+        return "time", _ns(value)
+    if isinstance(value, str):
+        return "text", value[:MAX_WIFI_TEXT]
+    if isinstance(value, (bytes, bytearray)):
+        return "bytes", bytes(value[:64]).hex()
+    return type(value).__name__[:32], None
+
+
+def _plain(value) -> dict:
+    """{"type", "value"[, "count"]}: a value of a key whose type was not seen on a real Mac, as it is found. A list
+    gives its first items that are not lists or dictionaries; a dictionary gives only its key names."""
+    if isinstance(value, list):
+        return {"type": "list", "count": len(value),
+                "value": [_scalar(v)[1] for v in value[:MAX_WIFI_LIST] if not isinstance(v, (list, dict))]}
+    if isinstance(value, dict):
+        return {"type": "dictionary", "count": len(value),
+                "value": sorted(str(k)[:64] for k in itertools.islice(value, MAX_WIFI_LIST))}
+    kind, plain = _scalar(value)
+    return {"type": kind, "value": plain}
+
+
+def _ipv4(value) -> str | None:
+    """A DHCP server identifier: four bytes of an IPv4 address (as MARS reads it)."""
+    if isinstance(value, (bytes, bytearray)) and len(value) == 4:
+        return ".".join(str(b) for b in value)
+    return bytes(value[:64]).hex() if isinstance(value, (bytes, bytearray)) else _str(value)
+
+
 def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
     """One remembered network, from either file. `budget` ([n]) is the entries the file may still list."""
     # The SSID's own bytes first (the newer file's SSID; the older file's SSID too, beside its SSIDString text)
@@ -472,19 +548,47 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
                         "latitude": _real(where.get("LocationLatitude")),
                         "longitude": _real(where.get("LocationLongitude")),
                         "location_accuracy": _real(where.get("LocationAccuracy")),
-                        "location_time": _ns(where.get("LocationTimestamp")), "channel": _int(item.get("Channel"))})
+                        "location_time": _ns(where.get("LocationTimestamp")), "channel": _int(item.get("Channel")),
+                        "channel_flags": _int(item.get("ChannelFlags")),
+                        "dhcp_server": _ipv4(item.get("DHCPServerID")),
+                        "dhcpv6_server": bytes(item["DHCPv6ServerID"][:64]).hex()
+                        if isinstance(item.get("DHCPv6ServerID"), (bytes, bytearray)) else None,
+                        "ipv4_signature": (_str(item.get("IPv4NetworkSignature")) or "")[:MAX_WIFI_TEXT] or None,
+                        "ipv6_signature": (_str(item.get("IPv6NetworkSignature")) or "")[:MAX_WIFI_TEXT] or None,
+                        "awdl_time": _ns(item.get("AWDLRealTimeModeTimestamp"))})
     for item in located[:max(room - len(listed), 0)]:
         if isinstance(item, dict):            # the older file: an access point and when it was joined
             bss.append({"bssid": _str(item.get("BSSID")), "last_associated": _ns(item.get("Timestamp")),
                         "latitude": None, "longitude": None, "location_accuracy": None, "location_time": None,
-                        "channel": None})
+                        "channel": None, "channel_flags": None, "dhcp_server": None, "dhcpv6_server": None,
+                        "ipv4_signature": None, "ipv6_signature": None, "awdl_time": None})
     for item in joined[:room]:
         if isinstance(item, dict) and _str(item.get("LEAKY_AP_BSSID")):
             history.append(item["LEAKY_AP_BSSID"])
     for item in [*channel_lists[0][:room], *channel_lists[1][:room]][:room]:
         if isinstance(item, dict):
             channels.append({"channel": _int(item.get("Channel")), "time": _ns(item.get("Timestamp"))})
-    budget[0] -= len(bss) + len(history) + len(channels)
+    preferred_names = net.get("UserPreferredNetworkNames") if isinstance(net.get("UserPreferredNetworkNames"),
+                                                                         dict) else {}
+    seamless = _list(net.get("SeamlessSSIDList"))
+    collocated = _list(specific.get("CollocatedGroup", net.get("CollocatedGroup")))
+    more_room = max(min(MAX_BSS, budget[0] - len(bss) - len(history) - len(channels)), 0)
+    user_preferred = [{"name": str(k)[:MAX_WIFI_TEXT], "time": _ns(v)}
+                      for k, v in itertools.islice(preferred_names.items(), more_room)]
+    seamless_ssids = [(_ssid(v[:64], "")[0] or "")[:MAX_WIFI_TEXT] for v in seamless[:more_room]
+                      if isinstance(v, (bytes, bytearray, str))]
+    # CollocatedGroup: the keys of other networks at the same place (WiFiCheck decodes them so)
+    collocated_names = [(_ssid(None, v[:MAX_WIFI_TEXT])[0] or v)[:MAX_WIFI_TEXT] for v in collocated[:more_room]
+                        if isinstance(v, str)]
+    budget[0] -= len(bss) + len(history) + len(channels) + len(user_preferred) + len(seamless_ssids) + \
+        len(collocated_names)
+    # `more` shares the file's allowance too: a binary plist can point every network's keys at one long list
+    more = []
+    for k in WIFI_MORE_KEYS:
+        if k in net and budget[0] > 0:
+            item = {"key": k, **_plain(net[k])}
+            budget[0] -= 1 + (len(item["value"]) if isinstance(item["value"], list) else 0)
+            more.append(item)
     # CaptiveProfile: in __OSSpecific__ as mac_apt documents it, at the top level on macOS 27.2.1
     captive = next((c for c in (specific.get("CaptiveProfile"), net.get("CaptiveProfile")) if isinstance(c, dict)), {})
     realms = _list(net.get("PasspointNAIRealmList"))
@@ -512,6 +616,19 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
             "private_mac_updated": _ns(net.get("CachedPrivateMACAddressUpdatedAt")),
             "last_disconnect": _ns(net.get("LastDisconnectTimestamp")),
             "last_disconnect_reason": _int(net.get("LastDisconnectReason")), "passpoint": passpoint,
+            "system_mode": _flag(net.get("SystemMode")), "joined_by_system_week": _int(net.get("JoinedBySystemAtWeek")),
+            "two_ghz_seen": _flag(net.get("is2GHzBssPresent")),
+            "broken_backhaul": _str(net.get("BrokenBackhaulState")),
+            "broken_backhaul_updated": _ns(net.get("BrokenBackhaulStateUdatedAt")),   # sic: Apple's spelling
+            "network_id": bytes(net["CachedNetworkID"][:64]).hex()
+            if isinstance(net.get("CachedNetworkID"), (bytes, bytearray)) else None,
+            "profile_uuid": _str(net.get("PayloadUUID")),
+            "private_mac_evaluated": _ns(net.get("PrivateMACAddressEvaluatedAt")),
+            "roaming_profile": _str(specific.get("RoamingProfileType", net.get("RoamingProfileType"))),
+            "user_preferred_names": user_preferred, "user_preferred_names_count": len(preferred_names),
+            "seamless_ssids": seamless_ssids, "seamless_ssids_count": len(seamless),
+            "collocated": collocated_names, "collocated_count": len(collocated),
+            "more": more,
             "temporarily_disabled": _flag(specific.get("TemporarilyDisabled", net.get("TemporarilyDisabled"))),
             "preferred": None, "same_record_as": None, "from_update_history": False, "archived": None,
             "archived_version": None,
@@ -519,7 +636,7 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
             "other_bssids": history, "other_bssids_count": len(joined),
             "channels": channels, "channels_count": len(channel_lists[0]) + len(channel_lists[1]),
             "keys_not_read": sorted(k[:64] for k in itertools.islice(net, MAX_WIFI_KEYS)
-                                    if isinstance(k, str) and k not in WIFI_KEYS)[:50]}
+                                    if isinstance(k, str) and k not in WIFI_KEYS and k not in WIFI_MORE_SET)[:50]}
 
 
 def _utc_text(ns: int) -> str:
@@ -544,8 +661,60 @@ def _airport_entries(plist: dict) -> tuple[list, list]:
     return entries, [k for k in order if isinstance(k, str)] if isinstance(order, list) else []
 
 
-def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
-    """(networks, files read): the remembered Wi-Fi networks of both lists, the newer first."""
+# The older list's own settings (seen on macOS 27.2.1). The private address keys are key material: only their size.
+WIFI_SETTINGS = (("RememberJoinedNetworks", "remember_joined"), ("RequireAdminIBSS", "admin_for_computer_to_computer"),
+                 ("RequireAdminNetworkChange", "admin_for_network_change"),
+                 ("RequireAdminPowerToggle", "admin_for_power"), ("PowerEnabled", "power"),
+                 ("AutoHotspotMode", "auto_hotspot"), ("PrivateMACAddressModeSystemSetting", "private_mac_mode"),
+                 ("DeviceUUID", "device_uuid"), ("Version", "version"), ("Counter", "counter"))
+WIFI_KEY_MATERIAL = ("PrivateMACAddressDeviceKey", "PrivateMACAddressRotationKey")
+
+
+def _wifi_settings(plist: dict) -> dict:
+    out = {}
+    for key, name in WIFI_SETTINGS:
+        if key in plist:
+            out[name] = _plain(plist[key])["value"]
+    for key in WIFI_KEY_MATERIAL:
+        if key in plist:
+            value = plist[key]
+            out[key] = {"present": True, "size": len(value) if isinstance(value, (bytes, bytearray, str)) else None}
+    if "PrivateMACAddressRotationKeyTimestamp" in plist:
+        out["private_mac_rotation_key_time"] = _ns(plist["PrivateMACAddressRotationKeyTimestamp"])
+    return out
+
+
+def _ssid_token(key) -> str:
+    """A message tracer map's key: an SSID as <HE X> bytes (osxripper and MARS read it so), or text."""
+    text = str(key)[:MAX_WIFI_TEXT]                 # an SSID is at most 32 bytes: 64 hex digits and spaces
+    if text.startswith("<") and text.endswith(">"):
+        try:
+            return (_ssid(bytes.fromhex(text[1:-1].replace(" ", "")), "")[0] or "")[:MAX_WIFI_TEXT]
+        except ValueError:
+            pass
+    return text
+
+
+def _message_tracer(plist: dict) -> dict:
+    """Counts by network: associations (and Apple-internal ones), roams and failed joins."""
+    rows: dict = {}
+    for key, field in (("AssociationSSIDMap", "associations"), ("InternalAssociationSSIDMap", "internal_associations"),
+                       ("RoamSSIDMap", "roams"), ("FailedJoinSSIDMap", "failed_joins")):
+        mapping = plist.get(key) if isinstance(plist.get(key), dict) else {}
+        for ssid, count in itertools.islice(mapping.items(), MAX_NETWORKS):
+            row = rows.setdefault(_ssid_token(ssid), {"name": _ssid_token(ssid), "associations": None,
+                                                      "internal_associations": None, "roams": None,
+                                                      "failed_joins": None})
+            row[field] = _int(count)
+    pending = plist.get("PendingList")
+    return {"counts": list(rows.values()), "last_submitted": _ns(plist.get("LastSubmissionTimestamp")),
+            "pending": len(pending) if isinstance(pending, list) else 0,
+            "keys": sorted(str(k)[:64] for k in itertools.islice(plist, 50))}
+
+
+def _wifi(volume, disk, index, notes: list, settings: dict | None = None) -> tuple[list, list]:
+    """(networks, files read): the remembered Wi-Fi networks of both lists, the newer first. `settings`, when given,
+    gets the older list's settings."""
     networks, read = [], []
     for path in (WIFI_KNOWN, AIRPORT, AIRPORT_BACKUP):
         row = _live(index, path)
@@ -557,6 +726,8 @@ def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
                 notes.append(f"{row['path']}: not a dictionary: not read")
             continue
         read.append(row["path"])
+        if path == AIRPORT and settings is not None:
+            settings.update(_wifi_settings(plist))
         if path == WIFI_KNOWN:
             lists = [(list(plist.items()), [], None, None)]
         else:
@@ -595,7 +766,8 @@ def _wifi(volume, disk, index, notes: list) -> tuple[list, list]:
                     repeated += 1
                     name, raw = _ssid(net.get("SSID") if net.get("SSID") is not None else net.get("SSIDString"), key)
                     network = {**first, "name": name, "ssid_hex": raw, "key": key, "same_record_as": first["key"],
-                               "access_points": [], "other_bssids": [], "channels": []}
+                               "access_points": [], "other_bssids": [], "channels": [], "user_preferred_names": [],
+                               "seamless_ssids": [], "collocated": []}
                 else:
                     network = _wifi_network(key, net, row["path"], budget)
                     seen[id(net)] = network
@@ -623,7 +795,7 @@ def find_network(volume, disk, index) -> list[dict]:
     prefs_row, interfaces_row = _live(index, PREFERENCES), _live(index, INTERFACES)
     lease_rows, _ = _children(index, LEASES, MAX_LEASES, [])
     if prefs_row is None and interfaces_row is None and not lease_rows and \
-            all(_live(index, p) is None for p in (WIFI_KNOWN, AIRPORT, AIRPORT_BACKUP)):
+            all(_live(index, p) is None for p in (WIFI_KNOWN, AIRPORT, AIRPORT_BACKUP, MESSAGE_TRACER)):
         return []
     notes: list = []
     prefs = _plist(volume, disk, prefs_row, notes)
@@ -661,8 +833,17 @@ def find_network(volume, disk, index) -> list[dict]:
                        "end": start + length * 1_000_000_000 if start is not None and length is not None else None,
                        "router": _str(lease.get("RouterIPAddress")), "router_mac": _mac(lease.get("RouterHardwareAddress")),
                        "file": row["path"]})
-    wifi, wifi_files = _wifi(volume, disk, index, notes)
+    wifi_settings: dict = {}
+    wifi, wifi_files = _wifi(volume, disk, index, notes, wifi_settings)
+    tracer_row = _live(index, MESSAGE_TRACER)
+    tracer = _plist(volume, disk, tracer_row, notes)
+    wifi_counts = None
+    if isinstance(tracer, dict):
+        wifi_counts = {"file": MESSAGE_TRACER, **_message_tracer(tracer)}
+        notes.append("Wi-Fi counts: com.apple.wifi.message-tracer.plist is read by the key names osxripper and MARS "
+                     "read (documented to macOS 11); not checked on a real Mac")
     artifact = PREFERENCES if prefs_row is not None else INTERFACES if interfaces_row is not None else \
         (wifi_files[0] if wifi_files else LEASES)
     return [{"system": "macos", "artifact": artifact, **_names(prefs), "services": services,
-             "interfaces": interfaces, "leases": leases, "wifi": wifi, "wifi_files": wifi_files, "notes": notes}]
+             "interfaces": interfaces, "leases": leases, "wifi": wifi, "wifi_files": wifi_files,
+             "wifi_settings": wifi_settings, "wifi_counts": wifi_counts, "notes": notes}]

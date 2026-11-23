@@ -2267,6 +2267,42 @@ networks in that order (added, updated, joined by the user, last seen). Where it
 **Not checked:** the times, access points, places and private addresses. No Apple tool shows them, so there is
 nothing to compare against. The limit `macos-wifi-unchecked` and its note now say exactly that.
 
+**Other readers, found afterwards (2026-11-23).** General web search found none of these keys. A signed-in GitHub
+code search (`gh search code`) on the key names found them in independent readers: osquery's `wifi` table, MARS
+(`wifi_summary.py`, 2025-12), exhume_artefacts (`network.rs`, 2026-11) and WiFiCheck. All of them read `Hidden` and
+`CaptiveProfile` from the network's own record, as found on the real Mac. They also say:
+- `UserPreferredNetworkNames` maps a name to a time.
+- `SeamlessSSIDList` holds SSIDs as bytes.
+- `CollocatedGroup` holds other networks' keys.
+- An access point's `DHCPServerID` is four bytes of an IPv4 address.
+
+None of them says what `LastDisconnectReason`'s numbers mean. osxripper and MARS read
+`/Library/Preferences/SystemConfiguration/com.apple.wifi.message-tracer.plist`: `AssociationSSIDMap`,
+`InternalAssociationSSIDMap`, `RoamSSIDMap` and `FailedJoinSSIDMap` (counts keyed by `<HE X>` SSID bytes),
+`LastSubmissionTimestamp` and `PendingList`. It is documented up to macOS 11, and the first collection did not copy it.
+
+Decompiled copies of Apple's CoreWiFi framework published on GitHub include `CWFNetworkProfile`, the class behind
+these records. Only its key strings were taken, about 90 that the real file did not have. Among them are
+`ReceivedFromDeviceName`, `ReceivedFromDeviceAt` and `ReceivedFromDeviceID` (a network shared from another device),
+`RemovedAt` and `RemovedByVersion`, `AddedByVersion`, `NetworkOfInterestHomeState` and `WorkState`,
+`TotalNetworkUsage`, `LowDataMode`, the private address mode the user chose, and the Passpoint and EAP settings.
+
+**What `network` does with them now:**
+- **Keys the real Mac had** are named fields: `SystemMode`, `JoinedBySystemAtWeek`, `is2GHzBssPresent`, the
+  backhaul state, `CachedNetworkID`, `PayloadUUID`, `PrivateMACAddressEvaluatedAt`, `RoamingProfileType`,
+  `UserPreferredNetworkNames`, `SeamlessSSIDList` and `CollocatedGroup`, and each access point's `ChannelFlags`,
+  `DHCPServerID`, `DHCPv6ServerID`, network signatures and `AWDLRealTimeModeTimestamp`.
+- **The other CoreWiFi keys** are given under `more` by their own names, each as the type found. A list gives its
+  first 20 items, and a dictionary gives only its key names, so no EAP setting's value is shown.
+- **The older list's settings** are shown. Its private address keys are key material, so only their size is given.
+- **The message tracer's counts** are shown by network (limit `macos-wifi-counts-unchecked`).
+
+All of these share the file's allowance of items, as the access points do. A test points every network's keys at one
+200,000-item list.
+
+**Not checked:** the new fields against a real file, except by the census above. The collector now also copies the
+message tracer, and `check.py` reports by count which fields a real file fills.
+
 ## 103. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).

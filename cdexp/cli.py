@@ -3375,6 +3375,27 @@ def mac_network_lines(finding: dict) -> list[str]:
                                                                 if finding.get("wifi_files") else ""))
     for net in wifi:
         lines.extend(_mac_wifi_lines(net))
+    settings = finding.get("wifi_settings") or {}
+    if settings:
+        shown = []
+        for key, value in settings.items():
+            if isinstance(value, dict) and value.get("present"):
+                shown.append(f"{key} present" + (f" ({value['size']} bytes)" if value.get("size") is not None else ""))
+            elif key == "private_mac_rotation_key_time":
+                shown.append(f"private address key rotated {_time(value)}" if value is not None else "")
+            else:
+                shown.append(f"{key.replace('_', ' ')} {value}")
+        lines.append("Wi-Fi settings:  " + "; ".join(x for x in shown if x))
+    counts = finding.get("wifi_counts")
+    if counts:
+        lines.append(f"Wi-Fi counts:    {len(counts['counts'])} network(s) ({counts['file']})"
+                     + (f"; last sent {_time(counts['last_submitted'])}" if counts.get("last_submitted") else "")
+                     + (f"; {counts['pending']} pending" if counts.get("pending") else ""))
+        for row in counts["counts"]:
+            parts = [f"{label} {row[field]}" for label, field in (
+                ("joined", "associations"), ("joined (internal)", "internal_associations"), ("roamed", "roams"),
+                ("failed to join", "failed_joins")) if row.get(field) is not None]
+            lines.append(f"  '{row['name']}': " + ", ".join(parts))
     return lines + [f"note:            {n}" for n in finding.get("notes") or []]
 
 
@@ -3421,6 +3442,42 @@ def _mac_wifi_lines(net: dict) -> list[str]:
     if net.get("private_mac"):
         lines.append(f"    private MAC address {net['private_mac']}" + (
             f", since {_time(net['private_mac_updated'])}" if net.get("private_mac_updated") is not None else ""))
+    facts = []
+    if net.get("roaming_profile"):
+        facts.append(f"roaming profile {net['roaming_profile']}")
+    if net.get("joined_by_system_week") is not None:
+        facts.append(f"JoinedBySystemAtWeek {net['joined_by_system_week']}")
+    if net.get("broken_backhaul"):
+        facts.append(f"backhaul {net['broken_backhaul']}" + (
+            f" ({_time(net['broken_backhaul_updated'])})" if net.get("broken_backhaul_updated") is not None else ""))
+    if net.get("private_mac_evaluated") is not None:
+        facts.append(f"private address evaluated {_time(net['private_mac_evaluated'])}")
+    if net.get("profile_uuid"):
+        facts.append(f"configuration profile {net['profile_uuid']}")
+    if net.get("network_id"):
+        facts.append(f"network ID {net['network_id']}")
+    if facts:
+        lines.append("    " + "; ".join(facts))
+    for label, field in (("other networks at the same place", "collocated"), ("seamless with", "seamless_ssids")):
+        if net.get(field):
+            lines.append(f"    {label}: " + ", ".join(f"'{n}'" for n in net[field]) + (
+                f" ({net[field + '_count']} in all)" if net[field + "_count"] > len(net[field]) else ""))
+    if net.get("user_preferred_names"):
+        lines.append("    UserPreferredNetworkNames: " + ", ".join(
+            f"'{u['name']}'" + (f" {_time(u['time'])}" if u.get("time") is not None else "")
+            for u in net["user_preferred_names"]) + (
+            f" ({net['user_preferred_names_count']} in all)"
+            if net["user_preferred_names_count"] > len(net["user_preferred_names"]) else ""))
+    for item in net.get("more") or []:
+        value = item.get("value")
+        if item["type"] == "time":
+            text = _time(value) if value is not None else "-"
+        elif item["type"] in ("list", "dictionary"):
+            text = f"{item['type']} of {item['count']}" + (
+                ": " + ", ".join(map(str, value)) if value else "")
+        else:
+            text = repr(value) if isinstance(value, str) else str(value)
+        lines.append(f"    {item['key']}: {text}")
     if passpoint.get("realms"):
         lines.append("    Passpoint realms: " + ", ".join(passpoint["realms"]) + (
             f" ({passpoint['realms_count']} in all)" if passpoint["realms_count"] > len(passpoint["realms"]) else ""))
@@ -3428,6 +3485,12 @@ def _mac_wifi_lines(net: dict) -> list[str]:
         line = f"    access point {ap.get('bssid') or '-'}"
         if ap.get("channel") is not None:
             line += f", channel {ap['channel']}"
+        if ap.get("dhcp_server"):
+            line += f", DHCP server {ap['dhcp_server']}"
+        if ap.get("ipv4_signature"):
+            line += f", IPv4 signature {ap['ipv4_signature']}"
+        if ap.get("ipv6_signature"):
+            line += f", IPv6 signature {ap['ipv6_signature']}"
         if ap.get("last_associated") is not None:
             line += f", last joined {_time(ap['last_associated'])}"
         if ap.get("latitude") is not None and ap.get("longitude") is not None:

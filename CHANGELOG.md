@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `network` gives everything a Mac's Wi-Fi records hold (2026-11-23)
+Each remembered network now also shows its roaming profile, `JoinedBySystemAtWeek`, backhaul state, network ID, the
+configuration profile that installed it, and the other networks at the same place. It also shows the networks it is
+seamless with and `UserPreferredNetworkNames`. Each access point shows its DHCP server and network signatures.
+Every other key that Apple's CoreWiFi framework names for a network record is listed by its own name, with the
+value found. These include the device a network was shared from (`ReceivedFromDeviceName`), when it was removed
+(`RemovedAt`), home and work state, and total use. A dictionary such as an enterprise EAP configuration is given by
+its key names only. The older list's settings are shown, with its private address keys by size only. The counts
+of joins, roams and failed joins in `com.apple.wifi.message-tracer.plist` are shown by network (limit
+`macos-wifi-counts-unchecked`). Where the key names came from is credited in the README: osquery, MARS,
+exhume_artefacts, WiFiCheck and osxripper, and Apple's CoreWiFi key names (research log 102).
+
 ### `network` reads the Wi-Fi keys a real Mac writes (2026-11-23)
 On a real Mac running macOS 27.2.1, cdexp read every remembered network that `networksetup` lists, byte for byte.
 The check found that macOS writes some keys differently from mac_apt's documentation: it uses `Hidden` and a

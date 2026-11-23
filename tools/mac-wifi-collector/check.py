@@ -73,6 +73,28 @@ def main(out: Path) -> int:
         if extra:
             print(f"  {len(extra)} name(s) cdexp read that networksetup does not list (not a mismatch by itself: "
                   f"networksetup may leave some out)")
+    fields = ("hidden", "captive", "captive_login", "private_mac", "last_disconnect", "auto_join_disabled", "public",
+              "moving", "system_mode", "joined_by_system_week", "two_ghz_seen", "broken_backhaul", "network_id",
+              "profile_uuid", "roaming_profile")
+    print("fields set: " + ", ".join(f"{f} {sum(n.get(f) is not None for n in current)}" for f in fields))
+    lists = ("user_preferred_names", "seamless_ssids", "collocated")
+    print("lists set: " + ", ".join(f"{f} {sum(bool(n.get(f)) for n in current)}" for f in lists))
+    aps = [a for n in current for a in n["access_points"]]
+    print(f"access points: {len(aps)}; " + ", ".join(
+        f"{f} {sum(a.get(f) is not None for a in aps)}" for f in ("channel", "dhcp_server", "ipv4_signature")))
+    more = collections.Counter(m["key"] + ":" + m["type"] for n in current for m in n.get("more") or [])
+    print(f"more (CoreWiFi key: type found): {dict(sorted(more.items()))}")
+    not_read = collections.Counter(k for n in current for k in n["keys_not_read"])
+    print(f"not read: {dict(sorted(not_read.items()))}")
+    airport = out / "files" / M.AIRPORT.lstrip("/")
+    if airport.is_file():
+        print(f"settings read: {sorted(M._wifi_settings(plists.loads(airport.read_bytes())))}")
+    tracer = out / "files" / M.MESSAGE_TRACER.lstrip("/")
+    if tracer.is_file():
+        counts = M._message_tracer(plists.loads(tracer.read_bytes()))
+        print(f"message tracer: {len(counts['counts'])} network(s), keys {counts['keys']}")
+    else:
+        print("message tracer: not on this Mac")
     print(f"{len(problems)} problem(s)")
     for p in problems:
         print("  " + p)
