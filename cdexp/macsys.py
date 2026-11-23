@@ -41,7 +41,7 @@ LEASES = "/private/var/db/dhcpclient/leases"
 MAX_PLIST = 4 << 20             # one plist read (a user's holds its picture: 700 KB on the test Mac)
 MAX_RECORDS = 2000              # user or group records read from the local directory
 MAX_LEASES = 64
-MAX_MEMBERS = 10_000            # names, member GeneratedUIDs or nested groups read from one group record
+MAX_OTHER_MEMBERS = 1000        # a group's names that are no local account, listed (all are counted)
 SERVICE_ACCOUNT_UID = 500       # below it, and names starting with "_": macOS's own accounts
 # everyone and localaccounts: their records name no member; opendirectoryd puts every local account in both
 BUILT_IN = {"ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C", "ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000003D"}
@@ -190,64 +190,69 @@ def _hash_kinds(record: dict) -> list[str]:
     return []
 
 
+def _containing(groups: list, nesting: list[set]) -> list[int]:
+    """For each group, the groups an account in it is also in, as a bitset over `groups`: itself, and every group
+    nesting it to any depth. Worked out once for all accounts, a strongly connected component at a time (Tarjan,
+    without recursion), so it costs the nesting edges once, and a nesting loop shares one set (the commit security
+    reviews of 834437fa and 6c351aa5: a walk per account multiplied the edges by the accounts)."""
+    n = len(groups)
+    order, low, on_stack, stack, component = [-1] * n, [0] * n, [False] * n, [], [-1] * n
+    closures: list[int] = []
+    counter = 0
+    for root in range(n):
+        if order[root] != -1:
+            continue
+        work = [(root, iter(nesting[root]))]
+        order[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack[root] = True
+        while work:
+            node, outers = work[-1]
+            advanced = False
+            for outer in outers:
+                if order[outer] == -1:
+                    order[outer] = low[outer] = counter
+                    counter += 1
+                    stack.append(outer)
+                    on_stack[outer] = True
+                    work.append((outer, iter(nesting[outer])))
+                    advanced = True
+                    break
+                if on_stack[outer]:
+                    low[node] = min(low[node], order[outer])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == order[node]:        # a component, emitted after every component it reaches
+                members = []
+                while True:
+                    top = stack.pop()
+                    on_stack[top] = False
+                    component[top] = len(closures)
+                    members.append(top)
+                    if top == node:
+                        break
+                bits = 0
+                for member in members:
+                    bits |= 1 << member
+                for member in members:
+                    for outer in nesting[member]:
+                        if component[outer] != len(closures):
+                            bits |= closures[component[outer]]
+                closures.append(bits)
+    return [closures[component[i]] for i in range(n)]
+
+
 def find_accounts(volume, disk, index) -> list[dict]:
     """The local accounts and groups of the macOS on the volume: [] when it has no local directory."""
     if _live(index, DSLOCAL) is None:
         return []
     notes: list = []
-    group_rows, gone_groups = _children(index, DSLOCAL + "/groups", MAX_RECORDS, notes)
-    groups = []
-    for row in group_rows:
-        if not row["name"].endswith(".plist"):
-            continue
-        record = _plist(volume, disk, row, notes)
-        if not isinstance(record, dict):
-            if record is not None:
-                notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
-            continue
-        lists = {}
-        for key, attribute in (("users", "users"), ("member_uids", "groupmembers"), ("nested", "nestedgroups")):
-            values = [u for u in record.get(attribute) or [] if isinstance(u, str)]
-            if len(values) > MAX_MEMBERS:
-                notes.append(f"{row['path']}: more than {MAX_MEMBERS} {attribute}: the first {MAX_MEMBERS} are read")
-                values = values[:MAX_MEMBERS]
-            lists[key] = values
-        groups.append({"name": _first(record, "name") or row["name"][:-6], "gid": _int(_first(record, "gid")),
-                       **lists, "generated_uid": _first(record, "generateduid"), "file": row["path"]})
-    by_gid = {g["gid"]: g["name"] for g in groups if g["gid"] is not None}
-    # Built once, so working out an account's groups is a walk over each nesting once, not a pass over every group
-    # per step (the commit security review of 834437fa: 2,000 groups nested in a chain made it billions of steps)
-    named: dict = {}            # an account name or GeneratedUID: the groups that list it
-    nesting: dict = {}          # a group's GeneratedUID: the groups that nest it
-    by_guid: dict = {}
-    for i, g in enumerate(groups):
-        for member in g["users"] + g["member_uids"]:
-            named.setdefault(member, set()).add(i)
-        for inner in g["nested"]:
-            nesting.setdefault(inner, set()).add(i)
-        if g["generated_uid"]:
-            by_guid.setdefault(g["generated_uid"], set()).add(i)
-    built_in = {i for uid in BUILT_IN for i in by_guid.get(uid, ())}
-
-    def direct(name: str, guid: str | None) -> set:
-        return named.get(name, set()) | (named.get(guid, set()) if guid else set())
-
-    def membership(name: str, guid: str | None, gid: int | None) -> list[str]:
-        """Every group the account is in, as `id` gives them: those naming it or its GeneratedUID, its primary group,
-        the built-in everyone and localaccounts, which name no one (opendirectoryd puts each local account in them),
-        and every group that nests one of those, through any depth (each group is visited once, so a nesting loop
-        ends)."""
-        held = direct(name, guid) | built_in | {i for i, g in enumerate(groups) if gid is not None and g["gid"] == gid}
-        todo = list(held)
-        while todo:
-            uid = groups[todo.pop()]["generated_uid"]
-            for outer in nesting.get(uid, ()) if uid else ():
-                if outer not in held:
-                    held.add(outer)
-                    todo.append(outer)
-        return sorted({groups[i]["name"] for i in held})
     user_rows, gone_users = _children(index, DSLOCAL + "/users", MAX_RECORDS, notes)
-    users = []
+    records = []
     for row in user_rows:
         if not row["name"].endswith(".plist"):
             continue
@@ -256,21 +261,87 @@ def find_accounts(volume, disk, index) -> list[dict]:
             if record is not None:
                 notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
             continue
-        name = _first(record, "name") or row["name"][:-6]
+        records.append((row, record, _first(record, "name") or row["name"][:-6], _first(record, "generateduid")))
+    # Every entry of a group naming one of these accounts is kept; the others (a directory server's users, names
+    # since removed) are listed up to MAX_OTHER_MEMBERS and counted, so no cap can hide an account's membership
+    # (the commit security review of 6c351aa5)
+    account_names = {name for _, _, name, _ in records}
+    account_guids = {guid for _, _, _, guid in records if guid}
+    group_rows, gone_groups = _children(index, DSLOCAL + "/groups", MAX_RECORDS, notes)
+    groups, nested_guids = [], []
+    for row in group_rows:
+        if not row["name"].endswith(".plist"):
+            continue
+        record = _plist(volume, disk, row, notes)
+        if not isinstance(record, dict):
+            if record is not None:
+                notes.append(f"{row['path']}: not a directory record (no dictionary): not read")
+            continue
+        names = list(dict.fromkeys(u for u in record.get("users") or [] if isinstance(u, str)))
+        uids = list(dict.fromkeys(u for u in record.get("groupmembers") or [] if isinstance(u, str)))
+        others = [u for u in names if u not in account_names]
+        other_uids = [u for u in uids if u not in account_guids]
+        if len(others) > MAX_OTHER_MEMBERS:
+            notes.append(f"{row['path']}: {len(others)} names that are no local account: the first "
+                         f"{MAX_OTHER_MEMBERS} listed (other_users), the rest counted")
+        groups.append({"name": _first(record, "name") or row["name"][:-6], "gid": _int(_first(record, "gid")),
+                       "users": [u for u in names if u in account_names],
+                       "member_uids": [u for u in uids if u in account_guids],
+                       "other_users": others[:MAX_OTHER_MEMBERS], "other_users_count": len(others),
+                       "other_member_uids_count": len(other_uids),
+                       "generated_uid": _first(record, "generateduid"), "file": row["path"]})
+        nested_guids.append({u for u in record.get("nestedgroups") or [] if isinstance(u, str)})
+    by_guid: dict = {}
+    for i, g in enumerate(groups):
+        if g["generated_uid"]:
+            by_guid.setdefault(g["generated_uid"], []).append(i)
+    nesting: list[set] = [set() for _ in groups]       # a group: the groups that nest it (only groups that are here)
+    for outer, inner_guids in enumerate(nested_guids):
+        known = [u for u in inner_guids if u in by_guid]
+        groups[outer]["nested"] = sorted(known)
+        groups[outer]["nested_unknown_count"] = len(inner_guids) - len(known)
+        for inner_guid in known:
+            for inner in by_guid[inner_guid]:
+                nesting[inner].add(outer)
+    containing = _containing(groups, nesting)
+    named: dict = {}            # an account name or GeneratedUID: the groups that list it
+    for i, g in enumerate(groups):
+        for member in g["users"] + g["member_uids"]:
+            named.setdefault(member, set()).add(i)
+    by_gid: dict = {}
+    for i, g in enumerate(groups):
+        if g["gid"] is not None:
+            by_gid.setdefault(g["gid"], []).append(i)
+    built_in = 0
+    for uid in BUILT_IN:
+        for i in by_guid.get(uid, ()):
+            built_in |= containing[i]
+
+    def names_of(bits: int) -> list[str]:
+        return sorted({groups[i]["name"] for i in range(len(groups)) if bits >> i & 1})
+
+    users = []
+    for row, record, name, guid in records:
         uid, gid = _int(_first(record, "uid")), _int(_first(record, "gid"))
-        guid = _first(record, "generateduid")
         authority = [a for a in record.get("authentication_authority") or [] if isinstance(a, str)]
+        direct = named.get(name, set()) | (named.get(guid, set()) if guid else set())
+        # as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in everyone and
+        # localaccounts (they name no one; opendirectoryd puts each local account in them), and every group nesting
+        # one of those, through any depth
+        bits = built_in
+        for i in list(direct) + by_gid.get(gid, []):
+            bits |= containing[i]
         users.append({
             "name": name, "aliases": [n for n in (record.get("name") or [])[1:] if isinstance(n, str)],
-            "uid": uid, "gid": gid, "primary_group": by_gid.get(gid), "real_name": _first(record, "realname"),
-            "home": _first(record, "home"), "shell": _first(record, "shell"), "generated_uid": guid,
+            "uid": uid, "gid": gid, "primary_group": groups[by_gid[gid][0]]["name"] if by_gid.get(gid) else None,
+            "real_name": _first(record, "realname"), "home": _first(record, "home"), "shell": _first(record, "shell"),
+            "generated_uid": guid,
             "service": uid is not None and uid < SERVICE_ACCOUNT_UID and uid != 0 or name.startswith("_"),
             "hidden": _first(record, "IsHidden") in ("1", "YES", "true"),
             "password_hashes": _hash_kinds(record), "secure_token": ";SecureToken;" in authority,
             "disabled": any(a.startswith(";DisabledUser;") for a in authority),
-            "hint": _first(record, "hint"),
-            "groups": membership(name, guid, gid),
-            "groups_direct": sorted({groups[i]["name"] for i in direct(name, guid)}),
+            "hint": _first(record, "hint"), "groups": names_of(bits),
+            "groups_direct": sorted({groups[i]["name"] for i in direct}),
             "file": row["path"], "file_written": row["mtime"], **_policy(record, notes, name)})
     deleted = [r["path"] for r in gone_users + gone_groups if r["name"].endswith(".plist")]
     if deleted:

@@ -949,7 +949,11 @@ the owner on 2026-10-27.
   and `network` on a Mac~~ (done 2026-11-22: `cdexp/macsys.py`, checked against `sw_vers`, `dscl`, `id`, `networksetup`
   and `ipconfig` on the macOS 27.0.1 VM, research log 99; not yet: remembered Wi-Fi networks,
   `com.apple.wifi.known-networks.plist` on macOS 11 and later and the airport preferences' `KnownNetworks` before,
-  to be checked on a Mac with Wi-Fi). dissect.target ships macOS plugins to port from (not installed here; check which). *Fixture:* pull
+  to be checked on a Mac with Wi-Fi). dissect.target ships macOS plugins to port from (not installed here; check which).
+  Speed, found 2026-11-22: the first file read on a merged volume (`1:apfs0+apfs4`) builds the whole merged listing
+  (`apple.MergedFS.entries`, 30 s for each of the VM's two volumes), so `accounts` there took 27-67 s for 295
+  plists, nearly all of it that walk; every analysis reading files there pays it once. Opening a file by its index
+  row without the full merge would avoid it. *Fixture:* pull
   the files from the existing `cdexp-macOS` VM, or a fresh macOS VM.
 - **Windows usage/execution artifacts beyond the four done.** Have: Prefetch, UserAssist, Shimcache, Amcache.
   Missing and high-value: ~~SRUM~~ (done 2026-10-30: `cdexp srum`, network, app and connectivity tables, checked on a

@@ -234,9 +234,9 @@ def test_a_failing_reader_is_an_error_finding(mac, monkeypatch):
 
 
 def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch):
-    """The commit security review of 834437fa: a crafted directory of many groups nested in a chain made the
-    membership search quadratic per user (billions of steps for 2,000 of each). Built once, it is a walk; and a
-    group's lists past MAX_MEMBERS are cut, said so."""
+    """The commit security reviews of 834437fa and 6c351aa5: a crafted directory of many groups nested in a chain,
+    every account in the first, made the membership search groups^2 per account (62 s here before the first fix),
+    then a walk per account. Each group's containing groups are worked out once now."""
     import time
 
     contents = {k: v for k, v in CONTENTS.items() if "/groups/" not in k}
@@ -245,9 +245,8 @@ def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch
         contents[f"{DS}/groups/g{i:04}.plist"] = _group(f"g{i}", 1000 + i, f"G{i}",
                                                        users=["examiner"] + [f"u{j}" for j in range(400)]
                                                        if i == 0 else (), nested=[f"G{i - 1}"] if i else ())
-    for i in range(400):    # every account starts the chain: before the fix, about a minute here (0.1 s after)
+    for i in range(400):
         contents[f"{DS}/users/u{i:03}.plist"] = _user(f"u{i}", 600 + i, guid=f"U{i}")
-    contents[f"{DS}/groups/big.plist"] = _group("big", 5000, "G-BIG", users=[f"x{i}" for i in range(macsys.MAX_MEMBERS + 5)])
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     ix = _index(tmp_path, contents)
     start = time.monotonic()
@@ -255,4 +254,45 @@ def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch
     assert time.monotonic() - start < 10
     me = next(u for u in found["users"] if u["name"] == "examiner")
     assert len(me["groups"]) == n and me["groups_direct"] == ["g0"]          # every group of the chain, once
-    assert any(f"more than {macsys.MAX_MEMBERS} users" in note for note in found["notes"])
+
+
+def test_dense_nesting_with_loops_is_worked_out_once(tmp_path, monkeypatch):
+    """Every group nesting many others, loops among them: each account still costs only its own groups."""
+    import random
+    import time
+
+    random.seed(5)
+    contents = {k: v for k, v in CONTENTS.items() if "/groups/" not in k}
+    n = 600
+    for i in range(n):
+        contents[f"{DS}/groups/g{i:04}.plist"] = _group(
+            f"g{i}", 1000 + i, f"G{i}", users=[f"u{j}" for j in range(300)] if i % 50 == 0 else (),
+            nested=[f"G{random.randrange(n)}" for _ in range(200)] + ["NO-SUCH-GROUP"])
+    for i in range(300):
+        contents[f"{DS}/users/u{i:03}.plist"] = _user(f"u{i}", 600 + i, guid=f"U{i}")
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    ix = _index(tmp_path, contents)
+    start = time.monotonic()
+    (found,) = macsys.find_accounts(None, None, ix)
+    assert time.monotonic() - start < 10
+    u0 = next(u for u in found["users"] if u["name"] == "u0")
+    assert len(u0["groups"]) == n                                    # 200 random nestings each reach every group
+    g = next(g for g in found["groups"] if g["name"] == "g1")
+    assert g["nested_unknown_count"] == 1 and "NO-SUCH-GROUP" not in g["nested"]
+
+
+def test_no_cap_hides_an_accounts_membership(tmp_path, monkeypatch):
+    """The commit security review of 6c351aa5: a group padded with names that are no account must not push a real
+    account out of it. Every entry naming an account is kept; the others are listed to MAX_OTHER_MEMBERS and
+    counted, said so."""
+    contents = dict(CONTENTS)
+    padding = [f"x{i}" for i in range(macsys.MAX_OTHER_MEMBERS + 5)]
+    contents[DS + "/groups/admin.plist"] = _group("admin", 80, ADMIN_GUID, users=padding + ["examiner"])
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    (found,) = macsys.find_accounts(None, None, _index(tmp_path, contents))
+    me = next(u for u in found["users"] if u["name"] == "examiner")
+    assert "admin" in me["groups_direct"]
+    admin = next(g for g in found["groups"] if g["name"] == "admin")
+    assert admin["users"] == ["examiner"] and admin["other_users_count"] == len(padding)
+    assert len(admin["other_users"]) == macsys.MAX_OTHER_MEMBERS
+    assert any(f"{len(padding)} names that are no local account" in n for n in found["notes"])
