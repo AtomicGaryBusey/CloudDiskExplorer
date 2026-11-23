@@ -105,11 +105,10 @@ KNOWN: list[Limit] = [
           "Wi-Fi files only a program with Full Disk Access can read", "a note: \"Wi-Fi networks: read by the key "
           "names other tools document (mac_apt); not yet checked against macOS's own list on a real Mac\"",
           "tests/test_macsys.py::test_remembered_wifi_networks_from_both_lists"),
-    Limit("macos-cron-unchecked", "persistence (macOS)", "cron jobs, at jobs and periodic scripts are read as "
-          "macOS's own cron, at and atrun name their files; the reading is not checked against a real crontab, at job "
-          "or periodic folder (macOS's privacy protection refused writing them on the test Mac, which has no periodic)",
-          "a note: \"cron, at and periodic are read as macOS's own programs name their files ... and not yet checked "
-          "against a real crontab, at job or periodic folder\"",
+    Limit("macos-periodic-unchecked", "persistence (macOS)", "periodic scripts and settings are read by the layout "
+          "periodic(8) documents for older macOS and not checked on a real Mac (macOS 27 has no periodic; cron and at "
+          "were checked on macOS 27.2.1)", "a note: \"periodic scripts and settings are read by the layout periodic(8) "
+          "documents for older macOS, and not yet checked on a real Mac\"",
           "tests/test_persistence.py::test_cron_at_and_periodic_on_a_mac"),
     Limit("macos-wifi-update-history", "network (macOS)", "the earlier versions of the older Wi-Fi list kept in its "
           "UpdateHistory are not read", "a note: \"UpdateHistory holds N earlier version(s) of the list: not read\"",

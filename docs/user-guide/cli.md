@@ -2440,7 +2440,7 @@ It reads four sources and joins them:
     `/usr/lib/cron/tabs` (`/private/var/at/tabs`, the file named for the user), read as on Linux (above). macOS's
     cron has no `cron.d`.
   - **at job**: each job queued in `/usr/lib/cron/jobs` (`/private/var/at/jobs`): `label` its number and queue,
-    `schedule` the one time it runs (UTC, from the file's name, read as FreeBSD's at writes it), `user` from the file's `# atrun uid=` line. `disabled`
+    `schedule` the one time it runs (UTC, from the file's name), `user` from the file's `# atrun uid=` line. `disabled`
     says whether atrun, which runs the jobs, is enabled: launchd's override of `com.apple.atrun`, else its plist's
     `Disabled` key (Apple's plist disables it). A file not named as at names a job is a row too, which atrun does
     not run. Its commands are the file's last lines: read it with `cat`.
@@ -2449,9 +2449,9 @@ It reads four sources and joins them:
     `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and
     `periodic.conf.local`, which change Apple's defaults.
 
-  macOS's own `cron`, `at` and `atrun` on the VM name these files. The reading is not checked against a real crontab,
-  at job or periodic folder: the VM had none, and macOS's privacy protection refused writing them there. A note says
-  so whenever any is listed.
+  cron and at were checked on a Mac running macOS 27.2.1, against Apple's own `crontab -l`, `atq` and `at -c`, with a
+  test crontab and two at jobs (research log 101). periodic is not checked, since macOS 27 has none: a note says so
+  whenever a periodic row is listed.
 
 Checked on a macOS 27.0.1 VM: every field of the 10 Background Task Management records (name, developer, team,
 type, flags, disposition, identifier, URL, executable, generation, last use, bundle, parent, grouped items) the same

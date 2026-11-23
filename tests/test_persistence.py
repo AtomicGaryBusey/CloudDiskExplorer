@@ -253,7 +253,7 @@ def test_cron_at_and_periodic_on_a_mac(tmp_path, monkeypatch):
     settings = {r["label"]: r["program"] for r in rows if r["kind"] == "periodic setting"}
     assert settings == {"local_periodic": '"/opt/p"', "daily_clean_tmps_enable": '"NO"'}
     assert result.summary["cron_job"] == 3 and result.summary["at_job"] == 2
-    assert any("not yet checked against a real crontab" in n for n in result.notes)
+    assert any("periodic scripts and settings" in n and "not yet checked" in n for n in result.notes)
     assert any(r["kind"] == "launch daemon" for r in rows)
 
 
@@ -270,6 +270,18 @@ def test_an_at_job_says_whether_atrun_runs_it(tmp_path, monkeypatch, overrides, 
                                       plist if isinstance(plist, bytes) else plistlib.dumps(plist)}
     rows = list(_mac_scheduled(tmp_path, monkeypatch, extra, overrides).rows)
     assert {r["disabled"] for r in rows if r["kind"] == "at job" and r["label"] != "stray"} == {state}
+
+
+def test_cron_and_at_alone_carry_no_unchecked_note(tmp_path, monkeypatch):
+    import cdexp.macsched as M
+
+    monkeypatch.setattr(M, "PERIODIC", "/nowhere")
+    monkeypatch.setattr(M, "PERIODIC_CONF", ())
+    monkeypatch.setattr(M, "LOCAL_PERIODIC", "/nowhere")
+    result = _mac_scheduled(tmp_path, monkeypatch, {})
+    rows = list(result.rows)
+    assert any(r["kind"] == "at job" for r in rows) and not any(r["kind"].startswith("periodic") for r in rows)
+    assert M.UNCHECKED not in result.notes
 
 
 def test_a_mac_with_no_scheduled_jobs_says_nothing_of_them(tmp_path, monkeypatch):

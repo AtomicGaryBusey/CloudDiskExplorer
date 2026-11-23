@@ -6,15 +6,17 @@ What macOS runs them from, as the macOS 27.0.1 VM's own programs name it:
   launchd starts cron when /etc/crontab exists or a crontab is put in tabs (KeepAlive PathState, QueueDirectories).
 - at (/usr/bin/at, /usr/libexec/atrun, launchd job com.apple.atrun): queued jobs in /usr/lib/cron/jobs. Each file is
   named "%c%5lx%8lx": the queue letter, the job number and the time to run in minutes since 1970, in hex; it begins
-  "#!/bin/sh" and "# atrun uid=N gid=N" (the binaries' format strings; what the name's fields mean is FreeBSD at's,
-  not checked). com.apple.atrun's own plist disables it, so a queued job runs only where launchd's override enables
+  "#!/bin/sh" and "# atrun uid=N gid=N". com.apple.atrun's own plist disables it, so a queued job runs only where launchd's override enables
   it.
 - periodic (/usr/sbin/periodic, on older macOS; not on the macOS 27 VM): the scripts in
   /etc/periodic/daily, weekly and monthly, and in the folders periodic.conf's local_periodic names
   (/usr/local/etc/periodic by default); /etc/periodic.conf and periodic.conf.local change its settings.
 
-None of these was checked against a real crontab, at job or periodic folder: the VM had none, and macOS's privacy
-protection refused writing them (crontab, at and /etc/crontab: "Operation not permitted", from `prlctl exec`).
+cron and at were checked on a real Mac running macOS 27.2.1 (2026-11-23, tools/mac-cron-collector: a test crontab
+and two at jobs, copied as root): the jobs read from the tab file are those `crontab -l` lists (it leaves out the
+file's three-line header, which is comments), and each at job's number, queue, run time (minutes since 1970, UTC)
+and user are those `atq` gives, its file what `at -c` prints, its command after the environment at saves. periodic
+is not checked: macOS 27 has none.
 """
 
 from __future__ import annotations
@@ -36,9 +38,9 @@ ATRUN = "/System/Library/LaunchDaemons/com.apple.atrun.plist"
 AT_NAME = re.compile(r"^([a-zA-Z=])([0-9a-f]{5})([0-9a-f]{8})$")
 AT_HEADER = re.compile(r"^# atrun uid=(\d+) gid=(\d+)$", re.M)
 MAX_LOCAL_FOLDERS = 16
-UNCHECKED = ("cron, at and periodic are read as macOS's own programs name their files (cron, at and atrun on a macOS "
-             "27.0.1 virtual Mac, which has no periodic) and not yet checked against a real crontab, at job or "
-             "periodic folder: macOS's privacy protection kept them from being written there")
+UNCHECKED = ("periodic scripts and settings are read by the layout periodic(8) documents for older macOS, and not yet "
+             "checked on a real Mac (macOS 27 has no periodic); cron and at were checked against Apple's own crontab, "
+             "atq and at -c on macOS 27.2.1")
 
 
 class _MacReader(L.Reader):
@@ -180,6 +182,6 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
     part("at", at)
     part("periodic", lambda: _periodic(reader))
     rows = [row for row in reader.rows if row is not None]
-    if rows:
+    if any(row["kind"].startswith("periodic") for row in rows):
         reader.notes.append(UNCHECKED)
     return rows, reader.notes

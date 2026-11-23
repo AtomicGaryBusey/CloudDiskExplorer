@@ -50,7 +50,7 @@ for f in /private/var/at/tabs/*; do
   crontab -u "$(basename "$f")" -l > "$OUT/truth/crontab-$n.txt"
 done
 atq > "$OUT/truth/atq.txt"
-for j in $(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/ && length($i) < 7) print $i }' "$OUT/truth/atq.txt"); do
+for j in $(awk '$1 ~ /^[0-9]+$/ && length($1) < 7 { print $1 }' "$OUT/truth/atq.txt"); do   # atq: the job number first
   at -c "$j" > "$OUT/truth/at-$j.txt"
 done
 launchctl print-disabled system | grep -F com.apple.atrun > "$OUT/truth/atrun-override.txt"
@@ -148,7 +148,8 @@ case "clean":
     }
     let queued = run("/usr/bin/atq", [])
     for line in queued.out.split(separator: "\n") {
-        for word in line.split(whereSeparator: { $0 == " " || $0 == "\t" }) where word.allSatisfy(\.isNumber) && word.count < 7 {
+        // atq prints the job number first (macOS 27.2.1)
+        for word in line.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(1) where word.allSatisfy(\.isNumber) && word.count < 7 {
             let job = run("/usr/bin/at", ["-c", String(word)])
             if job.status == 0 && job.out.contains("/usr/bin/true # \(marker)") {
                 let gone = run("/usr/bin/atrm", [String(word)])

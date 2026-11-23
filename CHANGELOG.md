@@ -13,9 +13,10 @@ On a Mac, `persistence` now also lists what cron, at and periodic run, after the
 - **periodic script** and **periodic setting:** on older macOS, the daily, weekly and monthly scripts, those of the
   `local_periodic` folders, and the settings that change periodic's defaults.
 
-The places come from macOS's own `cron`, `at` and `atrun` on a macOS 27 virtual Mac. The reading is not checked
-against a real crontab or at job, since macOS's privacy protection refused writing them there, and a note says so.
-That Mac has no periodic (research log 101). After the commit security review of 9b3f375f, an at job named
+The places come from macOS's own `cron`, `at` and `atrun` on a macOS 27 virtual Mac. The reading was then checked
+on a real Mac running macOS 27.2.1, against Apple's own `crontab -l`, `atq` and `at -c`, with a test crontab and two
+at jobs made and removed by `tools/mac-cron-collector`. periodic is not checked, since macOS 27 has none, and a note
+says so (research log 101). After the commit security review of 9b3f375f, an at job named
 with a time past year 9999 is listed with its minute count instead of stopping the at jobs from being read, a
 file that fails is a note while the rest of its folder is read, and `local_periodic` is read without a pattern
 that backtracked on a long line (20,000 spaces took 4.9 s). After the review of f549afbe, its words are split as
