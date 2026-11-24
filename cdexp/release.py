@@ -1,37 +1,53 @@
 """Numbered, signed releases (standards plan workstream A3): which validated functions a release changed, its
-notes, its checksums and their signature. tools/release.py drives it; docs/releasing.md is the procedure.
+notes, its manifest, its checksums and their signature, and the checks that bind a release folder to its tag.
+tools/release.py drives it; docs/releasing.md is the procedure.
 
 A practitioner validates a release, not a commit, and under ANAB AR 3125 7.2.2.2 (note) a lab must be able to tell
 from a release's notes which functions it changed. So the notes do not rely on anyone's memory of what changed: each
 validated function's tests are run with their code recorded (validation.run's code_map: every Python function,
-method, class body and module they started, and every library they ran), and a function is changed when a
-definition its tests ran differs from the last release, or a library its tests ran is at another version. Changed
-code that no validated function's tests ran is listed on its own, so nothing is left out of the notes.
+method, class body and module they started, and every library they ran). A function is changed when a definition
+its tests ran differs from the last release, on either side of the diff (so deleted code counts, through the last
+release's own code map), when its tests now reach different code, when a library it ran is locked differently, or
+when its own test files changed. Without the last release's code map, every function is "unknown", never
+"unchanged". Changed code that no validated function's tests ran is listed on its own.
 
 What it cannot see: code a test runs in a subprocess, and a change outside Python (a fixture, the GUI's
-JavaScript). The notes say so.
+JavaScript). The notes list those files.
 """
 
 from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
 import re
+import stat
 import subprocess
+import tarfile
+import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 TAG_PREFIX = "v"
 NAMESPACE = "file"                         # ssh-keygen -Y's namespace for the checksum file's signature
 PRINCIPAL = "cdexp-release"                # the signer's name in release/allowed_signers
 SUMS = "SHA256SUMS"
+MANIFEST = "release.json"
+SCHEMA = 1
+NOTES = "RELEASE-NOTES.md"
+CODE_MAP = "functions-code.json"
+LOCKS = ("requirements.lock", "requirements-test.lock", "requirements-build.lock")
+LEGACY_LOCKS = LOCKS[:2]                   # 0.1.0 had no build lock
+BINDING = "Release-SHA256SUMS"             # the signed tag's trailer: the digest of the release's SHA256SUMS
+DIST = "clouddiskexplorer"
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
 def parse_version(text: str) -> tuple[int, int, int]:
-    found = VERSION.match(text)
+    found = VERSION.fullmatch(text)
     if not found:
         raise ValueError(f"not a release number (MAJOR.MINOR.PATCH): {text!r}")
     return tuple(int(x) for x in found.groups())
@@ -41,14 +57,20 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
+def git_bytes(root: Path, *args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+
+
 def release_tags(root: Path) -> list[str]:
     """The release tags (vMAJOR.MINOR.PATCH), oldest first."""
-    tags = [t for t in git(root, "tag", "--list", f"{TAG_PREFIX}*").split() if VERSION.match(t[len(TAG_PREFIX):])]
+    tags = [t for t in git(root, "tag", "--list", f"{TAG_PREFIX}*").split()
+            if VERSION.fullmatch(t[len(TAG_PREFIX):])]
     return sorted(tags, key=lambda t: parse_version(t[len(TAG_PREFIX):]))
 
 
 def previous_tag(root: Path, version: str) -> str | None:
-    """The newest release tag older than version, or None for the first release."""
+    """The newest release tag older than version, or None for the first release. Only a name: build authenticates
+    it (its signature, its folder, and that it is an ancestor of the release commit) before using it."""
     mine = parse_version(version)
     older = [t for t in release_tags(root) if parse_version(t[len(TAG_PREFIX):]) < mine]
     return older[-1] if older else None
@@ -56,34 +78,54 @@ def previous_tag(root: Path, version: str) -> str | None:
 
 # -- what changed ------------------------------------------------------------------------------------------------
 
-def changed_lines(root: Path, base: str, head: str, paths: tuple[str, ...] = ("cdexp",)) -> dict[str, list]:
-    """{file at head: [(first, last) line ranges changed, on head's side]} for Python files; a pure deletion is the
-    two lines either side of it, so the definition around it is still found. A file gone at head maps to None."""
-    out: dict[str, list] = {}
+def changed_ranges(root: Path, base: str, head: str, paths: tuple[str, ...] = ("cdexp",)) -> dict[str, dict]:
+    """{Python file: {"old": [(first, last)] on base's side or None, "new": the same on head's side or None}}: None
+    when the file is not there on that side. A pure insertion or deletion is the two lines either side of it on
+    the other side, so the definition around it is still found."""
+    out: dict[str, dict] = {}
     diff = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--no-renames", f"{base}..{head}", "--", *paths)
-    current = None
+    old = new = None
     for line in diff.splitlines():
-        if line.startswith("+++ "):
+        if line.startswith("diff --git "):
+            old = new = None
+        elif line.startswith("--- "):
             name = line[4:]
-            current = None if name == "/dev/null" else name[2:] if name.startswith("b/") else name
-            if current is not None and current.endswith(".py"):
-                out[current] = []
+            old = None if name == "/dev/null" else name[2:] if name.startswith("a/") else name
+        elif line.startswith("+++ "):
+            name = line[4:]
+            new = None if name == "/dev/null" else name[2:] if name.startswith("b/") else name
+            key = new or old
+            if key is not None and key.endswith(".py"):
+                out[key] = {"old": [] if old else None, "new": [] if new else None}
             else:
-                current = None
-        elif line.startswith("--- ") and line[4:].startswith("a/"):
-            old = line[6:]
-            if old.endswith(".py"):
-                out.setdefault(old, None)           # replaced below if the file is still there at head
-        elif current is not None:
-            hunk = HUNK.match(line)
-            if hunk:
-                start = int(hunk.group(3))
-                count = int(hunk.group(4)) if hunk.group(4) is not None else 1
-                if count == 0:          # a deletion after line `start`: the lines on both sides of it
-                    out[current].append((max(start, 1), start + 1))
-                else:
-                    out[current].append((start, start + count - 1))
+                old = new = None
+        elif (old or new) and (hunk := HUNK.match(line)):
+            key = new or old
+            if key not in out:
+                continue
+            for side, start, count in (("old", hunk.group(1), hunk.group(2)), ("new", hunk.group(3), hunk.group(4))):
+                if out[key][side] is None:
+                    continue
+                start, count = int(start), int(count) if count is not None else 1
+                out[key][side].append((max(start, 1), start + 1) if count == 0 else (start, start + count - 1))
     return out
+
+
+def changed_lines(root: Path, base: str, head: str, paths: tuple[str, ...] = ("cdexp",)) -> dict[str, list]:
+    """{file at head: [(first, last)] changed on head's side}; a file gone at head maps to None."""
+    return {f: sides["new"] for f, sides in changed_ranges(root, base, head, paths).items()}
+
+
+def side(ranges: dict[str, dict], which: str) -> dict[str, list]:
+    """One side ("old" or "new") of changed_ranges, for changed_definitions at that side's revision. On the new
+    side a file gone at head stays, as None (removed); on the old side a file added since is left out, since there
+    is nothing of it there to have run."""
+    return {f: s[which] for f, s in ranges.items() if s[which] is not None or which == "new"}
+
+
+def changed_files(root: Path, base: str, head: str) -> list[str]:
+    """Every path the diff changes (added, deleted or modified), for the files the notes cannot attribute."""
+    return [p for p in git(root, "diff", "--no-renames", "--name-only", f"{base}..{head}").splitlines() if p]
 
 
 @dataclass
@@ -112,17 +154,17 @@ def definitions(source: str) -> list[Definition]:
     return out
 
 
-def changed_definitions(root: Path, head: str, lines: dict[str, list]) -> dict[str, dict]:
-    """{file: {"definitions": {(first line, name)}, "module": bool, "removed": bool}}: the definitions at head
-    around each changed range (every enclosing one), and whether a change lies outside every definition (module
-    level: constants, imports)."""
+def changed_definitions(root: Path, rev: str, lines: dict[str, list]) -> dict[str, dict]:
+    """{file: {"definitions": {(first line, name)}, "module": bool, "removed": bool}}: the definitions at rev around
+    each changed range (every enclosing one), and whether a change lies outside every definition (module level:
+    constants, imports). A file with no ranges on this side (None) is not at rev."""
     out = {}
     for file, ranges in lines.items():
         if ranges is None:
             out[file] = {"definitions": set(), "module": True, "removed": True}
             continue
         try:
-            source = git(root, "show", f"{head}:{file}")
+            source = git(root, "show", f"{rev}:{file}")
             defs = definitions(source)
         except (subprocess.CalledProcessError, SyntaxError, ValueError):
             out[file] = {"definitions": set(), "module": True, "removed": False}
@@ -138,19 +180,94 @@ def changed_definitions(root: Path, head: str, lines: dict[str, list]) -> dict[s
     return out
 
 
-def locked_versions(text: str) -> dict[str, str]:
-    """{normalized distribution name: version} from a requirements lock (name==version lines)."""
-    found = {}
-    for line in text.splitlines():
-        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)", line.strip())
-        if m:
-            found[normalize(m.group(1))] = m.group(2)
-    return found
+def identities(root: Path, rev: str, files) -> dict[str, dict[int, str]]:
+    """{file: {first line: qualified name}} at rev, for naming a traced code object by its first line. Python 3.10
+    has no co_qualname, so its traces name a method `read`, not `Reader.read`: matching is by line, never name."""
+    out = {}
+    for file in files:
+        try:
+            out[file] = {d.first: d.name for d in definitions(git(root, "show", f"{rev}:{file}"))}
+        except (subprocess.CalledProcessError, SyntaxError, ValueError):
+            out[file] = {}
+    return out
+
+
+# -- the locks ---------------------------------------------------------------------------------------------------
+
+REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)\s*(?:;\s*(.*?))?\s*\\?$")
+HASH = re.compile(r"--hash=(sha256:[0-9a-f]{64})")
 
 
 def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
+
+def lock_entries(text: str) -> dict[str, dict[str, dict]]:
+    """{normalized name: {environment marker ("" for none): {"version", "hashes"}}} from a hashed requirements lock
+    (uv pip compile --universal --generate-hashes). A universal lock can name a package more than once, under
+    different markers (pillow 12 for Python < 3.11, 13 for later), and each entry is kept. A line it does not
+    understand is a ValueError: an unread lock must not read as an unchanged one."""
+    found: dict[str, dict[str, dict]] = {}
+    current = None
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            current = None if not raw.startswith(" ") else current
+            continue
+        if raw[:1].isspace():
+            hashes = HASH.findall(line)
+            if current is None or not (hashes or line.startswith("#")):
+                raise ValueError(f"lock line {number} is not understood: {line[:80]!r}")
+            current["hashes"] = tuple(sorted(set(current["hashes"]) | set(hashes)))
+            continue
+        m = REQUIREMENT.fullmatch(line)
+        if m is None:
+            raise ValueError(f"lock line {number} is not understood: {line[:80]!r}")
+        marker = " ".join((m.group(3) or "").split())
+        current = {"version": m.group(2), "hashes": tuple(sorted(HASH.findall(line)))}
+        found.setdefault(normalize(m.group(1)), {})[marker] = current
+    return found
+
+
+def locked_versions(text: str) -> dict[str, str]:
+    """{normalized name: version}, for display only: several entries under markers are joined with " / "."""
+    return {name: " / ".join(sorted({e["version"] for e in entries.values()}))
+            for name, entries in lock_entries(text).items()}
+
+
+def library_changes(old_text: str | None, new_text: str) -> dict[str, str]:
+    """{normalized name: how it changed} between two locks, every entry compared whole (version, marker and
+    hashes). old_text None (no previous lock) gives {}: the caller marks the comparison unknown."""
+    if old_text is None:
+        return {}
+    old, new = lock_entries(old_text), lock_entries(new_text)
+    out = {}
+    for name in sorted(set(old) | set(new)):
+        a, b = old.get(name, {}), new.get(name, {})
+        if a == b:
+            continue
+        if not a or not b:
+            out[name] = f"{name} {_versions(a) or '(none)'} -> {_versions(b) or '(removed)'}"
+            continue
+        parts = []
+        for marker in sorted(set(a) | set(b)):
+            x, y = a.get(marker), b.get(marker)
+            if x == y:
+                continue
+            where = f" [{marker}]" if marker else ""
+            if x and y and x["version"] == y["version"]:
+                parts.append(f"{x['version']}{where}: hashes changed")
+            else:
+                parts.append(f"{x['version'] if x else '(none)'} -> {y['version'] if y else '(removed)'}{where}")
+        out[name] = f"{name} " + "; ".join(parts)
+    return out
+
+
+def _versions(entries: dict[str, dict]) -> str:
+    return " / ".join(sorted({e["version"] for e in entries.values()}))
+
+
+# -- which functions changed -------------------------------------------------------------------------------------
 
 @dataclass
 class FunctionChange:
@@ -158,54 +275,116 @@ class FunctionChange:
     name: str
     definitions: list[str] = field(default_factory=list)    # "file: name" of each changed definition its tests ran
     modules: list[str] = field(default_factory=list)         # files whose module-level code changed, that it ran
-    libraries: list[str] = field(default_factory=list)       # "dist old -> new"
+    libraries: list[str] = field(default_factory=list)       # how each library it ran changed in the lock
+    reach: list[str] = field(default_factory=list)           # code its tests ran before and not now, or now only
+    tests: list[str] = field(default_factory=list)           # its own test files that changed
+    status: str | None = None                                # "new", "unknown", or None (judged by the lists)
+    why: str = ""
 
     @property
     def changed(self) -> bool:
-        return bool(self.definitions or self.modules or self.libraries)
+        return bool(self.definitions or self.modules or self.libraries or self.reach or self.tests)
+
+    @property
+    def verdict(self) -> str:
+        """"yes", "no", "new" or "unknown": what the notes' Changed column says."""
+        if self.status == "new":
+            return "new"
+        if self.changed:
+            return "yes"
+        return self.status or "no"
 
 
-def functions_changed(code_map: dict, changes: dict[str, dict], old_lock: dict[str, str] | None,
-                      new_lock: dict[str, str], names: dict[str, str]) -> tuple[list[FunctionChange], dict]:
-    """(each validated function's changes, the changed code no validated function's tests ran:
-    {"definitions": [...], "modules": [...], "libraries": [...]})."""
-    result = []
-    ran_any: set[tuple[str, int, str]] = set()
-    ran_files: set[str] = set()
-    ran_libraries: set[str] = set()
-    library_changes = {}
-    if old_lock is not None:
-        for dist in sorted(set(old_lock) | set(new_lock)):
-            if old_lock.get(dist) != new_lock.get(dist):
-                library_changes[dist] = f"{dist} {old_lock.get(dist, '(none)')} -> {new_lock.get(dist, '(removed)')}"
-    for fid, ran in code_map["functions"].items():
-        change = FunctionChange(fid, names.get(fid, fid))
-        code = {file: {(line, name) for line, name in items} for file, items in ran["code"].items()}
-        for file, what in sorted(changes.items()):
-            mine = code.get(file)
-            if not mine:
-                continue
-            ran_files.add(file)
-            for first, name in sorted(what["definitions"] & mine):
-                change.definitions.append(f"{file}: {name}")
-                ran_any.add((file, first, name))
-            if what["module"]:
-                change.modules.append(file)
-        for dist in ran["libraries"]:
-            key = normalize(dist)
-            ran_libraries.add(key)
-            if key in library_changes:
-                change.libraries.append(library_changes[key])
-        result.append(change)
-    outside = {"definitions": [], "modules": [], "libraries": []}
+def _ran(code_map: dict | None, fid: str) -> dict[str, set[int]]:
+    entry = (code_map or {}).get("functions", {}).get(fid)
+    return {} if entry is None else {f: {line for line, _ in items} for f, items in entry["code"].items()}
+
+
+def _touch(change: FunctionChange, ran: dict[str, set[int]], changes: dict[str, dict], attributed: set) -> None:
     for file, what in sorted(changes.items()):
+        lines = ran.get(file)
+        if not lines:
+            continue
         for first, name in sorted(what["definitions"]):
-            if (file, first, name) not in ran_any:
-                outside["definitions"].append(f"{file}: {name}")
-        if what["module"] and file not in ran_files:
-            outside["modules"].append(file + (" (removed)" if what["removed"] else ""))
-    outside["libraries"] = [text for dist, text in sorted(library_changes.items()) if dist not in ran_libraries]
+            if first in lines:
+                label = f"{file}: {name}"
+                if label not in change.definitions:
+                    change.definitions.append(label)
+                attributed.add(label)
+        if what["module"] and file not in change.modules:
+            change.modules.append(file)
+            attributed.add(file)
+
+
+def functions_changed(code_map: dict, changes: dict[str, dict], libraries: dict[str, str] | None,
+                      names: dict[str, str], *, old_map: dict | None = None, old_changes: dict | None = None,
+                      old_names: dict | None = None, new_names: dict | None = None,
+                      changed_tests: set[str] | frozenset = frozenset(), baseline: bool = True
+                      ) -> tuple[list[FunctionChange], dict]:
+    """(each validated function's changes, what no function's tests ran: {"definitions", "modules", "libraries",
+    "removed functions"}).
+
+    code_map and changes are the new release's code map and changed definitions (at head); old_map and old_changes
+    the previous release's, at its commit, so code deleted since, and libraries no longer run, still count against
+    the functions that ran them. Definitions are matched by file and first line (a code object's co_firstlineno),
+    not by name. old_names and new_names ({file: {first line: name}}, identities()) name what a function reached on
+    each side, to find code reached before and not now. baseline False (no previous code map to compare with)
+    makes every function "unknown"."""
+    result = []
+    attributed: set[str] = set()
+    ran_libraries: set[str] = set()
+    libraries = libraries or {}
+    old_ids = set((old_map or {}).get("functions", {}))
+    for fid, entry in code_map["functions"].items():
+        change = FunctionChange(fid, names.get(fid, fid))
+        new_ran = _ran(code_map, fid)
+        _touch(change, new_ran, changes, attributed)
+        own = {normalize(d) for d in entry["libraries"]}
+        if old_map is not None and fid in old_ids:
+            old_ran = _ran(old_map, fid)
+            _touch(change, old_ran, old_changes or {}, attributed)
+            own |= {normalize(d) for d in old_map["functions"][fid]["libraries"]}
+            before = _reached(old_map["functions"][fid], old_names or {})
+            now = _reached(entry, new_names or {})
+            labelled = set(change.definitions)
+            change.reach += [f"no longer runs `{x}`" for x in sorted(before - now) if x not in labelled]
+            change.reach += [f"now runs `{x}`" for x in sorted(now - before) if x not in labelled]
+            olds = {normalize(d) for d in old_map["functions"][fid]["libraries"]}
+            news = {normalize(d) for d in entry["libraries"]}
+            change.reach += [f"no longer runs the library {d}" for d in sorted(olds - news) if d not in libraries]
+            change.reach += [f"now runs the library {d}" for d in sorted(news - olds) if d not in libraries]
+        elif old_map is not None:
+            change.status, change.why = "new", "no report in the previous release"
+        if not baseline:
+            change.status, change.why = "unknown", "the previous release's code map was not compared"
+        for dist in sorted(own):
+            ran_libraries.add(dist)
+            if dist in libraries:
+                change.libraries.append(libraries[dist])
+        change.tests = sorted(f for f in entry.get("test_files", []) if f in changed_tests)
+        result.append(change)
+    outside = {"definitions": [], "modules": [], "libraries": [], "removed functions": []}
+    for changeset in (changes, old_changes or {}):
+        for file, what in sorted(changeset.items()):
+            for _, name in sorted(what["definitions"]):
+                label = f"{file}: {name}"
+                if label not in attributed and label not in outside["definitions"]:
+                    outside["definitions"].append(label)
+            entry = file + (" (removed)" if what["removed"] else "")
+            if what["module"] and file not in attributed and entry not in outside["modules"]:
+                outside["modules"].append(entry)
+    outside["libraries"] = [text for dist, text in sorted(libraries.items()) if dist not in ran_libraries]
+    outside["removed functions"] = sorted(old_ids - set(code_map["functions"]))
     return result, outside
+
+
+def _reached(entry: dict, names: dict[str, dict[int, str]]) -> set[str]:
+    """What a function's tests ran, as "file: qualified name", the name taken from the source by first line."""
+    out = set()
+    for file, items in entry["code"].items():
+        for line, name in items:
+            out.add(f"{file}: {names.get(file, {}).get(line, name)}")
+    return out
 
 
 # -- notes -------------------------------------------------------------------------------------------------------
@@ -226,39 +405,60 @@ def headings(section: str) -> list[str]:
 
 
 UNSEEN = ("The functions changed are found from the code their validation tests ran (every Python function, method, "
-          "class body and module), compared with the previous release. Not seen that way: code a test runs in a "
-          "subprocess, and changes outside Python (test fixtures, the GUI's JavaScript); the Changes section "
-          "below lists those changes too.")
+          "class body and module), on both this release and the previous one. Not seen that way: code a test runs "
+          "in a subprocess, and changes outside cdexp's Python code (test fixtures, shared test code, the GUI's "
+          "JavaScript); those files are listed below, and the Changes section describes every change in words. A "
+          "function marked \"no\" ran no changed code in these tests: that is evidence for a laboratory's own "
+          "review, not proof that its behaviour is the same.")
 
 
 def notes(version: str, date: str, commit: str, previous: str | None, section: str, changes: list[FunctionChange],
-          outside: dict, verdicts: dict[str, str], not_covered: list[tuple[str, str]]) -> str:
+          outside: dict, verdicts: dict[str, str], not_covered: list[tuple[str, str]], *, signed: bool = False,
+          other_files: list[str] | tuple = ()) -> str:
+    """The release notes. signed False (no key given): an unsigned candidate, and the notes say so rather than
+    name a tag or a signature that does not exist."""
+    where = f"from commit `{commit}`"
+    if signed:
+        state = f"{where}, tag `{TAG_PREFIX}{version}`, signed by the release key."
+    else:
+        state = f"{where}. **Unsigned candidate**: no tag and no signature were made; it is not a release."
     out = [f"# CloudDiskExplorer {version}", "",
-           f"Released {date}, from commit `{commit}`, tag `{TAG_PREFIX}{version}` (signed). "
+           f"Built {date}, {state} "
            + (f"Changes since `{previous}`." if previous else "The first numbered release."), ""]
     out += ["## Validated functions changed", ""]
     if previous is None:
         out += ["The first release: every function is new. Each function's validation report is in `validation/`, and "
-                "the code its tests ran is in `functions-code.json`, the base the next release is compared with.", ""]
+                f"the code its tests ran is in `{CODE_MAP}`, the base the next release is compared with.", ""]
     else:
-        out += ["A lab accredited to ISO/IEC 17025 must assess each function marked changed before using this release "
-                "for it in casework (ANAB AR 3125 7.2.2.2, note).", "",
+        out += ["A lab accredited to ISO/IEC 17025 must assess each function marked changed (or unknown) before "
+                "using this release for it in casework (ANAB AR 3125 7.2.2.2, note).", "",
                 "| Function | Changed | Validation on this release |", "|---|---|---|"]
         for c in changes:
-            out.append(f"| {c.name} (`{c.id}`) | {'**yes**' if c.changed else 'no'} | {verdicts.get(c.id, '')} |")
+            mark = {"yes": "**yes**", "unknown": "**unknown**", "new": "**new**"}.get(c.verdict, c.verdict)
+            out.append(f"| {c.name} (`{c.id}`) | {mark} | {verdicts.get(c.id, '')} |")
         out.append("")
         for c in changes:
-            if not c.changed:
+            if c.verdict == "no":
                 continue
             out += [f"### {c.name} (`{c.id}`)", ""]
+            if c.status in ("new", "unknown"):
+                out.append(f"- {c.verdict}: {c.why}")
             out += [f"- code: `{d}`" for d in c.definitions]
             out += [f"- module-level code of `{m}`" for m in c.modules]
             out += [f"- library: {lib}" for lib in c.libraries]
+            out += [f"- {r}" for r in c.reach]
+            out += [f"- its tests changed: `{t}`" for t in c.tests]
             out.append("")
+        if outside.get("removed functions"):
+            out += ["### Validated functions removed", ""]
+            out += [f"- `{f}`" for f in outside["removed functions"]] + [""]
         out += ["### Changed code that no validated function's tests ran", ""]
         listed = ([f"- code: `{d}`" for d in outside["definitions"]] + [f"- module-level code of `{m}`" for m in
                   outside["modules"]] + [f"- library: {lib}" for lib in outside["libraries"]])
         out += (listed or ["None."]) + [""]
+        out += ["### Changed files not attributed to a function", ""]
+        out += [f"- `{f}`" for f in other_files] or ["None."]
+        out.append("")
     out += [UNSEEN, ""]
     if previous is None:
         out += ["| Function | Validation on this release |", "|---|---|"]
@@ -267,21 +467,50 @@ def notes(version: str, date: str, commit: str, previous: str | None, section: s
     out += ["Functions with no validation report yet, whose changes are not tracked by function:", ""]
     out += [f"- {name}" for name, _ in not_covered] + [""]
     out += ["## Changes", "", section.strip(), ""]
-    out += ["## Files", "",
-            f"Listed with their SHA-256 in `{SUMS}`, signed in `{SUMS}.sig` by the release key in "
-            "`release/allowed_signers` (docs/releasing.md says how to check them).", ""]
+    files = f"Listed with their SHA-256 in `{SUMS}`"
+    if signed:
+        files += (f", which the release key signs in `{SUMS}.sig`; the tag carries that list's own SHA-256 "
+                  f"(`{BINDING}`), so the tag names this exact set of files. docs/releasing.md says how to check them.")
+    else:
+        files += "; not signed."
+    out += ["## Files", "", files, ""]
     return "\n".join(out)
 
 
-def tag_message(version: str, previous: str | None, section: str, changes: list[FunctionChange]) -> str:
+def tag_message(version: str, previous: str | None, section: str, changes: list[FunctionChange],
+                sums_digest: str) -> str:
     lines = [f"CloudDiskExplorer {version}", ""]
     if previous is None:
         lines.append("The first numbered release.")
     else:
-        changed = [c.id for c in changes if c.changed]
+        changed = [c.id for c in changes if c.verdict == "yes"]
         lines.append(f"Validated functions changed since {previous}: {', '.join(changed) if changed else 'none'}.")
+        for verdict in ("new", "unknown"):
+            these = [c.id for c in changes if c.verdict == verdict]
+            if these:
+                lines.append(f"Validated functions {verdict}: {', '.join(these)}.")
     lines += ["", "Changes:"] + [f"- {h}" for h in headings(section)]
+    lines += ["", f"{BINDING}: {sums_digest}"]
     return "\n".join(lines) + "\n"
+
+
+# -- the manifest ------------------------------------------------------------------------------------------------
+
+def manifest(version: str, commit: str, previous: str | None, previous_commit: str | None, functions: list[str],
+             environment: dict, signed: bool) -> dict:
+    return {"schema": SCHEMA, "version": version, "tag": f"{TAG_PREFIX}{version}", "commit": commit,
+            "previous": previous, "previous_commit": previous_commit, "functions": sorted(functions),
+            "signed": signed, "environment": environment}
+
+
+def required_files(version: str, functions: list[str], legacy: bool = False) -> set[str]:
+    """The files a release folder must hold, besides the two dist files and SHA256SUMS(.sig)."""
+    files = {NOTES, CODE_MAP, "validation/index.json", "validation/pytest.log",
+             *(LEGACY_LOCKS if legacy else LOCKS)}
+    files |= {f"validation/validation-{f}.{suffix}" for f in functions for suffix in ("json", "md")}
+    if not legacy:
+        files.add(MANIFEST)
+    return files
 
 
 # -- checksums and signatures ------------------------------------------------------------------------------------
@@ -307,24 +536,76 @@ def write_sums(folder: Path) -> Path:
     return target
 
 
-def check_sums(folder: Path) -> list[str]:
-    """Problems with folder's files against its SHA256SUMS ([] when every file matches and none is unlisted)."""
-    problems, listed = [], set()
-    for line in (folder / SUMS).read_text(encoding="utf-8").splitlines():
+def _canonical(rel: str) -> bool:
+    """A plain relative POSIX path: no backslash, drive, empty, "." or ".." part, nothing absolute."""
+    if not rel or "\\" in rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or "\0" in rel:
+        return False
+    parts = rel.split("/")
+    return all(p not in ("", ".", "..") for p in parts) and PurePosixPath(rel).as_posix() == rel
+
+
+def _regular(folder: Path, rel: str) -> str | None:
+    """None when rel is a regular file under folder with no symbolic link on the way; else what it is."""
+    path = folder
+    for i, part in enumerate(rel.split("/")):
+        path = path / part
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return "missing"
+        except OSError as e:
+            return f"unreadable ({e.strerror})"
+        if stat.S_ISLNK(mode):
+            return "a symbolic link"
+        last = i == len(rel.split("/")) - 1
+        if last and not stat.S_ISREG(mode):
+            return "not a regular file"
+        if not last and not stat.S_ISDIR(mode):
+            return "missing"
+    return None
+
+
+def read_sums(folder: Path) -> tuple[dict[str, str], list[str]]:
+    """({path: SHA-256}, problems) from folder's SHA256SUMS: every line a checksum of a canonical relative path,
+    each path once."""
+    listed, problems = {}, []
+    try:
+        text = (folder / SUMS).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return {}, [f"{SUMS}: unreadable ({e})"]
+    for line in text.splitlines():
         digest, _, rel = line.partition("  ")
-        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not _canonical(rel):
             problems.append(f"not a checksum line: {line[:80]!r}")
-            continue
-        listed.add(rel)
-        path = folder / rel
-        if not path.is_file():
-            problems.append(f"{rel}: missing")
-        elif sha256(path) != digest:
+        elif rel in listed or rel in (SUMS, SUMS + ".sig"):
+            problems.append(f"{rel}: listed twice" if rel in listed else f"{rel}: lists itself")
+        else:
+            listed[rel] = digest
+    return listed, problems
+
+
+def check_sums(folder: Path) -> list[str]:
+    """Problems with folder's files against its SHA256SUMS ([] when every file matches, none is unlisted, and none
+    is a link or anything but a regular file)."""
+    listed, problems = read_sums(folder)
+    for rel, digest in listed.items():
+        what = _regular(folder, rel)
+        if what is not None:
+            problems.append(f"{rel}: {what}")
+        elif sha256(folder / rel) != digest:
             problems.append(f"{rel}: SHA-256 differs")
-    for path in folder.rglob("*"):
+    for path in sorted(folder.rglob("*")):
         rel = path.relative_to(folder).as_posix()
-        if path.is_file() and rel not in listed and rel not in (SUMS, SUMS + ".sig"):
+        if rel in listed or rel in (SUMS, SUMS + ".sig"):
+            if rel in (SUMS, SUMS + ".sig") and path.is_symlink():
+                problems.append(f"{rel}: a symbolic link")
+            continue
+        if path.is_symlink():
+            problems.append(f"{rel}: a symbolic link, not in {SUMS}")
+        elif path.is_file():
             problems.append(f"{rel}: not in {SUMS}")
+        elif not path.is_dir():
+            problems.append(f"{rel}: not a regular file")
     return problems
 
 
@@ -338,11 +619,81 @@ def sign(file: Path, key: Path, env: dict | None = None) -> Path:
 
 def verify_signature(file: Path, allowed_signers: Path, principal: str = PRINCIPAL) -> tuple[bool, str]:
     """(good, ssh-keygen's message): file's .sig against allowed_signers."""
-    with open(file, "rb") as data:
-        done = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", principal, "-n",
-                               NAMESPACE, "-s", str(file) + ".sig"], stdin=data, capture_output=True, text=True)
+    try:
+        with open(file, "rb") as data:
+            done = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", principal, "-n",
+                                   NAMESPACE, "-s", str(file) + ".sig"], stdin=data, capture_output=True, text=True)
+    except OSError as e:
+        return False, str(e)
     return done.returncode == 0, (done.stdout + done.stderr).strip()
 
+
+def fingerprints(allowed_signers: Path) -> list[str]:
+    """The SHA-256 fingerprint of each key an allowed_signers file names, as `ssh-keygen -l` prints it."""
+    out = []
+    for line in allowed_signers.read_text(encoding="utf-8").splitlines():
+        found = re.search(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]+)", line)
+        if found and not line.lstrip().startswith("#"):
+            done = subprocess.run(["ssh-keygen", "-l", "-f", "-"], input=f"{found.group(1)} {found.group(2)}\n",
+                                  capture_output=True, text=True)
+            fields = done.stdout.split()
+            out.append(f"{fields[1]} ({fields[-1].strip('()')})" if done.returncode == 0 and len(fields) > 2
+                       else f"unreadable key: {found.group(1)}")
+    return out
+
+
+# -- the tag -----------------------------------------------------------------------------------------------------
+
+def tag_problems(repo: Path, tag: str, commit: str, allowed_signers: Path, sums_digest: str | None) -> list[str]:
+    """Problems with tag: it must be an annotated tag object signed by a key allowed_signers names, peel to commit,
+    and (sums_digest given) carry the release's SHA256SUMS digest in its signed message. The tag object is resolved
+    once, by its id, so the object verified is the object read."""
+    try:
+        oid = git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}").strip()
+    except subprocess.CalledProcessError:
+        return [f"tag {tag}: not in the repository"]
+    if git(repo, "cat-file", "-t", oid).strip() != "tag":
+        return [f"tag {tag}: a lightweight tag, not a signed tag object"]
+    problems = []
+    done = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={allowed_signers}",
+                           "verify-tag", oid], cwd=repo, capture_output=True, text=True)
+    if done.returncode != 0:
+        problems.append(f"tag {tag}: {(done.stderr or done.stdout).strip()[-500:]}")
+    peeled = git(repo, "rev-parse", f"{oid}^{{commit}}").strip()
+    if peeled != commit:
+        problems.append(f"tag {tag} is on commit {peeled}, but the release names {commit}")
+    if sums_digest is not None:
+        body = git(repo, "cat-file", "tag", oid)
+        named = re.findall(rf"^{BINDING}: ([0-9a-f]{{64}})$", body, re.M)
+        if named != [sums_digest]:
+            problems.append(f"tag {tag} names SHA256SUMS {named or 'not at all'}, but this folder's is {sums_digest}")
+    return problems
+
+
+def sign_and_tag(repo: Path, sums: Path, tag: str, commit: str, message: str, signing_key: Path,
+                 allowed_signers: Path, env: dict | None = None) -> None:
+    """Sign SHA256SUMS and check the signature, then make the signed tag and check it (its signature, its commit,
+    its SHA256SUMS digest). The tag is made only after the signature checks, and a tag this call made that does
+    not check is deleted again, so a failure leaves no tag to block a retry. Raises RuntimeError on any failure.
+    signing_key: a private key file, or the public key when env names an ssh-agent that holds the private one."""
+    try:
+        sign(sums, signing_key, env)
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"signing {SUMS} failed: {(e.stderr or b'').decode(errors='replace').strip()}") from None
+    good, said = verify_signature(sums, allowed_signers)
+    if not good:
+        raise RuntimeError(f"the signature does not verify: {said}")
+    made = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={signing_key}", "tag", "-s", tag,
+                           "-F", "-", commit], cwd=repo, env=env, input=message, text=True, capture_output=True)
+    if made.returncode != 0:
+        raise RuntimeError(f"git tag failed: {made.stderr.strip()}")
+    problems = tag_problems(repo, tag, commit, allowed_signers, sha256(sums))
+    if problems:
+        subprocess.run(["git", "tag", "-d", tag], cwd=repo, capture_output=True)
+        raise RuntimeError("the new tag does not check, so it was deleted: " + "; ".join(problems))
+
+
+# -- the release folder ------------------------------------------------------------------------------------------
 
 def verdicts(index: dict) -> dict[str, str]:
     return {r["function"]: r["verdict"] for r in index["reports"] if r["file"].endswith(".json")}
@@ -350,3 +701,200 @@ def verdicts(index: dict) -> dict[str, str]:
 
 def load_json(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+ACCEPTED = ("met:", "partly met:")
+
+
+def validation_problems(folder: Path, expected: list[str], code_map: dict | None) -> list[str]:
+    """Problems with folder's validation/: pytest exited 0, each expected function has exactly one JSON and one
+    Markdown report, no other function has one, each report is the file the index hashes, each verdict is "met"
+    or "partly met", and the code map traced code for each function."""
+    try:
+        index = load_json(folder / "validation" / "index.json")
+    except (OSError, ValueError) as e:
+        return [f"validation/index.json: unreadable ({e})"]
+    problems = []
+    if index.get("pytest_exit_status") != 0:
+        problems.append(f"validation: pytest exit status {index.get('pytest_exit_status')}, not 0")
+    seen: dict[tuple[str, str], int] = {}
+    for report in index.get("reports", []):
+        fid, name = report.get("function"), report.get("file", "")
+        suffix = name.rsplit(".", 1)[-1]
+        seen[(fid, suffix)] = seen.get((fid, suffix), 0) + 1
+        if name != f"validation-{fid}.{suffix}" or suffix not in ("json", "md"):
+            problems.append(f"validation: an unexpected report name {name!r}")
+            continue
+        path = folder / "validation" / name
+        if _regular(folder, f"validation/{name}") is not None:
+            problems.append(f"validation/{name}: missing")
+        elif sha256(path) != report.get("sha256"):
+            problems.append(f"validation/{name}: not the report index.json hashes")
+        if not str(report.get("verdict", "")).startswith(ACCEPTED):
+            problems.append(f"validation: {fid}: {report.get('verdict')!r}")
+    for key, count in sorted(seen.items(), key=str):
+        if count > 1:
+            problems.append(f"validation: {key[0]} has {count} {key[1]} reports")
+    ids = {fid for fid, _ in seen}
+    for fid in sorted(set(expected) - ids):
+        problems.append(f"validation: no report for {fid}")
+    for fid in sorted(ids - set(expected)):
+        problems.append(f"validation: a report for {fid}, which is not a function of this release")
+    for fid in sorted(set(expected)):
+        if {(fid, "json"), (fid, "md")} - set(seen) and fid in ids:
+            problems.append(f"validation: {fid} lacks its JSON or Markdown report")
+    if code_map is not None:
+        functions = code_map.get("functions", {})
+        if set(functions) != set(expected):
+            problems.append(f"{CODE_MAP}: functions {sorted(functions)} are not {sorted(expected)}")
+        for fid in sorted(set(functions) & set(expected)):
+            if not functions[fid].get("code"):
+                problems.append(f"{CODE_MAP}: {fid} has no traced code")
+    return problems
+
+
+def dist_problems(folder: Path, version: str, commit: str, repo: Path) -> list[str]:
+    """The wheel and the sdist: exactly one of each, named for version; the wheel stamped with commit, clean; and
+    every file of the cdexp package in each one the same bytes as the commit's. Nothing in them is run."""
+    dist = folder / "dist"
+    wheels, sdists = sorted(dist.glob("*.whl")), sorted(dist.glob("*.tar.gz"))
+    others = sorted(p.name for p in dist.iterdir() if p not in (*wheels, *sdists)) if dist.is_dir() else []
+    problems = [f"dist/{n}: not a wheel or an sdist" for n in others]
+    if len(wheels) != 1 or len(sdists) != 1:
+        return problems + [f"dist: {len(wheels)} wheels and {len(sdists)} sdists, not one of each"]
+    wheel, sdist = wheels[0], sdists[0]
+    if not wheel.name.startswith(f"{DIST}-{version}-"):
+        problems.append(f"dist/{wheel.name}: not the wheel of {version}")
+    if sdist.name != f"{DIST}-{version}.tar.gz":
+        problems.append(f"dist/{sdist.name}: not the sdist of {version}")
+    try:
+        tree = _package_at(repo, commit)
+    except subprocess.CalledProcessError:
+        return problems + [f"commit {commit}: not in the repository"]
+    try:
+        with zipfile.ZipFile(wheel) as z:
+            members = {n: z.read(n) for n in z.namelist() if n.startswith("cdexp/") and not n.endswith("/")}
+    except (OSError, zipfile.BadZipFile) as e:
+        return problems + [f"dist/{wheel.name}: unreadable ({e})"]
+    try:
+        stamp = json.loads(members.pop("cdexp/_build.json"))
+    except (KeyError, ValueError):
+        stamp = None
+    if stamp != {"commit": commit, "dirty": False}:
+        problems.append(f"dist/{wheel.name}: its build stamp is {stamp}, not commit {commit}, clean")
+    problems += [f"dist/{wheel.name}: {p}" for p in _same_files(members, tree)]
+    prefix = f"{DIST}-{version}/"
+    try:
+        with tarfile.open(sdist, "r:gz") as t:
+            info = {m.name: m for m in t.getmembers()}
+            pkg = info.get(prefix + "PKG-INFO")
+            meta = t.extractfile(pkg).read().decode("utf-8", "replace") if pkg and pkg.isfile() else ""
+            files = {n[len(prefix):]: t.extractfile(m).read() for n, m in info.items()
+                     if n.startswith(prefix + "cdexp/") and m.isfile()}
+            links = [n for n, m in info.items() if not (m.isfile() or m.isdir())]
+    except (OSError, tarfile.TarError) as e:
+        return problems + [f"dist/{sdist.name}: unreadable ({e})"]
+    if not re.search(rf"^Version: {re.escape(version)}$", meta, re.M):
+        problems.append(f"dist/{sdist.name}: its PKG-INFO does not say Version: {version}")
+    if links:
+        problems.append(f"dist/{sdist.name}: holds links or special files ({len(links)})")
+    files.pop("cdexp/_build.json", None)
+    problems += [f"dist/{sdist.name}: {p}" for p in _same_files(files, tree)]
+    return problems
+
+
+def _package_at(repo: Path, commit: str) -> dict[str, bytes]:
+    """{path: bytes} of every file under cdexp/ at commit (git archive: one read, nothing checked out)."""
+    data = git_bytes(repo, "archive", "--format=tar", commit, "cdexp")
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+
+
+def _same_files(shipped: dict[str, bytes], tree: dict[str, bytes]) -> list[str]:
+    problems = [f"{n}: not in the commit" for n in sorted(set(shipped) - set(tree))]
+    problems += [f"{n}: missing (in the commit)" for n in sorted(set(tree) - set(shipped))]
+    problems += [f"{n}: differs from the commit" for n in sorted(set(shipped) & set(tree)) if shipped[n] != tree[n]]
+    return problems[:20] + ([f"and {len(problems) - 20} more"] if len(problems) > 20 else [])
+
+
+@dataclass
+class Checked:
+    """What verify_folder found: the release's version, commit and format, and every problem."""
+    problems: list[str]
+    version: str | None = None
+    commit: str | None = None
+    legacy: bool = False
+    manifest: dict | None = None
+
+
+def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
+    """Check a release folder against the repository: the signature over SHA256SUMS first (nothing else in the
+    folder is read before it checks), then every file against SHA256SUMS, the files a release must hold, the
+    manifest, the signed tag (on the manifest's commit, naming this SHA256SUMS), the wheel and sdist (stamped with
+    and built from that commit), the locks (the commit's own), and the validation reports. Nothing in the folder
+    is run.
+
+    A folder with no release.json is the legacy format of 0.1.0: its commit is read from the signed notes, and its
+    tag names the commit but not the file set (it has no Release-SHA256SUMS), which the result's legacy says."""
+    folder = Path(folder)
+    sums = folder / SUMS
+    for name in (SUMS, SUMS + ".sig"):
+        what = _regular(folder, name)
+        if what is not None:
+            return Checked([f"{name}: {what}"])
+    good, said = verify_signature(sums, allowed_signers)
+    if not good:
+        return Checked([f"{SUMS}.sig: {said}"])
+    problems = check_sums(folder)
+    if problems:
+        return Checked(problems)
+    listed, _ = read_sums(folder)
+    legacy = MANIFEST not in listed
+    result = Checked([], legacy=legacy)
+    try:
+        if legacy:
+            text = (folder / NOTES).read_text(encoding="utf-8")
+            title = re.match(rf"# CloudDiskExplorer ({VERSION.pattern})\n", text)
+            commit = re.search(r"from commit `([0-9a-f]{40})`", text)
+            if title is None or commit is None:
+                return Checked([f"{NOTES}: no version and commit in the legacy form"], legacy=True)
+            result.version, result.commit = title.group(1), commit.group(1)
+            functions = sorted(verdicts(load_json(folder / "validation" / "index.json")))
+        else:
+            data = load_json(folder / MANIFEST)
+            result.manifest = data
+            if (data.get("schema") != SCHEMA or not isinstance(data.get("version"), str)
+                    or not VERSION.fullmatch(data["version"]) or data.get("tag") != f"{TAG_PREFIX}{data['version']}"
+                    or not HEX40.fullmatch(str(data.get("commit"))) or data.get("signed") is not True
+                    or not isinstance(data.get("functions"), list)):
+                return Checked([f"{MANIFEST}: not a signed release manifest of schema {SCHEMA}"], manifest=data)
+            result.version, result.commit, functions = data["version"], data["commit"], data["functions"]
+        code_map = load_json(folder / CODE_MAP) if (folder / CODE_MAP).is_file() else None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        result.problems.append(f"the release's own files are unreadable: {e}")
+        return result
+    have = set(listed)
+    need = required_files(result.version, functions, legacy)
+    result.problems += [f"{n}: missing (a release must hold it)" for n in sorted(need - have)]
+    extra = {n for n in have - need if not n.startswith("dist/")}
+    result.problems += [f"{n}: not a file a release holds" for n in sorted(extra)]
+    tag = f"{TAG_PREFIX}{result.version}"
+    result.problems += tag_problems(repo, tag, result.commit, allowed_signers, None if legacy else sha256(sums))
+    if not _exists(repo, result.commit):
+        result.problems.append(f"commit {result.commit}: not in the repository")
+        return result
+    result.problems += dist_problems(folder, result.version, result.commit, repo)
+    for name in (LEGACY_LOCKS if legacy else LOCKS):
+        try:
+            committed = git_bytes(repo, "show", f"{result.commit}:{name}")
+        except subprocess.CalledProcessError:
+            result.problems.append(f"{name}: not in commit {result.commit}")
+            continue
+        if (folder / name).is_file() and (folder / name).read_bytes() != committed:
+            result.problems.append(f"{name}: not the lock in commit {result.commit}")
+    result.problems += validation_problems(folder, functions, code_map)
+    return result
+
+
+def _exists(repo: Path, rev: str) -> bool:
+    return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=repo, capture_output=True).returncode == 0

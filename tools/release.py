@@ -2,14 +2,19 @@
 
     python tools/release.py prepare VERSION          set the version, date the CHANGELOG section, write the locks
     (commit that as "Release VERSION")
-    python tools/release.py build VERSION --out DIR [--key op://Agents/ITEM]
-                                                     validate in a clean environment from the locks, build, write
-                                                     the notes and checksums, sign them, make the signed tag
-    python tools/release.py verify DIR               check a release folder's checksums, signature and tag
+    python tools/release.py build VERSION --out DIR --previous PREVIOUS_DIR [--key op://Agents/ITEM]
+                                                     validate in a clean environment from the locks, build with a
+                                                     hash-locked backend, test the wheel, write the notes, manifest
+                                                     and checksums, sign them, make the signed tag, check it all,
+                                                     and only then move the folder to DIR
+    python tools/release.py verify DIR [--signers FILE]
+                                                     check a release folder: signature, files, tag, wheel, locks,
+                                                     validation
     python tools/release.py next VERSION             open the next development version after VERSION
 
 The signing key's private half never touches disk: `build` loads it from 1Password (op-agents) into an ssh-agent of
-its own, which it stops when done. Without --key it makes everything but the signature and the tag.
+its own, which it stops when done. Without --key it makes an unsigned candidate: no signature and no tag, and its
+notes say so.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -30,7 +36,7 @@ sys.path.insert(0, str(ROOT))
 
 from cdexp import release as R  # noqa: E402
 
-LOCK, TEST_LOCK = "requirements.lock", "requirements-test.lock"
+LOCK, TEST_LOCK, BUILD_LOCK = R.LOCKS
 SIGNERS = ROOT / "release" / "allowed_signers"
 PUBLIC_KEY = ROOT / "release" / "release-key.pub"
 # runtime extras in the lock; "dev" (the test tools) only in the test lock
@@ -64,11 +70,24 @@ def set_version(version: str) -> None:
                     encoding="utf-8")
 
 
+def build_requires() -> list[str]:
+    """pyproject's [build-system] requires: what the wheel and sdist are built with, locked in BUILD_LOCK."""
+    import tomllib
+
+    with open(ROOT / "pyproject.toml", "rb") as f:
+        return list(tomllib.load(f)["build-system"]["requires"])
+
+
 def compile_locks() -> None:
-    common = ["uv", "pip", "compile", "pyproject.toml", "--universal", "--generate-hashes", "--quiet",
-              "--python-version", LOCK_PYTHON, "--no-header"]
-    run(*common, *[x for e in EXTRAS for x in ("--extra", e)], "-o", LOCK)
-    run(*common, *[x for e in (*EXTRAS, "dev") for x in ("--extra", e)], "-c", LOCK, "-o", TEST_LOCK)
+    common = ["uv", "pip", "compile", "--universal", "--generate-hashes", "--quiet", "--python-version", LOCK_PYTHON,
+              "--no-header"]
+    run(*common, "pyproject.toml", *[x for e in EXTRAS for x in ("--extra", e)], "-o", LOCK)
+    run(*common, "pyproject.toml", *[x for e in (*EXTRAS, "dev") for x in ("--extra", e)], "-c", LOCK, "-o",
+        TEST_LOCK)
+    with tempfile.TemporaryDirectory() as folder:
+        wanted = Path(folder) / "build-requires.in"
+        wanted.write_text("\n".join(build_requires()) + "\n", encoding="utf-8")
+        run(*common, wanted, "-o", BUILD_LOCK)
 
 
 def prepare(version: str) -> None:
@@ -90,7 +109,7 @@ def prepare(version: str) -> None:
     changelog.write_text(text[:heading.start()] + f"## {version} ({today})" + text[heading.end():], encoding="utf-8")
     set_version(version)
     compile_locks()
-    print(f"prepared {version}: review the diff, run the full test suite, then `git add {LOCK} {TEST_LOCK}` and "
+    print(f"prepared {version}: review the diff, run the full test suite, then `git add {' '.join(R.LOCKS)}` and "
           f"commit everything as \"Release {version}\"")
 
 
@@ -109,7 +128,7 @@ def next_version(version: str) -> None:
 class Agent:
     """An ssh-agent of our own holding the release key from 1Password, stopped on exit."""
 
-    def __init__(self, reference: str, work: Path | None = None):
+    def __init__(self, reference: str):
         # a socket path must be short (about 100 bytes): a folder of its own under /tmp, private to this user
         base = "/tmp" if os.name != "nt" and os.path.isdir("/tmp") else None
         self.folder = Path(tempfile.mkdtemp(prefix="cdexp-agent-", dir=base))
@@ -139,124 +158,214 @@ class Agent:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def build(version: str, out: Path, key: str | None) -> None:
+def baseline(version: str, head: str, previous: str | None, previous_dir: Path | None,
+             without_previous: bool) -> tuple[str | None, dict | None]:
+    """(the previous release's commit, its code map) once both are authenticated: its folder checks in full
+    (verify_folder), it is the folder of the previous tag, and that tag's commit is an ancestor of head. Without a
+    folder (--without-previous), the tag alone is checked, and the code map is None: every function is unknown."""
+    if previous is None:
+        if previous_dir is not None:
+            raise SystemExit(f"{version} is the first release: there is no previous folder to give")
+        return None, None
+    if previous_dir is None:
+        if not without_previous:
+            raise SystemExit(f"give --previous DIR, the release folder of {previous} (the base the functions are "
+                             "compared with), or --without-previous to mark every function unknown")
+        commit = R.git(ROOT, "rev-parse", f"refs/tags/{previous}^{{commit}}").strip()
+        problems = R.tag_problems(ROOT, previous, commit, SIGNERS, None)
+        code_map = None
+    else:
+        checked = R.verify_folder(previous_dir, ROOT, SIGNERS)
+        problems = list(checked.problems)
+        if f"{R.TAG_PREFIX}{checked.version}" != previous:
+            problems.append(f"{previous_dir} is the folder of {checked.version}, not of {previous}")
+        commit = checked.commit
+        code_map = R.load_json(previous_dir / R.CODE_MAP) if not problems else None
+    if not problems and subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=ROOT).returncode:
+        problems.append(f"{previous} ({commit[:12]}) is not an ancestor of the release commit")
+    if problems:
+        raise SystemExit("the previous release does not check:\n  " + "\n  ".join(problems))
+    return commit, code_map
+
+
+def other_files(paths: list[str]) -> list[str]:
+    """Changed files the attribution cannot see that bear on behaviour or on the evidence: everything but cdexp's
+    Python files and the prose (docs/, top-level Markdown)."""
+    return [p for p in paths if not (p.startswith("cdexp/") and p.endswith(".py"))
+            and not p.startswith("docs/") and not ("/" not in p and p.endswith(".md"))]
+
+
+def environment(tree: Path) -> dict:
+    def said(*args) -> str:
+        done = subprocess.run(list(args), capture_output=True, text=True)
+        return (done.stdout or done.stderr).strip().splitlines()[0] if done.returncode == 0 else "unknown"
+
+    built_with = R.locked_versions((tree / BUILD_LOCK).read_text(encoding="utf-8"))
+    return {"python": platform.python_version(), "implementation": platform.python_implementation(),
+            "platform": platform.platform(), "uv": said("uv", "--version"), "git": said("git", "--version"),
+            "build_backend": {d: built_with[d] for d in sorted(built_with)}}
+
+
+def build(version: str, out: Path, key: str | None, previous_dir: Path | None, without_previous: bool) -> None:
     R.parse_version(version)
     clean_tree()
     if pyproject_version() != version:
         raise SystemExit(f"pyproject.toml says {pyproject_version()}: run prepare and commit it first")
     head = R.git(ROOT, "rev-parse", "HEAD").strip()
-    if f"{R.TAG_PREFIX}{version}" in R.release_tags(ROOT):
-        raise SystemExit(f"{R.TAG_PREFIX}{version} exists")
+    tag = f"{R.TAG_PREFIX}{version}"
+    if tag in R.release_tags(ROOT):
+        raise SystemExit(f"{tag} exists")
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     section = R.changelog_section(changelog, version)
     date = re.search(rf"^## {re.escape(version)} \((\d{{4}}-\d{{2}}-\d{{2}})\)", changelog, re.M)
     if date is None:
         raise SystemExit(f"CHANGELOG.md's '## {version}' heading has no (YYYY-MM-DD) date")
     out = out.resolve()
-    if out.exists() and any(out.iterdir()):
-        raise SystemExit(f"{out} is not empty")
-    out.mkdir(parents=True, exist_ok=True)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise SystemExit(f"{out} is not an empty folder")
+    if not (ROOT / BUILD_LOCK).is_file():
+        raise SystemExit(f"{BUILD_LOCK} is missing: run prepare, which writes it")
     previous = R.previous_tag(ROOT, version)
+    previous_commit, old_map = baseline(version, head, previous, previous_dir and previous_dir.resolve(),
+                                        without_previous)
     work = Path(tempfile.mkdtemp(prefix="cdexp-release-"))
-    tree, venv = work / "tree", work / "venv"
+    tree, venv, stage = work / "tree", work / "venv", work / "release"
+    stage.mkdir()
+    made_tag = False
     try:
         # the release commit, alone: a worktree of it, and an environment made from its locks only
         run("git", "worktree", "add", "--detach", tree, head)
         run("uv", "venv", "--quiet", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", venv)
         python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         run("uv", "pip", "sync", "--quiet", "--python", python, "--require-hashes", tree / TEST_LOCK)
-        run("uv", "pip", "install", "--quiet", "--python", python, "--no-deps", "-e", tree)
+        run("uv", "pip", "install", "--quiet", "--python", python, "--no-deps", "--build-constraints",
+            tree / BUILD_LOCK, "-e", tree)
         print(f"validating {head[:12]} in a clean environment from {TEST_LOCK}")
         script = ("import sys, json; from pathlib import Path; from cdexp import validation as v; "
                   "i = v.run(None, Path(sys.argv[1]), temp=Path(sys.argv[2]), code_map=Path(sys.argv[3])); "
-                  "print(json.dumps(i['pytest_exit_status']))")
-        run(python, "-c", script, out / "validation", work, out / "functions-code.json", cwd=tree)
-        index = R.load_json(out / "validation" / "index.json")
+                  "print(json.dumps({'functions': {f.id: f.name for f in v.FUNCTIONS}, "
+                  "'not_covered': [list(x) for x in v.NOT_COVERED]}))")
+        said = json.loads(run(python, "-c", script, stage / "validation", work, stage / R.CODE_MAP, cwd=tree,
+                              capture=True).strip().splitlines()[-1])
+        names, not_covered = said["functions"], [tuple(x) for x in said["not_covered"]]
+        code_map = R.load_json(stage / R.CODE_MAP)
+        problems = R.validation_problems(stage, sorted(names), code_map)
+        if problems:
+            log = (stage / "validation" / "pytest.log").read_text(encoding="utf-8", errors="replace")
+            raise SystemExit("validation does not pass:\n  " + "\n  ".join(problems)
+                             + "\nthe end of pytest.log:\n" + log[-4000:])
+        index = R.load_json(stage / "validation" / "index.json")
         verdicts = R.verdicts(index)
-        failed = {f: v for f, v in verdicts.items() if v.startswith("not met")}
-        if failed:
-            raise SystemExit(f"validation failed: {failed}; see {out / 'validation' / 'pytest.log'}")
-        # the wheel from the tree, not from the sdist: only there does the build hook see the commit it stamps
-        run("uv", "build", "--quiet", "--sdist", "--out-dir", out / "dist", cwd=tree)
-        run("uv", "build", "--quiet", "--wheel", "--out-dir", out / "dist", cwd=tree)
-        (out / "dist" / ".gitignore").unlink(missing_ok=True)
-        check_wheel(out / "dist", head)
-        for name in (LOCK, TEST_LOCK):
-            shutil.copy2(tree / name, out / name)
+        # built with the backend BUILD_LOCK pins, by hash; the wheel from the tree, not from the sdist: only there
+        # does the build hook see the commit it stamps
+        for kind in ("--sdist", "--wheel"):
+            run("uv", "build", "--quiet", kind, "--out-dir", stage / "dist", "--build-constraints", tree / BUILD_LOCK,
+                "--require-hashes", cwd=tree)
+        (stage / "dist" / ".gitignore").unlink(missing_ok=True)
+        for name in R.LOCKS:
+            shutil.copy2(tree / name, stage / name)
+        problems = R.dist_problems(stage, version, head, ROOT)
+        if problems:
+            raise SystemExit("the built files are not the release commit's:\n  " + "\n  ".join(problems))
+        test_wheel(work, tree, stage, version, head)
         # what changed since the last release
-        code_map = R.load_json(out / "functions-code.json")
-        from cdexp import validation
-
-        names = {f.id: f.name for f in validation.FUNCTIONS}
         if previous:
-            lines = R.changed_lines(ROOT, previous, head)
-            changes = R.changed_definitions(ROOT, head, lines)
+            ranges = R.changed_ranges(ROOT, previous_commit, head)
+            new_changes = R.changed_definitions(ROOT, head, R.side(ranges, "new"))
+            old_changes = R.changed_definitions(ROOT, previous_commit, R.side(ranges, "old"))
             try:
-                old_lock = R.locked_versions(R.git(ROOT, "show", f"{previous}:{LOCK}"))
+                old_lock = R.git(ROOT, "show", f"{previous_commit}:{LOCK}")
             except subprocess.CalledProcessError:
-                old_lock = {}
-            found, outside = R.functions_changed(code_map, changes, old_lock,
-                                                 R.locked_versions((tree / LOCK).read_text(encoding="utf-8")), names)
+                raise SystemExit(f"{previous} has no {LOCK}: the libraries cannot be compared") from None
+            libraries = R.library_changes(old_lock, (tree / LOCK).read_text(encoding="utf-8"))
+            paths = R.changed_files(ROOT, previous_commit, head)
+            new_names = R.identities(ROOT, head, code_map_files(code_map))
+            old_names = R.identities(ROOT, previous_commit, code_map_files(old_map)) if old_map else {}
+            found, outside = R.functions_changed(
+                code_map, new_changes, libraries, names, old_map=old_map, old_changes=old_changes,
+                old_names=old_names, new_names=new_names, changed_tests={p for p in paths if p.startswith("tests/")},
+                baseline=old_map is not None)
+            unattributed = other_files(paths)
         else:
-            found, outside = [], {"definitions": [], "modules": [], "libraries": []}
-        (out / "RELEASE-NOTES.md").write_text(
-            R.notes(version, date.group(1), head, previous, section, found, outside, verdicts,
-                    validation.NOT_COVERED), encoding="utf-8")
-        message = R.tag_message(version, previous, section, found)
-        sums = R.write_sums(out)
-        if key is None:
-            print(f"built {out} (unsigned: no --key); no tag made")
+            found, outside, unattributed = [], {}, []
+        signed = key is not None
+        (stage / R.NOTES).write_text(
+            R.notes(version, date.group(1), head, previous, section, found, outside, verdicts, not_covered,
+                    signed=signed, other_files=unattributed), encoding="utf-8")
+        manifest = R.manifest(version, head, previous, previous_commit, sorted(names), environment(tree), signed)
+        (stage / R.MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        sums = R.write_sums(stage)
+        if not signed:
+            problems = R.check_sums(stage)
+            if problems:
+                raise SystemExit("the folder does not check:\n  " + "\n  ".join(problems))
+            promote(stage, out)
+            print(f"built {out}: an unsigned candidate (no --key): no signature and no tag")
             return
-        with Agent(key, work) as env:
-            R.sign(sums, PUBLIC_KEY, env)
-            tag =subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={PUBLIC_KEY}", "tag", "-s",
-                                  f"{R.TAG_PREFIX}{version}", "-F", "-", head], cwd=ROOT, env=env, input=message,
-                                 text=True, capture_output=True)
-            if tag.returncode != 0:
-                raise SystemExit(f"git tag failed: {tag.stderr.strip()}")
-        good, said = R.verify_signature(sums, SIGNERS)
-        if not good:
-            raise SystemExit(f"the signature does not verify: {said}")
-        print(f"built and signed {out}; tag {R.TAG_PREFIX}{version} made (not pushed)")
+        message = R.tag_message(version, previous, section, found, R.sha256(sums))
+        with Agent(key) as env:
+            try:
+                R.sign_and_tag(ROOT, sums, tag, head, message, PUBLIC_KEY, SIGNERS, env)
+            except RuntimeError as e:
+                raise SystemExit(str(e)) from None
+        made_tag = True
+        checked = R.verify_folder(stage, ROOT, SIGNERS)
+        if checked.problems:
+            raise SystemExit("the signed release does not check:\n  " + "\n  ".join(checked.problems))
+        promote(stage, out)
+        made_tag = False
+        print(f"built and signed {out}; tag {tag} made (not pushed)")
     finally:
+        if made_tag:                         # made here, and the folder did not check: no release is left behind
+            subprocess.run(["git", "tag", "-d", tag], cwd=ROOT, capture_output=True)
+            print(f"deleted the tag {tag} this build made")
         if tree.exists():
             subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, check=False)
         shutil.rmtree(work, ignore_errors=True)
 
 
-def check_wheel(dist: Path, head: str) -> None:
-    """The wheel must name the release commit, clean: what `cdexp --version` and every output stamp."""
-    import zipfile
-
-    wheels = list(dist.glob("*.whl"))
-    if len(wheels) != 1:
-        raise SystemExit(f"expected one wheel in {dist}, found {len(wheels)}")
-    with zipfile.ZipFile(wheels[0]) as z:
-        try:
-            stamp = json.loads(z.read("cdexp/_build.json"))
-        except KeyError:
-            raise SystemExit("the wheel has no cdexp/_build.json: it would not name its commit") from None
-    if stamp != {"commit": head, "dirty": False}:
-        raise SystemExit(f"the wheel's build stamp is {stamp}, not the release commit {head}, clean")
+def code_map_files(code_map: dict) -> set[str]:
+    return {f for entry in code_map["functions"].values() for f in entry["code"]}
 
 
-def verify(folder: Path) -> int:
-    folder = folder.resolve()
-    problems = R.check_sums(folder)
-    good, said = R.verify_signature(folder / R.SUMS, SIGNERS)
-    if not good:
-        problems.append(f"{R.SUMS}.sig: {said}")
-    title = (folder / "RELEASE-NOTES.md").read_text(encoding="utf-8").splitlines()[0]
-    version = title.rsplit(" ", 1)[-1]
-    tag = f"{R.TAG_PREFIX}{version}"
-    done = subprocess.run(["git", "-c", f"gpg.ssh.allowedSignersFile={SIGNERS}", "tag", "-v", tag], cwd=ROOT,
-                          capture_output=True, text=True)
-    if done.returncode != 0:
-        problems.append(f"tag {tag}: {(done.stderr or done.stdout).strip()[-500:]}")
-    print(f"{folder}: {'good' if not problems else 'NOT good'}")
-    for p in problems:
+def test_wheel(work: Path, tree: Path, stage: Path, version: str, head: str) -> None:
+    """Install the built wheel (not the tree) in a new environment from the runtime lock, and ask it its version:
+    it must name the release commit."""
+    venv = work / "wheel-venv"
+    run("uv", "venv", "--quiet", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", venv)
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    run("uv", "pip", "sync", "--quiet", "--python", python, "--require-hashes", tree / LOCK)
+    wheel = next((stage / "dist").glob("*.whl"))
+    run("uv", "pip", "install", "--quiet", "--python", python, "--no-deps", wheel)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    said = run(python, "-I", "-m", "cdexp", "--version", cwd=work, env=env, capture=True).strip()
+    if f"{version}+g{head[:8]}" not in said:
+        raise SystemExit(f"the installed wheel says {said!r}, not {version}+g{head[:8]}")
+
+
+def promote(stage: Path, out: Path) -> None:
+    """Move the finished folder to out: a build that stops earlier leaves out as it was."""
+    if out.exists():
+        out.rmdir()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(stage), str(out))
+
+
+def verify(folder: Path, signers: Path) -> int:
+    print(f"signers: {signers}")
+    for line in R.fingerprints(signers):
+        print(f"  key {line}")
+    print("  (compare with the fingerprint published in docs/releasing.md and on the owner's GitHub and Forgejo "
+          "signing keys)")
+    checked = R.verify_folder(folder.resolve(), ROOT, signers)
+    state = "good" if not checked.problems else "NOT good"
+    print(f"{folder}: {state}" + (f" ({checked.version}, commit {checked.commit})" if checked.version else ""))
+    if checked.legacy and checked.version:
+        print("  legacy format (0.1.0): the tag names the commit, but not this set of files (no "
+              f"{R.BINDING}); every file is still checked against the signed {R.SUMS} and the commit")
+    for p in checked.problems:
         print("  " + p)
-    return 1 if problems else 0
+    return 1 if checked.problems else 0
 
 
 def main() -> int:
@@ -267,15 +376,22 @@ def main() -> int:
     b.add_argument("version")
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--key", help="the release key's 1Password item, op://VAULT/ITEM")
-    sub.add_parser("verify").add_argument("folder", type=Path)
+    b.add_argument("--previous", type=Path, help="the previous release's folder: the base the functions are "
+                   "compared with (checked in full first)")
+    b.add_argument("--without-previous", action="store_true",
+                   help="no previous folder: every function's change is marked unknown")
+    v = sub.add_parser("verify")
+    v.add_argument("folder", type=Path)
+    v.add_argument("--signers", type=Path, default=SIGNERS,
+                   help="an allowed_signers file you trust (default: this checkout's release/allowed_signers)")
     sub.add_parser("next").add_argument("version")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.version)
     elif args.command == "build":
-        build(args.version, args.out, args.key)
+        build(args.version, args.out, args.key, args.previous, args.without_previous)
     elif args.command == "verify":
-        return verify(args.folder)
+        return verify(args.folder, args.signers.resolve())
     else:
         next_version(args.version)
     return 0

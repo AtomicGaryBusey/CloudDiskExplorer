@@ -797,8 +797,9 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
 
 
 def code_by_function(chosen: list[Function], extra: dict, traced: dict) -> dict:
-    """{function id: {"code": {file: [[first line, name]]}, "libraries": {distribution: version}}}: what the tests
-    of each function's test files ran. A test file, not a test: a module-scoped fixture runs inside the first test
+    """{function id: {"code": {file: [[first line, name]]}, "libraries": {distribution: version}, "test_files":
+    [file]}}: what the tests of each function's test files ran, and those files (a release marks a function
+    changed when one of them changes). A test file, not a test: a module-scoped fixture runs inside the first test
     that asks for it, and that may be another function's, so a function is given everything its test files' cited
     tests ran (more, never less)."""
     out = {}
@@ -813,7 +814,8 @@ def code_by_function(chosen: list[Function], extra: dict, traced: dict) -> dict:
                 code.setdefault(file, set()).add((line, name))
             libraries.update(ran["libraries"])
         out[function.id] = {"code": {f: sorted(v) for f, v in sorted(code.items())},
-                            "libraries": {d: traced["versions"].get(d) for d in sorted(libraries)}}
+                            "libraries": {d: traced["versions"].get(d) for d in sorted(libraries)},
+                            "test_files": sorted(files)}
     return out
 
 

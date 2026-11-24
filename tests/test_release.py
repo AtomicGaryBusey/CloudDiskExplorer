@@ -101,6 +101,8 @@ def test_a_change_is_placed_in_every_definition_around_it(tmp_path):
     lines = R.changed_lines(repo, base, head)
     assert lines["cdexp/gone.py"] is None and "cdexp/same.py" not in lines
     what = R.changed_definitions(repo, head, lines)
+    ranges = R.changed_ranges(repo, head, _commit(repo, {"cdexp/new.py": "N = 1\n"}, "added"))
+    assert R.side(ranges, "new") == {"cdexp/new.py": [(1, 1)]} and R.side(ranges, "old") == {}
     assert what["cdexp/m.py"]["module"] is True
     assert {name for _, name in what["cdexp/m.py"]["definitions"]} == {"cached", "cached.<locals>.inner", "Reader"}
     assert what["cdexp/gone.py"] == {"definitions": set(), "module": True, "removed": True}
@@ -115,14 +117,15 @@ def test_only_the_functions_whose_tests_ran_changed_code_are_marked(tmp_path):
         "a": {"code": {"cdexp/m.py": [[5, "plain"]]}, "libraries": {"dissect.ntfs": "3.16"}},
         "b": {"code": {"cdexp/m.py": [[9, "cached"]]}, "libraries": {"dissect.fat": "3.13"}},
         "c": {"code": {}, "libraries": {}}}}
-    old = {"dissect-ntfs": "3.16", "dissect-fat": "3.12", "requests": "2.0"}
-    new = {"dissect-ntfs": "3.16", "dissect-fat": "3.13", "requests": "2.1"}
-    found, outside = R.functions_changed(code_map, changes, old, new, {"a": "A", "b": "B", "c": "C"})
+    old = _lock({"dissect-ntfs": "3.16", "dissect-fat": "3.12", "requests": "2.0"})
+    new = _lock({"dissect-ntfs": "3.16", "dissect-fat": "3.13", "requests": "2.1"})
+    found, outside = R.functions_changed(code_map, changes, R.library_changes(old, new), {"a": "A", "b": "B", "c": "C"})
     by = {c.id: c for c in found}
     assert by["a"].definitions == ["cdexp/m.py: plain"] and not by["a"].libraries
     assert by["b"].definitions == [] and by["b"].libraries == ["dissect-fat 3.12 -> 3.13"]
-    assert not by["c"].changed
-    assert outside == {"definitions": [], "modules": [], "libraries": ["requests 2.0 -> 2.1"]}
+    assert not by["c"].changed and by["c"].verdict == "no"
+    assert outside == {"definitions": [], "modules": [], "libraries": ["requests 2.0 -> 2.1"],
+                       "removed functions": []}
 
 
 def test_changed_code_no_function_ran_is_listed_on_its_own(tmp_path):
@@ -131,16 +134,48 @@ def test_changed_code_no_function_ran_is_listed_on_its_own(tmp_path):
     head = _commit(repo, {"cdexp/other.py": "Z = 2\n\n\ndef f():\n    return Z + 1\n"}, "two")
     changes = R.changed_definitions(repo, head, R.changed_lines(repo, base, head))
     code_map = {"functions": {"a": {"code": {"cdexp/m.py": [[5, "plain"]]}, "libraries": {}}}}
-    found, outside = R.functions_changed(code_map, changes, {}, {}, {})
+    found, outside = R.functions_changed(code_map, changes, {}, {})
     assert not found[0].changed
     assert outside["definitions"] == ["cdexp/other.py: f"] and outside["modules"] == ["cdexp/other.py"]
 
 
+def _lock(versions: dict[str, str], digest: str = "a") -> str:
+    """A lock in uv's hashed form, one entry per package."""
+    return "".join(f"{name}=={version} \\\n    --hash=sha256:{digest * 64}\n    # via x\n"
+                   for name, version in versions.items())
+
+
+H1, H2 = "1" * 64, "2" * 64
+
+
 def test_locked_versions_read_uv_s_hashed_lock():
-    text = ("dissect-ntfs==3.16 \\\n    --hash=sha256:abc\n"
-            "boto3[crt]==1.40.1 ; python_full_version >= '3.10' \\\n    --hash=sha256:def\n"
-            "    # via cloud-disk-explorer\nTzdata==2025.2\n")
+    text = (f"dissect-ntfs==3.16 \\\n    --hash=sha256:{H1}\n"
+            f"boto3[crt]==1.40.1 ; python_full_version >= '3.10' \\\n    --hash=sha256:{H2}\n"
+            f"    # via cloud-disk-explorer\nTzdata==2025.2\n")
     assert R.locked_versions(text) == {"dissect-ntfs": "3.16", "boto3": "1.40.1", "tzdata": "2025.2"}
+
+
+def test_a_lock_keeps_each_entry_under_its_marker():
+    """uv's universal lock names a package once per marker (pillow 12 for Python < 3.11, 13 for later): each entry
+    is kept and compared whole, so a change to the one for older Pythons, or to a hash alone, is seen."""
+    old = (f"pillow==12.3.0 ; python_full_version < '3.11' \\\n    --hash=sha256:{H1}\n"
+           f"pillow==13.0.0 ; python_full_version >= '3.11' \\\n    --hash=sha256:{H2}\n"
+           f"pycparser==3.12 \\\n    --hash=sha256:{H1}\n")
+    entries = R.lock_entries(old)
+    assert set(entries["pillow"]) == {"python_full_version < '3.11'", "python_full_version >= '3.11'"}
+    older = old.replace("pillow==12.3.0", "pillow==12.2.0")
+    assert R.library_changes(old, older) == {"pillow": "pillow 12.3.0 -> 12.2.0 [python_full_version < '3.11']"}
+    rehashed = old.replace(f"pycparser==3.12 \\\n    --hash=sha256:{H1}", f"pycparser==3.12 \\\n    --hash=sha256:{H2}")
+    assert R.library_changes(old, rehashed) == {"pycparser": "pycparser 3.12: hashes changed"}
+    assert R.library_changes(old, old) == {}
+    assert R.library_changes(None, old) == {}
+
+
+def test_a_lock_line_it_does_not_understand_is_refused():
+    with pytest.raises(ValueError):
+        R.lock_entries("--index-url https://example.invalid/simple\n")
+    with pytest.raises(ValueError):
+        R.lock_entries("foo>=1.0\n")
 
 
 def test_changelog_section_and_tag_message():
@@ -150,8 +185,9 @@ def test_changelog_section_and_tag_message():
     with pytest.raises(ValueError):
         R.changelog_section(log, "0.3.0")
     change = R.FunctionChange("grep", "Search", definitions=["cdexp/grep.py: run"])
-    message = R.tag_message("0.2.0", "v0.1.0", section, [change, R.FunctionChange("ewf", "EWF")])
+    message = R.tag_message("0.2.0", "v0.1.0", section, [change, R.FunctionChange("ewf", "EWF")], "f" * 64)
     assert "changed since v0.1.0: grep." in message and "- New thing" in message
+    assert message.endswith(f"\n{R.BINDING}: {'f' * 64}\n")
 
 
 def test_notes_mark_the_changed_functions_and_the_code_outside_them():
@@ -159,7 +195,7 @@ def test_notes_mark_the_changed_functions_and_the_code_outside_them():
                               libraries=["dissect-util 3.24 -> 3.25"])
     text = R.notes("0.2.0", "2027-01-02", "a" * 40, "v0.1.0", "### New\n", [change, R.FunctionChange("ewf", "EWF")],
                    {"definitions": ["cdexp/x.py: f"], "modules": [], "libraries": []},
-                   {"grep": "met", "ewf": "met"}, [("Carving", "no report")])
+                   {"grep": "met", "ewf": "met"}, [("Carving", "no report")], signed=True)
     assert "| Search (`grep`) | **yes** | met |" in text and "| EWF (`ewf`) | no | met |" in text
     assert "- code: `cdexp/grep.py: run`" in text and "- library: dissect-util 3.24 -> 3.25" in text
     assert "- code: `cdexp/x.py: f`" in text and "- Carving" in text and "ANAB AR 3125" in text
@@ -232,7 +268,329 @@ def test_the_release_signers_file_names_the_committed_public_key():
     assert signers[-2:] == public[:2] or signers[2:4] == public[:2]
 
 
-def test_the_release_tool_parses():
-    done = subprocess.run([sys.executable, str(ROOT / "tools" / "release.py"), "--help"], capture_output=True,
-                          text=True)
-    assert done.returncode == 0 and "prepare" in done.stdout
+@pytest.mark.parametrize("command, says", [([], "prepare"), (["build"], "--previous"), (["verify"], "--signers")])
+def test_the_release_tool_parses(command, says):
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "release.py"), *command, "--help"],
+                          capture_output=True, text=True)
+    assert done.returncode == 0 and says in done.stdout
+
+
+# -- a whole release folder, signed with a throwaway key ----------------------------------------------------------
+
+needs_ssh = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen")
+LOCK = _lock({"dissect-util": "3.24"})
+
+
+def _key(tmp_path: Path, name: str) -> tuple[Path, Path]:
+    """(a throwaway private key, an allowed_signers file naming it for files and tags)."""
+    key = tmp_path / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True)
+    signers = tmp_path / f"{name}.signers"
+    signers.write_text(f"{R.PRINCIPAL} namespaces=\"file,git\" {key.with_name(name + '.pub').read_text()}")
+    return key, signers
+
+
+def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, legacy: bool = False,
+            stamp: dict | None = None, notes_extra: str = "", drop: str | None = None) -> Path:
+    """A release folder of 1.0.0 for commit, as build makes it (the wheel and sdist hold the commit's cdexp/)."""
+    import io
+    import json
+    import tarfile
+    import zipfile
+
+    folder = tmp_path / name
+    (folder / "dist").mkdir(parents=True)
+    (folder / "validation").mkdir()
+    package = {"cdexp/m.py": _git(repo, "show", f"{commit}:cdexp/m.py").encode()}
+    with zipfile.ZipFile(folder / "dist" / "clouddiskexplorer-1.0.0-py3-none-any.whl", "w") as z:
+        for n, b in package.items():
+            z.writestr(n, b)
+        z.writestr("cdexp/_build.json", json.dumps(stamp or {"commit": commit, "dirty": False}))
+    with tarfile.open(folder / "dist" / "clouddiskexplorer-1.0.0.tar.gz", "w:gz") as t:
+        for n, b in {"PKG-INFO": b"Metadata-Version: 2.4\nName: clouddiskexplorer\nVersion: 1.0.0\n",
+                     **package}.items():
+            info = tarfile.TarInfo(f"clouddiskexplorer-1.0.0/{n}")
+            info.size = len(b)
+            t.addfile(info, io.BytesIO(b))
+    for lock in (R.LEGACY_LOCKS if legacy else R.LOCKS):
+        (folder / lock).write_text(_git(repo, "show", f"{commit}:{lock}"))
+    reports = []
+    for suffix in ("json", "md"):
+        path = folder / "validation" / f"validation-f1.{suffix}"
+        path.write_text(f"report {suffix}")
+        reports.append({"function": "f1", "file": path.name, "sha256": R.sha256(path), "verdict": "met: every"})
+    (folder / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": 0, "reports": reports}))
+    (folder / "validation" / "pytest.log").write_text("passed")
+    (folder / R.CODE_MAP).write_text(json.dumps({"functions": {"f1": {"code": {"cdexp/m.py": [[5, "plain"]]},
+                                                                       "libraries": {}}}}))
+    (folder / R.NOTES).write_text(R.notes("1.0.0", "2026-11-24", commit, None, "### A\n", [], {}, {"f1": "met"}, [],
+                                          signed=True) + notes_extra)
+    if not legacy:
+        (folder / R.MANIFEST).write_text(json.dumps(R.manifest("1.0.0", commit, None, None, ["f1"], {}, True)))
+    if drop:
+        (folder / drop).unlink()
+    R.write_sums(folder)
+    return folder
+
+
+def _released(tmp_path: Path, *, tag_on: str | None = None, legacy: bool = False, **kw):
+    """(repo, folder, signers, key, commit): a folder of commit A signed, and v1.0.0 made on tag_on (A)."""
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE, **{lock: LOCK for lock in R.LOCKS}})
+    commit = _git(repo, "rev-parse", "HEAD").strip()
+    other = _commit(repo, {"cdexp/m.py": SOURCE + "\nX = 1\n"}, "two")
+    key, signers = _key(tmp_path, "release")
+    folder = _folder(tmp_path, repo, commit, legacy=legacy, **kw)
+    sums = folder / R.SUMS
+    on = {"A": commit, "B": other}[tag_on or "A"]
+    if legacy:                      # 0.1.0's tags: signed, but with no Release-SHA256SUMS line
+        R.sign(sums, key)
+        subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}", "tag", "-s", "v1.0.0", "-m",
+                        "CloudDiskExplorer 1.0.0", on], cwd=repo, check=True, capture_output=True)
+    else:
+        R.sign_and_tag(repo, sums, "v1.0.0", on, R.tag_message("1.0.0", None, "", [], R.sha256(sums)), key, signers)
+    return repo, folder, signers, key, commit
+
+
+@needs_ssh
+def test_a_complete_signed_release_folder_checks(tmp_path):
+    repo, folder, signers, _, commit = _released(tmp_path)
+    checked = R.verify_folder(folder, repo, signers)
+    assert checked.problems == [] and checked.commit == commit and not checked.legacy
+
+
+@needs_ssh
+def test_a_folder_and_a_tag_on_different_commits_do_not_check(tmp_path):
+    """Both signatures are good, but the tag is on another commit than the folder names (CDE-01)."""
+    repo, folder, signers, _, commit = _released(tmp_path, tag_on="B")
+    problems = R.verify_folder(folder, repo, signers).problems
+    assert len(problems) == 1 and "is on commit" in problems[0] and commit in problems[0]
+
+
+@needs_ssh
+def test_another_signed_file_set_of_the_same_commit_does_not_check(tmp_path):
+    """A second folder of the same commit, signed by the same key, is not the one the tag names."""
+    repo, _, signers, key, commit = _released(tmp_path)
+    second = _folder(tmp_path, repo, commit, "second", notes_extra="\nanother build\n")
+    R.sign(second / R.SUMS, key)
+    problems = R.verify_folder(second, repo, signers).problems
+    assert len(problems) == 1 and "names SHA256SUMS" in problems[0]
+
+
+@needs_ssh
+@pytest.mark.parametrize("drop", ["validation/pytest.log", "requirements-build.lock", R.CODE_MAP])
+def test_a_signed_folder_missing_a_required_file_does_not_check(tmp_path, drop):
+    repo, folder, signers, _, _ = _released(tmp_path, drop=drop)
+    assert f"{drop}: missing (a release must hold it)" in R.verify_folder(folder, repo, signers).problems
+
+
+@needs_ssh
+def test_a_wheel_stamped_dirty_does_not_check(tmp_path):
+    repo, folder, signers, _, commit = _released(tmp_path, stamp=None)
+    good = R.verify_folder(folder, repo, signers).problems
+    assert good == []
+    dirty = _folder(tmp_path, repo, commit, "dirty", stamp={"commit": commit, "dirty": True})
+    R.sign(dirty / R.SUMS, tmp_path / "release")
+    problems = R.verify_folder(dirty, repo, signers).problems
+    assert any("build stamp" in p for p in problems)
+
+
+@needs_ssh
+def test_a_folder_signed_by_another_key_is_not_read_further(tmp_path):
+    repo, folder, _, _, _ = _released(tmp_path)
+    _, stranger = _key(tmp_path, "stranger")
+    problems = R.verify_folder(folder, repo, stranger).problems
+    assert len(problems) == 1 and problems[0].startswith(f"{R.SUMS}.sig:")
+
+
+@needs_ssh
+def test_a_legacy_folder_checks_with_its_commit_from_the_notes(tmp_path):
+    """0.1.0's format: no release.json, no build lock, a tag without the SHA256SUMS line."""
+    repo, folder, signers, _, commit = _released(tmp_path, legacy=True)
+    checked = R.verify_folder(folder, repo, signers)
+    assert checked.problems == [] and checked.legacy and checked.commit == commit
+
+
+@needs_ssh
+def test_a_signature_that_does_not_check_leaves_no_tag(tmp_path):
+    """sign_and_tag checks the signature before it tags, so a retry is not blocked by a tag (CDE-11)."""
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE})
+    commit = _git(repo, "rev-parse", "HEAD").strip()
+    key, _ = _key(tmp_path, "release")
+    _, stranger = _key(tmp_path, "stranger")
+    sums = tmp_path / R.SUMS
+    sums.write_text(f"{'0' * 64}  a\n")
+    with pytest.raises(RuntimeError, match="does not verify"):
+        R.sign_and_tag(repo, sums, "v1.0.0", commit, "m\n", key, stranger)
+    assert _git(repo, "tag", "--list").strip() == ""
+
+
+@needs_ssh
+def test_a_lightweight_tag_does_not_check(tmp_path):
+    repo, folder, signers, _, commit = _released(tmp_path)
+    _git(repo, "tag", "-d", "v1.0.0")
+    _git(repo, "tag", "v1.0.0", commit)
+    assert any("lightweight" in p for p in R.verify_folder(folder, repo, signers).problems)
+
+
+def test_unsigned_notes_claim_no_tag_or_signature():
+    text = R.notes("1.0.0", "2026-11-24", "a" * 40, None, "### A\n", [], {}, {"f1": "met"}, [])
+    assert "Unsigned candidate" in text and "signed" not in text.replace("Unsigned", "").replace("not signed", "")
+    assert "SHA256SUMS.sig" not in text and "tag `v1.0.0`" not in text
+
+
+# -- the checksum list ---------------------------------------------------------------------------------------------
+
+def test_a_checksum_list_with_a_duplicate_backslash_or_drive_path_is_refused(tmp_path):
+    (tmp_path / "a").write_text("x")
+    digest = R.sha256(tmp_path / "a")
+    (tmp_path / R.SUMS).write_text(f"{digest}  a\n{digest}  a\n{digest}  b\\\\c\n{digest}  C:x\n{digest}  ./a\n")
+    problems = R.check_sums(tmp_path)
+    assert "a: listed twice" in problems
+    assert sum(p.startswith("not a checksum line") for p in problems) == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+def test_a_listed_symbolic_link_is_refused_even_when_its_target_matches(tmp_path):
+    outside = tmp_path / "outside"
+    outside.write_text("synthetic")
+    folder = tmp_path / "bundle"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "link").symlink_to(outside)
+    (folder / "dir").symlink_to(folder / "sub")
+    (folder / "sub" / "f").write_text("f")
+    (folder / R.SUMS).write_text(f"{R.sha256(outside)}  link\n{R.sha256(folder / 'sub' / 'f')}  dir/f\n"
+                                 f"{R.sha256(folder / 'sub' / 'f')}  sub/f\n")
+    problems = R.check_sums(folder)
+    assert "link: a symbolic link" in problems and "dir/f: a symbolic link" in problems
+
+
+# -- the validation gate ------------------------------------------------------------------------------------------
+
+def _validation(tmp_path: Path, status=0, reports=(("f1", "met: x"), ("f2", "partly met: y"))) -> Path:
+    import json
+
+    (tmp_path / "validation").mkdir()
+    rows = []
+    for fid, verdict in reports:
+        for suffix in ("json", "md"):
+            path = tmp_path / "validation" / f"validation-{fid}.{suffix}"
+            path.write_text(fid + verdict)
+            rows.append({"function": fid, "file": path.name, "sha256": R.sha256(path), "verdict": verdict})
+    (tmp_path / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": status, "reports": rows}))
+    return tmp_path
+
+
+CODE = {"functions": {"f1": {"code": {"cdexp/m.py": [[5, "plain"]]}}, "f2": {"code": {"cdexp/m.py": [[9, "x"]]}}}}
+
+
+def test_the_validation_gate_takes_met_and_partly_met(tmp_path):
+    assert R.validation_problems(_validation(tmp_path), ["f1", "f2"], CODE) == []
+
+
+@pytest.mark.parametrize("case, expect", [
+    ({"status": 1}, "pytest exit status 1"),
+    ({"reports": (("f1", "met: x"),)}, "no report for f2"),
+    ({"reports": (("f1", "met: x"), ("f2", "not met: R1 failed"))}, "'not met: R1 failed'"),
+    ({"reports": (("f1", "met: x"), ("f2", "not tested"))}, "'not tested'"),
+    ({"reports": (("f1", "met: x"), ("f2", "met: y"), ("f3", "met: z"))}, "a report for f3"),
+    ({"reports": (("f1", "met: x"), ("f1", "met: x"), ("f2", "met: y"))}, "f1 has 2 json reports"),
+])
+def test_the_validation_gate_fails_closed(tmp_path, case, expect):
+    problems = R.validation_problems(_validation(tmp_path, **case), ["f1", "f2"], CODE)
+    assert any(expect in p for p in problems), problems
+
+
+def test_the_validation_gate_needs_traced_code_and_the_hashed_report(tmp_path):
+    folder = _validation(tmp_path)
+    (folder / "validation" / "validation-f1.md").write_text("edited")
+    empty = {"functions": {"f1": {"code": {}}, "f2": CODE["functions"]["f2"]}}
+    problems = R.validation_problems(folder, ["f1", "f2"], empty)
+    assert "validation/validation-f1.md: not the report index.json hashes" in problems
+    assert f"{R.CODE_MAP}: f1 has no traced code" in problems
+
+
+# -- attribution across both sides of the diff -------------------------------------------------------------------
+
+HELPER = '''\
+def helper(x):
+    return x * 2
+
+
+TABLE = {"double": helper}
+
+
+def run(name, x):
+    return TABLE[name](x)
+'''
+
+
+def test_a_deleted_definition_counts_against_the_function_that_ran_it(tmp_path):
+    """The previous release's code map ran helper, now deleted: only the old side of the diff, against the old map,
+    can see that (CDE-02). The new map no longer has it at all."""
+    repo = _repo(tmp_path, {"cdexp/h.py": HELPER})
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _commit(repo, {"cdexp/h.py": HELPER.replace('def helper(x):\n    return x * 2\n\n\n', '')
+                          .replace('{"double": helper}', '{"double": lambda x: x * 2}')}, "two")
+    ranges = R.changed_ranges(repo, base, head)
+    new = R.changed_definitions(repo, head, R.side(ranges, "new"))
+    old = R.changed_definitions(repo, base, R.side(ranges, "old"))
+    assert {n for _, n in old["cdexp/h.py"]["definitions"]} == {"helper"}
+    old_map = {"functions": {"f": {"code": {"cdexp/h.py": [[1, "helper"], [9, "run"]]}, "libraries": {}}}}
+    new_map = {"functions": {"f": {"code": {"cdexp/h.py": [[5, "run"]]}, "libraries": {}}}}
+    found, outside = R.functions_changed(new_map, new, {}, {}, old_map=old_map, old_changes=old,
+                                         old_names=R.identities(repo, base, ["cdexp/h.py"]),
+                                         new_names=R.identities(repo, head, ["cdexp/h.py"]))
+    assert "cdexp/h.py: helper" in found[0].definitions and found[0].verdict == "yes"
+    assert outside["definitions"] == []
+
+
+def test_code_no_longer_reached_is_a_change(tmp_path):
+    """Nothing the function ran changed, but its tests reach different code: changed, not "no"."""
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE})
+    rev = _git(repo, "rev-parse", "HEAD").strip()
+    names = R.identities(repo, rev, ["cdexp/m.py"])
+    before = {"functions": {"f": {"code": {"cdexp/m.py": [[5, "plain"], [9, "cached"]]}, "libraries": {"a": "1"}}}}
+    now = {"functions": {"f": {"code": {"cdexp/m.py": [[5, "plain"]]}, "libraries": {}}}}
+    found, _ = R.functions_changed(now, {}, {}, {}, old_map=before, old_changes={}, old_names=names, new_names=names)
+    assert found[0].reach == ["no longer runs `cdexp/m.py: cached`", "no longer runs the library a"]
+
+
+def test_python_3_10_traces_are_matched_by_line_not_name(tmp_path):
+    """Python 3.10 has no co_qualname: its tracer names Reader.read `read`. Matching by first line still finds it,
+    and the notes name it as the source does (CDE-12)."""
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE})
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _commit(repo, {"cdexp/m.py": SOURCE.replace("return self.size", "return self.size + 1")}, "two")
+    changes = R.changed_definitions(repo, head, R.changed_lines(repo, base, head))
+    read = next(d.first for d in R.definitions(SOURCE) if d.name == "Reader.read")
+    code_map = {"functions": {"f": {"code": {"cdexp/m.py": [[read, "read"]]}, "libraries": {}}}}
+    found, _ = R.functions_changed(code_map, changes, {}, {})
+    assert found[0].definitions == ["cdexp/m.py: Reader.read"]
+
+
+def test_new_removed_and_unknown_functions_and_changed_tests():
+    now = {"functions": {"f": {"code": {}, "libraries": {}, "test_files": ["tests/test_f.py"]},
+                         "g": {"code": {}, "libraries": {}}}}
+    before = {"functions": {"f": {"code": {}, "libraries": {}}, "gone": {"code": {}, "libraries": {}}}}
+    found, outside = R.functions_changed(now, {}, {}, {}, old_map=before, old_changes={},
+                                         changed_tests={"tests/test_f.py"})
+    by = {c.id: c for c in found}
+    assert by["f"].verdict == "yes" and by["f"].tests == ["tests/test_f.py"]
+    assert by["g"].verdict == "new" and outside["removed functions"] == ["gone"]
+    unknown, _ = R.functions_changed(now, {}, {}, {}, baseline=False)
+    assert {c.verdict for c in unknown} == {"unknown"}
+    text = R.notes("1.1.0", "2026-12-01", "b" * 40, "v1.0.0", "### A\n", found, outside, {}, [], signed=True,
+                   other_files=["tests/fixtures/x.bin"])
+    assert "| g (`g`) | **new** |" in text and "- `gone`" in text and "- `tests/fixtures/x.bin`" in text
+
+
+def test_the_code_map_names_each_function_s_test_files():
+    """A release marks a function changed when one of its own test files changed, so the map records them."""
+    req = validation.Requirement("R1", "r", "e", ("tests/test_a.py::test_one", "tests/blackbox/test_b.py::test_two"))
+    function = validation.Function("f", "F", "c", "s", "n", "d", (req,))
+    traced = {"tests": {"tests/test_a.py::test_one": {"code": [["cdexp/m.py", 5, "plain"]], "libraries": ["x"]},
+                        "tests/test_other.py::test_three": {"code": [["cdexp/o.py", 1, "o"]], "libraries": []}},
+              "versions": {"x": "1.0"}}
+    mapped = validation.code_by_function([function], {}, traced)["f"]
+    assert mapped == {"code": {"cdexp/m.py": [(5, "plain")]}, "libraries": {"x": "1.0"},
+                      "test_files": ["tests/blackbox/test_b.py", "tests/test_a.py"]}

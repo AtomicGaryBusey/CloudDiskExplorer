@@ -167,8 +167,13 @@ Can be done alone, in this order (each needs the one before it only where said):
       and what a lab must still do.
 
 (Done 2026-11-23, the owner's decision: numbered signed releases whose notes list the functions changed,
-`tools/release.py`, docs/releasing.md. Left: the owner adds release/release-key.pub to GitHub and Forgejo as a
-signing key for the Verified badge; release pages when the owner wants them; the reports in CI per release.)
+`tools/release.py`, docs/releasing.md. The release key is on GitHub and Forgejo as a signing key; GitHub shows v0.1.0
+Verified. Done 2026-11-24: an independent review (Codex, CDE-01 to CDE-12) checked against the code, and nine of its
+findings fixed: the folder is bound to its tag, validation and inventory checks fail closed, the backend is pinned,
+signing happens before tagging, locks are compared whole, both sides of the diff are attributed, and matching is by
+line (CHANGELOG 0.1.1.dev0). Left: whether an sdist rebuilds to the same wheel (not checked); the first build with
+`--previous` (0.1.1) to see how many functions the reach comparison marks across runs whose tests pick up
+timing-dependent code; release pages when the owner wants them; the reports in CI per release.)
 Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
 practitioner material.

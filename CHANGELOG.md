@@ -2,6 +2,38 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Releases: the folder is bound to its tag, and "changed" is checked on both sides (2026-11-24)
+From an independent review of the 0.1.0 release process (Codex), checked against the code; docs/releasing.md has
+the details.
+- `verify` checks the signature over `SHA256SUMS` before it reads anything else. It then checks that the signed tag
+  is on the commit the folder names, and that the tag's message names this folder's `SHA256SUMS` digest
+  (`Release-SHA256SUMS`). Before, two signed objects on different commits passed. It also checks:
+  - that the wheel and sdist hold that commit's own `cdexp/` files, byte for byte, and that the wheel is stamped
+    with that commit, clean;
+  - that the locks are the commit's;
+  - that every file a release must hold is there;
+  - the validation reports.
+- `verify` refuses symbolic links, special files, paths listed twice and paths that are not plain relative ones.
+  It takes `--signers FILE` and prints each key's fingerprint, and the docs say how to trust the key the first time,
+  and how to rotate it.
+- A new `release.json` manifest names the version, the commit, the previous release and the build environment.
+  0.1.0, which has no manifest, still checks under legacy rules.
+- `build` stops unless pytest exited 0 and every function has exactly one "met" or "partly met" report with traced
+  code. Before, only "not met" stopped it.
+- `build` builds with a hash-pinned backend (the new `requirements-build.lock`), and installs and runs the built
+  wheel.
+- `build` signs and checks before it tags, and checks the tag before it keeps it. It works in a private folder
+  moved to `--out` only at the end, so a failed build leaves no tag and no folder behind.
+- An unsigned build is an "unsigned candidate", and its notes no longer claim a tag or a signature.
+- The functions a release changed are also found from the previous release's code map (`--previous DIR`, checked
+  in full first). So deleted code still counts, and so does code a function's tests reach before and not now. A
+  function is also changed when its own test files change, and is "new" when it has no previous report. With no
+  previous map, every function is "unknown", never "no". Changed files the tracer cannot see are listed.
+- Lock entries are compared whole, under their markers, hashes included. 0.1.0's locks name `pillow` and
+  `pycparser` twice, once for Python 3.10 and once for later versions, and only the later one was compared.
+- Traced code is matched by its first line, not its name: Python 3.10 has no qualified names, so a changed method
+  run under 3.10 was not matched.
+
 ## 0.1.0 (2026-11-24)
 
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was

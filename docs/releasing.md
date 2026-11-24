@@ -13,27 +13,48 @@ which functions it changed.
 | `dist/*.whl`, `dist/*.tar.gz` | The wheel and the source distribution, built from the tagged commit. The wheel names that commit (`cdexp --version`); the sdist holds the tests and their fixtures, so it is large |
 | `requirements.lock` | Every dependency at an exact version with its SHA-256 hashes, for all platforms (the runtime extras) |
 | `requirements-test.lock` | The same, with the test tools added: the environment the validation ran in |
+| `requirements-build.lock` | The build backend (`hatchling`) and its dependencies, with their hashes: what the wheel and sdist were built with |
+| `release.json` | The manifest: version, tag, the full release commit, the previous release and its commit, the validated functions, and the build environment (Python, platform, uv, git, the backend's versions) |
 | `validation/` | The validation report of each function (`cdexp validation --run`), run on that commit in an environment made from `requirements-test.lock` only, with `index.json` and `pytest.log` |
 | `functions-code.json` | The code each function's tests ran: every Python function, method, class body and module, and every library with its version. The next release is compared with this. |
 | `RELEASE-NOTES.md` | The validated functions changed and the code behind each change, the validation verdicts, and the CHANGELOG section |
 | `SHA256SUMS`, `SHA256SUMS.sig` | The SHA-256 of every file above, and the release key's SSH signature over that list |
 
-Both lock files are also committed in the release commit, so the tag holds them too.
+The three lock files are also committed in the release commit, so the tag holds them too. The signed tag's message
+ends with `Release-SHA256SUMS: <digest>`, the SHA-256 of this folder's `SHA256SUMS`, so the tag names one set of
+files, not only a commit.
+
+0.1.0 was made before the manifest, the build lock and that tag line existed. `verify` checks it under the legacy
+rules: the commit is read from its signed notes, and its tag is checked to be on that commit.
 
 ## How "changed" is decided
 
 The notes do not rely on anyone remembering what changed. `tools/release.py build` runs every validated function's
 tests with a tracer (`validation.run(..., code_map=...)`), which records each Python code object the tests start.
-Then it compares the release commit with the previous release tag (`git diff`). A function is **changed** when one
-of these holds:
+Then it compares the release commit with the previous release's commit (`git diff`), on both sides: the new code
+against this release's code map, and the old code against the previous release's code map (its
+`functions-code.json`). So code deleted since the last release still counts against the functions that ran it. A
+function is **changed** when one of these holds:
 
-- A definition its tests ran differs. A definition is a function, method or class, and every definition around a
-  changed line counts.
+- A definition its tests ran differs, on either side. A definition is a function, method or class, and every
+  definition around a changed line counts. Definitions are matched by file and first line, not by name, because
+  Python 3.10's traces have no qualified names (`read`, not `Reader.read`).
 - Module-level code differs in a file its tests ran code from. Module-level code is what lies outside every
   definition, such as constants and imports.
-- A library its tests ran is at another version in `requirements.lock`.
+- Its tests reach different code: a definition or library they ran before and not now, or now and not before.
+- A library its tests ran, on either release, is locked differently in `requirements.lock`. Every entry is compared
+  whole: version, environment marker and hashes. A universal lock can name a package once per marker (in 0.1.0,
+  `pillow` 12.3.0 for Python 3.10 and 13.0.0 for later), and each is compared on its own.
+- One of its own test files changed.
 
-Changed code that no validated function's tests ran is listed separately in the notes, so no change is left out.
+The notes also mark a function **new** (no report in the previous release), list functions **removed**, and mark
+every function **unknown** when the previous release's code map was not compared (`--without-previous`). "Unknown"
+is never shown as "no".
+
+Changed code that no validated function's tests ran is listed separately in the notes, and so is every changed file
+the tracer cannot see (test fixtures, shared test code, the GUI's JavaScript, `pyproject.toml`), so no change is left
+out. "No" means the function's tests ran no changed code. That is evidence for a laboratory's own review, not proof
+that the function behaves the same.
 
 Some code is attributed more widely than it runs. A function is given everything its test *files'* cited tests ran,
 not only its own tests. This is because a module-scoped fixture runs inside whichever test first asks for it. So a
@@ -42,7 +63,7 @@ release can mark a function changed that a closer look would clear, but it does 
 **Not seen** this way:
 
 - code that a test runs in a subprocess;
-- changes outside Python, such as test fixtures and the GUI's JavaScript;
+- changes outside cdexp's Python code, such as test fixtures and the GUI's JavaScript (listed, not attributed);
 - functions with no validation report yet (`NOT_COVERED` in `cdexp/validation.py`).
 
 The notes say all three. The CHANGELOG section, which is also in the notes, describes every change in words.
@@ -55,30 +76,62 @@ The release key is an Ed25519 SSH key.
   `op-agents` into an ssh-agent of its own, signs, and stops that agent. The key is never written to disk.
 - **Public half:** `release/release-key.pub` holds the key. `release/allowed_signers` names it as `cdexp-release` for
   the `file` namespace (the checksum file) and the `git` namespace (the tag).
+- **Fingerprint:** `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU` (ED25519). `ssh-keygen -lf
+  release/release-key.pub` prints it, and `verify` prints the fingerprint of each key in the signers file it uses.
+
+### Trusting the key
+
+A signers file is only as good as where it came from. A copy taken from the release being checked, or from the
+tagged commit, proves nothing: a forged release would carry its own key. Check the fingerprint against a source
+the release does not control before trusting the key, at least once:
+
+- this page as you read it on a site you trust, an earlier copy of the repository, or a release you checked before;
+- the signing keys on the owner's GitHub and Forgejo accounts, which show the tag as **Verified** (that badge is
+  the platform's own check of the same key).
+
+Then keep that signers file, and give it to `verify --signers FILE`.
+
+**A new key, or a key withdrawn:** the old line stays in `release/allowed_signers` with a `valid-before="YYYYMMDD"`
+option, and the new key is added with `valid-after`, so earlier releases still check with the key that signed them.
+A compromised key is removed instead, and the releases it signed must be checked again by other means. Each such
+change is noted in the CHANGELOG with both fingerprints.
 
 GitHub and Forgejo show a tag as **Verified** once the public key is added to the account as a *signing* key:
 on GitHub under Settings > SSH and GPG keys > New SSH key > Key type "Signing Key", and on Forgejo under Settings >
-SSH / GPG Keys. That is the owner's step. The checks below do not depend on it.
+SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks below do not depend on it.
 
 ## Making a release
 
 1. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes.
-2. Prepare the release: `python tools/release.py prepare 0.1.0`. This dates the CHANGELOG section
-   (`## 0.1.0 (YYYY-MM-DD)`), sets the version in `pyproject.toml`, and writes both lock files with
+2. Prepare the release: `python tools/release.py prepare 0.1.1`. This dates the CHANGELOG section
+   (`## 0.1.1 (YYYY-MM-DD)`), sets the version in `pyproject.toml`, and writes the three lock files with
    `uv pip compile --universal --generate-hashes`. That step reads the package index.
-3. Run the full test suite. Then `git add requirements.lock requirements-test.lock` and commit everything as
-   "Release 0.1.0".
-4. Build the release: `python tools/release.py build 0.1.0 --out ~/.local/share/cdexp-releases/0.1.0 --key
-   op://Agents/cdexp-release-signing`. This:
-   1. makes a worktree of the release commit and a new environment from `requirements-test.lock` only;
-   2. runs every validation report there, and stops if any requirement is not met;
-   3. builds the wheel and the sdist, and writes the notes and `SHA256SUMS`;
-   4. signs `SHA256SUMS` and makes the signed tag.
+3. Run the full test suite, on macOS and on Windows (docs/platforms.md). Then `git add requirements.lock
+   requirements-test.lock requirements-build.lock` and commit everything as "Release 0.1.1".
+4. Build the release: `python tools/release.py build 0.1.1 --out ~/.local/share/cdexp-releases/0.1.1 --previous
+   ~/.local/share/cdexp-releases/0.1.0 --key op://Agents/cdexp-release-signing`. This:
+   1. checks the previous release's folder in full (as `verify` does), and that its tag's commit is an ancestor of
+      the release commit: that folder's code map is the base the functions are compared with;
+   2. makes a worktree of the release commit and a new environment from `requirements-test.lock` only;
+   3. runs every validation report there. It stops unless pytest exited 0, every function of the release commit
+      has exactly one report, each verdict is "met" or "partly met", and the tracer recorded each function's code;
+   4. builds the wheel and the sdist with the backend `requirements-build.lock` pins, by hash; checks that both
+      hold the release commit's own `cdexp/` files, byte for byte, and that the wheel is stamped with that commit,
+      clean; then installs the wheel (not the tree) in a new environment from `requirements.lock` and checks the
+      version it reports;
+   5. writes the notes, `release.json` and `SHA256SUMS`;
+   6. signs `SHA256SUMS` and checks the signature, then makes the signed tag and checks it, then checks the whole
+      folder as `verify` does.
 
-   It does not push.
-5. Check the release folder: `python tools/release.py verify ~/.local/share/cdexp-releases/0.1.0`.
-6. Push the tag: `git push origin v0.1.0` and `git push hobby v0.1.0`.
-7. Open the next version: `python tools/release.py next 0.1.0`. This sets the version to `0.1.1.dev0` and adds a new
+   All of it is made in a private folder of its own, and moved to `--out` only when every check has passed. A
+   build that stops leaves `--out` as it was, and a tag it made is deleted again, so it can be run again. It
+   never deletes a tag it did not make, and it does not push.
+
+   Without `--key`, it makes an **unsigned candidate**: no signature and no tag, and its notes say so. Without
+   `--previous`, it stops, unless `--without-previous` is given, which marks every function unknown.
+5. Check the release folder: `python tools/release.py verify ~/.local/share/cdexp-releases/0.1.1`.
+6. Push the tag: `git push origin v0.1.1` and `git push hobby v0.1.1`.
+7. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
    `## Unreleased` section. Commit and push it.
 
 Releases are tags only for now. The release folders are kept outside git, in `~/.local/share/cdexp-releases`.
@@ -86,22 +139,46 @@ Nothing goes on a GitHub or Forgejo release page until the owner says so.
 
 ## Checking a release yourself
 
-Everything below uses stock `git`, OpenSSH (8.2 or later) and `shasum`. It does not depend on cdexp.
+`python tools/release.py verify DIR --signers FILE` makes every check below. It reads nothing in the folder before
+the signature over `SHA256SUMS` checks, and it runs nothing from the folder. It checks, in order:
+
+1. the signature over `SHA256SUMS`, with the signers file you give (see "Trusting the key");
+2. every file against `SHA256SUMS`: no file missing, changed or unlisted, no path listed twice or in any form but
+   a plain relative one, and no symbolic link or special file anywhere;
+3. that the folder holds every file a release must hold (the list above);
+4. the tag: a signed tag object, by a key in the signers file, on the commit `release.json` names, whose message
+   names this folder's `SHA256SUMS` digest;
+5. the wheel and the sdist: one of each, named for the version, holding that commit's `cdexp/` files byte for
+   byte, the wheel stamped with that commit, clean;
+6. the three locks: the ones committed in that commit;
+7. the validation reports, as `build` requires them.
+
+Check the folder from a copy you hold: a folder someone else can write to while it is checked can change after.
+
+With stock `git`, OpenSSH (8.2 or later) and `shasum` alone, and no cdexp:
 
 ```sh
 # the files are the ones the release key signed
-ssh-keygen -Y verify -f release/allowed_signers -I cdexp-release -n file -s SHA256SUMS.sig < SHA256SUMS
+ssh-keygen -Y verify -f allowed_signers -I cdexp-release -n file -s SHA256SUMS.sig < SHA256SUMS
 shasum -a 256 -c SHA256SUMS
-# the tag is signed by the same key
-git -c gpg.ssh.allowedSignersFile=release/allowed_signers tag -v v0.1.0
+# the tag is signed by the same key, is on the commit release.json names, and names this SHA256SUMS
+git -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v0.1.1
+git rev-parse 'v0.1.1^{commit}'                      # the "commit" in release.json
+git cat-file tag v0.1.1 | grep Release-SHA256SUMS    # the same digest as:
+shasum -a 256 SHA256SUMS
 # install exactly what was validated
 python -m pip install --require-hashes -r requirements.lock
-python -m pip install --no-deps dist/clouddiskexplorer-0.1.0-py3-none-any.whl
-cdexp --version            # 0.1.0+g<the tagged commit>
+python -m pip install --no-deps dist/clouddiskexplorer-0.1.1-py3-none-any.whl
+cdexp --version            # 0.1.1+g<the tagged commit>
 ```
 
-Take `release/allowed_signers` from a copy you trust, such as an earlier release you checked or the repository at
-the tag. Do not take it from the folder you are checking.
+For 0.1.0, the commit is in the first lines of `RELEASE-NOTES.md`, and its tag has no `Release-SHA256SUMS` line.
+
+## What these checks do not establish
+
+- That the sdist rebuilds to the same wheel: not checked.
+- That a function marked "no" behaves the same: its tests ran no changed code, which is evidence, not proof.
+- That a release is correct: the reports support a laboratory's own validation, they do not replace it.
 
 The version a release build reports is `0.1.0+g<commit>`. The commit is still stamped on every output, so an output
 names both the release and the exact commit.
