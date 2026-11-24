@@ -66,8 +66,14 @@ case), and the messages and docs on private files say what each platform does (p
     but test_spaces' basetemp peaked at 46.7 GB and kept 35.1 GB. Fixed the same day (parametrized pools never
     deleted; open files not collected before the delete, which Windows refuses). Windows at 7bdb6e12: stopped for
     low system memory after 66 of 69 tests (all passed; WSL grew 2.9 to 8.1 GB), with 3.28 GB on disk, all of it the
-    pool those tests were using, where 30.8-35.8 GB had been before. Left: one complete Windows run (the last 3 tests,
-    and the warnings summary for any "pool ... not deleted"); the owner's call, with WSL quiet;
+    pool those tests were using, where 30.8-35.8 GB had been before. Then 69 of 69 passed on Windows, one pytest
+    process per test (the whole file in one process was stopped twice for system memory, WSL at 8+ GB): no "not
+    deleted" warning, nothing left. With that, every test file of 0.1.0 has passed on Windows (2026-11-24);
+  - the tests drop disks without closing them, and only the gc.collect() before the delete lets Windows remove the
+    pools. Windows counted 42 unclosed VHDX members in 20 tests, 7 unclosed member files in test_spaces' own pool
+    tests, and 182 unclosed sqlite3 connections. Those last 182 may be cdexp's own (the indexes) and not only the
+    tests', so find where they are opened (tracemalloc names the site). Then close disks in the tests, or give
+    open_any's disks a context manager;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
