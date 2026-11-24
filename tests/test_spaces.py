@@ -60,9 +60,13 @@ def _metadata(guid: bytes, disk_guids: dict, space_name: str, size: int, slab: i
     return bytes(meta)
 
 
+_UNPACKED: dict = {}        # (the pool fixture that made a folder, its param) -> the folder, deleted when done
+
+
 @pytest.fixture(scope="module")
 def pool(tmp_path_factory):
-    return build_pool(tmp_path_factory.mktemp("spaces"))
+    d = _UNPACKED[("pool", None)] = tmp_path_factory.mktemp("spaces")
+    return build_pool(d)
 
 
 def build_pool(work: Path):
@@ -144,7 +148,7 @@ def mirror_pool(tmp_path_factory):
     import json
     import tarfile
 
-    d = tmp_path_factory.mktemp("spaces-mirror")
+    d = _UNPACKED[("mirror_pool", None)] = tmp_path_factory.mktemp("spaces-mirror")
     with tarfile.open(FIX / "spaces-mirror.tar.xz") as tar:
         for member in tar:
             assert member.isfile() and "/" not in member.name
@@ -258,24 +262,45 @@ def test_parity_files_come_from_the_write_back_cache_as_windows_wrote_them(mirro
 # cache in the SPCACHE format, NTFS and 35 files; manifest.csv holds their SHA-256 values as Windows computed them.
 
 
-_UNPACKED: dict = {}        # the pool fixture that unpacked a folder (its function's name) -> the folder
+def _uses(item, fixture):
+    """The (fixture, param) a test asks for: a parametrized fixture's instances are separate pools."""
+    callspec = getattr(item, "callspec", None)
+    return fixture, callspec.params.get(fixture) if callspec is not None else None
 
 
 @pytest.fixture(autouse=True)
 def _free_pools_no_later_test_uses(request):
-    """Delete an unpacked pool once no later test of this file asks for its fixture. The pools are module fixtures,
-    kept to the end of the file, and five of them unpack to 4 to 5 GB of data that is not zeros: together they left
-    28 GB on disk at once (the full run of 2026-11-12, stopped by its disk watcher)."""
+    """Delete an unpacked pool once no later test of this file asks for its fixture (with that param). The pools are
+    module fixtures, kept to the end of the file, and five of them unpack to 4 to 5 GB of data that is not zeros:
+    together they left 28 GB on disk at once (the full run of 2026-11-12, stopped by its disk watcher).
+
+    Each instance of a parametrized fixture is its own pool: the first was the only one deleted before, so dual8's
+    folder went and dual9's and dual10's stayed. A folder that cannot be deleted is a warning, not passed over: on
+    Windows an open file cannot be removed, and 35 GB stayed behind there unseen (the Windows run of fa88220d)."""
     yield
+    import gc
     import shutil
+    import sys
+    import warnings
 
     items = request.session.items
     later = set()
     for item in items[items.index(request.node) + 1:]:
         if item.module is request.module:
-            later.update(item.fixturenames)
-    for fixture in [f for f in _UNPACKED if f not in later]:
-        shutil.rmtree(_UNPACKED.pop(fixture), ignore_errors=True)
+            later.update(_uses(item, f) for f in item.fixturenames)
+    done = [key for key in _UNPACKED if key not in later]
+    if not done:
+        return
+    gc.collect()                # file objects of disks the tests dropped, closed before their files are deleted
+    for key in done:
+        folder = _UNPACKED.pop(key)
+        failed = []
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(folder, onexc=lambda _f, path, exc: failed.append(f"{path}: {exc}"))
+        else:                   # 3.10 and 3.11: onerror, with the exception as exc_info
+            shutil.rmtree(folder, onerror=lambda _f, path, info: failed.append(f"{path}: {info[1]}"))
+        if failed:
+            warnings.warn(f"pool {key} not deleted ({len(failed)} paths): {failed[0]}", stacklevel=1)
 
 
 def _unpack(tmp_path_factory, name):
@@ -284,7 +309,9 @@ def _unpack(tmp_path_factory, name):
     import tarfile
 
     d = tmp_path_factory.mktemp(name)
-    _UNPACKED.setdefault(sys._getframe(1).f_code.co_name, d)    # the fixture calling: what tests ask for it by
+    caller = sys._getframe(1)       # the fixture calling: what tests ask for it by, and its param if it has one
+    request = caller.f_locals.get("request")
+    _UNPACKED.setdefault((caller.f_code.co_name, getattr(request, "param", None)), d)
     with tarfile.open(FIX / f"{name}.tar.xz") as tar:
         for member in tar:
             assert member.isfile() and "/" not in member.name

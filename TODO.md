@@ -62,15 +62,17 @@ case), and the messages and docs on private files say what each platform does (p
     Dev Drive index took 71.4 s there, was 80.7, and mlog 63.8 s, was 79.3: most of Windows' time is elsewhere,
     likely the zero blocks below. The file took 327 s against 261 s, but on the Mac every test in it got faster
     (142 s to 116 s), so that is likely load there; recheck on the next Windows run);
-  - test_spaces, test_spaces_cache and test_spaces_parity: the runner was killed for low memory again. Its basetemp
-    held 30.8 GB, with three pools' VHDX members at once, so deleting each pool image after use does not keep the peak
-    near 7 GB there. Find out why before the next run. A rerun is the owner's call;
+  - test_spaces, test_spaces_cache and test_spaces_parity passed on Windows at fa88220d (69, 41, 39; the owner's go),
+    but test_spaces' basetemp peaked at 46.7 GB and kept 35.1 GB. Fixed the same day (parametrized pools never
+    deleted; open files not collected before the delete, which Windows refuses). Left: a Windows run of the fix,
+    whose peak should drop and leave nothing, or warn "pool ... not deleted" naming what is held;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
   Drive fixture still takes 17 s, nearly all of it zeros. The VHDX and VHD readers know which blocks are unwritten
   (`block_runs`), but nothing passes that up through a volume's window. A "ranges with data" query through the
-  layers would let MLog, free-search and the carvers skip them.
+  layers would let MLog, free-search and the carvers skip them. Windows at fa88220d: test_refs_efs 363 s (the Mac
+  116 s), its two MLog-reading tests 147 s and 129 s, with 7 GB free throughout: not only load.
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
   or a real focus race. Look when it recurs.

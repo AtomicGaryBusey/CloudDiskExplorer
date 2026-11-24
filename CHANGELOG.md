@@ -13,6 +13,11 @@
   old scan on six ReFS images): 21.6 s to 17.4 s for the empty 50 GiB Dev Drive fixture on the Mac, and 12,800
   requests instead of 13 million on a cloud disk. Most of what is left is reading the zeros of the image's unwritten
   blocks (see TODO). The GUI test of that volume allows 300 s per job (81 s on the Windows laptop).
+- **test_spaces left tens of GB behind on Windows** (35 GB after a passing run). Its cleanup deleted only the first
+  instance of a parametrized pool (dual7/lrc11, dual8/9/10: up to 4.9 GB each unpacked), and it deleted while disks
+  the tests had dropped were still open as uncollected garbage: on Windows an open file cannot be deleted, and the
+  failure was ignored. It now keys each pool by fixture and param, collects garbage first, and warns about a folder
+  it cannot delete. On the Mac: 0.94 GB left and 17.4 GB of deleted files held open before, nothing of either now.
 
 ### Fixes from the first Windows run of 0.1.0 (2026-11-24)
 The Windows session ran 209 of the 212 test files on 0.1.0: 3,603 tests, 6 failed.
