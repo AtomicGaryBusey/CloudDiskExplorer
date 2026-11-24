@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.0.dev0)
+## 0.1.0 (2026-11-24)
 
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
