@@ -2458,7 +2458,8 @@ It reads four sources and joins them:
   On newer macOS, cron and at run a job only when Background Task Management has cron enabled: System Settings >
   General > Login Items & Extensions > **Legacy Background Tasks**. macOS 27.2.1 keeps the switch in uid −2's Background Task Management store
   (`BTMSubsystemCron`), not in `sfltool dumpbtm`'s listing. A note gives its value. When it is off, each cron and at
-  job's `disabled` says so; off was not seen on a real Mac (research log 103). Without the setting, a note says that
+  job's `disabled` says so. Both values were checked on a Mac with macOS 27.2.1, with the switch on and off (research
+  log 103). Without the setting, a note says that
   whether the jobs run is not shown. The header, the `# mail`
   login, the batch queue and `.SEQ` were checked on a real Mac running macOS 27.2.1 against `crontab -l` and `atq`.
   - **periodic script** (older macOS; the macOS 27 VM has no `periodic`): each script of `/etc/periodic/daily`,

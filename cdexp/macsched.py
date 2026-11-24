@@ -27,8 +27,8 @@ What Apple's cron and at source says is beside the jobs (research log 103) was c
 with the rebuilt collector: the tab header (`-` for a crontab piped in, its time within two minutes of the file's
 mtime), at's `# mail` login, the batch queue b, the execute bit of jobs not yet started, and `.SEQ` (the last job
 number atq lists). Background Task Management's cron switch is not in `sfltool dumpbtm`'s listing; it is
-`BTMSubsystemCron` in the enablementStatus of uid -2's BackgroundItems-v18 store's userSettings (true on that Mac;
-false, read as off, not yet seen).
+`BTMSubsystemCron` in the enablementStatus of uid -2's BackgroundItems-v18 store's userSettings (true with
+Legacy Background Tasks on, false with it off: both seen on that Mac).
 """
 
 from __future__ import annotations
@@ -362,8 +362,7 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
             reader.notes.append(f"Background Task Management has cron {'on' if on else 'off'} (BTMSubsystemCron "
                                 f"{str(on).lower()} in {where}'s settings; Login Items & "
                                 "Extensions calls it Legacy Background Tasks): Apple's cron and atrun run a job only "
-                                "when it is on (research log 103)" + ("" if on else "; the value false is read as off, "
-                                                                  "not yet seen on a real Mac"))
+                                "when it is on (research log 103)")
             if not on:
                 for row in rows:
                     if row["kind"] in ("cron job", "at job"):

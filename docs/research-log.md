@@ -2393,10 +2393,11 @@ on the same Mac, macOS 27.2.1, with Full Disk Access: `seed` (a crontab piped in
   `launchServicesItemsImported`. `persistence` now reads the switch. When it is false, it marks every cron and at
   job as off; either way, a note gives its value and the store.
 
-**Not checked:** that `false` means off. That needs the switch turned off once in System Settings, which is the
-owner's setting to change.
+**Off, checked the same day.** The owner turned Legacy Background Tasks off, and `collect` was run once more. uid −2's
+store then held `{BTMSubsystemCron: false}`, and the others were still empty. So `true` and `false` are that switch
+on and off. That cron and atrun then run no job comes from Apple's source; no job was watched not running.
 
-**Not seen on this Mac:** the switch off, a started job's cleared bit, job output in `spool`, and an unfinished tab in `tmp`. These
+**Not seen on this Mac:** a started job's cleared bit, job output in `spool`, and an unfinished tab in `tmp`. These
 are read as Apple's source says, and checked on made-up files only.
 
 ## 104. Open questions
