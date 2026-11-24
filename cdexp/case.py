@@ -34,6 +34,8 @@ import os
 import re
 import socket
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -87,18 +89,29 @@ def line_hash(line: bytes) -> str:
 WINDOWS_LOCK_AT = (1 << 31) - 1
 
 
+# One append at a time in this process (the GUI appends from a thread per request). A waiter here wakes as soon as the
+# lock is free; the file lock below is for other processes. Without it, two GUI requests' appends on Windows contended
+# for the file lock, the loser waited a second (msvcrt's LK_LOCK retries once a second), and later requests' lines
+# went in before it: lines out of the order of their times (Windows run of 5b5ea5f7, 2026-11-24).
+_APPENDING = threading.Lock()
+LOCK_WAIT = 60.0        # seconds an append waits for another process's lock before it gives up
+LOCK_POLL = 0.01
+
+
 def _lock(fh) -> None:
     if sys.platform == "win32":
         import msvcrt
 
-        fh.seek(WINDOWS_LOCK_AT)
-        for attempt in range(6):        # LK_LOCK retries for 10 s, then raises: a minute in all
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:                     # LK_NBLCK and a short sleep: LK_LOCK sleeps a whole second between tries
+            fh.seek(WINDOWS_LOCK_AT)
             try:
-                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                 return
             except OSError:
-                if attempt == 5:
+                if time.monotonic() >= deadline:
                     raise
+                time.sleep(LOCK_POLL)
     import fcntl
 
     fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
@@ -145,12 +158,13 @@ def _has_libraries(fh, digest: str) -> bool:
     return any(marker in raw for raw in fh)
 
 
-def append(directory: Path, entry: dict) -> dict:
+def append(directory: Path, entry: dict, stamp: str | None = None) -> dict:
     """Add `entry` to the record in `directory`, chained to the line before it. Returns the line as written (with
-    its seq and prev). Refuses a record whose last line is not one of its own (it does not guess the chain on)."""
+    its seq and prev). Refuses a record whose last line is not one of its own (it does not guess the chain on).
+    `stamp` names a field to set to the time now, taken under the lock, so the record's order is its times' order."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / RECORD
-    with open(path, "a+b") as fh:
+    with _APPENDING, open(path, "a+b") as fh:
         _lock(fh)
         try:
             last = _last_line(fh)
@@ -176,6 +190,8 @@ def append(directory: Path, entry: dict) -> dict:
                     fh.write(line + b"\n")
                     seq, prev = seq + 1, line_hash(line)
             written = {"seq": seq, "prev": prev, **entry}
+            if stamp:
+                written[stamp] = _now()
             fh.seek(0, os.SEEK_END)
             fh.write(_line(written) + b"\n")
             fh.flush()
@@ -353,7 +369,7 @@ def record_gui(config: Path, action: str, disk: str | None, volume: str | None, 
              "query": clean({k: v for k, v in query.items() if k != "ticket"}),
              "body": clean(body) if body is not None else NOT_RECORDED, "at": _now(), "status": status}
     try:
-        append(Path(state["dir"]), entry)
+        append(Path(state["dir"]), entry, stamp="at")
     except (OSError, ValueError) as exc:
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 
@@ -384,7 +400,8 @@ def open_case(config: Path, directory: Path, name: str | None, authority: str | 
         if check["problems"]:
             raise SystemExit(f"{check['record']} does not verify ({check['problems'][0]}): not added to "
                              f"(cdexp case verify {directory})")
-    append(directory, {"event": "case reopened" if existing else "case opened", **base_entry(state), "at": _now()})
+    append(directory, {"event": "case reopened" if existing else "case opened", **base_entry(state), "at": None},
+           stamp="at")
     _save(config, state)
     return state
 
@@ -394,7 +411,7 @@ def set_authority(config: Path, authority: str) -> dict:
     if state is None:
         raise SystemExit("no case is open (cdexp case open DIR)")
     state["authority"] = authority or None
-    append(Path(state["dir"]), {"event": "authority", **base_entry(state), "at": _now()})
+    append(Path(state["dir"]), {"event": "authority", **base_entry(state), "at": None}, stamp="at")
     _save(config, state)
     return state
 
@@ -403,6 +420,6 @@ def close_case(config: Path) -> dict:
     state = current(config)
     if state is None:
         raise SystemExit("no case is open")
-    append(Path(state["dir"]), {"event": "case closed", **base_entry(state), "at": _now()})
+    append(Path(state["dir"]), {"event": "case closed", **base_entry(state), "at": None}, stamp="at")
     _save(config, None)
     return verify(Path(state["dir"]))

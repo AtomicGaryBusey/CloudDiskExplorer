@@ -50,10 +50,24 @@ case), and the messages and docs on private files say what each platform does (p
 
 - Windows run of 0.1.0 (2026-11-24, Cloud Disk Explorer (Windows)): 209 of 212 files, 3,603 tests, 6 failed, 37
   skipped. Fixed here the same day: report hashes (text mode), the record lock (mandatory, byte 0), the RAR 7
-  advice, and two tests that could not run on Windows. Left for the Windows session: test_spaces, test_spaces_cache and
+  advice, and two tests that could not run on Windows. Left then (the rerun below covers most): test_spaces, test_spaces_cache and
   test_spaces_parity (the runner was killed for low memory, WSL at 7.2 GB); the GUI sweep (stampedFolder untested);
   a rerun of test_refs_efs::test_gui_mlog_and_efs_entry (an indexing job timed out at 60 s under memory pressure);
   whether gcp_reader's os.open is reached; unrar.exe (not installed there); the fixes above, on Windows.
+- Windows rerun at 5b5ea5f7 (2026-11-24): test_archives, test_case, test_reproduce, test_validation and test_blob
+  pass, so the hash and record-lock fixes hold there; the GUI sweep passed 409/409 in Edge, Shift+F10 included; and
+  gcp_reader's os.open is reached (6 tests). Fixed the same day: the GUI record's line order (a one-second
+  LK_LOCK retry) and the ReFS MLog scan's 4 KiB reads. Left:
+  - a Windows run of those two fixes (test_gui's open-case test, test_refs_efs);
+  - test_spaces, test_spaces_cache and test_spaces_parity: the runner was killed for low memory again. Its basetemp
+    held 30.8 GB, with three pools' VHDX members at once, so deleting each pool image after use does not keep the peak
+    near 7 GB there. Find out why before the next run. A rerun is the owner's call;
+  - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
+    with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
+- Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
+  Drive fixture still takes 17 s, nearly all of it zeros. The VHDX and VHD readers know which blocks are unwritten
+  (`block_runs`), but nothing passes that up through a volume's window. A "ranges with data" query through the
+  layers would let MLog, free-search and the carvers skip them.
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
   or a real focus race. Look when it recurs.

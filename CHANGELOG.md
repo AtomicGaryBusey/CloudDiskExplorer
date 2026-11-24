@@ -2,6 +2,18 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Fixes from the Windows rerun at 5b5ea5f7 (2026-11-24)
+- **GUI lines in the examination record could be out of order on Windows.** The GUI writes each request's line from
+  its own thread. When two contended for the record's lock, msvcrt's `LK_LOCK` made the loser wait a whole second,
+  and later requests' lines went in first, so the record's order disagreed with its times. Appends in one process
+  now take turns on an in-process lock, the Windows file lock is polled every 10 ms (still up to a minute), and a
+  line's time is taken under the lock, so the record's order is the order of its times.
+- **The ReFS metadata-log scan read the volume 4 KiB at a time**: 13 million reads for a 50 GiB volume, on every
+  `index` and `mlog` of a ReFS 3.x volume. It now reads 4 MiB at a time and finds the same pages (checked against the
+  old scan on six ReFS images): 21.6 s to 17.4 s for the empty 50 GiB Dev Drive fixture on the Mac, and 12,800
+  requests instead of 13 million on a cloud disk. Most of what is left is reading the zeros of the image's unwritten
+  blocks (see TODO). The GUI test of that volume allows 300 s per job (81 s on the Windows laptop).
+
 ### Fixes from the first Windows run of 0.1.0 (2026-11-24)
 The Windows session ran 209 of the 212 test files on 0.1.0: 3,603 tests, 6 failed.
 - **Validation reports had the wrong hashes on Windows.** `index.json` hashed each report's text with `\n` line

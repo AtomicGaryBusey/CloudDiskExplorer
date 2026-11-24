@@ -187,3 +187,73 @@ def test_the_record_can_be_read_while_an_append_holds_the_lock(tmp_path):
             assert '"event":"case opened"' in text
         finally:
             case._unlock(holder)
+
+
+def test_concurrent_appends_keep_the_order_of_their_times(tmp_path, monkeypatch):
+    """The GUI appends from a thread per request. A line's time is taken under the lock, so the record's order is
+    the order of its times (the Windows run of 5b5ea5f7 had later requests' lines before an earlier one's)."""
+    import itertools
+    import threading
+    import time
+
+    ticks = itertools.count()
+
+    def slow_now():
+        time.sleep(0.001)           # a time taken outside the lock would let another thread's line in between
+        return f"{next(ticks):08d}"
+
+    monkeypatch.setattr(case, "_now", slow_now)
+
+    def worker():
+        for _ in range(10):
+            case.append(tmp_path, {"event": "gui", "at": slow_now()}, stamp="at")
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    lines = [json.loads(line) for line in (tmp_path / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    assert [line["seq"] for line in lines] == list(range(60))
+    assert [line["at"] for line in lines] == sorted(line["at"] for line in lines)
+    assert case.verify(tmp_path)["problems"] == []
+
+
+class _FakeMsvcrt:
+    LK_LOCK, LK_NBLCK, LK_UNLCK = 1, 2, 0
+
+    def __init__(self, busy):
+        self.busy, self.calls = busy, []
+
+    def locking(self, fd, mode, length):
+        self.calls.append(mode)
+        if mode == self.LK_NBLCK and self.busy:
+            self.busy -= 1
+            raise OSError(36, "Resource deadlock avoided")
+
+
+def test_on_windows_a_busy_lock_is_retried_at_once_not_each_second(tmp_path, monkeypatch):
+    """msvcrt's LK_LOCK sleeps a second between tries; the lock polls LK_NBLCK every 10 ms instead."""
+    import sys
+    import time
+
+    fake = _FakeMsvcrt(busy=3)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(sys, "platform", "win32")
+    with open(tmp_path / "f", "a+b") as fh:
+        started = time.monotonic()
+        case._lock(fh)
+        assert time.monotonic() - started < 0.5
+        assert fh.tell() == case.WINDOWS_LOCK_AT
+    assert fake.calls == [fake.LK_NBLCK] * 4
+
+
+def test_on_windows_a_lock_held_too_long_is_an_error(tmp_path, monkeypatch):
+    import sys
+
+    fake = _FakeMsvcrt(busy=10 ** 9)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(case, "LOCK_WAIT", 0.05)
+    with open(tmp_path / "f", "a+b") as fh, pytest.raises(OSError):
+        case._lock(fh)

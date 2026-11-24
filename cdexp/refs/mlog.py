@@ -76,19 +76,41 @@ class Event:
     size: int | None = None              # a file's latest logged size (ReFS 3.14 and later), when the log has one
 
 
+PAGE = 4096
+SCAN = 4 << 20      # bytes read at a time (a read per 4 KiB page: 13 million reads for a 50 GiB volume)
+
+
+def _pages(data: bytes, base: int, out: list) -> None:
+    """The MLog data records among the 4 KiB pages of `data` (which starts at volume byte `base`, page-aligned)."""
+    at = data.find(b"MLog")
+    while at >= 0:
+        if at % PAGE:
+            at = data.find(b"MLog", at - at % PAGE + PAGE)
+            continue
+        page = data[at:at + PAGE]
+        if len(page) == PAGE and struct.unpack_from("<I", page, 0xA8)[0] == 2:
+            out.append((struct.unpack_from("<Q", page, 0x28)[0], page))
+        at = data.find(b"MLog", at + PAGE)
+
+
 def _records(store):
-    """(LSN, record bytes) of every MLog data record in the volume, in LSN order."""
+    """(LSN, record bytes) of every MLog data record in the volume, in LSN order: each 4 KiB page that starts with
+    "MLog" and has version 2 at +0xA8. Up to the first page that cannot be read (an image cut short)."""
     out = []
-    cluster = store.cluster
-    for lcn in range(0, store.boot.clusters):
-        for sub in range(0, cluster, 4096):
-            try:
-                head = store.read(lcn * cluster + sub, 0xB0) if cluster > 4096 or sub == 0 else None
-            except Exception:
-                return sorted(out)
-            if not head or head[:4] != b"MLog" or struct.unpack_from("<I", head, 0xA8)[0] != 2:
-                continue
-            out.append((struct.unpack_from("<Q", head, 0x28)[0], store.read(lcn * cluster + sub, 4096)))
+    end = store.boot.clusters * store.cluster
+    for base in range(0, end, SCAN):
+        size = min(SCAN, end - base)
+        try:
+            data = store.read(base, size)
+        except Exception:
+            # Page by page, to keep what precedes the first unreadable one.
+            for page in range(base, base + size, PAGE):
+                try:
+                    _pages(store.read(page, PAGE), page, out)
+                except Exception:
+                    return sorted(out, key=lambda r: r[0])
+            continue
+        _pages(data, base, out)
     return sorted(out, key=lambda r: r[0])
 
 

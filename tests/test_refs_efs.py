@@ -113,14 +113,15 @@ def _indexed(server, name, path):  # noqa: F811
     server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
     label = next(v["label"] for v in server.json("GET", f"/api/disks/{name}")["volumes"] if v["fs_type"] == "refs")
     job = server.json("POST", f"/api/disks/{name}/volumes/{label}/index", {}, expect=202)["job"]
-    assert server.wait_job(job["id"])["status"] == "done"
+    # The 50 GiB Dev Drive's index reads its metadata log: 20 s on the Mac, 81 s on the Windows laptop (2026-11-24)
+    assert server.wait_job(job["id"], timeout=300)["status"] == "done"
     return label
 
 
 def test_gui_mlog_and_efs_entry(images, env, server):  # noqa: F811
     label = _indexed(server, "devdrive", images["devdrive"])
     job = server.json("POST", f"/api/disks/devdrive/volumes/{label}/analysis/mlog", {}, expect=202)["job"]
-    job = server.wait_job(job["id"], timeout=120)
+    job = server.wait_job(job["id"], timeout=300)
     assert job["status"] == "done", job
     rows = server.json("GET", f"/api/jobs/{job['id']}/result?offset=0&limit=10")["rows"]
     assert {r["in_checkpoint"] for r in rows} == {"no"}
