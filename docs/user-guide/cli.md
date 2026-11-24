@@ -3187,8 +3187,10 @@ Hacking Case, `00:10:A4:93:3E:09` with `169.254.242.213`; Windows 2000 to XP's W
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
 read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
 
-- a record in a chunk past the ones the file header counts, or numbered at or past its next record number, is
-  listed with `recovered` saying why. Windows writes chunks before it updates the header, so a log that was not
+- a record in a chunk past the ones the file header counts, or whose record header is numbered at or past its next
+  record number, is listed with `recovered` saying why. The record header's number is compared, not `record` (the
+  event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
+  `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
 - a chunk or record that fails its checksum, a record that cannot be decoded (the later records of that one chunk are then
   lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,

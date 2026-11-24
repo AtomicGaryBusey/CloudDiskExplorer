@@ -1,125 +1,125 @@
 {
- "made_by": "tests/fixtures/make-evtx-windows.ps1, Windows 11 (Parallels), 2026-10-24",
+ "made_by": "tests/fixtures/make-evtx-windows.ps1, Windows 11 (Parallels), computer CDEXP-TEST, 2026-11-24",
  "events": [
   {
    "event_id": 1001,
    "source": "cdexp-test",
    "type": "Information",
-   "written_after": "2026-10-24T08:40:53.3808895Z"
+   "written_after": "2026-11-24T04:43:49.9024679Z"
   },
   {
    "event_id": 1002,
    "source": "cdexp-test",
    "type": "Warning",
-   "written_after": "2026-10-24T08:40:53.5330766Z"
+   "written_after": "2026-11-24T04:43:50.2707159Z"
   },
   {
    "event_id": 1003,
    "source": "cdexp-test",
    "type": "Error",
-   "written_after": "2026-10-24T08:40:53.6533192Z"
+   "written_after": "2026-11-24T04:43:50.4078036Z"
   },
   {
    "event_id": 1004,
    "source": "cdexp-other",
    "type": "SuccessAudit",
-   "written_after": "2026-10-24T08:40:53.7645128Z"
+   "written_after": "2026-11-24T04:43:50.5652588Z"
   },
   {
    "event_id": 1005,
    "source": "cdexp-test",
    "type": "FailureAudit",
-   "written_after": "2026-10-24T08:40:53.8759560Z"
+   "written_after": "2026-11-24T04:43:50.6927705Z"
   },
   {
    "event_id": 1006,
    "source": "cdexp-test",
    "type": "Information",
-   "written_after": "2026-10-24T08:40:53.9990567Z"
+   "written_after": "2026-11-24T04:43:50.8240665Z"
   },
   {
    "event_id": 1007,
    "source": "cdexp-test",
    "type": "Warning",
-   "written_after": "2026-10-24T08:40:54.1118293Z"
+   "written_after": "2026-11-24T04:43:50.9636605Z"
   },
   {
    "event_id": 1008,
    "source": "cdexp-other",
    "type": "Error",
-   "written_after": "2026-10-24T08:40:54.2364487Z"
+   "written_after": "2026-11-24T04:43:51.0907656Z"
   },
   {
    "event_id": 1009,
    "source": "cdexp-test",
    "type": "SuccessAudit",
-   "written_after": "2026-10-24T08:40:54.3648290Z"
+   "written_after": "2026-11-24T04:43:51.1993264Z"
   },
   {
    "event_id": 1010,
    "source": "cdexp-test",
    "type": "FailureAudit",
-   "written_after": "2026-10-24T08:40:54.4747124Z"
+   "written_after": "2026-11-24T04:43:51.3266297Z"
   },
   {
    "event_id": 1011,
    "source": "cdexp-test",
    "type": "Information",
-   "written_after": "2026-10-24T08:40:54.5871548Z"
+   "written_after": "2026-11-24T04:43:51.4594708Z"
   },
   {
    "event_id": 1012,
    "source": "cdexp-other",
    "type": "Warning",
-   "written_after": "2026-10-24T08:40:54.7048095Z"
+   "written_after": "2026-11-24T04:43:51.6521575Z"
   },
   {
    "event_id": 1013,
    "source": "cdexp-test",
    "type": "Error",
-   "written_after": "2026-10-24T08:40:54.8468506Z"
+   "written_after": "2026-11-24T04:43:51.8107078Z"
   },
   {
    "event_id": 1014,
    "source": "cdexp-test",
    "type": "SuccessAudit",
-   "written_after": "2026-10-24T08:40:54.9577595Z"
+   "written_after": "2026-11-24T04:43:51.9357584Z"
   },
   {
    "event_id": 1015,
    "source": "cdexp-test",
    "type": "FailureAudit",
-   "written_after": "2026-10-24T08:40:55.0689269Z"
+   "written_after": "2026-11-24T04:43:52.0802091Z"
   },
   {
    "event_id": 1016,
    "source": "cdexp-other",
    "type": "Information",
-   "written_after": "2026-10-24T08:40:55.1808134Z"
+   "written_after": "2026-11-24T04:43:52.2417843Z"
   },
   {
    "event_id": 1017,
    "source": "cdexp-test",
    "type": "Warning",
-   "written_after": "2026-10-24T08:40:55.3068159Z"
+   "written_after": "2026-11-24T04:43:52.3870481Z"
   },
   {
    "event_id": 1018,
    "source": "cdexp-test",
    "type": "Error",
-   "written_after": "2026-10-24T08:40:55.4209030Z"
+   "written_after": "2026-11-24T04:43:52.5507221Z"
   },
   {
    "event_id": 1019,
    "source": "cdexp-test",
    "type": "SuccessAudit",
-   "written_after": "2026-10-24T08:40:55.5467922Z"
+   "written_after": "2026-11-24T04:43:52.7420021Z"
   },
   {
    "event_id": 1020,
    "source": "cdexp-other",
    "type": "FailureAudit",
-   "written_after": "2026-10-24T08:40:55.6606651Z"
+   "written_after": "2026-11-24T04:43:53.0087279Z"
   }
  ]
 }

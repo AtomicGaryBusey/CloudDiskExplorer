@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `evtx` no longer calls an exported log's records unaccounted for (2026-11-24)
+A log exported with `wevtutil epl` numbers its record headers from 1. It keeps the live log's `EventRecordID` in each
+event, which Windows had counted from earlier records. cdexp compared that `EventRecordID` with the file header's
+next record number, which counts the headers. So in an export of a log whose IDs did not start at 1, each record
+was marked `recovered`, as written after the header's last flush, and a problem was reported. Now the record header's
+own number is compared. Found when the Windows 11 fixture was made again on a VM renamed CDEXP-TEST. The committed
+log names that computer, not the owner's own.
+
 ### `persistence` reads what Apple's cron and at write beside a Mac's jobs (2026-11-23)
 These come from Apple's own cron and at source (research log 103):
 - Each user's crontab is a `crontab` row, with the file it was installed from and when. The time is the Mac's local

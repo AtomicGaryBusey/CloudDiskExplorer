@@ -55,6 +55,7 @@ class Record:
     data: dict
     chunk: int
     recovered: str | None = None    # why the file header does not account for it, if it does not
+    number: int | None = None       # the record header's own number, which the file header counts (see read)
 
 
 @dataclass
@@ -130,6 +131,20 @@ def _record_headers(chunk: bytes, end: int) -> int:
     return count
 
 
+def _header_numbers(chunk: bytes) -> list[int]:
+    """The record headers' own numbers, in the order dissect.eventlog reads the records: chained from the chunk
+    header by size, a record whose size and closing size copy differ passed by, as dissect passes it."""
+    numbers, offset = [], CHUNK_HEADER
+    while offset + 28 <= len(chunk) and len(numbers) < 10_000:
+        magic, size, number = struct.unpack_from("<IIQ", chunk, offset)
+        if magic != RECORD_MAGIC or size < 28 or offset + size > len(chunk):
+            break
+        if struct.unpack_from("<I", chunk, offset + size - 4)[0] == size:
+            numbers.append(number)
+        offset += size
+    return numbers
+
+
 class FileTime(datetime.datetime):
     """A FILETIME value from a record: a datetime exact to its microsecond (cut, not rounded), with every 100 ns of
     it kept in `ns` (ns since 1970)."""
@@ -196,8 +211,12 @@ def read(data: bytes, problems: list[str]):
         for rec in chunk_records(chunk, number, f"chunk {number} (offset {start})", problems, short):
             if number >= header.chunks:
                 rec.recovered = f"chunk {number}: past the {header.chunks} chunk(s) the file header counts"
-            elif rec.record is not None and header.next_record and rec.record >= header.next_record:
-                rec.recovered = f"record number at or past the file header's next ({header.next_record})"
+            elif header.next_record and (rec.number if rec.number is not None else rec.record) is not None and \
+                    (rec.number if rec.number is not None else rec.record) >= header.next_record:
+                rec.recovered = (f"record header number at or past the file header's next ({header.next_record})"
+                                 if rec.number is not None else
+                                 f"record number (EventRecordID; its header's not paired) at or past the file "
+                                 f"header's next ({header.next_record})")
             beyond_records += bool(rec.recovered)
             yield rec
     if beyond_records:
@@ -325,15 +344,23 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) != records_crc:
         problems.append(f"{where}: its records fail their checksum")
     seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
-    decoded = 0
+    decoded, out = 0, []
     try:
         for raw in ElfChnk(chunk).read():
             decoded += 1
-            yield _record(raw, number)
+            out.append(_record(raw, number))
     except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
         # (said of this chunk alone: "the chunk's later records are not read" was taken for the rest of the log)
         problems.append(f"{where}: a record could not be decoded ({type(exc).__name__}); the records after it in "
                         f"this one 64 KiB chunk are not read, and the log's other chunks are")
+    # Each record's own header number: an exported log (wevtutil epl) numbers its headers from 1 and keeps the live
+    # log's EventRecordID in the data (seen on Windows 11), and the file header counts the headers. Paired only when
+    # dissect read every record whose header chains, so the order is the same (a chunk is at most 64 KiB)
+    numbers = _header_numbers(chunk)
+    if len(numbers) == len(out):
+        for rec, header_number in zip(out, numbers):
+            rec.number = header_number
+    yield from out
     if decoded < seen:
         problems.append(f"{where}: {seen} record header(s), {decoded} record(s) decoded")
 

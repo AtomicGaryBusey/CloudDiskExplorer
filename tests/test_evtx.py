@@ -4,7 +4,7 @@ tests/fixtures/evtx-dissect-testlogx.evtx is TestLogX.evtx from dissect.eventlog
 events Windows wrote with Write-EventLog to a log of their own (source TestAppX), as its test file records.
 tests/fixtures/evtx-windows.evtx, when present, is the log make-evtx-windows.ps1 makes in a Windows 11 VM: 20 known
 events in a log of their own, exported with wevtutil; evtx-windows.json is the script's own account of when it wrote
-each. The log names the VM's computer, so it is kept out of the repository until its owner says otherwise."""
+each. The VM was renamed CDEXP-TEST for it, so the computer each event names is a neutral one."""
 
 import json
 import struct
@@ -45,8 +45,8 @@ def test_an_event_time_is_its_filetime_to_the_100_ns(log):
     records, problems = _read(data)
     assert records and not problems
     for r in records:
-        assert r.time_created.ns == written[r.record], r.record
-        assert r.time_created.microsecond == r.time_created.ns // 1000 % 1_000_000, r.record
+        assert r.time_created.ns == written[r.number], r.number        # by the record header's own number
+        assert r.time_created.microsecond == r.time_created.ns // 1000 % 1_000_000, r.number
     assert evtx._value(records[0].time_created).endswith(f"{records[0].time_created.ns // 100 % 10_000_000:07d}Z")
 
 
@@ -218,9 +218,15 @@ def test_the_log_windows_11_wrote():
     records, problems = _read(WINDOWS_LOG.read_bytes())
     assert problems == []
     assert [r.event_id for r in records] == list(range(1001, 1021))
+    # wevtutil epl numbered the headers from 1 and kept the live log's EventRecordID (it had counted 20 before, in
+    # an earlier run): the file header counts the headers, so none of these is "not accounted for"
+    assert [r.number for r in records] == list(range(1, 21))
+    assert [r.record for r in records] == list(range(21, 41))
+    assert not any(r.recovered for r in records)
     assert [r.provider for r in records] == ["cdexp-other" if n % 4 == 0 else "cdexp-test" for n in range(1, 21)]
     assert [r.level for r in records] == [(4, 3, 2, 0, 0)[(n - 1) % 5] for n in range(1, 21)]
     assert {r.channel for r in records} == {"CdexpTest"}
+    assert {r.computer for r in records} == {"CDEXP-TEST"}      # never the owner's own machine name
     times = [r.time_created for r in records]
     assert times == sorted(times) and len(set(times)) == 20
     assert records[6].data["Data"] == ["cdexp test event 7: Données privées, esc \x1b[31m red"]
