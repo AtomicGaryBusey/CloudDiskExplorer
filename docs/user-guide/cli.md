@@ -2455,8 +2455,8 @@ It reads four sources and joins them:
   - **at counter**: `.SEQ`, the last job number at gave. **at output**: each job's output in `/usr/lib/cron/spool`,
     kept while it runs.
 
-  On newer macOS, cron and at run a job only when Background Task Management has cron enabled (System Settings >
-  General > Login Items & Extensions). macOS 27.2.1 keeps the switch in uid −2's Background Task Management store
+  On newer macOS, cron and at run a job only when Background Task Management has cron enabled: System Settings >
+  General > Login Items & Extensions > **Legacy Background Tasks**. macOS 27.2.1 keeps the switch in uid −2's Background Task Management store
   (`BTMSubsystemCron`), not in `sfltool dumpbtm`'s listing. A note gives its value. When it is off, each cron and at
   job's `disabled` says so; off was not seen on a real Mac (research log 103). Without the setting, a note says that
   whether the jobs run is not shown. The header, the `# mail`

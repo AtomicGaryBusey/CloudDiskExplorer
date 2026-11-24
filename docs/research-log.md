@@ -2352,8 +2352,11 @@ which holds `at` and `atrun`). Read for facts only, no code taken, they say:
   `/usr/lib/cron/spool` while the job runs, and until it is mailed.
 - **Background Task Management can stop both.** With Apple's `cronBTMToggle` feature on, cron runs a job, and atrun
   a queued job, only when BTM has the `cron` subsystem enabled. Otherwise atrun marks the job as started and does
-  not run it. This is the switch in System Settings > General > Login Items & Extensions. Where BTM keeps it is not
-  yet known.
+  not run it. This is the switch System Settings > General > Login Items & Extensions calls **Legacy Background
+  Tasks**: "Allow command line tools to be used for automating scheduled background tasks." The pane
+  (`LoginItems.appex` on macOS 27.2.1) shows it with `CronItemView` and `CronItemController`, and sets it with
+  `BTMSetEnablementStatusForSubsystemAndUID`, behind the same `cronBTMToggle` flag (from its strings and its
+  English `Localizable.loctable`). Where BTM keeps it: below.
 
 **What `persistence` does with them:**
 - a `crontab` row per tab: what it was installed from and when, the cron version, and whether a local account has

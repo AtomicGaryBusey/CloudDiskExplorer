@@ -65,7 +65,8 @@ UNCHECKED = ("periodic scripts and settings are read by the layout periodic(8) d
              "checked on a real Mac (macOS 27 has no periodic); cron and at were checked against Apple's own crontab, "
              "atq and at -c on macOS 27.2.1")
 BTM_NOTE = ("cron and at on newer macOS: Apple's cron (cron-52) and atrun (system_cmds-1042) run a job only when "
-            "Background Task Management has cron enabled (System Settings > General > Login Items & Extensions); "
+            "Background Task Management has cron enabled (System Settings > General > Login Items & Extensions > "
+            "Legacy Background Tasks); "
             "macOS 27.2.1 keeps it in uid -2's BackgroundItems-v18 store (BTMSubsystemCron), which is not here or "
             "has no such setting, so whether these jobs run is not shown")
 
@@ -359,8 +360,9 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
         else:
             on, where = btm_cron
             reader.notes.append(f"Background Task Management has cron {'on' if on else 'off'} (BTMSubsystemCron "
-                                f"{str(on).lower()} in {where}'s settings): Apple's cron and atrun run a job only when "
-                                "it is on (research log 103)" + ("" if on else "; the value false is read as off, "
+                                f"{str(on).lower()} in {where}'s settings; Login Items & "
+                                "Extensions calls it Legacy Background Tasks): Apple's cron and atrun run a job only "
+                                "when it is on (research log 103)" + ("" if on else "; the value false is read as off, "
                                                                   "not yet seen on a real Mac"))
             if not on:
                 for row in rows:
