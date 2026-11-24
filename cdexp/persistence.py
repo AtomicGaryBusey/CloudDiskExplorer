@@ -221,6 +221,17 @@ def btm_records(raw: bytes) -> list[dict]:
     return out
 
 
+def btm_enablement(raw: bytes) -> dict[str, bool]:
+    """A BTMUserStore's userSettings.enablementStatus: {subsystem: bool}. On macOS 27.2.1 only uid -2's store had one,
+    {"BTMSubsystemCron": True}: the switch Apple's cron and atrun ask BTM about (BTMGlobalDataUID; research log
+    103). Empty when the store has none."""
+    store = unarchive(raw)
+    settings = store.get("userSettings") if isinstance(store, dict) else None
+    status = settings.get("enablementStatus") if isinstance(settings, dict) else None
+    return {k[:100]: v for k, v in list(status.items())[:100] if isinstance(k, str) and isinstance(v, bool)} \
+        if isinstance(status, dict) else {}
+
+
 def login_hooks(raw: bytes) -> dict[str, str]:
     p = load_plist(raw)
     if not isinstance(p, dict):

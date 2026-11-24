@@ -25,8 +25,9 @@ The cron collector (`tools/mac-cron-collector`) is rebuilt to check these on a r
 - Its checker compares the tab header's time with the file's.
 
 Its run on a Mac with macOS 27.2.1 found no problems: the header, the `# mail` login, the batch queue and `.SEQ`
-matched Apple's tools. `sfltool dumpbtm` lists no cron item there, so where BTM's cron switch is kept is still not
-known (research log 103).
+matched Apple's tools. A second run, with the app's Full Disk Access switched on, copied BTM's stores and found the
+cron switch: `BTMSubsystemCron` in uid −2's store, `true` there. `persistence` reads it. A note gives its value, and
+when it is off, every cron and at job says so. Off has not been seen on a real Mac (research log 103).
 
 The collector apps are now kept for later macOS releases. A rebuild moves the old build aside and stamps the commit.
 

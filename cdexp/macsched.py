@@ -26,7 +26,9 @@ is not checked: macOS 27 has none.
 What Apple's cron and at source says is beside the jobs (research log 103) was checked on the same Mac the same day,
 with the rebuilt collector: the tab header (`-` for a crontab piped in, its time within two minutes of the file's
 mtime), at's `# mail` login, the batch queue b, the execute bit of jobs not yet started, and `.SEQ` (the last job
-number atq lists). Background Task Management's cron switch was not found: `sfltool dumpbtm` lists no cron item.
+number atq lists). Background Task Management's cron switch is not in `sfltool dumpbtm`'s listing; it is
+`BTMSubsystemCron` in the enablementStatus of uid -2's BackgroundItems-v18 store's userSettings (true on that Mac;
+false, read as off, not yet seen).
 """
 
 from __future__ import annotations
@@ -64,8 +66,8 @@ UNCHECKED = ("periodic scripts and settings are read by the layout periodic(8) d
              "atq and at -c on macOS 27.2.1")
 BTM_NOTE = ("cron and at on newer macOS: Apple's cron (cron-52) and atrun (system_cmds-1042) run a job only when "
             "Background Task Management has cron enabled (System Settings > General > Login Items & Extensions); "
-            "where BTM keeps that switch is not known (sfltool dumpbtm lists no cron item on macOS 27.2.1), so "
-            "whether these jobs run is not shown")
+            "macOS 27.2.1 keeps it in uid -2's BackgroundItems-v18 store (BTMSubsystemCron), which is not here or "
+            "has no such setting, so whether these jobs run is not shown")
 
 
 class _MacReader(L.Reader):
@@ -294,8 +296,10 @@ def _periodic(reader: _MacReader) -> None:
                                schedule=period, note="a local_periodic folder" if local else None)
 
 
-def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: dict) -> tuple[list[dict], list[str]]:
-    """(rows, notes) of a Mac's cron jobs, at jobs and periodic scripts, in linuxpersist's row form."""
+def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: dict,
+         btm_cron: tuple | None = None) -> tuple[list[dict], list[str]]:
+    """(rows, notes) of a Mac's cron jobs, at jobs and periodic scripts, in linuxpersist's row form. `btm_cron` is
+    (on, the store's path) from Background Task Management's uid -2 store, or None where it has no such setting."""
     reader = _MacReader(volume, disk, index, case_insensitive)
 
     def part(what, run):
@@ -350,7 +354,19 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
     if any(row["kind"].startswith("periodic") for row in rows):
         reader.notes.append(UNCHECKED)
     if any(row["kind"] in ("cron job", "at job") for row in rows):
-        reader.notes.append(BTM_NOTE)
+        if btm_cron is None:
+            reader.notes.append(BTM_NOTE)
+        else:
+            on, where = btm_cron
+            reader.notes.append(f"Background Task Management has cron {'on' if on else 'off'} (BTMSubsystemCron "
+                                f"{str(on).lower()} in {where}'s settings): Apple's cron and atrun run a job only when "
+                                "it is on (research log 103)" + ("" if on else "; the value false is read as off, "
+                                                                  "not yet seen on a real Mac"))
+            if not on:
+                for row in rows:
+                    if row["kind"] in ("cron job", "at job"):
+                        off = "off in Background Task Management (BTMSubsystemCron false)"
+                        row["disabled"] = f"{row['disabled']}; {off}" if row["disabled"] else off
     if access:
         reader.notes.append("who may use cron and at, from their allow and deny files: " + "; ".join(access))
     return rows, reader.notes

@@ -2379,11 +2379,21 @@ on the same Mac, macOS 27.2.1, with Full Disk Access: `seed` (a crontab piped in
 - **`.SEQ`** held 5, the highest job number `atq` listed.
 - **The crontab and at jobs** matched `crontab -l`, `atq` and `at -c`, as in research log 101.
 - **Background Task Management:** `sfltool dumpbtm` listed 205 records of the usual types (apps, developers, legacy
-  daemons and agents, login items and others), and none names cron or atrun. So where the switch is kept is still
-  not known. The BTM store was not copied, even as root with Full Disk Access, and the copy gave no error: the
-  folder's files did not match the pattern, or were not visible.
+  daemons and agents, login items and others), and none names cron or atrun.
+- **BTM's store was not copied on the first run.** The app's Full Disk Access switch was off, and the copy gave no
+  error. A second `collect`, with the switch on, copied 7 stores: `BackgroundItems-v13.btm` and `-v16.btm` (older
+  formats, left from earlier macOS), a small `-v18.btm` (an index of users), and one `-v18-UUID.btm` per user.
+- **The switch is in uid −2's store.** Its `userSettings` (class `BTMUserSettings`) holds `enablementStatus`
+  `{BTMSubsystemCron: true}`. The stores of uid 0 and of both accounts have an empty `enablementStatus`. This
+  matches Apple's source, which asks for the cron subsystem's status for `BTMGlobalDataUID`. The same settings
+  hold `generation`, `backgroundAppRefreshLoadCount`, `serviceManagementLoginItemsMigrated` and
+  `launchServicesItemsImported`. `persistence` now reads the switch. When it is false, it marks every cron and at
+  job as off; either way, a note gives its value and the store.
 
-**Not seen on this Mac:** a started job's cleared bit, job output in `spool`, and an unfinished tab in `tmp`. These
+**Not checked:** that `false` means off. That needs the switch turned off once in System Settings, which is the
+owner's setting to change.
+
+**Not seen on this Mac:** the switch off, a started job's cleared bit, job output in `spool`, and an unfinished tab in `tmp`. These
 are read as Apple's source says, and checked on made-up files only.
 
 ## 104. Open questions

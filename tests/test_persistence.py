@@ -17,7 +17,8 @@ CLASSES = {"ItemRecord": ["ItemRecord", "NSObject"], "BTMUserStore": ["BTMUserSt
            "BTMUserSettings": ["BTMUserSettings", "NSObject"], "NSArray": ["NSArray", "NSObject"],
            "NSDate": ["NSDate", "NSObject"], "NSUUID": ["NSUUID", "NSObject"], "NSURL": ["NSURL", "NSObject"],
            "NSMutableDictionary": ["NSMutableDictionary", "NSDictionary", "NSObject"],
-           "SFLListItems": ["SFLListItems", "NSObject"], "SFLListItem": ["SFLListItem", "NSObject"]}
+           "SFLListItems": ["SFLListItems", "NSObject"], "SFLListItem": ["SFLListItem", "NSObject"],
+           "BTMUserSettings": ["BTMUserSettings", "NSObject"]}
 
 
 def _archive(store: dict) -> bytes:
@@ -38,6 +39,9 @@ def _archive(store: dict) -> bytes:
         objects.append(None)
         if isinstance(value, list):
             objects[n] = {"NS.objects": [add(v) for v in value], "$class": cls("NSArray")}
+        elif isinstance(value, tuple) and value[0] == "dict":
+            objects[n] = {"NS.keys": [add(k) for k in value[1]], "NS.objects": [add(v) for v in value[1].values()],
+                          "$class": cls("NSMutableDictionary")}
         elif isinstance(value, tuple) and value[0] == "date":
             objects[n] = {"NS.time": value[1], "$class": cls("NSDate")}
         elif isinstance(value, tuple) and value[0] == "uuid":
@@ -454,3 +458,28 @@ def test_what_apple_s_cron_and_at_write_beside_the_jobs(tmp_path, monkeypatch):
     assert "the output of an at job" in output["note"]
     (counter,) = [r for r in rows if r["kind"] == "at counter"]
     assert counter["label"] is None and "not the hex number" in counter["note"]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_background_task_management_s_cron_switch(tmp_path, monkeypatch, on):
+    """macOS 27.2.1 keeps the switch Apple's cron and atrun ask BTM about in uid -2's store: userSettings'
+    enablementStatus, BTMSubsystemCron (research log 103). Off, every cron and at job says so."""
+    import cdexp.macsched as M
+
+    store = _archive(("BTMUserStore", {"records": [], "userIdentifier": "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE",
+                                       "userSettings": ("BTMUserSettings", {
+                                           "enablementStatus": ("dict", {"BTMSubsystemCron": on}), "generation": 75})}))
+    where = f"{P.BTM_FOLDER}/BackgroundItems-v18-FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE.btm"
+    assert P.btm_enablement(store) == {"BTMSubsystemCron": on}
+    result = _mac_scheduled(tmp_path, monkeypatch, {where: store})
+    rows = list(result.rows)
+    assert any(n.startswith(f"Background Task Management has cron {'on' if on else 'off'}") and where in n
+               for n in result.notes)
+    assert M.BTM_NOTE not in result.notes
+    jobs = [r for r in rows if r["kind"] in ("cron job", "at job")]
+    marked = [r for r in jobs if "off in Background Task Management" in (r["disabled"] or "")]
+    assert len(marked) == (0 if on else len(jobs)) and jobs
+
+
+def test_a_store_with_no_settings_gives_no_switch():
+    assert P.btm_enablement(_store([DAEMON], USER)) == {}

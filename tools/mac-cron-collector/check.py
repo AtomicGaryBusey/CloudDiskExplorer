@@ -170,6 +170,13 @@ def main(out: Path) -> int:
             print("  " + ("(a path under /Users, not shown)" if "/Users/" in ln else ln[:200]))
     stores = sorted((files / "private/var/db/com.apple.backgroundtaskmanagement").glob("*.btm"))
     print(f"BTM stores copied: {len(stores)}" + ("" if stores else " (no Full Disk Access?)"))
+    from cdexp import persistence as P
+    for store in stores:
+        if P.store_uuid(store.name) is None:
+            continue
+        status = P.btm_enablement(store.read_bytes())
+        uid = P.store_uid(store.name)
+        print(f"  {'uid ' + str(uid) if uid is not None else 'an account'}'s store: enablementStatus {status}")
     print(f"{checked} file(s) checked; {len(problems)} problem(s)")
     for p in problems:
         print("  " + p)

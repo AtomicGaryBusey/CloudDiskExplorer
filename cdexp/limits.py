@@ -116,10 +116,11 @@ KNOWN: list[Limit] = [
           "tests/test_macsys.py::test_every_key_corewifi_names_is_read"),
     Limit("macos-cron-btm-unchecked", "persistence (macOS)", "on newer macOS, cron and atrun run a job only when "
           "Background Task Management has cron enabled (Apple's cron-52 and system_cmds-1042 source); where BTM keeps "
-          "that switch is not known (sfltool dumpbtm lists no cron item on macOS 27.2.1), so whether a cron or at "
-          "job runs is not shown; of what that source says is beside the jobs, the tab header, at's # mail line, "
+          "that switch is read from uid -2's BackgroundItems-v18 store (BTMSubsystemCron in its userSettings' "
+          "enablementStatus, true on macOS 27.2.1); false is read as off, which is not seen on a real Mac; of what that source says is beside the jobs, the tab header, at's # mail line, "
           "the batch queues, .SEQ and a queued job's execute bit were checked on macOS 27.2.1; a started job's "
-          "cleared bit, spool and tmp were not seen there", "a note: \"cron and at on newer macOS: ... whether these jobs run is not shown\"",
+          "cleared bit, spool and tmp were not seen there", "a note: \"Background Task Management has cron on (...)\", or, without the setting, \"cron and at on newer "
+          "macOS: ... whether these jobs run is not shown\"; off, each cron and at job's disabled says so",
           "tests/test_persistence.py::test_what_apple_s_cron_and_at_write_beside_the_jobs"),
     Limit("macos-periodic-unchecked", "persistence (macOS)", "periodic scripts and settings are read by the layout "
           "periodic(8) documents for older macOS and not checked on a real Mac (macOS 27 has no periodic; cron and at "

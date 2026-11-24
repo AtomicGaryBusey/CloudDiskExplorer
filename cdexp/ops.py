@@ -4714,6 +4714,7 @@ def run_persistence(session, opts, log) -> Result:
 
     btm = []            # (user, record)
     developers = 0
+    btm_cron = None     # (on, the store's path): BTM's cron switch, from uid -2's store (research log 103)
     for row in children(P.BTM_FOLDER):
         if not (row["name"].startswith("BackgroundItems-v") and row["name"].endswith(".btm")) or \
                 P.store_uuid(row["name"]) is None:
@@ -4722,11 +4723,15 @@ def run_persistence(session, opts, log) -> Result:
         uuid = P.store_uuid(row["name"])
         owner = (users.get(uid, f"uid {uid}") if uid is not None else guids.get(uuid, f"account {uuid}"))
         try:
-            for r in P.btm_records(read(row, P.MAX_BTM)):
+            raw = read(row, P.MAX_BTM)
+            for r in P.btm_records(raw):
                 if r["type"] == 0x20:
                     developers += 1
                     continue
                 btm.append((owner, r))
+            cron_on = P.btm_enablement(raw).get("BTMSubsystemCron") if uid == -2 else None
+            if cron_on is not None:
+                btm_cron = (cron_on, row["path"])
         except Exception as exc:
             told(row, f"not read: {str(exc)[:200]}")
     log(f"reading {len(jobs)} launchd job(s), {len(btm)} background item record(s)")
@@ -4823,7 +4828,7 @@ def run_persistence(session, opts, log) -> Result:
                 told(hooks, f"not read: {str(exc)[:200]}")
         # cron, at and periodic (macsched.py: the TODO's "not yet" since persistence was added, 2026-10-31)
         scheduled, scheduled_notes = macsched.find(session.volume, session.disk, index, session.case_insensitive,
-                                                   users, system_overrides)
+                                                   users, system_overrides, btm_cron)
         for row in scheduled:
             counts[row["kind"]] += 1
             yield {**{c: None for c in PERSISTENCE_COLUMNS}, **row}
