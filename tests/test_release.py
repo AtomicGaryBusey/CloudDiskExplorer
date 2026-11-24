@@ -310,8 +310,8 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
     info = "clouddiskexplorer-1.0.0.dist-info/"
     members = {n: b for n, b in tracked.items() if n.startswith("cdexp/")}
     members["cdexp/_build.json"] = json.dumps(stamp or {"commit": commit, "dirty": False}).encode()
-    members[info + "METADATA"] = b"Metadata-Version: 2.4\nName: clouddiskexplorer\nVersion: 1.0.0\n"
-    members[info + "WHEEL"] = b"Wheel-Version: 1.0\n"
+    members[info + "METADATA"] = METADATA.encode()
+    members[info + "WHEEL"] = WHEEL.encode()
     members[info + "entry_points.txt"] = (points if points is not None
                                           else "[console_scripts]\ncdexp = cdexp.cli:main\n").encode()
     members[info + "licenses/LICENSE"] = b"licence"
@@ -349,10 +349,19 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
     return folder
 
 
+PYPROJECT = ('[project]\nname = "clouddiskexplorer"\nrequires-python = ">=3.10"\ndependencies = ["dissect-util>=3"]\n\n'
+             '[project.optional-dependencies]\naws = ["boto3>=1.34 ; python_version >= \'3.10\'"]\n\n'
+             '[project.scripts]\ncdexp = "cdexp.cli:main"\n')
+METADATA = ("Metadata-Version: 2.4\nName: clouddiskexplorer\nVersion: 1.0.0\nSummary: s\nRequires-Python: >=3.10\n"
+            "Requires-Dist: dissect-util>=3\nProvides-Extra: aws\n"
+            "Requires-Dist: boto3>=1.34; (python_version >= '3.10') and extra == 'aws'\n\nThe description.\n")
+WHEEL = "Wheel-Version: 1.0\nGenerator: hatchling 1.33.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+
+
 def _released(tmp_path: Path, *, tag_on: str | None = None, legacy: bool = False, version: str = "1.0.0", **kw):
     """(repo, folder, signers, key, commit): a folder of commit A signed, and v1.0.0 made on tag_on (A)."""
     repo = _repo(tmp_path, {"cdexp/m.py": SOURCE, "cdexp/__init__.py": f'__version__ = "{version}"\n',
-                            "pyproject.toml": '[project]\nname = "x"\n\n[project.scripts]\ncdexp = "cdexp.cli:main"\n',
+                            "pyproject.toml": PYPROJECT,
                             **{lock: LOCK for lock in R.LOCKS}})
     commit = _git(repo, "rev-parse", "HEAD").strip()
     other = _commit(repo, {"cdexp/m.py": SOURCE + "\nX = 1\n"}, "two")
@@ -624,6 +633,19 @@ def test_the_code_map_names_each_function_s_test_files():
     ({"points": "[console_scripts]\ncdexp = cdexp.cli:main\n [gui_scripts]\nx = y:z\n"}, "entry_points.txt is not"),
     ({"points": "[console_scripts]\ncdexp=cdexp.cli:main\n"}, "entry_points.txt is not"),
     ({"sdist_extra": {"setup.py": b"import os"}}, "setup.py: not in the commit"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.dist-info/METADATA": METADATA.replace(
+        "Provides-Extra: aws\n", "Provides-Extra: aws\nRequires-Dist: requests>=2\n").encode()}},
+     "Requires-Dist requests>=2 (always) is not in pyproject"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.dist-info/METADATA": METADATA.replace(
+        "Requires-Dist: dissect-util>=3", "Requires-Dist: dissect-util @ https://example.invalid/u.whl").encode()}},
+     "names a direct URL"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.dist-info/METADATA": METADATA.replace(
+        " and extra == 'aws'", "").replace("; (python_version", "; python_version").replace("3.10')", "3.10'").encode()}},
+     "is not in pyproject"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.dist-info/METADATA": METADATA.replace(
+        "Summary: s\n", "Summary: s\nRequires-External: libfoo\n").encode()}}, "'requires-external' is not one"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.dist-info/WHEEL": WHEEL.replace(
+        "py3-none-any", "cp313-cp313-macosx_14_0_arm64").encode()}}, "WHEEL is not hatchling's"),
 ])
 def test_a_wheel_or_sdist_holding_more_than_the_commit_does_not_check(tmp_path, kw, expect):
     """Everything in the wheel is allowed by name or is the commit's own; the sdist is the commit's tracked files."""

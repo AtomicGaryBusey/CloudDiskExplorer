@@ -159,7 +159,9 @@ the signature over `SHA256SUMS` checks, and it runs nothing from the folder. It 
    byte for byte, and its `dist-info` (`METADATA`, `WHEEL`, `RECORD`, `entry_points.txt`, `licenses/`), and
    nothing else: no `.pth` file, no `.data` folder, no other name, no name twice. It is stamped with that commit,
    clean, its `entry_points.txt` is byte for byte the text built from `pyproject.toml`'s `[project.scripts]`, and
-   `RECORD` gives every member's hash. The
+   `RECORD` gives every member's hash. `METADATA` gives `pyproject.toml`'s name, version, Python range, extras
+   and dependencies, compared as parsed requirements, with no direct URL and no header that could change what is
+   installed. `WHEEL` is hatchling's, for a pure-Python `py3-none-any` wheel. The
    sdist is that commit's tracked files exactly, plus `PKG-INFO`. `cdexp/__init__.py` at the commit gives the
    version, since that is what an installed cdexp reports;
 6. the three locks: the ones committed in that commit;

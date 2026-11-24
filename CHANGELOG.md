@@ -39,7 +39,9 @@ the details.
   examiner's own GPG keyring. (From the commit security review.) A second review found both checks still parsed
   loosely. Now the tag is split the way git splits it, and its signature is checked by `ssh-keygen` itself, which
   enforces the name `cdexp-release`. A carriage return or a second signature block refuses it. `entry_points.txt`
-  must equal, byte for byte, the text built from pyproject.
+  must equal, byte for byte, the text built from pyproject. A third review found `METADATA` unchecked beyond its
+  version. Now its dependencies, extras and Python range must be pyproject's, with no direct URL and no unknown
+  header, and `WHEEL` must be hatchling's.
 - `prepare` sets the version in `cdexp/__init__.py` as well as `pyproject.toml`. 0.1.0's package reports
   `0.1.0.dev0+gda696402`, which names the right commit but not the release. The new wheel test in `build` found it
   on the first end-to-end run, and `verify` gives it as a note on 0.1.0.

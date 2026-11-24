@@ -854,6 +854,83 @@ def _version_problems(repo: Path, commit: str, version: str) -> list[str]:
     return []
 
 
+WHEEL_FILE = re.compile(rb"Wheel-Version: 1\.0\nGenerator: hatchling \d+(\.\d+)*\nRoot-Is-Purelib: true\n"
+                        rb"Tag: py3-none-any\n\n?")
+# METADATA headers that say nothing about what installing the wheel fetches or runs; every other header is either
+# compared with pyproject (Name, Version, Requires-Python, Requires-Dist, Provides-Extra) or refused
+DESCRIPTIVE = {"metadata-version", "summary", "description", "description-content-type", "keywords", "home-page",
+               "download-url", "author", "author-email", "maintainer", "maintainer-email", "license",
+               "license-expression", "license-file", "classifier", "project-url", "platform", "supported-platform"}
+
+
+def metadata_problems(raw: bytes, pyproject: str, version: str) -> list[str]:
+    """The wheel's METADATA against pyproject.toml at the commit: the same name, version, Python range, extras and
+    dependencies (compared as parsed requirements: names, specifiers, extras and markers, an extra's own marker
+    joined with its `extra == "name"`), no direct URL, and no header outside DESCRIPTIVE beside those. Needs
+    `packaging` (and `tomli` before Python 3.11), which the test lock holds; without them it refuses."""
+    import email.parser
+
+    try:
+        from packaging.markers import Marker
+        from packaging.requirements import InvalidRequirement, Requirement
+        from packaging.specifiers import SpecifierSet
+        from packaging.utils import canonicalize_name
+        try:
+            import tomllib
+        except ImportError:                                  # Python 3.10
+            import tomli as tomllib
+    except ImportError as e:
+        return [f"cannot be checked: {e.name} is not installed (it is in requirements-test.lock)"]
+    try:
+        project = tomllib.loads(pyproject)["project"]
+    except (ValueError, KeyError) as e:
+        return [f"pyproject.toml at the commit has no [project] to compare with ({e})"]
+    meta = email.parser.BytesParser().parsebytes(raw, headersonly=True)
+    problems = [f"the header {k!r} is not one this check knows" for k in sorted({k.lower() for k in meta.keys()})
+                if k not in DESCRIPTIVE | {"name", "version", "requires-python", "requires-dist", "provides-extra"}]
+    if canonicalize_name(meta.get("Name", "")) != canonicalize_name(project.get("name", "")):
+        problems.append(f"Name {meta.get('Name')!r} is not pyproject's {project.get('name')!r}")
+    if meta.get_all("Version") != [version]:
+        problems.append(f"Version {meta.get_all('Version')} is not {version}")
+    try:
+        if SpecifierSet(meta.get("Requires-Python", "")) != SpecifierSet(project.get("requires-python", "")):
+            problems.append(f"Requires-Python {meta.get('Requires-Python')!r} is not pyproject's")
+    except ValueError:
+        problems.append(f"Requires-Python {meta.get('Requires-Python')!r} is not a version range")
+    optional = project.get("optional-dependencies", {})
+    extras = {canonicalize_name(e) for e in meta.get_all("Provides-Extra", [])}
+    if extras != {canonicalize_name(e) for e in optional} or len(extras) != len(meta.get_all("Provides-Extra", [])):
+        problems.append(f"Provides-Extra {sorted(extras)} is not pyproject's {sorted(optional)}")
+
+    def key(req: Requirement) -> tuple:
+        return (canonicalize_name(req.name), str(req.specifier), tuple(sorted(req.extras)),
+                str(req.marker) if req.marker else "")
+
+    try:
+        expected = [key(Requirement(d)) for d in project.get("dependencies", [])]
+        for extra, deps in optional.items():
+            for d in deps:
+                req = Requirement(d)
+                own = f"({req.marker}) and " if req.marker else ""
+                req.marker = Marker(f'{own}extra == "{canonicalize_name(extra)}"')
+                expected.append(key(req))
+        found = []
+        for line in meta.get_all("Requires-Dist", []):
+            req = Requirement(line)
+            if req.url:
+                problems.append(f"Requires-Dist {line!r} names a direct URL")
+            found.append(key(req))
+    except InvalidRequirement as e:
+        return problems + [f"a requirement does not parse ({e})"]
+    for k in sorted(set(found) - set(expected)):
+        problems.append(f"Requires-Dist {k[0]}{k[1]} ({k[3] or 'always'}) is not in pyproject")
+    for k in sorted(set(expected) - set(found)):
+        problems.append(f"pyproject's {k[0]}{k[1]} ({k[3] or 'always'}) is not in Requires-Dist")
+    if len(found) != len(set(found)):
+        problems.append("Requires-Dist names a requirement twice")
+    return problems
+
+
 def entry_points_text(scripts: dict[str, str]) -> bytes:
     """entry_points.txt as hatchling writes it from [project.scripts]: one section, the scripts in order."""
     if not scripts:
@@ -905,9 +982,14 @@ def _wheel_problems(wheel: Path, version: str, commit: str, blobs: dict[str, str
     problems += _compare(package, {n: oid for n, oid in blobs.items() if n.startswith("cdexp/")})
     for name in sorted(allowed - set(data)):
         problems.append(f"{name}: missing")
-    meta = data.get(info + "METADATA", b"").decode("utf-8", "replace")
-    if not re.search(rf"^Version: {re.escape(version)}$", meta, re.M):
-        problems.append(f"{info}METADATA does not say Version: {version}")
+    try:
+        project = git(repo, "show", f"{commit}:pyproject.toml")
+    except subprocess.CalledProcessError:
+        project = ""
+    problems += [f"{info}METADATA: {p}" for p in metadata_problems(data.get(info + "METADATA", b""), project,
+                                                                   version)]
+    if not WHEEL_FILE.fullmatch(data.get(info + "WHEEL", b"")):
+        problems.append(f"{info}WHEEL is not hatchling's, for a pure-Python py3-none-any wheel")
     # byte for byte the text hatchling writes from pyproject's [project.scripts], so no installer can read more
     # into it than this check did
     expected = entry_points_text(_scripts_at(repo, commit))
