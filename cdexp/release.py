@@ -658,17 +658,14 @@ def tag_problems(repo: Path, tag: str, commit: str, allowed_signers: Path, sums_
     if git(repo, "cat-file", "-t", oid).strip() != "tag":
         return [f"tag {tag}: a lightweight tag, not a signed tag object"]
     problems = []
-    body = git(repo, "cat-file", "tag", oid)
-    # git picks the verifier from the signature block, not from gpg.format: an OpenPGP signature would be checked
-    # against the examiner's own GPG keyring. Only one SSH signature, by the release principal, counts.
-    blocks = re.findall(r"^-----BEGIN ([A-Z ]+)-----$", body, re.M)
-    if blocks != ["SSH SIGNATURE"]:
-        return [f"tag {tag}: not signed with one SSH signature ({', '.join(blocks) or 'none'})"]
-    done = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={allowed_signers}",
-                           "verify-tag", "--raw", oid], cwd=repo, capture_output=True, text=True)
-    said = (done.stderr + done.stdout).strip()
-    if done.returncode != 0 or f'Good "git" signature for {PRINCIPAL} ' not in said:
+    body = git_bytes(repo, "cat-file", "tag", oid)
+    payload, signature, why = split_tag(body)
+    if why:
+        return [f"tag {tag}: {why}"]
+    good, said = verify_bytes(payload, signature, allowed_signers, "git")
+    if not good:
         problems.append(f"tag {tag}: {said[-500:] or 'not a good signature by ' + PRINCIPAL}")
+    body = body.decode("utf-8", "replace")
     peeled = git(repo, "rev-parse", f"{oid}^{{commit}}").strip()
     if peeled != commit:
         problems.append(f"tag {tag} is on commit {peeled}, but the release names {commit}")
@@ -677,6 +674,43 @@ def tag_problems(repo: Path, tag: str, commit: str, allowed_signers: Path, sums_
         if named != [sums_digest]:
             problems.append(f"tag {tag} names SHA256SUMS {named or 'not at all'}, but this folder's is {sums_digest}")
     return problems
+
+
+# git's signature markers (gpg-interface.c): the signature starts at the first line that begins with any of them
+SIGNATURE_MARKERS = (b"-----BEGIN PGP SIGNATURE-----", b"-----BEGIN PGP MESSAGE-----",
+                     b"-----BEGIN SIGNED MESSAGE-----", b"-----BEGIN SSH SIGNATURE-----")
+
+
+def split_tag(body: bytes) -> tuple[bytes, bytes, str | None]:
+    """(signed payload, signature, None) of a tag object, split as git splits it: at the first line beginning with
+    any of git's signature markers. The third item says why the tag is refused instead: a carriage return
+    anywhere, no signature, a first signature that is not SSH, or another marker after it. The signature is then
+    checked by ssh-keygen itself (verify_bytes), not by git, whose verifier depends on the block it finds."""
+    if b"\r" in body:
+        return b"", b"", "a carriage return in the tag object"
+    starts = [i for i, line in enumerate(body.split(b"\n")) if line.startswith(SIGNATURE_MARKERS)]
+    if not starts:
+        return b"", b"", "not signed"
+    lines = body.split(b"\n")
+    first = lines[starts[0]]
+    if first != SIGNATURE_MARKERS[3] or len(starts) != 1:
+        return b"", b"", f"not signed with one SSH signature (it begins {first[:40].decode(errors='replace')!r})"
+    cut = sum(len(line) + 1 for line in lines[:starts[0]])
+    return body[:cut], body[cut:], None
+
+
+def verify_bytes(payload: bytes, signature: bytes, allowed_signers: Path, namespace: str,
+                 principal: str = PRINCIPAL) -> tuple[bool, str]:
+    """(good, ssh-keygen's message): signature over payload, for principal in namespace, by a key allowed_signers
+    names for it. ssh-keygen enforces the principal and namespace itself."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        sig = Path(folder) / "signature"
+        sig.write_bytes(signature)
+        done = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", principal, "-n",
+                               namespace, "-s", str(sig)], input=payload, capture_output=True)
+    return done.returncode == 0, (done.stdout + done.stderr).decode("utf-8", "replace").strip()
 
 
 def sign_and_tag(repo: Path, sums: Path, tag: str, commit: str, message: str, signing_key: Path,
@@ -820,6 +854,13 @@ def _version_problems(repo: Path, commit: str, version: str) -> list[str]:
     return []
 
 
+def entry_points_text(scripts: dict[str, str]) -> bytes:
+    """entry_points.txt as hatchling writes it from [project.scripts]: one section, the scripts in order."""
+    if not scripts:
+        return b""
+    return ("[console_scripts]\n" + "".join(f"{n} = {v}\n" for n, v in scripts.items())).encode("utf-8")
+
+
 def _scripts_at(repo: Path, commit: str) -> dict[str, str]:
     """pyproject.toml's [project.scripts] at commit, {name: "module:function"}."""
     text = git(repo, "show", f"{commit}:pyproject.toml")
@@ -867,11 +908,11 @@ def _wheel_problems(wheel: Path, version: str, commit: str, blobs: dict[str, str
     meta = data.get(info + "METADATA", b"").decode("utf-8", "replace")
     if not re.search(rf"^Version: {re.escape(version)}$", meta, re.M):
         problems.append(f"{info}METADATA does not say Version: {version}")
-    points = data.get(info + "entry_points.txt", b"").decode("utf-8", "replace")
-    section = re.search(r"^\[console_scripts\]\n(.*?)(?=^\[|\Z)", points, re.M | re.S)
-    scripts = dict(re.findall(r"^(\S+)\s*=\s*(\S+)\s*$", section.group(1), re.M)) if section else {}
-    if scripts != _scripts_at(repo, commit) or re.search(r"^\[(?!console_scripts\])", points, re.M):
-        problems.append(f"{info}entry_points.txt is not pyproject's [project.scripts] at the commit")
+    # byte for byte the text hatchling writes from pyproject's [project.scripts], so no installer can read more
+    # into it than this check did
+    expected = entry_points_text(_scripts_at(repo, commit))
+    if data.get(info + "entry_points.txt") not in (expected, expected + b"\n"):
+        problems.append(f"{info}entry_points.txt is not pyproject's [project.scripts] at the commit, exactly")
     record = data.get(info + "RECORD")
     if record is not None:
         rows = {r[0]: r[1] for r in csv.reader(io.StringIO(record.decode("utf-8", "replace"))) if r}

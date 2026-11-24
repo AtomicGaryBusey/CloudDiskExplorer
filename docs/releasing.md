@@ -150,13 +150,16 @@ the signature over `SHA256SUMS` checks, and it runs nothing from the folder. It 
 2. every file against `SHA256SUMS`: no file missing, changed or unlisted, no path listed twice or in any form but
    a plain relative one, and no symbolic link or special file anywhere;
 3. that the folder holds every file a release must hold (the list above);
-4. the tag: a tag object with one SSH signature (git would check an OpenPGP one against your own GPG keyring),
-   good for `cdexp-release` by a key in the signers file, on the commit `release.json` names, whose message names
-   this folder's `SHA256SUMS` digest;
+4. the tag: a tag object split as git splits it, at the first line that begins with any of git's signature
+   markers. It must hold exactly one signature, an SSH one (git would check an OpenPGP one against your own GPG
+   keyring), and no carriage return. That signature is checked by `ssh-keygen -Y verify -n git -I cdexp-release`
+   itself, not through git. The tag must be on the commit `release.json` names, and its message must name this
+   folder's `SHA256SUMS` digest;
 5. the wheel and the sdist: one of each, named for the version. The wheel holds that commit's `cdexp/` files,
    byte for byte, and its `dist-info` (`METADATA`, `WHEEL`, `RECORD`, `entry_points.txt`, `licenses/`), and
    nothing else: no `.pth` file, no `.data` folder, no other name, no name twice. It is stamped with that commit,
-   clean, its entry points are `pyproject.toml`'s `[project.scripts]`, and `RECORD` gives every member's hash. The
+   clean, its `entry_points.txt` is byte for byte the text built from `pyproject.toml`'s `[project.scripts]`, and
+   `RECORD` gives every member's hash. The
    sdist is that commit's tracked files exactly, plus `PKG-INFO`. `cdexp/__init__.py` at the commit gives the
    version, since that is what an installed cdexp reports;
 6. the three locks: the ones committed in that commit;

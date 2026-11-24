@@ -621,6 +621,8 @@ def test_the_code_map_names_each_function_s_test_files():
     ({"wheel_extra": {"cdexp/extra.py": b"X = 1\n"}}, "cdexp/extra.py: not in the commit"),
     ({"points": "[console_scripts]\ncdexp = other:main\n"}, "entry_points.txt is not pyproject's"),
     ({"points": "[console_scripts]\ncdexp = cdexp.cli:main\n[gui_scripts]\nx = y:z\n"}, "entry_points.txt is not"),
+    ({"points": "[console_scripts]\ncdexp = cdexp.cli:main\n [gui_scripts]\nx = y:z\n"}, "entry_points.txt is not"),
+    ({"points": "[console_scripts]\ncdexp=cdexp.cli:main\n"}, "entry_points.txt is not"),
     ({"sdist_extra": {"setup.py": b"import os"}}, "setup.py: not in the commit"),
 ])
 def test_a_wheel_or_sdist_holding_more_than_the_commit_does_not_check(tmp_path, kw, expect):
@@ -643,18 +645,49 @@ def test_a_package_reporting_another_version_does_not_check(tmp_path):
     assert checked.problems == [] and checked.notes == problems     # 0.1.0 is told, not failed
 
 
-@needs_ssh
-def test_a_tag_with_an_openpgp_block_is_not_checked_against_gpg(tmp_path):
-    """git picks the verifier from the signature block: a tag carrying an OpenPGP block would be checked against
-    the examiner's own GPG keyring. Only one SSH signature counts."""
-    repo, folder, signers, _, commit = _released(tmp_path)
-    body = (f"object {commit}\ntype commit\ntag v1.0.0\ntagger t <t@example.invalid> 1700000000 +0000\n\nm\n"
-            "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n")
-    oid = subprocess.run(["git", "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, input=body, text=True,
-                         capture_output=True, check=True).stdout.strip()
+def _tag_object(repo: Path, body: bytes) -> None:
+    oid = subprocess.run(["git", "hash-object", "-t", "tag", "-w", "--literally", "--stdin"], cwd=repo, input=body,
+                         capture_output=True, check=True).stdout.decode().strip()
     _git(repo, "update-ref", "refs/tags/v1.0.0", oid)
+
+
+@needs_ssh
+@pytest.mark.parametrize("block, expect", [
+    (b"-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n", "not signed with one SSH signature"),
+    (b"-----BEGIN PGP SIGNATURE----- trailing\n\nAAAA\n-----END PGP SIGNATURE-----\n", "not signed with one SSH"),
+    (b"-----BEGIN SIGNED MESSAGE-----\nAAAA\n", "not signed with one SSH signature"),
+    (b"", "not signed"),
+])
+def test_a_tag_not_signed_with_ssh_is_refused_before_anything_checks_it(tmp_path, block, expect):
+    """git picks the verifier from the first line that begins with any of its markers (not anchored at the end):
+    an OpenPGP block would be checked against the examiner's own GPG keyring. Only one SSH signature counts."""
+    repo, _, signers, _, commit = _released(tmp_path)
+    _tag_object(repo, f"object {commit}\ntype commit\ntag v1.0.0\ntagger t <t@example.invalid> 1700000000 +0000\n"
+                f"\nm\n".encode() + block)
     problems = R.tag_problems(repo, "v1.0.0", commit, signers, None)
-    assert problems == ["tag v1.0.0: not signed with one SSH signature (PGP SIGNATURE)"]
+    assert len(problems) == 1 and expect in problems[0], problems
+
+
+@needs_ssh
+def test_a_good_ssh_tag_with_a_second_block_or_a_carriage_return_is_refused(tmp_path):
+    repo, _, signers, _, commit = _released(tmp_path)
+    oid = _git(repo, "rev-parse", "refs/tags/v1.0.0").strip()
+    body = subprocess.run(["git", "cat-file", "tag", oid], cwd=repo, capture_output=True, check=True).stdout
+    assert R.tag_problems(repo, "v1.0.0", commit, signers, None) == []
+    _tag_object(repo, body + b"-----BEGIN PGP SIGNATURE-----\nAAAA\n")
+    assert "one SSH signature" in R.tag_problems(repo, "v1.0.0", commit, signers, None)[0]
+    _tag_object(repo, body.replace(b"\n\n", b"\r\n\n", 1))
+    assert R.tag_problems(repo, "v1.0.0", commit, signers, None) == ["tag v1.0.0: a carriage return in the tag object"]
+
+
+@needs_ssh
+def test_a_tag_signed_by_the_key_under_another_name_is_refused(tmp_path):
+    """ssh-keygen enforces the principal: the same key, named for someone else in the signers file, does not do."""
+    repo, _, signers, _, commit = _released(tmp_path)
+    other = tmp_path / "other.signers"
+    other.write_text(signers.read_text().replace(R.PRINCIPAL, "someone-else", 1))
+    problems = R.tag_problems(repo, "v1.0.0", commit, other, None)
+    assert len(problems) == 1 and problems[0].startswith("tag v1.0.0:")
 
 
 def test_the_package_reports_the_version_pyproject_gives():
