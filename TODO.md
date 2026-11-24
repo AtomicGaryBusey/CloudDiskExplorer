@@ -58,7 +58,10 @@ case), and the messages and docs on private files say what each platform does (p
   pass, so the hash and record-lock fixes hold there; the GUI sweep passed 409/409 in Edge, Shift+F10 included; and
   gcp_reader's os.open is reached (6 tests). Fixed the same day: the GUI record's line order (a one-second
   LK_LOCK retry) and the ReFS MLog scan's 4 KiB reads. Left:
-  - a Windows run of those two fixes (test_gui's open-case test, test_refs_efs);
+  - (done 2026-11-24 at 491d53f3: the open-case test passed 5 of 5 on Windows, test_case 30, test_refs_efs 8; the
+    Dev Drive index took 71.4 s there, was 80.7, and mlog 63.8 s, was 79.3: most of Windows' time is elsewhere,
+    likely the zero blocks below. The file took 327 s against 261 s, but on the Mac every test in it got faster
+    (142 s to 116 s), so that is likely load there; recheck on the next Windows run);
   - test_spaces, test_spaces_cache and test_spaces_parity: the runner was killed for low memory again. Its basetemp
     held 30.8 GB, with three pools' VHDX members at once, so deleting each pool image after use does not keep the peak
     near 7 GB there. Find out why before the next run. A rerun is the owner's call;
