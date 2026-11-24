@@ -407,9 +407,12 @@ def headings(section: str) -> list[str]:
 UNSEEN = ("The functions changed are found from the code their validation tests ran (every Python function, method, "
           "class body and module), on both this release and the previous one. Not seen that way: code a test runs "
           "in a subprocess, and changes outside cdexp's Python code (test fixtures, shared test code, the GUI's "
-          "JavaScript); those files are listed below, and the Changes section describes every change in words. A "
-          "function marked \"no\" ran no changed code in these tests: that is evidence for a laboratory's own "
-          "review, not proof that its behaviour is the same.")
+          "JavaScript); those files are listed above, and the Changes section describes every change in words. "
+          "Module-level code (constants, tables, imports) runs once, at import, before the tests start: a change "
+          "there counts against a function only when its tests ran some other code of that file, and is otherwise "
+          "listed above as code no function's tests ran, though a function may still read it. A function marked "
+          "\"no\" ran no changed code in these tests: that is evidence for a laboratory's own review, not proof that "
+          "its behaviour is the same.")
 
 
 def notes(version: str, date: str, commit: str, previous: str | None, section: str, changes: list[FunctionChange],

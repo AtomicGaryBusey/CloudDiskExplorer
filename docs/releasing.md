@@ -63,10 +63,14 @@ release can mark a function changed that a closer look would clear, but it does 
 **Not seen** this way:
 
 - code that a test runs in a subprocess;
+- module-level code (constants, tables, imports) as such: it runs at import, before the tracer starts. A change
+  there counts against every function whose tests ran other code of that file. Otherwise it is listed as code no
+  function's tests ran. The first real build (a test 0.1.1) listed `cdexp/__init__.py` that way, though every
+  function imports it;
 - changes outside cdexp's Python code, such as test fixtures and the GUI's JavaScript (listed, not attributed);
 - functions with no validation report yet (`NOT_COVERED` in `cdexp/validation.py`).
 
-The notes say all three. The CHANGELOG section, which is also in the notes, describes every change in words.
+The notes say all four. The CHANGELOG section, which is also in the notes, describes every change in words.
 
 ## The signing key
 

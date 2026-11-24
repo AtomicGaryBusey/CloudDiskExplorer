@@ -171,9 +171,11 @@ Can be done alone, in this order (each needs the one before it only where said):
 Verified. Done 2026-11-24: an independent review (Codex, CDE-01 to CDE-12) checked against the code, and nine of its
 findings fixed: the folder is bound to its tag, validation and inventory checks fail closed, the backend is pinned,
 signing happens before tagging, locks are compared whole, both sides of the diff are attributed, and matching is by
-line (CHANGELOG 0.1.1.dev0). Left: whether an sdist rebuilds to the same wheel (not checked); the first build with
-`--previous` (0.1.1) to see how many functions the reach comparison marks across runs whose tests pick up
-timing-dependent code; release pages when the owner wants them; the reports in CI per release.)
+line (CHANGELOG 0.1.1.dev0). An unsigned end-to-end build of a throwaway 0.1.1 against the 0.1.0 folder passed
+(validation, pinned backend, installed wheel, promotion); its reach comparison marked no function, so the traces
+were stable between the two runs. Left: whether an sdist rebuilds to the same wheel (not checked); module-level
+code is traced only at import, before the tests (a constants-only change is listed, not attributed: attribute
+it to every function whose tests import the file, by tracing imports during collection); release pages when the owner wants them; the reports in CI per release.)
 Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
 practitioner material.
