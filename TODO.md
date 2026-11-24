@@ -64,8 +64,10 @@ case), and the messages and docs on private files say what each platform does (p
     (142 s to 116 s), so that is likely load there; recheck on the next Windows run);
   - test_spaces, test_spaces_cache and test_spaces_parity passed on Windows at fa88220d (69, 41, 39; the owner's go),
     but test_spaces' basetemp peaked at 46.7 GB and kept 35.1 GB. Fixed the same day (parametrized pools never
-    deleted; open files not collected before the delete, which Windows refuses). Left: a Windows run of the fix,
-    whose peak should drop and leave nothing, or warn "pool ... not deleted" naming what is held;
+    deleted; open files not collected before the delete, which Windows refuses). Windows at 7bdb6e12: stopped for
+    low system memory after 66 of 69 tests (all passed; WSL grew 2.9 to 8.1 GB), with 3.28 GB on disk, all of it the
+    pool those tests were using, where 30.8-35.8 GB had been before. Left: one complete Windows run (the last 3 tests,
+    and the warnings summary for any "pool ... not deleted"); the owner's call, with WSL quiet;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
