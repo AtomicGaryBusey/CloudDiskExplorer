@@ -2443,7 +2443,21 @@ It reads four sources and joins them:
     `schedule` the one time it runs (UTC, from the file's name), `user` from the file's `# atrun uid=` line. `disabled`
     says whether atrun, which runs the jobs, is enabled: launchd's override of `com.apple.atrun`, else its plist's
     `Disabled` key (Apple's plist disables it). A file not named as at names a job is a row too, which atrun does
-    not run. Its commands are the file's last lines: read it with `cat`.
+    not run. Its commands are the file's last lines: read it with `cat`. The `note` gives the login that queued it,
+    from at's `# mail` line: a job queued with `sudo at` has `user` root and names the person who typed it. On APFS
+    and HFS+, a job whose owner's execute bit is off was started by atrun, which clears it at the start. An
+    upper-case queue, and `b`, are batch: `schedule` says it runs once the load average is under 1.5.
+  - **crontab**: each user's tab, with what it was installed from (`label`: `-` for piped in,
+    `/tmp/crontab.*` for `crontab -e`, else that file) and when, from the comment lines crontab writes at its top.
+    The time is the Mac's local clock, with no zone in the file. The row also says when no local account has the
+    tab's name, so cron does not run it. A tab left in `/usr/lib/cron/tmp` was not finished installing, and cron does
+    not read it.
+  - **at counter**: `.SEQ`, the last job number at gave. **at output**: each job's output in `/usr/lib/cron/spool`,
+    kept while it runs.
+
+  On newer macOS, cron and at run a job only when Background Task Management has cron enabled (System Settings >
+  General > Login Items & Extensions). Where that switch is kept is not yet known, so a note says that whether the
+  jobs run is not shown (research log 103).
   - **periodic script** (older macOS; the macOS 27 VM has no `periodic`): each script of `/etc/periodic/daily`,
     `weekly` and `monthly`, and of the folders `local_periodic` names (`/usr/local/etc/periodic` by default;
     `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and

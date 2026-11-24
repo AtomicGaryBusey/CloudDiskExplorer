@@ -5,6 +5,27 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `persistence` reads what Apple's cron and at write beside a Mac's jobs (2026-11-23)
+These come from Apple's own cron and at source (research log 103):
+- Each user's crontab is a `crontab` row, with the file it was installed from and when. The time is the Mac's local
+  clock, from the comment lines crontab writes at the tab's top. The row also says when no local account has the
+  tab's name.
+- A tab that was not finished installing, left in `/usr/lib/cron/tmp`, is a row.
+- Each at job gives the login that queued it, which is the person who typed `sudo at`.
+- On APFS and HFS+, an at job says when atrun has started it.
+- Batch queues are shown as batch.
+- at's counter (`.SEQ`) is an `at counter` row, and job output in `spool` is an `at output` row.
+- A note says that on newer macOS, Background Task Management's cron switch decides whether these jobs run.
+
+The cron collector (`tools/mac-cron-collector`) is rebuilt to check these on a real Mac:
+- It becomes root through `sudo` with its own password dialog, as the Wi-Fi collector does.
+- It copies `.SEQ`, `spool`, `tmp`, the allow and deny files, and Background Task Management's store, with
+  `sfltool dumpbtm`.
+- It seeds a batch job too.
+- Its checker compares the tab header's time with the file's.
+
+The collector apps are now kept for later macOS releases. A rebuild moves the old build aside and stamps the commit.
+
 ### `network` reads the Wi-Fi counts' network names as macOS 27 writes them (2026-11-23)
 In `com.apple.wifi.message-tracer.plist`, macOS 27.2.1 writes each network's name as `{length = N, bytes = 0x...}`,
 not as the `<...>` form documented for older macOS. cdexp showed those keys as they were, so no name was right; now

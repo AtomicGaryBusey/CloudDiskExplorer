@@ -32,7 +32,8 @@ the keychain, so no Wi-Fi password is copied.
 
 ## Use it
 
-1. Build it: `tools/mac-wifi-collector/build.sh DEST`. That makes `DEST/CdexpWifiCollector.app`, signed ad hoc.
+1. Build it: `tools/mac-wifi-collector/build.sh DEST`. That makes `DEST/CdexpWifiCollector.app`, signed ad hoc, with
+   the commit it was built from in its version.
    Put `DEST` in your home folder, such as `~/Applications/cdexp-research`. On macOS 27.2.1, adding an app from
    `/private/tmp` to Full Disk Access seemed to work but added nothing to the list.
 2. Give it Full Disk Access: System Settings > Privacy & Security > Full Disk Access > **+** > that app. The access
@@ -44,7 +45,8 @@ the keychain, so no Wi-Fi password is copied.
    network's name. It counts Passpoint (Hotspot 2.0) profiles on their own: they have no SSID, and `networksetup`
    does not list them. For the message tracer, it counts the names that are in `networksetup`'s list,
    comparing a name macOS shortened by its first and last bytes and its length.
-5. Remove the app from Full Disk Access (select it, **-**), then delete the app.
+5. Remove the app from Full Disk Access (select it, **-**). Keep the app: it is for checking later macOS releases.
+   A rebuild moves the old build into `previous/`.
 
 ## Data
 

@@ -1,13 +1,21 @@
 // cdexp cron collector: copies a Mac's cron and at files, and what Apple's own tools say about them, for checking
 // cdexp/macsched.py against a real Mac. Research and validation only. See README.md.
 //
-//   open -W CdexpCronCollector.app --args seed OUT      a test crontab and two at jobs, as you (never over yours)
+//   open -W CdexpCronCollector.app --args seed OUT      a test crontab and three at jobs, as you (never over yours)
 //   open -W CdexpCronCollector.app --args collect OUT   the copies and Apple's tools' output, as root (asks)
 //   open -W CdexpCronCollector.app --args clean OUT     removes exactly what seed made
 //
-// It does not need Full Disk Access: on macOS 27.2.1 root alone read /usr/lib/cron (README.md). Everything it runs is
-// in this file, so the code signature covers it: no script is read from disk. It reads only the paths below, writes only into OUT (an empty folder you own), and opens no network.
+// collect needs Full Disk Access for the run, for Background Task Management's store, given in System Settings and
+// taken away after (root alone reads /usr/lib/cron). Everything it runs is in this file, so the code signature
+// covers it: no script is read from disk. It reads only the paths below, writes only into OUT (an empty folder you
+// own), and opens no network. It changes no setting.
+//
+// Root and Full Disk Access must hold in one process. AppleScript's "with administrator privileges" runs the command
+// through a helper macOS judges on its own, without this app's Full Disk Access (macOS 27.2.1, the Wi-Fi collector).
+// So the app asks for the password itself and gives it to sudo on its standard input; sudo, started by the app,
+// keeps the app's Full Disk Access. The password is kept only in memory, for that one call.
 
+import AppKit
 import Foundation
 
 let marker = "cdexp-seed"
@@ -18,7 +26,8 @@ let seedCrontab = """
 @reboot /usr/bin/true # \(marker) reboot
 
 """
-let seedAtJobs: [(queue: String, when: String)] = [("a", "now + 30 days"), ("c", "now + 45 days")]
+// a, c: run at their time; b: a batch queue (atrun runs it once the load is low)
+let seedAtJobs: [(queue: String, when: String)] = [("a", "now + 30 days"), ("c", "now + 45 days"), ("b", "now + 40 days")]
 
 // Run as root by `collect`: $1 is OUT, $2 the user to give the copies back to. Every expansion is quoted.
 let collectScript = """
@@ -31,11 +40,15 @@ exec 2>>"$OUT/log.txt"
 copy() {
   dst="$OUT/files$1"
   mkdir -p "$(dirname "$dst")" && cp -p "$1" "$dst" &&
-    stat -f '%N uid=%u gid=%g mode=%Sp size=%z mtime=%m btime=%B' "$1" >> "$OUT/stat.txt"
+    stat -f '%N uid=%u gid=%g mode=%Sp octal=%p links=%l size=%z mtime=%m btime=%B' "$1" >> "$OUT/stat.txt"
 }
 stat -f '%N uid=%u gid=%g mode=%Sp' /private/var/at /private/var/at/tabs /private/var/at/jobs >> "$OUT/stat.txt"
 [ -f /private/etc/crontab ] && copy /private/etc/crontab
-for dir in /private/var/at/tabs /private/var/at/jobs; do
+for f in /private/var/at/cron.allow /private/var/at/cron.deny /private/var/at/at.allow /private/var/at/at.deny; do
+  if [ -f "$f" ] && [ ! -L "$f" ]; then copy "$f"; fi
+done
+for dir in /private/var/at/tabs /private/var/at/jobs /private/var/at/spool /private/var/at/tmp; do
+  [ -d "$dir" ] || { echo "$dir: not there" >> "$OUT/stat.txt"; continue; }
   ls -la "$dir" > "$OUT/truth/ls-$(basename "$dir").txt"
   for f in "$dir"/* "$dir"/.[!.]*; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then copy "$f"; fi
@@ -52,17 +65,17 @@ atq > "$OUT/truth/atq.txt"
 for j in $(awk '$1 ~ /^[0-9]+$/ && length($1) < 7 { print $1 }' "$OUT/truth/atq.txt"); do   # atq: the job number first
   at -c "$j" > "$OUT/truth/at-$j.txt"
 done
-launchctl print-disabled system | grep -F com.apple.atrun > "$OUT/truth/atrun-override.txt"
+launchctl print-disabled system | grep -E 'com\\.apple\\.atrun|com\\.vix\\.cron' > "$OUT/truth/launchd-overrides.txt"
+# Background Task Management: Apple's own listing, and its store (Full Disk Access)
+sfltool dumpbtm > "$OUT/truth/dumpbtm.txt" 2>&1
+for f in /private/var/db/com.apple.backgroundtaskmanagement/*.btm; do
+  if [ -f "$f" ] && [ ! -L "$f" ]; then copy "$f"; fi
+done
 sw_vers > "$OUT/truth/sw_vers.txt"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/truth/collected-at.txt"
 echo done > "$OUT/done.txt"
 chown -R "$OWNER" "$OUT"
 """
-
-/// A Swift string as an AppleScript string literal.
-func appleScriptLiteral(_ text: String) -> String {
-    "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-}
 
 func note(_ out: String?, _ text: String) {
     FileHandle.standardError.write((text + "\n").data(using: .utf8)!)
@@ -99,6 +112,24 @@ func run(_ tool: String, _ args: [String], input: String? = nil) -> (status: Int
     return (p.terminationStatus, out, err)
 }
 
+/// The user's password, asked in the app's own window (a secure field), or nil when cancelled.
+func askPassword(_ user: String) -> String? {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = "cdexp cron collector"
+    alert.informativeText = "To copy this Mac's cron and at files as root, enter the password of \(user). "
+        + "It is given to sudo once and not kept."
+    alert.addButton(withTitle: "Copy")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    alert.accessoryView = field
+    alert.window.initialFirstResponder = field
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    return field.stringValue
+}
+
 let args = CommandLine.arguments
 guard args.count == 3, ["seed", "collect", "clean"].contains(args[1]) else {
     fail(nil, "usage: open -W CdexpCronCollector.app --args seed|collect|clean OUT")
@@ -127,6 +158,8 @@ case "seed":
         fail(out, "you already have a crontab: seed never replaces it")
     }
     note(out, "crontab -l before: status \(mine.status) \(mine.err.trimmingCharacters(in: .whitespacesAndNewlines))")
+    // piped in, so crontab's header names "-" as the file installed; the time is checked against this one
+    note(out, "seeded at \(Int(Date().timeIntervalSince1970))")
     let put = run("/usr/bin/crontab", ["-"], input: seedCrontab)
     note(out, "crontab: status \(put.status) \(put.err.trimmingCharacters(in: .whitespacesAndNewlines))")
     for job in seedAtJobs {
@@ -156,17 +189,29 @@ case "clean":
             }
         }
     }
-default:   // collect, as root: macOS asks for an administrator's name and password itself
+default:   // collect, as root, through sudo with the app's own password dialog
     guard (try? fm.contentsOfDirectory(atPath: out))?.isEmpty == true else {
         fail(out, "OUT must be empty for collect")
     }
-    let source = "do shell script \"/bin/sh -c \" & quoted form of \(appleScriptLiteral(collectScript)) & "
-        + "\" collector \" & quoted form of \(appleScriptLiteral(out)) & \" \" & "
-        + "quoted form of \(appleScriptLiteral(user)) with administrator privileges"
-    var error: NSDictionary?
-    NSAppleScript(source: source)?.executeAndReturnError(&error)
-    if let error = error {
-        fail(out, "collect: \(error)")
+    guard var password = askPassword(user), !password.isEmpty else {
+        fail(out, "cancelled")
+    }
+    // sudo -S reads the password from standard input; -k ignores any cached credentials; -p "" prints no prompt
+    let sudo = Process()
+    sudo.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+    sudo.arguments = ["-S", "-k", "-p", "", "/bin/sh", "-c", collectScript, "collector", out, user]
+    let input = Pipe(), errors = Pipe()
+    sudo.standardInput = input
+    sudo.standardOutput = FileHandle.nullDevice
+    sudo.standardError = errors
+    do { try sudo.run() } catch { fail(out, "sudo: \(error)") }
+    input.fileHandleForWriting.write((password + "\n").data(using: .utf8)!)
+    input.fileHandleForWriting.closeFile()
+    password = String(repeating: "\0", count: password.count)
+    let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    sudo.waitUntilExit()
+    if sudo.terminationStatus != 0 {
+        fail(out, "collect: sudo exit \(sudo.terminationStatus): \(said.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
     note(out, "collect: done")
 }

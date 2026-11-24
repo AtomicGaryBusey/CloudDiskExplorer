@@ -34,6 +34,9 @@ from . import files, linuxpersist as L, persistence as P
 CRONTAB = "/private/etc/crontab"
 TABS = "/private/var/at/tabs"
 JOBS = "/private/var/at/jobs"
+SPOOL = "/private/var/at/spool"     # at's job output, kept while the job runs and until it is mailed
+TAB_TMP = "/private/var/at/tmp"     # crontab writes a new tab here (tmp.PID) and then moves it into tabs
+AT_SEQ = "/private/var/at/jobs/.SEQ"
 PERIODS = ("daily", "weekly", "monthly")
 PERIODIC = "/private/etc/periodic"
 PERIODIC_CONF = ("/private/etc/defaults/periodic.conf", "/private/etc/periodic.conf",
@@ -46,10 +49,17 @@ MAX_ACCESS_NAMES = 500                          # rows from one allow or deny fi
 MAX_HOPS = 8
 AT_NAME = re.compile(r"^([a-zA-Z=])([0-9a-f]{5})([0-9a-f]{8})$")
 AT_HEADER = re.compile(r"^# atrun uid=(\d+) gid=(\d+)$", re.M)
+AT_MAIL = re.compile(r"^# mail +(\S{1,255}) +(\d+)$", re.M)
+# the second of the three lines crontab writes at the top of a tab: the file it installed, and its ctime(3) time
+TAB_INSTALLED = re.compile(r"^# \((.{0,1024}) installed on ([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4})\)$")
+TAB_VERSION = re.compile(r"^# \(Cron version -- (.{0,200})\)$")
 MAX_LOCAL_FOLDERS = 16
 UNCHECKED = ("periodic scripts and settings are read by the layout periodic(8) documents for older macOS, and not yet "
              "checked on a real Mac (macOS 27 has no periodic); cron and at were checked against Apple's own crontab, "
              "atq and at -c on macOS 27.2.1")
+BTM_NOTE = ("cron and at on newer macOS: Apple's cron (cron-52) and atrun (system_cmds-1042) run a job only when "
+            "Background Task Management has cron enabled (System Settings > General > Login Items & Extensions); "
+            "where BTM keeps that switch is not yet checked, so whether these jobs run is not shown")
 
 
 class _MacReader(L.Reader):
@@ -88,14 +98,77 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
         when = datetime.datetime.fromtimestamp(minutes * 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (ValueError, OverflowError, OSError):     # 8 hex digits of minutes reach past 9999 (security review)
         when = f"minute {minutes} since 1970 (past what a date can show)"
-    header = AT_HEADER.search((reader.text(row) or "")[:4096])
+    head = (reader.text(row) or "")[:4096]
+    header, mail = AT_HEADER.search(head), AT_MAIL.search(head)
     user = None
     if header:
         uid = int(header[1])
         user = users.get(uid, f"uid {uid}")
-    reader.add(row, "at job", user=user, label=f"job {number} (queue {queue})", schedule=f"once, at {when}",
-               disabled=atrun, note="its commands are the file's last lines: read it with cat"
-               + ("" if header else "; no '# atrun uid=' line, which at writes"))
+    said = ["its commands are the file's last lines: read it with cat"]
+    if not header:
+        said.append("no '# atrun uid=' line, which at writes: atrun does not run it")
+    if mail:
+        # at writes the login name (getlogin), so a job queued through sudo names who typed it
+        said.append(f"queued by the login {mail[1][:64]!r}" + (" (mail its output: yes)" if mail[2] != "0" else ""))
+    elif header:
+        said.append("no '# mail' line, which at writes: atrun does not run it")
+    mode = row["attributes"] if "attributes" in row.keys() else None
+    started = isinstance(mode, int) and 0 < mode <= 0o177777 and not mode & 0o100
+    if started:
+        said.append("its owner's execute bit is off: atrun clears it when it starts a job, so this one was started "
+                    "(running, or stopped before atrun removed it)")
+    batch = queue.isupper() or queue == "b"
+    schedule = (f"batch: once the load average is under 1.5, from {when}" if batch else f"once, at {when}")
+    reader.add(row, "at job", user=user, label=f"job {number} (queue {queue})", schedule=schedule,
+               disabled=atrun, note="; ".join(said))
+
+
+def _tab_header(reader: _MacReader, row, users: dict) -> None:
+    """The three comment lines crontab writes at the top of a tab: when it was installed (ctime(3): the Mac's local
+    clock, no zone) and from what (`-`: piped in; /tmp/crontab.*: `crontab -e`; else the file named). A tab cron
+    would not read (named for no user) is said so."""
+    lines = (reader.text(row) or "")[:4096].splitlines()[:3]
+    installed = TAB_INSTALLED.match(lines[1]) if len(lines) > 1 else None
+    version = TAB_VERSION.match(lines[2]) if len(lines) > 2 else None
+    said = []
+    if installed:
+        source = installed[1]
+        how = ("piped in (crontab -)" if source == "-" else "edited with crontab -e" if source.startswith(
+            "/tmp/crontab.") else "from that file")
+        said.append(f"installed on {installed[2]} by the Mac's local clock (no zone in the file), {how}")
+        if version:
+            said.append(f"cron version {version[1]}")
+    else:
+        said.append("no 'installed on' line, which crontab writes: the file was written another way")
+    if users and row["name"].lower() not in {str(name).lower() for name in users.values()}:
+        # cron runs a tab only for a name getpwnam knows; a directory service's accounts are not on the disk
+        said.append("no local account has this name, so cron does not run it unless a directory service (such as "
+                    "Active Directory) knows it")
+    reader.add(row, "crontab", scope="user", user=row["name"][:64],
+               label=installed[1][:200] if installed else None, note="; ".join(said))
+
+
+def _at_spool(reader: _MacReader, users: dict) -> None:
+    """at's counter (.SEQ: the last job number it gave, in hex), job output in spool, and tabs crontab did not
+    finish installing."""
+    row = reader.live(AT_SEQ)
+    if row is not None and row["kind"] == "file":
+        text = (reader.text(row) or "")[:64].strip()
+        if re.fullmatch(r"[0-9a-f]{1,8}", text):
+            reader.add(row, "at counter", label=f"last job number {int(text, 16)}",
+                       note="at numbers its jobs from 1 in this file, so this many were queued since it was made "
+                            "(unless it was reset)")
+        else:
+            reader.add(row, "at counter", note="not the hex number at writes")
+    for entry in reader.children(SPOOL):
+        if entry["kind"] == "file":
+            reader.add(entry, "at output", label=entry["name"][:200],
+                       note="the output of an at job, kept while it runs and until it is mailed: read it with cat")
+    for entry in reader.children(TAB_TMP):
+        if entry["kind"] == "file":
+            reader.add(entry, "crontab", scope="user", label=entry["name"][:200],
+                       note="a tab crontab began to install and did not move into tabs: cron does not read it; "
+                            "read it with cat")
 
 
 def _resolve(reader: _MacReader, row):
@@ -230,6 +303,7 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
         for row in reader.children(TABS):
             if row["kind"] == "file" and not row["name"].startswith("."):
                 part(row["path"], lambda row=row: L._cron(reader, row, row["name"], "user"))
+                part(row["path"], lambda row=row: _tab_header(reader, row, users))
 
     def atrun_state() -> str:
         on = overrides.get("com.apple.atrun")
@@ -262,12 +336,15 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
     access: list[str] = []
     part("cron", cron)
     part("at", at)
+    part("at's counter and output", lambda: _at_spool(reader, users))
     part("periodic", lambda: _periodic(reader))
     # last: its rows cannot use up the rows of what runs (the commit security review of 248a5907)
     part("who may use cron and at", lambda: access.extend(_access(reader)))
     rows = [row for row in reader.rows if row is not None]
     if any(row["kind"].startswith("periodic") for row in rows):
         reader.notes.append(UNCHECKED)
+    if any(row["kind"] in ("cron job", "at job") for row in rows):
+        reader.notes.append(BTM_NOTE)
     if access:
         reader.notes.append("who may use cron and at, from their allow and deny files: " + "; ".join(access))
     return rows, reader.notes
