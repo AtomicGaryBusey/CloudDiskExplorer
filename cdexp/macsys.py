@@ -35,6 +35,7 @@ macos-wifi-unchecked).
 from __future__ import annotations
 
 import itertools
+import re
 from datetime import datetime, timezone
 
 from . import files, plists
@@ -402,6 +403,10 @@ UNCHECKED_WIFI = ("Wi-Fi networks: the names are checked against networksetup on
                   "access points, places and private MAC addresses are read by key name and not checked against an "
                   "Apple tool (none shows them); the keys under `more` are named by Apple's CoreWiFi and given as the "
                   "type found")
+UNCHECKED_WIFI_COUNTS = ("Wi-Fi counts: com.apple.wifi.message-tracer.plist's network names are checked against "
+                         "networksetup on a real Mac (macOS 27.2.1), which wrote joins only; the counts, and the roams "
+                         "and failed joins osxripper and MARS read (documented to macOS 11), are not checked against an "
+                         "Apple tool; a name macOS shortened (over 24 bytes) is given as its start ... its end")
 WIFI_KEYS = {"SSID", "SSIDString", "SupportedSecurityTypes", "SecurityType", "AddedAt", "UpdatedAt", "JoinedByUserAt",
              "JoinedBySystemAt", "LastDiscoveredAt", "LastConnected", "LastAutoJoinAt", "LastManualJoinAt",
              "AddReason", "HiddenNetwork", "PossiblyHiddenNetwork", "PersonalHotspot", "Disabled",
@@ -684,15 +689,34 @@ def _wifi_settings(plist: dict) -> dict:
     return out
 
 
-def _ssid_token(key) -> str:
-    """A message tracer map's key: an SSID as <HE X> bytes (osxripper and MARS read it so), or text."""
+_NSDATA = re.compile(r"\{length = (\d{1,6}), bytes = 0x([0-9a-f ]*?)( \.\.\. ([0-9a-f ]*?))? ?\}")
+
+
+def _ssid_token(key) -> dict:
+    """A message tracer map's key as {name, length, partial, hex}. macOS 27.2.1 writes an SSID as the description
+    of its bytes, `{length = N, bytes = 0x4578...}`; for more than 24 bytes that description keeps only the first 16
+    and the last 8, with ` ... ` between them, so the name is `partial`. Older Macs wrote `<4578 ...>` (osxripper
+    and MARS read it so). Anything else is given as text."""
     text = str(key)[:MAX_WIFI_TEXT]                 # an SSID is at most 32 bytes: 64 hex digits and spaces
-    if text.startswith("<") and text.endswith(">"):
-        try:
-            return (_ssid(bytes.fromhex(text[1:-1].replace(" ", "")), "")[0] or "")[:MAX_WIFI_TEXT]
-        except ValueError:
-            pass
-    return text
+    found = _NSDATA.fullmatch(text)
+    try:
+        if found:
+            head = bytes.fromhex(found[2].replace(" ", ""))
+            tail = bytes.fromhex((found[4] or "").replace(" ", ""))
+            partial = found[3] is not None
+            if partial:
+                name = head.decode("utf-8", "backslashreplace") + " ... " + tail.decode("utf-8", "backslashreplace")
+                return {"name": name[:MAX_WIFI_TEXT], "length": int(found[1]), "partial": True,
+                        "hex": head.hex() + "..." + tail.hex()}
+            name, hexed = _ssid(head, "")
+            return {"name": (name or "")[:MAX_WIFI_TEXT], "length": int(found[1]), "partial": False, "hex": hexed}
+        if text.startswith("<") and text.endswith(">"):
+            raw = bytes.fromhex(text[1:-1].replace(" ", ""))
+            name, hexed = _ssid(raw, "")
+            return {"name": (name or "")[:MAX_WIFI_TEXT], "length": len(raw), "partial": False, "hex": hexed}
+    except ValueError:
+        pass
+    return {"name": text, "length": None, "partial": False, "hex": None}
 
 
 def _message_tracer(plist: dict) -> dict:
@@ -702,9 +726,10 @@ def _message_tracer(plist: dict) -> dict:
                        ("RoamSSIDMap", "roams"), ("FailedJoinSSIDMap", "failed_joins")):
         mapping = plist.get(key) if isinstance(plist.get(key), dict) else {}
         for ssid, count in itertools.islice(mapping.items(), MAX_NETWORKS):
-            row = rows.setdefault(_ssid_token(ssid), {"name": _ssid_token(ssid), "associations": None,
-                                                      "internal_associations": None, "roams": None,
-                                                      "failed_joins": None})
+            token = _ssid_token(ssid)
+            row = rows.setdefault((token["name"], token["partial"], token["hex"]),
+                                  {**token, "associations": None, "internal_associations": None, "roams": None,
+                                   "failed_joins": None})
             row[field] = _int(count)
     pending = plist.get("PendingList")
     return {"counts": list(rows.values()), "last_submitted": _ns(plist.get("LastSubmissionTimestamp")),
@@ -840,8 +865,7 @@ def find_network(volume, disk, index) -> list[dict]:
     wifi_counts = None
     if isinstance(tracer, dict):
         wifi_counts = {"file": MESSAGE_TRACER, **_message_tracer(tracer)}
-        notes.append("Wi-Fi counts: com.apple.wifi.message-tracer.plist is read by the key names osxripper and MARS "
-                     "read (documented to macOS 11); not checked on a real Mac")
+        notes.append(UNCHECKED_WIFI_COUNTS)
     artifact = PREFERENCES if prefs_row is not None else INTERFACES if interfaces_row is not None else \
         (wifi_files[0] if wifi_files else LEASES)
     return [{"system": "macos", "artifact": artifact, **_names(prefs), "services": services,

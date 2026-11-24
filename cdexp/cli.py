@@ -3395,7 +3395,8 @@ def mac_network_lines(finding: dict) -> list[str]:
             parts = [f"{label} {row[field]}" for label, field in (
                 ("joined", "associations"), ("joined (internal)", "internal_associations"), ("roamed", "roams"),
                 ("failed to join", "failed_joins")) if row.get(field) is not None]
-            lines.append(f"  '{row['name']}': " + ", ".join(parts))
+            name = f"'{row['name']}'" + (f" (shortened by macOS; {row['length']} bytes)" if row.get("partial") else "")
+            lines.append(f"  {name}: " + ", ".join(parts))
     return lines + [f"note:            {n}" for n in finding.get("notes") or []]
 
 

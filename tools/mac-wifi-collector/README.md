@@ -42,7 +42,8 @@ the keychain, so no Wi-Fi password is copied.
    it did to `OUT/app.txt`.
 4. Compare: `.venv/bin/python tools/mac-wifi-collector/check.py OUT`. It prints counts and mismatches, never a
    network's name. It counts Passpoint (Hotspot 2.0) profiles on their own: they have no SSID, and `networksetup`
-   does not list them.
+   does not list them. For the message tracer, it counts the names that are in `networksetup`'s list,
+   comparing a name macOS shortened by its first and last bytes and its length.
 5. Remove the app from Full Disk Access (select it, **-**), then delete the app.
 
 ## Data

@@ -2300,8 +2300,27 @@ these records. Only its key strings were taken, about 90 that the real file did 
 All of these share the file's allowance of items, as the access points do. A test points every network's keys at one
 200,000-item list.
 
-**Not checked:** the new fields against a real file, except by the census above. The collector now also copies the
-message tracer, and `check.py` reports by count which fields a real file fills.
+### The second run (2026-11-23)
+
+The collector was rebuilt to copy the message tracer as well, and run once more on the same Mac. `check.py` printed
+counts only, and the copies were deleted after it.
+
+- **The record fields** gave the same counts as the census above, with 0 problems. None of the about 90 other
+  CoreWiFi keys was present, so `more` was empty, and no key was left unread.
+- **The settings:** all 13 that cdexp names were present in the older list.
+- **The message tracer** was there, with 21 networks. It had only `AssociationSSIDMap`, `InternalAssociationSSIDMap`
+  (the same 21 networks in both, each with a whole-number count), `LastSubmissionTimestamp` (a date) and
+  `PendingList` (6 items). It had no `RoamSSIDMap` and no `FailedJoinSSIDMap`.
+- **Its keys are not in the form osxripper and MARS read.** macOS 27.2.1 writes each SSID as the description of its
+  bytes, `{length = N, bytes = 0x4578616d706c65}`, not `<4578616d 706c65>`. cdexp's first reader took every one as
+  text, so it gave 0 of 21 names right. For more than 24 bytes, the description keeps the first 16 bytes and the
+  last 8, in groups of 4, with ` ... ` between them, so the rest of the name is not in the file.
+- **After the fix:** 19 keys were whole names, and 18 of them are in `networksetup`'s list. The other 2 were
+  shortened, and 1 of them matches a listed name's start, end and length, compared as bytes. (One cuts a character
+  that is more than one byte, so a text comparison fails.) So 2 of the 21 networks with counts are no longer in the
+  Mac's remembered list. The tracer keeps counts for networks the Mac has forgotten.
+
+**Not checked:** the counts themselves. No Apple tool shows them. The roam and failed-join maps did not occur here.
 
 ## 103. Open questions
 

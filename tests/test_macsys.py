@@ -561,7 +561,19 @@ AIRPORT_27 = {"Version": 7200, "Counter": 3, "PreferredOrder": [], "RememberJoin
               "DeviceUUID": "00000000-0000-4000-8000-000000000002",
               "PrivateMACAddressDeviceKey": b"k" * 32, "PrivateMACAddressRotationKey": b"r" * 16,
               "PrivateMACAddressRotationKeyTimestamp": datetime(2026, 6, 1)}
-TRACER = {"AssociationSSIDMap": {"<4578616d706c65>": 4, "Plain\x1b[1m": 1}, "RoamSSIDMap": {"<4578616d706c65>": 2},
+def _nsdata(raw: bytes) -> str:
+    """The description macOS 27.2.1 writes for an SSID's bytes: over 24 bytes, the first 16 and the last 8 only."""
+    if len(raw) <= 24:
+        return f"{{length = {len(raw)}, bytes = 0x{raw.hex()}}}"
+    groups = lambda b: " ".join(b[i:i + 4].hex() for i in range(0, len(b), 4))
+    return f"{{length = {len(raw)}, bytes = 0x{groups(raw[:16])} ... {groups(raw[-8:])} }}"
+
+
+LONG_NAME = "Example Coffee Shop Guest WiFi".encode()
+TRACER = {"AssociationSSIDMap": {"<4578616d706c65>": 4, "Plain\x1b[1m": 1, _nsdata(b"Example Cafe"): 7,
+                                 _nsdata(LONG_NAME): 2, _nsdata(b"\xffExample"): 1},
+          "InternalAssociationSSIDMap": {_nsdata(b"Example Cafe"): 1},
+          "RoamSSIDMap": {"<4578616d706c65>": 2},
           "FailedJoinSSIDMap": {"<4f74686572>": 3}, "LastSubmissionTimestamp": datetime(2026, 7, 7),
           "PendingList": [{}, {}]}
 
@@ -602,6 +614,12 @@ def test_every_key_corewifi_names_is_read(tmp_path, monkeypatch, capsys):
     assert settings["private_mac_rotation_key_time"] == _ns_of(2026, 6, 1)
     counts = {r["name"]: r for r in found["wifi_counts"]["counts"]}
     assert (counts["Example"]["associations"], counts["Example"]["roams"], counts["Other"]["failed_joins"]) == (4, 2, 3)
+    assert (counts["Example Cafe"]["associations"], counts["Example Cafe"]["internal_associations"],
+            counts["Example Cafe"]["length"], counts["Example Cafe"]["partial"]) == (7, 1, 12, False)
+    shortened = counts["Example Coffee S ... est WiFi"]
+    assert (shortened["partial"], shortened["length"], shortened["associations"]) == (True, 30, 2)
+    assert counts["\\xffExample"]["hex"] == "ff4578616d706c65"                    # not UTF-8: its bytes too
+    assert counts["Plain\x1b[1m"]["length"] is None                              # not a form macOS writes: as text
     assert found["wifi_counts"]["pending"] == 2 and found["wifi_counts"]["last_submitted"] == _ns_of(2026, 7, 7)
     monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([], False))
     session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=ix,
@@ -617,7 +635,9 @@ def test_every_key_corewifi_names_is_read(tmp_path, monkeypatch, capsys):
     assert "EAPClientConfiguration: dictionary of 2: TLSTrustedServerNames, UserName" in out
     assert "channel 36, DHCP server 192.0.2.1, IPv4 signature IPv4.Router=192.0.2.1" in out
     assert "PrivateMACAddressDeviceKey present (32 bytes)" in out and "remember joined True" in out
-    assert "Wi-Fi counts:    3 network(s)" in out and "'Example': joined 4, roamed 2" in out
+    assert "'Example Coffee S ... est WiFi' (shortened by macOS; 30 bytes): joined 2" in out
+    assert "'Example Cafe': joined 7, joined (internal) 1" in out
+    assert "Wi-Fi counts:    6 network(s)" in out and "'Example': joined 4, roamed 2" in out
     assert "'Other': failed to join 3" in out
 
 

@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### `network` reads the Wi-Fi counts' network names as macOS 27 writes them (2026-11-23)
+In `com.apple.wifi.message-tracer.plist`, macOS 27.2.1 writes each network's name as `{length = N, bytes = 0x...}`,
+not as the `<...>` form documented for older macOS. cdexp showed those keys as they were, so no name was right; now
+it reads both. For a name over 24 bytes, macOS keeps only the first 16 and the last 8 bytes: such a name is shown as
+its start ` ... ` its end, marked `shortened by macOS`, with its length. A second run of the Wi-Fi collector on a real
+Mac checked the names against `networksetup` (research log 102). It also found that the file keeps counts for
+networks the Mac has forgotten.
+
 ### `network` gives everything a Mac's Wi-Fi records hold (2026-11-23)
 Each remembered network now also shows its roaming profile, `JoinedBySystemAtWeek`, backhaul state, network ID, the
 configuration profile that installed it, and the other networks at the same place. It also shows the networks it is

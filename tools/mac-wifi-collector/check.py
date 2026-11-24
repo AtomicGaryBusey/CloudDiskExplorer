@@ -57,12 +57,14 @@ def main(out: Path) -> int:
     if unnamed:
         problems.append(f"{len(unnamed)} network(s) cdexp read with no name")
     preferred = out / "truth" / "preferred.txt"
+    listed: set = set()
     if not preferred.exists():
         problems.append("no networksetup list (no Wi-Fi device found)")
     else:
         lines = preferred.read_text(encoding="utf-8", errors="replace").splitlines()
         # a heading, then one per line after a tab: only the tab is taken off, since a name may end in spaces
         apple = [line[1:] for line in lines[1:] if line.startswith("\t")]
+        listed = set(apple)
         known = [n["name"] for n in current if n["file"] == M.WIFI_KNOWN and n.get("name") is not None]
         ours = set(known) if known else {n["name"] for n in current if n.get("name") is not None}
         print(f"networksetup lists {len(apple)} ({len(set(apple))} distinct); cdexp read {len(ours)} distinct names from "
@@ -93,6 +95,18 @@ def main(out: Path) -> int:
     if tracer.is_file():
         counts = M._message_tracer(plists.loads(tracer.read_bytes()))
         print(f"message tracer: {len(counts['counts'])} network(s), keys {counts['keys']}")
+        rows = counts["counts"]
+        whole = [r for r in rows if not r["partial"]]
+        shortened = [r for r in rows if r["partial"]]
+        def listed_match(r):   # by bytes: macOS may cut a name inside a character
+            head, tail = (bytes.fromhex(x) for x in r["hex"].split("..."))
+            return any(n.startswith(head) and n.endswith(tail) and len(n) == r["length"]
+                       for n in (x.encode() for x in listed))
+        print(f"  whole names: {len(whole)}, {sum(r['name'] in listed for r in whole)} in networksetup's list; "
+              f"shortened: {len(shortened)}, {sum(map(listed_match, shortened))} match the start, end and length of "
+              f"a listed name; not a known form: {sum(r['length'] is None for r in rows)}")
+        for field in ("associations", "internal_associations", "roams", "failed_joins"):
+            print(f"  {field}: {sum(r[field] is not None for r in rows)}")
     else:
         print("message tracer: not on this Mac")
     print(f"{len(problems)} problem(s)")
