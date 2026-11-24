@@ -781,7 +781,7 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
         report = _report(function, results, context)
         for suffix, body in ((".json", json.dumps(report, indent=2)), (".md", markdown(report))):
             path = output_dir / f"validation-{function.id}{suffix}"
-            path.write_text(body, encoding="utf-8")
+            path.write_bytes(body.encode("utf-8"))    # the bytes hashed below: text mode writes \r\n on Windows
             index["reports"].append({"function": function.id, "file": path.name,
                                      "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
                                      "verdict": report["verdict"]})

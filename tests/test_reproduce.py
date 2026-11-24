@@ -43,7 +43,8 @@ def test_two_runs_differ_only_in_when_they_ran(two_runs):
     assert parts <= {("ntfs-timeline", "ntfs.body.provenance.json"), ("ntfs-cp", "ntfs-export/cdexp-manifest.csv")}
     assert all(d["expected"].startswith("only in ") for d in result["differences"])
     cp = next(p for p in first["probes"] if p["id"] == "ntfs-cp")
-    assert "WORK/out/ntfs-export" in cp["file_text"]["ntfs-export/cdexp-manifest.csv"]    # the work folder named WORK
+    # the work folder named WORK; the output column is in the machine's own form (compare masks its separators)
+    assert "WORK/out/ntfs-export" in cp["file_text"]["ntfs-export/cdexp-manifest.csv"].replace("\\", "/")
 
 
 def test_a_difference_in_the_evidence_is_not_expected(two_runs, tmp_path, capsys):

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import threading
 import types
 
@@ -809,6 +810,8 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
         server.shutdown()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot remove a folder holding an open file, so a "
+                    "store's folder cannot go while the store is open")
 def test_closing_a_page_store_whose_folder_is_gone_does_not_fail(tmp_path):
     """The full suite of 2026-11-12: a disk closed (or collected) after its cache folder was removed raised
     FileNotFoundError from the bitmap's flush. With the folder gone there is nothing to record; with the folder there

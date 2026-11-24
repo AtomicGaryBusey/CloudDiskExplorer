@@ -173,3 +173,17 @@ def test_processes_appending_at_once_keep_one_chain(tmp_path):
 
 def test_the_command_name_includes_a_groups_own():
     assert case.command_name(argparse.Namespace(command="hashsets", hashsets_command="add")) == "hashsets add"
+
+
+def test_the_record_can_be_read_while_an_append_holds_the_lock(tmp_path):
+    """Windows' byte-range locks are mandatory: the lock covered byte 0, so reading the record during an append
+    failed with PermissionError (Windows run of 0.1.0, test_gui's open case). The lock now covers a byte past the
+    record's end. A second handle is locked out on Windows even in the same process, so this tests it there."""
+    case.append(tmp_path, {"event": "case opened"})
+    with open(tmp_path / case.RECORD, "a+b") as holder:
+        case._lock(holder)
+        try:
+            text = (tmp_path / case.RECORD).read_text(encoding="utf-8")
+            assert '"event":"case opened"' in text
+        finally:
+            case._unlock(holder)

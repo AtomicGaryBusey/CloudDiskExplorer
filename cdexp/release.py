@@ -535,7 +535,7 @@ def write_sums(folder: Path) -> Path:
             continue
         lines.append(f"{sha256(path)}  {rel}")
     target = folder / SUMS
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    target.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))    # shasum's form on every platform: \n only
     return target
 
 

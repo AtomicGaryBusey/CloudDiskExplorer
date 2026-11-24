@@ -299,9 +299,9 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
         signed = key is not None
         (stage / R.NOTES).write_text(
             R.notes(version, date.group(1), head, previous, section, found, outside, verdicts, not_covered,
-                    signed=signed, other_files=unattributed), encoding="utf-8")
+                    signed=signed, other_files=unattributed), encoding="utf-8", newline="\n")
         manifest = R.manifest(version, head, previous, previous_commit, sorted(names), environment(tree), signed)
-        (stage / R.MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (stage / R.MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         sums = R.write_sums(stage)
         if not signed:
             problems = R.check_sums(stage)

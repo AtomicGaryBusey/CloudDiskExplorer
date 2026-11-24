@@ -116,8 +116,9 @@ def extract(fs, member):
         raise ArchiveError(f"{method} is not decompressed by cdexp itself; install " +
                            ("RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 compression)" if rar7
                             else "libarchive's bsdtar or 7-Zip to read it"))
-    if rar7:
-        raise ArchiveError(f"{first}; RARLAB's unrar unpacks RAR 7 compression: install it to read this member")
+    if rar7:                    # the same advice whether or not a tool was there to try (Windows has bsdtar built in)
+        raise ArchiveError(f"{first}; install RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 "
+                           "compression)")
     raise first
 
 
@@ -301,7 +302,8 @@ def _run(tool: str, command: list, fs, member, feed=None):
         thread.join()
     proc.stdout.close()
     errors.seek(0)
-    message = errors.read().decode("utf-8", "replace").strip()
+    # one line, whatever the tool's line endings (Windows' tar.exe writes \r\n): it goes into a sentence
+    message = "; ".join(line.strip() for line in errors.read().decode("utf-8", "replace").splitlines() if line.strip())
     errors.close()
     if too_much:
         out.close()

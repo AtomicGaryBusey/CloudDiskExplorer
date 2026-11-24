@@ -48,6 +48,12 @@ hold one copy of their image, read through a view: 0.96-1.6 GB to 0.32-0.64 GB p
 lone surrogates written `\uD83D` everywhere (cli._printable and the GUI as the index stores them; typed back in either
 case), and the messages and docs on private files say what each platform does (private.py).
 
+- Windows run of 0.1.0 (2026-11-24, Cloud Disk Explorer (Windows)): 209 of 212 files, 3,603 tests, 6 failed, 37
+  skipped. Fixed here the same day: report hashes (text mode), the record lock (mandatory, byte 0), the RAR 7
+  advice, and two tests that could not run on Windows. Left for the Windows session: test_spaces, test_spaces_cache and
+  test_spaces_parity (the runner was killed for low memory, WSL at 7.2 GB); the GUI sweep (stampedFolder untested);
+  a rerun of test_refs_efs::test_gui_mlog_and_efs_entry (an indexing job timed out at 60 s under memory pressure);
+  whether gcp_reader's os.open is reached; unrar.exe (not installed there); the fixes above, on Windows.
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
   or a real focus race. Look when it recurs.

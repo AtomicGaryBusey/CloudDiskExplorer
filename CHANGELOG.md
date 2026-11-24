@@ -2,6 +2,18 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Fixes from the first Windows run of 0.1.0 (2026-11-24)
+The Windows session ran 209 of the 212 test files on 0.1.0: 3,603 tests, 6 failed.
+- **Validation reports had the wrong hashes on Windows.** `index.json` hashed each report's text with `\n` line
+  endings, but text mode wrote `\r\n`. Reports (and `SHA256SUMS`) are now written as the exact bytes hashed.
+- **The examination record could not be read during an append on Windows.** A Windows byte-range lock is
+  mandatory, and the lock covered byte 0, so `cdexp case verify`, the case report or a viewer failed with "permission
+  denied" while a command or the GUI was writing the record. The lock now covers a byte past the record's end.
+- An archive member in RAR 7 compression gives the same advice ("install RARLAB's unrar to read it") whether or not
+  bsdtar was there to try, as it is on Windows. A tool's error output is put into the message as one line.
+- Two tests that could not run as written on Windows: one now skips there (a folder holding an open file cannot be
+  removed), and one accepts the manifest's native path separators, which `reproduce --compare` already masks.
+
 ### Releases: the folder is bound to its tag, and "changed" is checked on both sides (2026-11-24)
 From an independent review of the 0.1.0 release process (Codex), checked against the code; docs/releasing.md has
 the details.

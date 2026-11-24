@@ -80,11 +80,18 @@ def line_hash(line: bytes) -> str:
 
 # -- the lock -----------------------------------------------------------------------------------------------------
 
+# On Windows a byte-range lock is mandatory: while it is held, nobody else can read the bytes it covers. Byte 0 would
+# stop `cdexp case verify`, the case report or a viewer reading the record during an append (found by the Windows
+# run of 0.1.0, 2026-11-24). So the lock covers one byte far past the record's end, which no reader reads and every
+# appender locks first. 2 GiB - 1: under any limit of the C runtime's file offsets, and far over any record's size.
+WINDOWS_LOCK_AT = (1 << 31) - 1
+
+
 def _lock(fh) -> None:
     if sys.platform == "win32":
         import msvcrt
 
-        fh.seek(0)
+        fh.seek(WINDOWS_LOCK_AT)
         for attempt in range(6):        # LK_LOCK retries for 10 s, then raises: a minute in all
             try:
                 msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
@@ -101,7 +108,7 @@ def _unlock(fh) -> None:
     if sys.platform == "win32":
         import msvcrt
 
-        fh.seek(0)
+        fh.seek(WINDOWS_LOCK_AT)
         msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         return
     import fcntl
