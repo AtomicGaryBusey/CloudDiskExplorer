@@ -291,8 +291,12 @@ def _key(tmp_path: Path, name: str) -> tuple[Path, Path]:
 
 
 def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, legacy: bool = False,
-            stamp: dict | None = None, notes_extra: str = "", drop: str | None = None) -> Path:
-    """A release folder of 1.0.0 for commit, as build makes it (the wheel and sdist hold the commit's cdexp/)."""
+            stamp: dict | None = None, notes_extra: str = "", drop: str | None = None,
+            wheel_extra: dict | None = None, points: str | None = None, sdist_extra: dict | None = None) -> Path:
+    """A release folder of 1.0.0 for commit, as build makes it: the wheel holds the commit's cdexp/ and a
+    dist-info, the sdist every file the commit tracks."""
+    import base64
+    import hashlib
     import io
     import json
     import tarfile
@@ -301,17 +305,29 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
     folder = tmp_path / name
     (folder / "dist").mkdir(parents=True)
     (folder / "validation").mkdir()
-    package = {"cdexp/m.py": _git(repo, "show", f"{commit}:cdexp/m.py").encode()}
+    tracked = {n: _git(repo, "show", f"{commit}:{n}").encode()
+               for n in _git(repo, "ls-tree", "-r", "--name-only", commit).split()}
+    info = "clouddiskexplorer-1.0.0.dist-info/"
+    members = {n: b for n, b in tracked.items() if n.startswith("cdexp/")}
+    members["cdexp/_build.json"] = json.dumps(stamp or {"commit": commit, "dirty": False}).encode()
+    members[info + "METADATA"] = b"Metadata-Version: 2.4\nName: clouddiskexplorer\nVersion: 1.0.0\n"
+    members[info + "WHEEL"] = b"Wheel-Version: 1.0\n"
+    members[info + "entry_points.txt"] = (points if points is not None
+                                          else "[console_scripts]\ncdexp = cdexp.cli:main\n").encode()
+    members[info + "licenses/LICENSE"] = b"licence"
+    members.update(wheel_extra or {})
+    record = "".join(f"{n},sha256={base64.urlsafe_b64encode(hashlib.sha256(b).digest()).rstrip(b'=').decode()},"
+                     f"{len(b)}\n" for n, b in members.items()) + f"{info}RECORD,,\n"
+    members[info + "RECORD"] = record.encode()
     with zipfile.ZipFile(folder / "dist" / "clouddiskexplorer-1.0.0-py3-none-any.whl", "w") as z:
-        for n, b in package.items():
+        for n, b in members.items():
             z.writestr(n, b)
-        z.writestr("cdexp/_build.json", json.dumps(stamp or {"commit": commit, "dirty": False}))
     with tarfile.open(folder / "dist" / "clouddiskexplorer-1.0.0.tar.gz", "w:gz") as t:
         for n, b in {"PKG-INFO": b"Metadata-Version: 2.4\nName: clouddiskexplorer\nVersion: 1.0.0\n",
-                     **package}.items():
-            info = tarfile.TarInfo(f"clouddiskexplorer-1.0.0/{n}")
-            info.size = len(b)
-            t.addfile(info, io.BytesIO(b))
+                     **tracked, **(sdist_extra or {})}.items():
+            entry = tarfile.TarInfo(f"clouddiskexplorer-1.0.0/{n}")
+            entry.size = len(b)
+            t.addfile(entry, io.BytesIO(b))
     for lock in (R.LEGACY_LOCKS if legacy else R.LOCKS):
         (folder / lock).write_text(_git(repo, "show", f"{commit}:{lock}"))
     reports = []
@@ -333,9 +349,11 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
     return folder
 
 
-def _released(tmp_path: Path, *, tag_on: str | None = None, legacy: bool = False, **kw):
+def _released(tmp_path: Path, *, tag_on: str | None = None, legacy: bool = False, version: str = "1.0.0", **kw):
     """(repo, folder, signers, key, commit): a folder of commit A signed, and v1.0.0 made on tag_on (A)."""
-    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE, **{lock: LOCK for lock in R.LOCKS}})
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE, "cdexp/__init__.py": f'__version__ = "{version}"\n',
+                            "pyproject.toml": '[project]\nname = "x"\n\n[project.scripts]\ncdexp = "cdexp.cli:main"\n',
+                            **{lock: LOCK for lock in R.LOCKS}})
     commit = _git(repo, "rev-parse", "HEAD").strip()
     other = _commit(repo, {"cdexp/m.py": SOURCE + "\nX = 1\n"}, "two")
     key, signers = _key(tmp_path, "release")
@@ -594,3 +612,56 @@ def test_the_code_map_names_each_function_s_test_files():
     mapped = validation.code_by_function([function], {}, traced)["f"]
     assert mapped == {"code": {"cdexp/m.py": [(5, "plain")]}, "libraries": {"x": "1.0"},
                       "test_files": ["tests/blackbox/test_b.py", "tests/test_a.py"]}
+
+
+@needs_ssh
+@pytest.mark.parametrize("kw, expect", [
+    ({"wheel_extra": {"evil.pth": b"import os"}}, "evil.pth: not a file this package's wheel holds"),
+    ({"wheel_extra": {"clouddiskexplorer-1.0.0.data/scripts/x": b"#!"}}, "not a file this package's wheel holds"),
+    ({"wheel_extra": {"cdexp/extra.py": b"X = 1\n"}}, "cdexp/extra.py: not in the commit"),
+    ({"points": "[console_scripts]\ncdexp = other:main\n"}, "entry_points.txt is not pyproject's"),
+    ({"points": "[console_scripts]\ncdexp = cdexp.cli:main\n[gui_scripts]\nx = y:z\n"}, "entry_points.txt is not"),
+    ({"sdist_extra": {"setup.py": b"import os"}}, "setup.py: not in the commit"),
+])
+def test_a_wheel_or_sdist_holding_more_than_the_commit_does_not_check(tmp_path, kw, expect):
+    """Everything in the wheel is allowed by name or is the commit's own; the sdist is the commit's tracked files."""
+    repo, folder, signers, _, _ = _released(tmp_path, **kw)
+    problems = R.verify_folder(folder, repo, signers).problems
+    assert any(expect in p for p in problems), problems
+
+
+@needs_ssh
+def test_a_package_reporting_another_version_does_not_check(tmp_path):
+    """cdexp/__init__.py is what an installed cdexp reports and stamps; 0.1.0 said 0.1.0.dev0."""
+    repo, folder, signers, _, _ = _released(tmp_path, version="1.0.0.dev0")
+    problems = R.verify_folder(folder, repo, signers).problems
+    assert problems == ["cdexp/__init__.py at the commit says 1.0.0.dev0, not 1.0.0: the installed package reports "
+                        "that version"]
+    (tmp_path / "legacy").mkdir()
+    repo, folder, signers, _, _ = _released(tmp_path / "legacy", legacy=True, version="1.0.0.dev0")
+    checked = R.verify_folder(folder, repo, signers)
+    assert checked.problems == [] and checked.notes == problems     # 0.1.0 is told, not failed
+
+
+@needs_ssh
+def test_a_tag_with_an_openpgp_block_is_not_checked_against_gpg(tmp_path):
+    """git picks the verifier from the signature block: a tag carrying an OpenPGP block would be checked against
+    the examiner's own GPG keyring. Only one SSH signature counts."""
+    repo, folder, signers, _, commit = _released(tmp_path)
+    body = (f"object {commit}\ntype commit\ntag v1.0.0\ntagger t <t@example.invalid> 1700000000 +0000\n\nm\n"
+            "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n")
+    oid = subprocess.run(["git", "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, input=body, text=True,
+                         capture_output=True, check=True).stdout.strip()
+    _git(repo, "update-ref", "refs/tags/v1.0.0", oid)
+    problems = R.tag_problems(repo, "v1.0.0", commit, signers, None)
+    assert problems == ["tag v1.0.0: not signed with one SSH signature (PGP SIGNATURE)"]
+
+
+def test_the_package_reports_the_version_pyproject_gives():
+    """prepare sets both; 0.1.0 shipped with only pyproject set, so its package reported 0.1.0.dev0."""
+    import re
+
+    import cdexp
+
+    said = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+    assert cdexp.__version__ == said

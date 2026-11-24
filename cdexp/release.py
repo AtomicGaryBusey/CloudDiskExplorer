@@ -655,15 +655,21 @@ def tag_problems(repo: Path, tag: str, commit: str, allowed_signers: Path, sums_
     if git(repo, "cat-file", "-t", oid).strip() != "tag":
         return [f"tag {tag}: a lightweight tag, not a signed tag object"]
     problems = []
+    body = git(repo, "cat-file", "tag", oid)
+    # git picks the verifier from the signature block, not from gpg.format: an OpenPGP signature would be checked
+    # against the examiner's own GPG keyring. Only one SSH signature, by the release principal, counts.
+    blocks = re.findall(r"^-----BEGIN ([A-Z ]+)-----$", body, re.M)
+    if blocks != ["SSH SIGNATURE"]:
+        return [f"tag {tag}: not signed with one SSH signature ({', '.join(blocks) or 'none'})"]
     done = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={allowed_signers}",
-                           "verify-tag", oid], cwd=repo, capture_output=True, text=True)
-    if done.returncode != 0:
-        problems.append(f"tag {tag}: {(done.stderr or done.stdout).strip()[-500:]}")
+                           "verify-tag", "--raw", oid], cwd=repo, capture_output=True, text=True)
+    said = (done.stderr + done.stdout).strip()
+    if done.returncode != 0 or f'Good "git" signature for {PRINCIPAL} ' not in said:
+        problems.append(f"tag {tag}: {said[-500:] or 'not a good signature by ' + PRINCIPAL}")
     peeled = git(repo, "rev-parse", f"{oid}^{{commit}}").strip()
     if peeled != commit:
         problems.append(f"tag {tag} is on commit {peeled}, but the release names {commit}")
     if sums_digest is not None:
-        body = git(repo, "cat-file", "tag", oid)
         named = re.findall(rf"^{BINDING}: ([0-9a-f]{{64}})$", body, re.M)
         if named != [sums_digest]:
             problems.append(f"tag {tag} names SHA256SUMS {named or 'not at all'}, but this folder's is {sums_digest}")
@@ -754,8 +760,14 @@ def validation_problems(folder: Path, expected: list[str], code_map: dict | None
 
 
 def dist_problems(folder: Path, version: str, commit: str, repo: Path) -> list[str]:
-    """The wheel and the sdist: exactly one of each, named for version; the wheel stamped with commit, clean; and
-    every file of the cdexp package in each one the same bytes as the commit's. Nothing in them is run."""
+    """The wheel and the sdist, which nothing here runs: exactly one of each, named for version.
+
+    The wheel holds only cdexp/ (every file the commit's own, by git blob id, plus the build stamp, which must name
+    commit, clean) and its dist-info's METADATA, WHEEL, RECORD, entry_points.txt and licenses/: nothing else (no
+    .pth, no .data/, no other top-level name, no name twice). Its entry points are pyproject's [project.scripts] at
+    commit; RECORD gives every member's hash; METADATA says version. The sdist is the commit's tracked files
+    exactly, plus PKG-INFO saying version, with no link or special file. cdexp/__init__.py at commit must say
+    version too: it is what `cdexp --version` and every output stamp report."""
     dist = folder / "dist"
     wheels, sdists = sorted(dist.glob("*.whl")), sorted(dist.glob("*.tar.gz"))
     others = sorted(p.name for p in dist.iterdir() if p not in (*wheels, *sdists)) if dist.is_dir() else []
@@ -763,54 +775,146 @@ def dist_problems(folder: Path, version: str, commit: str, repo: Path) -> list[s
     if len(wheels) != 1 or len(sdists) != 1:
         return problems + [f"dist: {len(wheels)} wheels and {len(sdists)} sdists, not one of each"]
     wheel, sdist = wheels[0], sdists[0]
-    if not wheel.name.startswith(f"{DIST}-{version}-"):
+    if wheel.name != f"{DIST}-{version}-py3-none-any.whl":
         problems.append(f"dist/{wheel.name}: not the wheel of {version}")
     if sdist.name != f"{DIST}-{version}.tar.gz":
         problems.append(f"dist/{sdist.name}: not the sdist of {version}")
     try:
-        tree = _package_at(repo, commit)
+        blobs = _blobs_at(repo, commit)
     except subprocess.CalledProcessError:
         return problems + [f"commit {commit}: not in the repository"]
-    try:
-        with zipfile.ZipFile(wheel) as z:
-            members = {n: z.read(n) for n in z.namelist() if n.startswith("cdexp/") and not n.endswith("/")}
-    except (OSError, zipfile.BadZipFile) as e:
-        return problems + [f"dist/{wheel.name}: unreadable ({e})"]
-    try:
-        stamp = json.loads(members.pop("cdexp/_build.json"))
-    except (KeyError, ValueError):
-        stamp = None
-    if stamp != {"commit": commit, "dirty": False}:
-        problems.append(f"dist/{wheel.name}: its build stamp is {stamp}, not commit {commit}, clean")
-    problems += [f"dist/{wheel.name}: {p}" for p in _same_files(members, tree)]
-    prefix = f"{DIST}-{version}/"
-    try:
-        with tarfile.open(sdist, "r:gz") as t:
-            info = {m.name: m for m in t.getmembers()}
-            pkg = info.get(prefix + "PKG-INFO")
-            meta = t.extractfile(pkg).read().decode("utf-8", "replace") if pkg and pkg.isfile() else ""
-            files = {n[len(prefix):]: t.extractfile(m).read() for n, m in info.items()
-                     if n.startswith(prefix + "cdexp/") and m.isfile()}
-            links = [n for n, m in info.items() if not (m.isfile() or m.isdir())]
-    except (OSError, tarfile.TarError) as e:
-        return problems + [f"dist/{sdist.name}: unreadable ({e})"]
-    if not re.search(rf"^Version: {re.escape(version)}$", meta, re.M):
-        problems.append(f"dist/{sdist.name}: its PKG-INFO does not say Version: {version}")
-    if links:
-        problems.append(f"dist/{sdist.name}: holds links or special files ({len(links)})")
-    files.pop("cdexp/_build.json", None)
-    problems += [f"dist/{sdist.name}: {p}" for p in _same_files(files, tree)]
+    problems += _version_problems(repo, commit, version)
+    problems += [f"dist/{wheel.name}: {p}" for p in _wheel_problems(wheel, version, commit, blobs, repo)]
+    problems += [f"dist/{sdist.name}: {p}" for p in _sdist_problems(sdist, version, blobs)]
     return problems
 
 
-def _package_at(repo: Path, commit: str) -> dict[str, bytes]:
-    """{path: bytes} of every file under cdexp/ at commit (git archive: one read, nothing checked out)."""
-    data = git_bytes(repo, "archive", "--format=tar", commit, "cdexp")
-    with tarfile.open(fileobj=io.BytesIO(data)) as t:
-        return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+def _blobs_at(repo: Path, commit: str) -> dict[str, str]:
+    """{path: git blob id} of every file the commit tracks (git ls-tree: nothing is checked out or read whole)."""
+    out = {}
+    for line in git(repo, "ls-tree", "-r", "-z", "--full-tree", commit).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            mode, kind, oid = meta.split()
+            out[path] = oid if kind == "blob" and mode in ("100644", "100755") else f"({mode} {kind})"
+    return out
 
 
-def _same_files(shipped: dict[str, bytes], tree: dict[str, bytes]) -> list[str]:
+def _blob_id(data: bytes) -> str:
+    """git's own name for a file's bytes (SHA-1 over "blob LENGTH\\0" and the bytes): compared with ls-tree's."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _version_problems(repo: Path, commit: str, version: str) -> list[str]:
+    try:
+        init = git(repo, "show", f"{commit}:cdexp/__init__.py")
+    except subprocess.CalledProcessError:
+        return ["cdexp/__init__.py: not in the commit"]
+    said = re.search(r'^__version__ = "([^"]+)"', init, re.M)
+    if said is None or said.group(1) != version:
+        return [f"cdexp/__init__.py at the commit says {said.group(1) if said else 'no version'}, not {version}: "
+                "the installed package reports that version"]
+    return []
+
+
+def _scripts_at(repo: Path, commit: str) -> dict[str, str]:
+    """pyproject.toml's [project.scripts] at commit, {name: "module:function"}."""
+    text = git(repo, "show", f"{commit}:pyproject.toml")
+    found = re.search(r"^\[project\.scripts\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    return dict(re.findall(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"]+)"', found.group(1), re.M)) if found else {}
+
+
+def _wheel_problems(wheel: Path, version: str, commit: str, blobs: dict[str, str], repo: Path) -> list[str]:
+    import base64
+    import csv
+
+    info = f"{DIST}-{version}.dist-info/"
+    allowed = {info + n for n in ("METADATA", "WHEEL", "RECORD", "entry_points.txt")}
+    problems = []
+    try:
+        z = zipfile.ZipFile(wheel)
+    except (OSError, zipfile.BadZipFile) as e:
+        return [f"unreadable ({e})"]
+    with z:
+        seen, data = set(), {}
+        for name in (i.filename for i in z.infolist()):
+            if name in seen:
+                problems.append(f"{name}: in the wheel twice")
+                continue
+            seen.add(name)
+            if name.endswith("/") and _canonical(name[:-1]):
+                continue
+            if not _canonical(name):
+                problems.append(f"{name!r}: not a plain relative path")
+            elif not (name.startswith("cdexp/") or name in allowed or name.startswith(info + "licenses/")):
+                problems.append(f"{name}: not a file this package's wheel holds")
+            else:
+                data[name] = z.read(name)
+    stamp_bytes = data.get("cdexp/_build.json")
+    try:
+        stamp = json.loads(stamp_bytes) if stamp_bytes is not None else None
+    except ValueError:
+        stamp = None
+    if stamp != {"commit": commit, "dirty": False}:
+        problems.append(f"its build stamp is {stamp}, not commit {commit}, clean")
+    package = {n: b for n, b in data.items() if n.startswith("cdexp/") and n != "cdexp/_build.json"}
+    problems += _compare(package, {n: oid for n, oid in blobs.items() if n.startswith("cdexp/")})
+    for name in sorted(allowed - set(data)):
+        problems.append(f"{name}: missing")
+    meta = data.get(info + "METADATA", b"").decode("utf-8", "replace")
+    if not re.search(rf"^Version: {re.escape(version)}$", meta, re.M):
+        problems.append(f"{info}METADATA does not say Version: {version}")
+    points = data.get(info + "entry_points.txt", b"").decode("utf-8", "replace")
+    section = re.search(r"^\[console_scripts\]\n(.*?)(?=^\[|\Z)", points, re.M | re.S)
+    scripts = dict(re.findall(r"^(\S+)\s*=\s*(\S+)\s*$", section.group(1), re.M)) if section else {}
+    if scripts != _scripts_at(repo, commit) or re.search(r"^\[(?!console_scripts\])", points, re.M):
+        problems.append(f"{info}entry_points.txt is not pyproject's [project.scripts] at the commit")
+    record = data.get(info + "RECORD")
+    if record is not None:
+        rows = {r[0]: r[1] for r in csv.reader(io.StringIO(record.decode("utf-8", "replace"))) if r}
+        for name, body in sorted(data.items()):
+            if name == info + "RECORD":
+                continue
+            digest = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(body).digest()).rstrip(b"=").decode()
+            if rows.get(name) != digest:
+                problems.append(f"{name}: RECORD does not give its hash")
+        problems += [f"{n}: in RECORD, not in the wheel" for n in sorted(set(rows) - set(data))]
+    return problems[:30] + ([f"and {len(problems) - 30} more"] if len(problems) > 30 else [])
+
+
+def _sdist_problems(sdist: Path, version: str, blobs: dict[str, str]) -> list[str]:
+    """Member by member, one at a time: the sdist is large (the tests' fixtures)."""
+    prefix = f"{DIST}-{version}/"
+    problems, found, meta = [], {}, None
+    try:
+        with tarfile.open(sdist, "r:gz") as t:
+            for m in t:
+                if m.isdir() and _canonical(m.name.rstrip("/")):
+                    continue
+                if not m.isfile() or not m.name.startswith(prefix) or not _canonical(m.name):
+                    problems.append(f"{m.name!r}: a link, special file or path outside {prefix}")
+                    continue
+                rel = m.name[len(prefix):]
+                if rel in found or (rel == "PKG-INFO" and meta is not None):
+                    problems.append(f"{rel}: in the sdist twice")
+                    continue
+                body = t.extractfile(m).read()
+                if rel == "PKG-INFO":
+                    meta = body.decode("utf-8", "replace")
+                else:
+                    found[rel] = _blob_id(body)
+    except (OSError, tarfile.TarError, EOFError) as e:
+        return [f"unreadable ({e})"]
+    if not re.search(rf"^Version: {re.escape(version)}$", meta or "", re.M):
+        problems.append(f"its PKG-INFO does not say Version: {version}")
+    return problems + _compare_ids(found, blobs)
+
+
+def _compare(shipped: dict[str, bytes], tree: dict[str, str]) -> list[str]:
+    return _compare_ids({n: _blob_id(b) for n, b in shipped.items()}, tree)
+
+
+def _compare_ids(shipped: dict[str, str], tree: dict[str, str]) -> list[str]:
     problems = [f"{n}: not in the commit" for n in sorted(set(shipped) - set(tree))]
     problems += [f"{n}: missing (in the commit)" for n in sorted(set(tree) - set(shipped))]
     problems += [f"{n}: differs from the commit" for n in sorted(set(shipped) & set(tree)) if shipped[n] != tree[n]]
@@ -825,6 +929,7 @@ class Checked:
     commit: str | None = None
     legacy: bool = False
     manifest: dict | None = None
+    notes: list[str] = field(default_factory=list)      # what a legacy release gets wrong, that does not fail it
 
 
 def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
@@ -883,7 +988,10 @@ def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
     if not _exists(repo, result.commit):
         result.problems.append(f"commit {result.commit}: not in the repository")
         return result
-    result.problems += dist_problems(folder, result.version, result.commit, repo)
+    found = dist_problems(folder, result.version, result.commit, repo)
+    if legacy:                          # 0.1.0's package reports 0.1.0.dev0: wrong, known, and not a forgery
+        result.notes += [p for p in found if p.startswith("cdexp/__init__.py at the commit says")]
+    result.problems += [p for p in found if p not in result.notes]
     for name in (LEGACY_LOCKS if legacy else LOCKS):
         try:
             committed = git_bytes(repo, "show", f"{result.commit}:{name}")

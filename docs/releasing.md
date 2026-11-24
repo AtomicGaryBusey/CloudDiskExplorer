@@ -104,8 +104,8 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
 
 1. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes.
 2. Prepare the release: `python tools/release.py prepare 0.1.1`. This dates the CHANGELOG section
-   (`## 0.1.1 (YYYY-MM-DD)`), sets the version in `pyproject.toml`, and writes the three lock files with
-   `uv pip compile --universal --generate-hashes`. That step reads the package index.
+   (`## 0.1.1 (YYYY-MM-DD)`), sets the version in `pyproject.toml` and `cdexp/__init__.py`, and writes the three
+   lock files with `uv pip compile --universal --generate-hashes`. That step reads the package index.
 3. Run the full test suite, on macOS and on Windows (docs/platforms.md). Then `git add requirements.lock
    requirements-test.lock requirements-build.lock` and commit everything as "Release 0.1.1".
 4. Build the release: `python tools/release.py build 0.1.1 --out ~/.local/share/cdexp-releases/0.1.1 --previous
@@ -146,10 +146,15 @@ the signature over `SHA256SUMS` checks, and it runs nothing from the folder. It 
 2. every file against `SHA256SUMS`: no file missing, changed or unlisted, no path listed twice or in any form but
    a plain relative one, and no symbolic link or special file anywhere;
 3. that the folder holds every file a release must hold (the list above);
-4. the tag: a signed tag object, by a key in the signers file, on the commit `release.json` names, whose message
-   names this folder's `SHA256SUMS` digest;
-5. the wheel and the sdist: one of each, named for the version, holding that commit's `cdexp/` files byte for
-   byte, the wheel stamped with that commit, clean;
+4. the tag: a tag object with one SSH signature (git would check an OpenPGP one against your own GPG keyring),
+   good for `cdexp-release` by a key in the signers file, on the commit `release.json` names, whose message names
+   this folder's `SHA256SUMS` digest;
+5. the wheel and the sdist: one of each, named for the version. The wheel holds that commit's `cdexp/` files,
+   byte for byte, and its `dist-info` (`METADATA`, `WHEEL`, `RECORD`, `entry_points.txt`, `licenses/`), and
+   nothing else: no `.pth` file, no `.data` folder, no other name, no name twice. It is stamped with that commit,
+   clean, its entry points are `pyproject.toml`'s `[project.scripts]`, and `RECORD` gives every member's hash. The
+   sdist is that commit's tracked files exactly, plus `PKG-INFO`. `cdexp/__init__.py` at the commit gives the
+   version, since that is what an installed cdexp reports;
 6. the three locks: the ones committed in that commit;
 7. the validation reports, as `build` requires them.
 
@@ -169,10 +174,12 @@ shasum -a 256 SHA256SUMS
 # install exactly what was validated
 python -m pip install --require-hashes -r requirements.lock
 python -m pip install --no-deps dist/clouddiskexplorer-0.1.1-py3-none-any.whl
-cdexp --version            # 0.1.1+g<the tagged commit>
+cdexp --version            # 0.1.1+g<the first 8 hex digits of the tagged commit>
 ```
 
 For 0.1.0, the commit is in the first lines of `RELEASE-NOTES.md`, and its tag has no `Release-SHA256SUMS` line.
+Its package also reports `0.1.0.dev0+gda696402`, not `0.1.0+gda696402`: `prepare` set the version in
+`pyproject.toml` only, not in `cdexp/__init__.py`. The commit it names is right. `verify` gives that as a note.
 
 ## What these checks do not establish
 
@@ -180,7 +187,7 @@ For 0.1.0, the commit is in the first lines of `RELEASE-NOTES.md`, and its tag h
 - That a function marked "no" behaves the same: its tests ran no changed code, which is evidence, not proof.
 - That a release is correct: the reports support a laboratory's own validation, they do not replace it.
 
-The version a release build reports is `0.1.0+g<commit>`. The commit is still stamped on every output, so an output
+The version a release build reports is `0.1.1+g<commit>`. The commit is still stamped on every output, so an output
 names both the release and the exact commit.
 
 ## Repeating the validation

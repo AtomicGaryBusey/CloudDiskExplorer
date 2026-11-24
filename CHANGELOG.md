@@ -33,6 +33,13 @@ the details.
   `pycparser` twice, once for Python 3.10 and once for later versions, and only the later one was compared.
 - Traced code is matched by its first line, not its name: Python 3.10 has no qualified names, so a changed method
   run under 3.10 was not matched.
+- The wheel may hold only `cdexp/` and its `dist-info` (no `.pth`, `.data` or other names). Its entry points must be
+  pyproject's and `RECORD` must give every member's hash. The sdist must be the commit's tracked files exactly. A
+  tag's signature must be one SSH signature good for `cdexp-release`: git checks an OpenPGP block against the
+  examiner's own GPG keyring. (From the commit security review.)
+- `prepare` sets the version in `cdexp/__init__.py` as well as `pyproject.toml`. 0.1.0's package reports
+  `0.1.0.dev0+gda696402`, which names the right commit but not the release. The new wheel test in `build` found it
+  on the first end-to-end run, and `verify` gives it as a note on 0.1.0.
 
 ## 0.1.0 (2026-11-24)
 

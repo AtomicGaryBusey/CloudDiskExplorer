@@ -64,10 +64,15 @@ def pyproject_version() -> str:
 
 
 def set_version(version: str) -> None:
-    path = ROOT / "pyproject.toml"
-    text = path.read_text(encoding="utf-8")
-    path.write_text(re.sub(r'^version = "[^"]+"', f'version = "{version}"', text, count=1, flags=re.M),
-                    encoding="utf-8")
+    """In pyproject.toml (the distribution's version) and cdexp/__init__.py (what cdexp reports and stamps)."""
+    for name, pattern, line in (("pyproject.toml", r'^version = "[^"]+"', f'version = "{version}"'),
+                                ("cdexp/__init__.py", r'^__version__ = "[^"]+"', f'__version__ = "{version}"')):
+        path = ROOT / name
+        text = path.read_text(encoding="utf-8")
+        changed, count = re.subn(pattern, line, text, count=1, flags=re.M)
+        if count != 1:
+            raise SystemExit(f"{name} has no version line to set")
+        path.write_text(changed, encoding="utf-8")
 
 
 def build_requires() -> list[str]:
@@ -211,6 +216,9 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
     clean_tree()
     if pyproject_version() != version:
         raise SystemExit(f"pyproject.toml says {pyproject_version()}: run prepare and commit it first")
+    problems = R._version_problems(ROOT, "HEAD", version)
+    if problems:
+        raise SystemExit(problems[0] + ": run prepare and commit it first")
     head = R.git(ROOT, "rev-parse", "HEAD").strip()
     tag = f"{R.TAG_PREFIX}{version}"
     if tag in R.release_tags(ROOT):
@@ -363,6 +371,8 @@ def verify(folder: Path, signers: Path) -> int:
     if checked.legacy and checked.version:
         print("  legacy format (0.1.0): the tag names the commit, but not this set of files (no "
               f"{R.BINDING}); every file is still checked against the signed {R.SUMS} and the commit")
+    for p in checked.notes:
+        print("  note: " + p)
     for p in checked.problems:
         print("  " + p)
     return 1 if checked.problems else 0
