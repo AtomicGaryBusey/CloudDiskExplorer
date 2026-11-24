@@ -2456,8 +2456,9 @@ It reads four sources and joins them:
     kept while it runs.
 
   On newer macOS, cron and at run a job only when Background Task Management has cron enabled (System Settings >
-  General > Login Items & Extensions). Where that switch is kept is not yet known, so a note says that whether the
-  jobs run is not shown (research log 103).
+  General > Login Items & Extensions). Where that switch is kept is not known: `sfltool dumpbtm` lists no cron item on
+  macOS 27.2.1. So a note says that whether the jobs run is not shown (research log 103). The header, the `# mail`
+  login, the batch queue and `.SEQ` were checked on a real Mac running macOS 27.2.1 against `crontab -l` and `atq`.
   - **periodic script** (older macOS; the macOS 27 VM has no `periodic`): each script of `/etc/periodic/daily`,
     `weekly` and `monthly`, and of the folders `local_periodic` names (`/usr/local/etc/periodic` by default;
     `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and

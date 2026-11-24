@@ -2364,8 +2364,27 @@ which holds `at` and `atrun`). Read for facts only, no code taken, they say:
 - an `at counter` row for `.SEQ`, and an `at output` row for each file in `spool`;
 - a note on the BTM switch wherever a cron or at job is listed.
 
-The file owner is not in cdexp's index, so atrun's owner check is not made. These readings are checked only on the
-tests' made-up files so far.
+The file owner is not in cdexp's index, so atrun's owner check is not made.
+
+### Checked on a real Mac (2026-11-23)
+
+The cron collector was rebuilt to become root through `sudo` with its own dialog, as the Wi-Fi collector does. It now
+also copies `.SEQ`, `spool`, `tmp`, the allow and deny files, and BTM's store, and saves `sfltool dumpbtm`. It was run
+on the same Mac, macOS 27.2.1, with Full Disk Access: `seed` (a crontab piped in, and at jobs in queues `a`, `c` and
+`b`), `collect`, then `clean`, which left no crontab and no at job. `check.py` found 0 problems:
+
+- **The tab header** names `-`, and its time, read by the Mac's own zone, is within two minutes of the tab's mtime.
+- **Each at job's `# mail` line** names the login that queued it. None of the 3 had its execute bit cleared, as none
+  had started. Queue `b` is read as batch, and `a` and `c` are not. macOS's `atq` gives no queue column.
+- **`.SEQ`** held 5, the highest job number `atq` listed.
+- **The crontab and at jobs** matched `crontab -l`, `atq` and `at -c`, as in research log 101.
+- **Background Task Management:** `sfltool dumpbtm` listed 205 records of the usual types (apps, developers, legacy
+  daemons and agents, login items and others), and none names cron or atrun. So where the switch is kept is still
+  not known. The BTM store was not copied, even as root with Full Disk Access, and the copy gave no error: the
+  folder's files did not match the pattern, or were not visible.
+
+**Not seen on this Mac:** a started job's cleared bit, job output in `spool`, and an unfinished tab in `tmp`. These
+are read as Apple's source says, and checked on made-up files only.
 
 ## 104. Open questions
 

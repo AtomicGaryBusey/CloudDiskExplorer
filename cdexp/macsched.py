@@ -22,6 +22,11 @@ and two at jobs, copied as root): the jobs read from the tab file are those `cro
 file's three-line header, which is comments), and each at job's number, queue, run time (minutes since 1970, UTC)
 and user are those `atq` gives, its file what `at -c` prints, its command after the environment at saves. periodic
 is not checked: macOS 27 has none.
+
+What Apple's cron and at source says is beside the jobs (research log 103) was checked on the same Mac the same day,
+with the rebuilt collector: the tab header (`-` for a crontab piped in, its time within two minutes of the file's
+mtime), at's `# mail` login, the batch queue b, the execute bit of jobs not yet started, and `.SEQ` (the last job
+number atq lists). Background Task Management's cron switch was not found: `sfltool dumpbtm` lists no cron item.
 """
 
 from __future__ import annotations
@@ -59,7 +64,8 @@ UNCHECKED = ("periodic scripts and settings are read by the layout periodic(8) d
              "atq and at -c on macOS 27.2.1")
 BTM_NOTE = ("cron and at on newer macOS: Apple's cron (cron-52) and atrun (system_cmds-1042) run a job only when "
             "Background Task Management has cron enabled (System Settings > General > Login Items & Extensions); "
-            "where BTM keeps that switch is not yet checked, so whether these jobs run is not shown")
+            "where BTM keeps that switch is not known (sfltool dumpbtm lists no cron item on macOS 27.2.1), so "
+            "whether these jobs run is not shown")
 
 
 class _MacReader(L.Reader):

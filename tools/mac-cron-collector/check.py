@@ -117,8 +117,8 @@ def main(out: Path) -> int:
         login = "queued by the login" in r["note"]
         started = "execute bit is off" in r["note"]
         batch = r["schedule"].startswith("batch:")
-        print(f"  '# mail' login read: {login}; started (execute bit off): {started}; batch: {batch} "
-              f"(atq's queue column: {line.split()[-2] if len(line.split()) > 2 else '?'})")
+        # macOS's atq gives no queue: the file name's letter is checked against at's rule instead
+        print(f"  '# mail' login read: {login}; started (execute bit off): {started}; batch: {batch}")
         if not login:
             problems.append(f"at job {number}: no '# mail' login read")
         if started:

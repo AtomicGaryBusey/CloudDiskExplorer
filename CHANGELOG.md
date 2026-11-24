@@ -24,6 +24,10 @@ The cron collector (`tools/mac-cron-collector`) is rebuilt to check these on a r
 - It seeds a batch job too.
 - Its checker compares the tab header's time with the file's.
 
+Its run on a Mac with macOS 27.2.1 found no problems: the header, the `# mail` login, the batch queue and `.SEQ`
+matched Apple's tools. `sfltool dumpbtm` lists no cron item there, so where BTM's cron switch is kept is still not
+known (research log 103).
+
 The collector apps are now kept for later macOS releases. A rebuild moves the old build aside and stamps the commit.
 
 ### `network` reads the Wi-Fi counts' network names as macOS 27 writes them (2026-11-23)
