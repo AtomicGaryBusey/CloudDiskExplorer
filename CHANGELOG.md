@@ -18,6 +18,13 @@
   the tests had dropped were still open as uncollected garbage: on Windows an open file cannot be deleted, and the
   failure was ignored. It now keys each pool by fixture and param, collects garbage first, and warns about a folder
   it cannot delete. On the Mac: 0.94 GB left and 17.4 GB of deleted files held open before, nothing of either now.
+- **What does not open is closed again.** A `spaces:` source that failed to open (a member with no pool partition,
+  a member missing, an unknown space, a copy not there) left the member disks it had opened open, and an index
+  build that failed or was cancelled (in the GUI, a job inside the long-lived server) left its SQLite connection
+  open. On Windows both kept the files locked until garbage collection. Both are now closed on the way out.
+- The tests close what they open: the GUI test servers close their disk library as `cdexp gui` does, and
+  test_spaces closes the disks and member files each test opened. test_spaces now ends with no ResourceWarning
+  (Windows counted 42 unclosed disks, 7 member files and 182 SQLite connections).
 
 ### Fixes from the first Windows run of 0.1.0 (2026-11-24)
 The Windows session ran 209 of the 212 test files on 0.1.0: 3,603 tests, 6 failed.

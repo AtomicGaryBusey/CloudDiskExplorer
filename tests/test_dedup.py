@@ -293,6 +293,7 @@ def test_before_recall_in_the_gui(images, env):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+        app.library.close()
 
 
 # -- What the chunk store keeps that no file names --------------------------------------------------------------
@@ -383,6 +384,7 @@ def test_dedup_in_the_gui_saves_what_the_cli_prints(orphan_images, env, capsys):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+        app.library.close()
 
 
 def test_dedup_rebuilds_only_up_to_max_size(orphan_images, env, capsys):

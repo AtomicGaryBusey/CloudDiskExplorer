@@ -61,6 +61,7 @@ def _metadata(guid: bytes, disk_guids: dict, space_name: str, size: int, slab: i
 
 
 _UNPACKED: dict = {}        # (the pool fixture that made a folder, its param) -> the folder, deleted when done
+_OPENED: list = []          # disks and member files a test opened: closed when it ends, before pools are deleted
 
 
 @pytest.fixture(scope="module")
@@ -104,6 +105,7 @@ def _members(paths):
     out = []
     for p in paths:
         f = open(p, "rb")
+        _OPENED.append(f)          # closed after the test (_free_pools_no_later_test_uses)
         size = p.stat().st_size
         out.append(spaces.parse_member(SubFile(f, 0, size)))
     return out
@@ -171,13 +173,18 @@ def _files(disk) -> dict:
 
     label = next(v.label for v in volumes(disk) if v.fs_type == "ntfs")
     volume = get_volume(disk, label)
-    db = Path(tempfile.mkdtemp()) / "index.db"
-    index.build_index(volume, disk, db, log=lambda *_: None)
-    idx = index.open_index(db)
     out = {}
-    for (path,) in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
-        if not path.startswith(("/$", "/System Volume Information")):
-            out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+    # A folder of its own, deleted after: mkdtemp's were never removed, and both indexes were left open (Windows run)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        db = Path(work) / "index.db"
+        index.build_index(volume, disk, db, log=lambda *_: None).db.close()
+        idx = index.open_index(db)
+        try:
+            for (path,) in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
+                if not path.startswith(("/$", "/System Volume Information")):
+                    out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+        finally:
+            idx.db.close()
     return out
 
 
@@ -269,19 +276,39 @@ def _uses(item, fixture):
 
 
 @pytest.fixture(autouse=True)
-def _free_pools_no_later_test_uses(request):
+def _free_pools_no_later_test_uses(request, monkeypatch):
     """Delete an unpacked pool once no later test of this file asks for its fixture (with that param). The pools are
     module fixtures, kept to the end of the file, and five of them unpack to 4 to 5 GB of data that is not zeros:
     together they left 28 GB on disk at once (the full run of 2026-11-12, stopped by its disk watcher).
 
     Each instance of a parametrized fixture is its own pool: the first was the only one deleted before, so dual8's
     folder went and dual9's and dual10's stayed. A folder that cannot be deleted is a warning, not passed over: on
-    Windows an open file cannot be removed, and 35 GB stayed behind there unseen (the Windows run of fa88220d)."""
-    yield
+    Windows an open file cannot be removed, and 35 GB stayed behind there unseen (the Windows run of fa88220d).
+
+    Every disk a test opens with cli.open_any, and every member file _members opens, is closed when the test ends:
+    the tests drop them unclosed, and before this only garbage collection closed them (42 disks and 7 member files
+    in the Windows run of 7bdb6e12)."""
     import gc
     import shutil
     import sys
     import warnings
+
+    from cdexp import cli
+
+    opened = cli.open_any
+
+    def tracked(*args, **kwargs):
+        disk = opened(*args, **kwargs)
+        _OPENED.append(disk)
+        return disk
+
+    monkeypatch.setattr(cli, "open_any", tracked)
+    yield
+    while _OPENED:
+        try:
+            _OPENED.pop().close()
+        except Exception as exc:        # a disk that will not close is said, not passed over
+            warnings.warn(f"a disk the test opened did not close: {exc!r}", stacklevel=1)
 
     items = request.session.items
     later = set()
@@ -1085,3 +1112,25 @@ def test_the_parity_journal_marks_every_row_written_to_the_members(cut_pool, nam
         assert _blocks_unlike_windows(rebuilt, heads) == 0
     assert "its parity journal (the write-back cache's second log" in rebuilt.describe()
     assert "marks 893 row(s) of 512 KiB" in rebuilt.describe()
+
+
+def test_a_space_that_does_not_open_closes_the_members_it_opened(pool, tmp_path):
+    """open_space opens each member disk before it knows the space opens; when it raises, it closes them (on Windows
+    a file left open stays locked until garbage collection: the 4k-sector and GUI mirror tests' members, 7bdb6e12)."""
+    from cdexp.disk import open_source
+
+    paths, _ = pool
+    plain = tmp_path / "plain.img"
+    plain.write_bytes(bytes(1 << 20))           # no pool partition
+    opened = []
+
+    def open_disk(source, cache_dir=None):
+        opened.append(open_source(source, cache_dir=cache_dir))
+        return opened[-1]
+
+    for spec, why in ((f"spaces:{paths[1]}+{plain}#TestStripe", "no Storage Spaces pool partition"),
+                      (f"spaces:{paths[1]}#TestStripe", "missing"), (f"spaces:{paths[1]}+{paths[2]}#Nope", "no storage")):
+        opened.clear()
+        with pytest.raises(spaces.SpacesError, match=why):
+            spaces.open_space(spec, lambda name: name, open_disk)
+        assert opened and all(disk.closed for disk in opened), spec

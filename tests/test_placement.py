@@ -114,6 +114,7 @@ def test_gui_lists_placements_and_browses(env, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 # -- the storage account's secondary access key -------------------------------------------------------
@@ -219,6 +220,7 @@ def test_gui_holds_only_a_verified_secondary_key(fake_az):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_a_connection_string_in_the_environment_cannot_override_key2(env, monkeypatch):

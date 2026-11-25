@@ -339,30 +339,34 @@ def open_index(path: Path) -> Index:
 
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
-    index._reset()
-    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
-                "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical,
-                "archive": _build_optical, "reiserfs": _build_optical, "f2fs": _build_optical, "erofs": _build_optical,
-                "squashfs": _build_optical, "btrfs": _build_optical, "vmfs": _build_optical, "ufs": _build_optical,
-                "qnx": _build_optical,
-                "cramfs": _build_optical, "jffs2": _build_optical}
-    if volume.fs_type == "refs":
-        from .refs import RefsUnsupported, RefsVolume
+    try:
+        index._reset()
+        builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
+                    "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical,
+                    "archive": _build_optical, "reiserfs": _build_optical, "f2fs": _build_optical,
+                    "erofs": _build_optical, "squashfs": _build_optical, "btrfs": _build_optical,
+                    "vmfs": _build_optical, "ufs": _build_optical, "qnx": _build_optical, "cramfs": _build_optical,
+                    "jffs2": _build_optical}
+        if volume.fs_type == "refs":
+            from .refs import RefsUnsupported, RefsVolume
 
-        if isinstance(volume.fs, RefsVolume):
-            raise RefsUnsupported(f"volume {volume.label}: {volume.fs.describe()}")
-        builders["refs"] = _build_refs
-    builder = builders.get(volume.fs_type, _build_walk)
-    start = time.perf_counter()
-    info = builder(volume, disk, index, log)
-    info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
-    place = getattr(volume, "place", getattr(volume, "offset", None))
-    if isinstance(place, int):
-        # Where the volume was: a corrected reading of the partition table can move a label (an MBR in 4096-byte
-        # sectors read in 512-byte ones), and an index of the old place must not be used for the new one. The
-        # partition's offset, not the one unlocking LUKS moves past its header.
-        info["volume_offset"] = place
-    index._finish(info)
+            if isinstance(volume.fs, RefsVolume):
+                raise RefsUnsupported(f"volume {volume.label}: {volume.fs.describe()}")
+            builders["refs"] = _build_refs
+        builder = builders.get(volume.fs_type, _build_walk)
+        start = time.perf_counter()
+        info = builder(volume, disk, index, log)
+        info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
+        place = getattr(volume, "place", getattr(volume, "offset", None))
+        if isinstance(place, int):
+            # Where the volume was: a corrected reading of the partition table can move a label (an MBR in 4096-byte
+            # sectors read in 512-byte ones), and an index of the old place must not be used for the new one. The
+            # partition's offset, not the one unlocking LUKS moves past its header.
+            info["volume_offset"] = place
+        index._finish(info)
+    except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
+        index.db.close()        # would stay open, and on Windows keep the index file locked)
+        raise
     return index
 
 

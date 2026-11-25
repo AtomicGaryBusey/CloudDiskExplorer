@@ -54,6 +54,7 @@ def gui(env, images):
     httpd.shutdown()
     httpd.server_close()
     app.analyses.close()
+    app.library.close()
 
 
 @pytest.fixture
@@ -310,6 +311,7 @@ def test_unlock_with_a_detached_header(env, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_cli_unlock_with_a_detached_header(env, tmp_path, capsysbinary):
@@ -357,6 +359,7 @@ def test_bad_detached_header_is_not_reported_as_a_wrong_key(env, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_check_disk_saves_what_the_cli_prints(gui, images):

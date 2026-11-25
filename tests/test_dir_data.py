@@ -133,6 +133,7 @@ def test_the_gui_shows_downloads_and_exports_it(env, image, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_find_filters_on_the_command_line(image, env):

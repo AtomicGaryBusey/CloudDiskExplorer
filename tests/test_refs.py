@@ -66,3 +66,4 @@ def test_gui_describes_it(env, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()

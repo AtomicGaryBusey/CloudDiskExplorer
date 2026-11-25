@@ -2067,34 +2067,44 @@ def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
     space_name, _, copy = space_name.partition(",copy=")
     if copy and not copy.isdigit():
         raise SpacesError(f"copy={copy!r}: a copy number (0, 1, ...)")
-    members = []
-    names = {}          # each member's disk GUID: the name it was given as
-    first_disk = None
-    for name in [n for n in body.split("+") if n]:
-        disk = open_disk(resolve(name), cache_dir=cache_dir)
-        first_disk = first_disk or disk
-        for vol in volumes(disk, detect=False):
-            if is_member(vol.fh):
-                members.append(parse_member(vol.fh))
-                names.setdefault(members[-1].disk_guid, name)
-                break
-        else:
-            raise SpacesError(f"{name} has no Storage Spaces pool partition")
-    if not members:
-        raise SpacesError("no member disks given")
-    vdisk = assemble(members, space_name or None, int(copy) if copy else None)
-    if copy and getattr(vdisk, "parity", False):
-        if not any(c == int(copy) for *_, copies, _read in vdisk.marked for c, _g, _w in copies):
-            raise SpacesError(f"copy={copy}: no column of this parity space has a copy {copy} (a parity column has "
-                              "one copy, and two only while a repair moves it)")
-        vdisk.prefer_copy = int(copy)
-    elif copy:
-        wanted = int(copy)
-        repairing = any(c == wanted and why for *_, copies, _read in vdisk.marked for c, _g, why in copies)
-        if not repairing and any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
-            raise SpacesError(f"copy {wanted} is not present for every slab (copies: {vdisk.copies}; a member "
-                              "holding it may be missing)")
-        vdisk.prefer_copy = wanted
+    opened = []         # closed again if the space does not open: on Windows an open file stays locked
+    try:
+        members = []
+        names = {}          # each member's disk GUID: the name it was given as
+        first_disk = None
+        for name in [n for n in body.split("+") if n]:
+            disk = open_disk(resolve(name), cache_dir=cache_dir)
+            opened.append(disk)
+            first_disk = first_disk or disk
+            for vol in volumes(disk, detect=False):
+                if is_member(vol.fh):
+                    members.append(parse_member(vol.fh))
+                    names.setdefault(members[-1].disk_guid, name)
+                    break
+            else:
+                raise SpacesError(f"{name} has no Storage Spaces pool partition")
+        if not members:
+            raise SpacesError("no member disks given")
+        vdisk = assemble(members, space_name or None, int(copy) if copy else None)
+        if copy and getattr(vdisk, "parity", False):
+            if not any(c == int(copy) for *_, copies, _read in vdisk.marked for c, _g, _w in copies):
+                raise SpacesError(f"copy={copy}: no column of this parity space has a copy {copy} (a parity column has "
+                                  "one copy, and two only while a repair moves it)")
+            vdisk.prefer_copy = int(copy)
+        elif copy:
+            wanted = int(copy)
+            repairing = any(c == wanted and why for *_, copies, _read in vdisk.marked for c, _g, why in copies)
+            if not repairing and any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
+                raise SpacesError(f"copy {wanted} is not present for every slab (copies: {vdisk.copies}; a member "
+                                  "holding it may be missing)")
+            vdisk.prefer_copy = wanted
+    except BaseException:
+        for disk in opened:
+            try:
+                disk.close()
+            except Exception:
+                pass
+        raise
     vdisk.owns_members = True
     vdisk.member_names = names
     vdisk._stats_source = first_disk

@@ -218,15 +218,19 @@ def _ntfs_files(disk) -> dict[str, str]:
 
     label = next(v.label for v in volumes(disk) if v.fs_type == "ntfs")
     volume = get_volume(disk, label)
-    db = Path(tempfile.mkdtemp()) / "index.db"
-    index.build_index(volume, disk, db, log=lambda *_: None)
-    idx = index.open_index(db)
     out = {}
-    for row in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
-        path = row[0]
-        if path.startswith("/$") or path.startswith("/System Volume Information"):
-            continue
-        out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:     # mkdtemp's folder was never removed
+        db = Path(work) / "index.db"
+        index.build_index(volume, disk, db, log=lambda *_: None).db.close()
+        idx = index.open_index(db)
+        try:
+            for row in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
+                path = row[0]
+                if path.startswith("/$") or path.startswith("/System Volume Information"):
+                    continue
+                out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+        finally:
+            idx.db.close()
     return out
 
 

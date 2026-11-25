@@ -199,6 +199,7 @@ def test_gui_browses_it(volume, tmp_path, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_links_resolve_to_what_windows_reported(volume, tmp_path):
@@ -302,6 +303,7 @@ def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+        app.library.close()
 
 
 def _actions(manifest, *ops):
@@ -371,6 +373,7 @@ def test_gui_index_slack_matches_the_cli(volume, tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+        app.library.close()
 
 
 def test_change_journal_records_every_action(volume, tmp_path, capsys, monkeypatch):
@@ -421,6 +424,7 @@ def test_block_cloned_clusters_are_marked_shared(volume, tmp_path, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        app.library.close()
 
 
 def test_metadata_log_timeline_matches_windows(volume, tmp_path, capsys, monkeypatch):

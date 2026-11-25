@@ -69,11 +69,12 @@ case), and the messages and docs on private files say what each platform does (p
     pool those tests were using, where 30.8-35.8 GB had been before. Then 69 of 69 passed on Windows, one pytest
     process per test (the whole file in one process was stopped twice for system memory, WSL at 8+ GB): no "not
     deleted" warning, nothing left. With that, every test file of 0.1.0 has passed on Windows (2026-11-24);
-  - the tests drop disks without closing them, and only the gc.collect() before the delete lets Windows remove the
-    pools. Windows counted 42 unclosed VHDX members in 20 tests, 7 unclosed member files in test_spaces' own pool
-    tests, and 182 unclosed sqlite3 connections. Those last 182 may be cdexp's own (the indexes) and not only the
-    tests', so find where they are opened (tracemalloc names the site). Then close disks in the tests, or give
-    open_any's disks a context manager;
+  - unclosed handles (Windows run of 7bdb6e12): found and fixed 2026-11-24. The SQLite connections were the GUI test
+    servers' (their library never closed) and test helpers' indexes; two product paths left files open on failure
+    (open_space, build_index), now closed. Left: CLI commands' Session is never closed (fine for a process that
+    exits; tests calling cmd_* in-process leak an index each: test_before_recall, test_refs_reader), and other test
+    files still drop disks (test_dedup 23, test_refs_reader 27 ResourceWarnings on the Mac). A Windows run of
+    test_spaces -W default should show no ResourceWarning;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
