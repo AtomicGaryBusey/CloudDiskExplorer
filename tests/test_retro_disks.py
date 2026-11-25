@@ -18,6 +18,23 @@ HERE = Path(__file__).parent / "fixtures" / "retro"
 MANIFEST = json.loads((HERE / "retro.json").read_text(encoding="utf-8"))
 
 
+_OPENED: list = []
+
+
+def _open(path, mode="rb"):
+    """A disk file for open_archive (which has no close of its own), closed when the test ends."""
+    fh = open(path, mode)
+    _OPENED.append(fh)
+    return fh
+
+
+@pytest.fixture(autouse=True)
+def _close_disk_files():
+    yield
+    while _OPENED:
+        _OPENED.pop().close()
+
+
 @pytest.fixture(scope="module")
 def images(tmp_path_factory):
     out = tmp_path_factory.mktemp("retro")
@@ -46,22 +63,23 @@ def test_every_file_matches(images, name, tmp_path):
             files.extract(volume, disk, index.open_index(db).lookup(path), out)
             data = out.getvalue()
         else:
-            fs = open_archive(open(images / name, "rb"))
-            data = fs.open(fs.lookup(key)).read()
+            fs = open_archive(_open(images / name, "rb"))
+            with fs.open(fs.lookup(key)) as member:
+                data = member.read()
         assert hashlib.sha256(data).hexdigest() == digest, (name, key)
 
 
 def test_details(images):
     with open(images / "ofs.adf", "rb") as fh:
         assert recognize(fh) == "adf"
-    ofs = open_archive(open(images / "ofs.adf", "rb"))
+    ofs = open_archive(_open(images / "ofs.adf", "rb"))
     assert ofs.summary() == "Amiga disk (OFS; 880 KB)" and ofs.label == "OFS Disk"
     big = ofs.lookup("/big.bin")
     assert big.info["protection"] == "----rw-d" and big.mtime is not None
     assert "gone.txt" not in {m.name for m in ofs.entries()}
-    ffs = open_archive(open(images / "ffs.adf", "rb"))
+    ffs = open_archive(_open(images / "ffs.adf", "rb"))
     assert ffs.summary() == "Amiga disk (FFS, directory cache and international names; 880 KB)"
-    d64 = open_archive(open(images / "test.d64", "rb"))
+    d64 = open_archive(_open(images / "test.d64", "rb"))
     assert d64.summary() == "Commodore 1541 disk (35 tracks; ID '42')" and d64.label == "CDEXP TEST"
     got = {m.path: m for m in d64.entries()}
     assert got["/README"].info["type"] == "SEQ" and got["/PROG"].info["type"] == "PRG"
@@ -74,7 +92,7 @@ def test_d64_error_bytes(images, tmp_path):
     data[-1] = 5   # the last sector: a data block checksum error
     path = tmp_path / "errors.d64"
     path.write_bytes(bytes(data))
-    fs = open_archive(open(path, "rb"))
+    fs = open_archive(_open(path, "rb"))
     assert fs.summary().endswith("1 sector(s) recorded with read errors")
     assert hashlib.sha256(fs.open(fs.lookup("/BIG DATA")).read()).hexdigest() == MANIFEST["test.d64"]["/BIG DATA"]
 
@@ -85,7 +103,7 @@ def test_damage_is_reported(images, tmp_path):
     bad = tmp_path / "bad.adf"
     bad.write_bytes(bytes(data))
     with pytest.raises(ArchiveError):
-        open_archive(open(bad, "rb")).entries()
+        open_archive(_open(bad, "rb")).entries()
 
 
 def test_cli_and_gui(images, env, server, capsys):  # noqa: F811
@@ -100,12 +118,12 @@ def test_cli_and_gui(images, env, server, capsys):  # noqa: F811
 
 
 def test_more_disks(images):
-    d71 = open_archive(open(images / "test.d71", "rb"))
+    d71 = open_archive(_open(images / "test.d71", "rb"))
     assert d71.summary() == "Commodore 1571 disk (70 tracks; ID '71')"
     huge = d71.lookup("/HUGE")
     tracks = {t for t, _s, _d in d71._chain(*huge.info["_start"], 2000)}
     assert max(tracks) > 35   # the file continues on the disk's second side
-    d81 = open_archive(open(images / "test.d81", "rb"))
+    d81 = open_archive(_open(images / "test.d81", "rb"))
     assert d81.summary() == "Commodore 1581 disk (80 tracks; ID '81')" and d81.label == "CDEXP 1581"
     rdb = cli.open_any(str(images / "rdb.hdf"))
     from cdexp.disk import volumes

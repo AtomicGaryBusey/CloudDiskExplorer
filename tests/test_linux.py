@@ -5,6 +5,7 @@ tests/fixtures/linux-ext4.img.gz is a 2 MiB ext4 made on macOS with mke2fs 1.47.
 /etc/passwd (root, alice uid 501), /etc/group (staff 20 with alice, sudo 27 with alice), /home/alice/notes.txt
 (mode 4750) and /var/log/plain.txt (0640); every file is owned by uid 501, gid 0 (the macOS user who made it)."""
 
+import contextlib
 import gzip
 import io
 import ipaddress
@@ -97,7 +98,7 @@ def test_lastlog_is_indexed_by_uid_and_sparse():
 
 def test_lastlog2_through_dissect_database(tmp_path):
     path = tmp_path / "lastlog2.db"
-    with sqlite3.connect(path) as db:
+    with contextlib.closing(sqlite3.connect(path)) as db, db:   # sqlite3's own `with` commits, does not close
         db.execute("CREATE TABLE Lastlog2(Name TEXT PRIMARY KEY, Time INTEGER NOT NULL, TTY TEXT, RemoteHost TEXT, "
                    "Service TEXT)")
         db.executemany("INSERT INTO Lastlog2 VALUES (?, ?, ?, ?, ?)",

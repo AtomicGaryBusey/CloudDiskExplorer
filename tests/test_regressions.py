@@ -354,7 +354,7 @@ def test_manifest_keeps_an_older_header(tmp_path):
     handle, write_row = files.open_manifest(path)
     with handle:
         write_row([str(i) for i in range(len(files.MANIFEST_COLUMNS))])
-    rows = list(csv.reader(path.open(encoding="utf-8")))
+    rows = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
     assert [len(r) for r in rows] == [16, 16]
 
     before_version = tmp_path / "notes.csv"     # written before `tool_version`: no build column added to it
@@ -362,13 +362,13 @@ def test_manifest_keeps_an_older_header(tmp_path):
     handle, write_row = files.open_manifest(before_version)
     with handle:
         write_row(["x"] * 17)
-    assert [len(r) for r in csv.reader(before_version.open(encoding="utf-8"))] == [17, 17]
+    assert [len(r) for r in csv.reader(before_version.read_text(encoding="utf-8").splitlines())] == [17, 17]
 
     fresh = tmp_path / "new.csv"
     handle, write_row = files.open_manifest(fresh)
     with handle:
         write_row(["x"] * 17)                  # the callers' 17 values; tool_version is filled by open_manifest
-    rows = list(csv.reader(fresh.open(encoding="utf-8")))
+    rows = list(csv.reader(fresh.read_text(encoding="utf-8").splitlines()))
     assert [len(r) for r in rows] == [18, 18]
     from cdexp import build
 

@@ -27,12 +27,10 @@ to CHANGELOG, and its line here says so.
    whose stored part is mostly zeros is still read whole where it is stored.
 5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG). Left: VDI, UDIF, EWF, sparse
    bundles and Parallels still give the whole range; a composite VMDK snapshot has no fixture.
-6. **Files the tests open and leave to the garbage collector.** (Part done 2026-11-25, CHANGELOG: cdexp's own leak,
-   archive members' temporary files, fixed; servers' sockets and test_archives' archive files closed: 216 to 82
-   warnings in the 40 files.) Left: 82, mostly test_archives (members read through other paths), test_retro_disks,
-   test_gdrive, test_exfatcheck, test_exfat, test_emoji, and 10 SQLite connections; trace each with
-   PYTHONTRACEMALLOC (scratch alloc.py groups them by allocation site). Done when `-W error::ResourceWarning`
-   passes for the suite.
+6. **Files the tests open and leave to the garbage collector.** (Mostly done 2026-11-25, CHANGELOG: cdexp's own
+   leaks, archive members' temporary files and `check-archive`'s, fixed; the suite's 216 warnings are 21.) Left:
+   test_archives 7, test_winsys, test_secreview_refs, test_emoji 4 each, test_tcc 3, and the secreview files;
+   trace them with PYTHONTRACEMALLOC. Done when `-W error::ResourceWarning` passes for the suite.
 7. (Done 2026-11-25.) **Release: functions that import inside their body** (CHANGELOG). Left: a module
    imported by code a test runs in a subprocess (the tracer does not see that code at all).
 8. (Done 2026-11-25.) **Limits with no test**: all four have one (CHANGELOG). The live-overlap test uses

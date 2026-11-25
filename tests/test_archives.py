@@ -49,6 +49,12 @@ def _open(path, mode="rb"):
     return fh
 
 
+def _read(fs, member) -> bytes:
+    """A member's bytes, its handle closed (a RAR member's is a temporary file)."""
+    with fs.open(member) as fh:
+        return fh.read()
+
+
 @pytest.fixture(autouse=True)
 def _close_archive_files():
     yield
@@ -172,7 +178,7 @@ def test_tar_details_and_one_member_without_the_list(capsys):
     ref = next(m.ref for m in open_archive(_open(HERE / "pax.tar.gz", "rb")).members() if m.stored == "docs/notes.txt")
     member = fs.entry(ref)
     assert fs._members is None and member.stored == "docs/notes.txt"
-    assert hashlib.sha256(fs.open(member).read()).hexdigest() == MANIFEST["pax.tar.gz"]["/docs/notes.txt"]["sha256"]
+    assert hashlib.sha256(_read(fs, member)).hexdigest() == MANIFEST["pax.tar.gz"]["/docs/notes.txt"]["sha256"]
     concat = open_archive(_open(HERE / "concat.tar.gz", "rb"))
     concat.entries()
     assert concat.fh.members == 2 and "2 concatenated gzip streams" in concat.describe()
@@ -182,7 +188,7 @@ def test_sparse_tar_reads_holes_as_zeros(tmp_path):
     fs = open_archive(_open(HERE / "sparse.tar", "rb"))
     member = fs.entries()[0]
     assert member.info["method"].startswith("sparse")
-    data = fs.open(member).read()
+    data = _read(fs, member)
     assert data[:5] == b"start" and data[-3:] == b"end" and not data[5:-3].strip(b"\0")
 
 
@@ -329,7 +335,7 @@ def test_zip64_records():
     fs = open_archive(io.BytesIO(_zip64(body)))
     assert fs.zip64 and "Zip64" in fs.summary()
     (member,) = fs.members()
-    assert member.size == len(body) and fs.open(member).read() == body
+    assert member.size == len(body) and _read(fs, member) == body
     # data in front (a self-extracting stub) moves every offset, the Zip64 record's too
     shifted = open_archive(io.BytesIO(_zip64(body, prefix=b"MZ" + bytes(510))))
     (member,) = shifted.members()
@@ -532,7 +538,7 @@ def test_rar_volume_sets(first, monkeypatch, tmp_path):
             continue
         member = got[path]
         assert len(member.info["_segments"]) == expect["pieces"]
-        data = fs.open(member).read()
+        data = _read(fs, member)
         assert hashlib.sha256(data).hexdigest() == expect["sha256"] and zlib.crc32(data) == member.info["crc32"], path
 
 
@@ -660,7 +666,7 @@ def test_rar_decryption(name):
     # in any order: a solid archive's later members are decoded through the earlier ones
     for path_, member in sorted(got.items(), reverse=True):
         letter = path_[1]
-        assert fs.open(member).read() == f"This is from {letter}.txt".encode(), (name, path_)
+        assert _read(fs, member) == f"This is from {letter}.txt".encode(), (name, path_)
     rows = {r["path"]: r["status"] for r in check(fs)}
     assert set(rows.values()) == {"ok"}, rows
 
@@ -707,7 +713,7 @@ def test_cabinet_sets(tmp_path, monkeypatch):
         fs = get_volume(cli.open_any(source), "0").fs
         assert fs.summary() == "cabinet (version 1.3; none), a set of 2 cabinets"
         (member,) = fs.entries()
-        assert member.path == "/ones" and fs.open(member).read() == b"\x01" * 512
+        assert member.path == "/ones" and _read(fs, member) == b"\x01" * 512
         assert fs.verify(member) == (True, "1 data block checksum(s) match")
     # the first cabinet alone: listed, the reason given
     fs = open_archive(_open(lib / "cab_multi.p1.cab", "rb"))
@@ -765,7 +771,7 @@ def test_rar_without_external_tools(monkeypatch):
         fs = open_archive(_open(HERE / "libarchive" / name, "rb"), password="password")
         files = [m for m in fs.entries() if m.kind == "file"]
         for member in reversed(files):   # the last member of a solid archive first: decoded through the others
-            data = fs.open(member).read()
+            data = _read(fs, member)
             assert len(data) == member.size and zlib.crc32(data) == member.info["crc32"], (name, member.path)
 
 
@@ -775,7 +781,7 @@ def test_rar_damage_is_reported():
     fs = open_archive(io.BytesIO(bytes(data)))
     member = next(m for m in fs.entries() if m.path == "/LibarchiveAddingTest.html")
     with pytest.raises(ArchiveError, match="cannot decompress|CRC-32"):
-        fs.open(member).read()
+        _read(fs, member)
 
 
 def test_ppmd_model_restarts():
@@ -809,7 +815,7 @@ def test_pkware_strong_encryption(name, cipher):
     """SecureZIP's AES strong encryption, member data and (-full) the central directory, with the password."""
     fs = open_archive(_open(SECUREZIP / name, "rb"), password=["wrong", "lorem.txt"])
     (member,) = [m for m in fs.entries() if m.kind == "file"]
-    data = fs.open(member).read()
+    data = _read(fs, member)
     assert data.startswith(b"Lorem ipsum") and zlib.crc32(data) == member.info["crc32"]
     assert member.info["encrypted"] == f"PKWARE strong encryption ({cipher})"
     assert {r["status"] for r in check(fs)} == {"ok"}
@@ -852,7 +858,7 @@ def test_quantum_cabinets():
     assert fs.summary() == "cabinet (version 1.3; LZX:18, MSZIP, Quantum)"
     member = fs.lookup("/qtm.txt")
     assert member.info["method"] == "Quantum (window 2^18)" and "checked on one small sample" in member.info["caution"]
-    data = fs.open(member).read()
+    data = _read(fs, member)
     assert data == b"If you can read this, the Quantum decompressor is working!\n"
     assert hashlib.md5(data).hexdigest() == "98fcfa4962a0f169a3c7fdbcb445cf17"
     for name in ("qtm-max-size-block.cab", "cve-2010-2801-qtm-flush.cab", "cve-2014-9556-qtm-infinite-loop.cab"):
@@ -1247,7 +1253,7 @@ def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
     assert set(got) == (set(want["files"]) if first != "stored-p.part1.rar" else {"/random.bin"})
     assert max(len(m.info["_segments"]) for m in got.values()) >= 2          # a member does cross a volume's end
     for path, member in sorted(got.items(), reverse=True):
-        assert hashlib.sha256(fs.open(member).read()).hexdigest() == want["files"][path], (first, path)
+        assert hashlib.sha256(_read(fs, member)).hexdigest() == want["files"][path], (first, path)
     assert {r["status"] for r in check(fs)} == {"ok"}
     if "-hp" not in first:      # the names are readable without the password; the data is not
         locked = open_archive(get_volume(cli.open_any(str(HERE / "rar7" / first)), "0").fh, "rar", password="nope")

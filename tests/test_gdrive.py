@@ -3,6 +3,7 @@
 deleted on 2015-03-23, the client signed out on the 25th, its databases deleted and written over, their -wal files
 still holding the deleted rows."""
 
+import pathlib
 import shutil
 import sqlite3
 import types
@@ -69,7 +70,7 @@ def _snapshot(path, signed_out):
     shutil.copy(str(path) + "-wal", str(path) + ".wal-copy")
     shutil.copy(path, str(path) + ".copy")
     db.close()
-    return (open(str(path) + ".copy", "rb").read(), open(str(path) + ".wal-copy", "rb").read())
+    return pathlib.Path(str(path) + ".copy").read_bytes(), pathlib.Path(str(path) + ".wal-copy").read_bytes()
 
 
 def test_snapshot_rows_live_and_after_sign_out(tmp_path):

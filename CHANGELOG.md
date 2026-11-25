@@ -11,7 +11,10 @@
   closes its two. Found by tracing where each unclosed file was allocated (tracemalloc): 33 such files in the
   archive tests, now 0 that cdexp leaves. Two tests fail with either close removed.
 - The tests close their HTTP servers' sockets (`server_close`, 29 places) and the archive files they open: the
-  ResourceWarnings of the 40 test files that had them fell from 216 to 82.
+  ResourceWarnings of the 40 test files that had them fell from 216 to 82. `check-archive` closes each member it
+  checks too (a RAR member's temporary file was left to the collector there). A second round (module fixtures'
+  disks and indexes, test files read with `open()`, SQLite connections a `with` committed but did not close): the
+  whole suite's 216 warnings are 21 now.
 
 ### Validation: deleted files on NTFS and ext; free-search's skip (2026-11-25)
 - **A `deleted-ntfs-ext` report** (`cdexp validation`): deleted, renamed and moved names from NTFS directory index

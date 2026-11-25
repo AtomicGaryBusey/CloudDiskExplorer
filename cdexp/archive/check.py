@@ -120,8 +120,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             yield {**row, "status": "unchecked", "detail": member.info["split"]}
             continue
         try:
-            stream = fs.open(member)
-            crc, total = _crc_of(stream, member.size)
+            with fs.open(member) as stream:      # a RAR member's temporary file: closed once checked
+                crc, total = _crc_of(stream, member.size)
         except ArchiveError as exc:
             if "wrong password" in str(exc):
                 yield {**row, "status": "unchecked", "detail": str(exc)}

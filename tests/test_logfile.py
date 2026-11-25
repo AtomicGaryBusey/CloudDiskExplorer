@@ -41,10 +41,13 @@ def window(step: int) -> tuple[int, int]:
 def decoded(tmp_path_factory):
     path = tmp_path_factory.mktemp("logfile") / "ntfs-logfile.vhd"
     fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
-    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
-    fs = volume.fs
-    log = logfile.read(fs.mft.get("$LogFile").open().read())
-    return log, logfile.operations(log, fs.cluster_size, fs._record_size)
+    disk = cli.open_any(str(path))
+    try:
+        fs = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs
+        log = logfile.read(fs.mft.get("$LogFile").open().read())
+        return log, logfile.operations(log, fs.cluster_size, fs._record_size)
+    finally:
+        disk.close()
 
 
 class Cursor:
@@ -241,8 +244,11 @@ def test_lfs_2_0_newest_records_are_in_the_fast_pages(windows):
 def raw_log(tmp_path_factory):
     path = tmp_path_factory.mktemp("logfile-raw") / "ntfs-logfile.vhd"
     fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
-    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
-    return volume.fs.mft.get("$LogFile").open().read()
+    disk = cli.open_any(str(path))
+    try:
+        return next(v for v in volumes(disk) if v.fs_type == "ntfs").fs.mft.get("$LogFile").open().read()
+    finally:
+        disk.close()
 
 
 def test_the_second_restart_page_stands_in_for_the_first(raw_log):

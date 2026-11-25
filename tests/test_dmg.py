@@ -1104,7 +1104,8 @@ def catalog_overflow(tmp_path_factory):
     with lzma.open(FIXTURES / "hfs-catalog-overflow.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(out, filter="data")
     disk = cli.open_any(str(out / "hfs-catalog-overflow.dmg"))
-    return disk, next(v for v in volumes(disk) if v.fs_type == "hfs")
+    yield disk, next(v for v in volumes(disk) if v.fs_type == "hfs")
+    disk.close()
 
 
 def _catalog_extents(fh):

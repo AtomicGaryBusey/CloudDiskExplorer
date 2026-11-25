@@ -61,7 +61,8 @@ def test_the_windows_volume_has_a_fat_chain_checked(tmp_path):
 @pytest.fixture
 def image(tmp_path):
     path = _unpack(tmp_path, "exfat.img.gz")
-    return path, exfat.ExFAT(open(path, "rb"))
+    with open(path, "rb") as fh:
+        yield path, exfat.ExFAT(fh)
 
 
 def _patch(path, offset, raw):

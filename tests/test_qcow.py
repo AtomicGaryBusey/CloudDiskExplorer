@@ -271,9 +271,10 @@ def test_an_image_in_qcows_old_aes_reads_as_qemu_img_decrypts_it(tmp_path, name,
     with tarfile.open(FIXTURES / "qcow-aes.tar.gz") as tar:
         tar.extractall(tmp_path, filter="data")
     path = tmp_path / name
-    with pytest.raises(qcow.QcowLocked, match="old AES"):     # refused by name without its password
-        qcow.QcowDisk(open(path, "rb"), str(path))
-    assert qcow.is_encrypted(open(path, "rb"))
+    with open(path, "rb") as fh, pytest.raises(qcow.QcowLocked, match="old AES"):   # refused by name, no password
+        qcow.QcowDisk(fh, str(path))
+    with open(path, "rb") as fh:
+        assert qcow.is_encrypted(fh)
     password = OLD_AES["password"]
     assert len(password.encode()) > 16
     # the key is the password's first 16 bytes: those alone read the same disk

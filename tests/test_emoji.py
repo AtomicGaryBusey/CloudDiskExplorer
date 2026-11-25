@@ -49,6 +49,9 @@ def indexed(image, tmp_path_factory):
         index.build_index(volume, disk, work / f"{label}.db", log=lambda *_: None)
         out[label] = (volume, index.open_index(work / f"{label}.db"))
     yield disk, out
+    for _, ix in out.values():
+        ix.db.close()
+    disk.close()
 
 
 @pytest.mark.parametrize("label", list(VOLUMES))

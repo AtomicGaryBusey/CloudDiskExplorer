@@ -31,7 +31,9 @@ def _events() -> bytes:
     db.execute("INSERT INTO LSQuarantineEvent VALUES (?, 814236700.0, 'com.apple.mail', 'Mail', NULL, 'Mallory', "
                "'m@example.org', 2, 'invoice', 'https://mail.example.org/', NULL)", (GONE,))
     db.commit()
-    return db.serialize()
+    data = db.serialize()
+    db.close()
+    return data
 
 
 def test_the_attribute():

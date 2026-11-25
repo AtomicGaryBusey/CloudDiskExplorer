@@ -18,10 +18,20 @@ def _files(stem, folder=EWF):
     return sorted(glob.glob(str(folder / (stem + ".E*"))))
 
 
+def _theirs(files) -> bytes:
+    """The image as dissect.evidence reads it, its segment files closed after."""
+    handles = [open(f, "rb") for f in files]
+    try:
+        return dissect_ewf.EWF(handles).open().read()
+    finally:
+        for fh in handles:
+            fh.close()
+
+
 @pytest.mark.parametrize("stem", ["encase6-best", "encase6-split", "ftk-split", "linen6-4k"])
 def test_both_readers_give_the_same_bytes(stem):
     files = _files(stem)
-    theirs = dissect_ewf.EWF([open(f, "rb") for f in files]).open().read()
+    theirs = _theirs(files)
     ours = ewf.EwfDisk([open(f, "rb") for f in files], files)
     assert ours.read() == theirs and len(theirs) == ours.size
     ours.close()
@@ -41,7 +51,7 @@ def test_a_damaged_stored_chunk_is_refused_by_ours_and_read_as_other_bytes_by_th
     data = bytearray(Path(files[0]).read_bytes())
     data[at] ^= 0xFF
     Path(files[0]).write_bytes(bytes(data))
-    theirs = dissect_ewf.EWF([open(f, "rb") for f in files]).open().read()
+    theirs = _theirs(files)
     assert len(theirs) == len(good) and sum(a != b for a, b in zip(theirs, good)) == 1
     ours = ewf.EwfDisk([open(f, "rb") for f in files], files)
     with pytest.raises(ewf.EwfReadError, match="fails its Adler-32 checksum"):
