@@ -60,13 +60,25 @@ def data_ranges(fh, offset: int, length: int) -> list[tuple[int, int]]:
     """The (offset, length) ranges of `fh` within [offset, offset + length) that may hold data, in order: outside
     them the bytes read as zeros because no layer stored them (a VHD or VHDX block never written, a hole of a local
     sparse file). Each layer that knows says so (its `data_ranges`); one that does not gives the whole range, so a
-    range is never left out that could hold a byte other than zero."""
+    range is never left out that could hold a byte other than zero. Ask it a piece at a time (a scan's read): the
+    answer for a whole volume can be long where an image's metadata makes it so (one run per sector)."""
     if length <= 0:
         return []
     answer = getattr(fh, "data_ranges", None)
     if answer is None:
         return [(offset, length)]
     return merged(answer(offset, length))
+
+
+def joined(out: list[tuple[int, int]], start: int, length: int) -> None:
+    """Add a range to `out` (ranges in order, as a layer gives them), joined onto the last one when they touch."""
+    if length <= 0:
+        return
+    if out and out[-1][0] + out[-1][1] >= start:
+        last = out[-1]
+        out[-1] = (last[0], max(last[0] + last[1], start + length) - last[0])
+    else:
+        out.append((start, length))
 
 
 def merged(ranges) -> list[tuple[int, int]]:

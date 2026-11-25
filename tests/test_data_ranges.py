@@ -37,6 +37,29 @@ class _Stored:
                 if a < offset + length and a + n > offset]
 
 
+def test_ranges_are_joined_as_a_layer_gives_them():
+    out = []
+    for run in [(0, 512), (512, 512), (2048, 512), (2560, 0), (2560, 100)]:
+        sparse.joined(out, *run)
+    assert out == [(0, 1024), (2048, 612)]
+
+
+def test_a_partly_present_vhdx_block_gives_one_run_per_owner_not_per_sector():
+    """The commit security review of 23fae7ee: a block whose sector bitmap alternates gave one tuple per 512-byte
+    sector, and a whole volume's answer was built at once. Neighbouring sectors with the same owner are one run."""
+    from cdexp import vhdx
+
+    disk = vhdx.VhdxDisk.__new__(vhdx.VhdxDisk)
+    disk.size, disk.block_size, disk.logical_sector, disk.chunk_ratio = 4 << 20, 2 << 20, 512, 4
+    disk.parent = object()
+    bitmap = bytearray(1 << 20)
+    bitmap[0:8] = b"\xff" * 8                                    # the first 64 sectors of block 0 here, the rest the parent's
+    disk._entry_for = lambda block: (vhdx.PARTIALLY_PRESENT, 8 << 20)
+    disk._bitmap = lambda block: bytes(bitmap)
+    runs = list(disk.block_runs(0, 2 << 20))
+    assert runs == [(0, 64 * 512, 8 << 20), (64 * 512, (2 << 20) - 64 * 512, "parent")]
+
+
 def test_a_window_gives_its_parents_ranges_in_its_own_offsets():
     window = SubFile(_Stored((1000, 100), (5000, 100)), 900, 4150)
     assert sparse.data_ranges(window, 0, window.size) == [(100, 100), (4100, 50)]

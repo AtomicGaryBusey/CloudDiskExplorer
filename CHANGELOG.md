@@ -10,6 +10,11 @@
   stored, so a file cut short still says the read ended early. A 4 MiB piece holding nothing stored is not read:
   the empty 50 GiB Dev Drive fixture stores 303 MiB, and test_refs_efs took 21 s on the Mac where it took 116 s.
   `nonzero-map`'s summary has `bytes_not_stored` (feature `nonzero-not-stored`), with a note.
+- **The query is asked a piece at a time** (the commit security review of 23fae7ee): a VHDX whose blocks are partly
+  present, with a sector bitmap that alternates, gave one range per 512-byte sector, and the scans built a whole
+  volume's answer at once (about 100 million for 50 GiB, from metadata the image controls). Each scan now asks
+  for one 4 MiB piece, the layers join touching ranges as they give them, and the VHDX reader gives neighbouring
+  sectors with the same owner as one run, as the VHD reader does.
 
 ### Closing what is opened, across the whole suite (2026-11-25)
 - **A command that stops on an error closes what it opened.** Commands closed their Session when they finished, but

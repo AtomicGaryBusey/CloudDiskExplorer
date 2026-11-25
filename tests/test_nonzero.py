@@ -661,8 +661,9 @@ def test_what_the_image_did_not_store_is_not_read_and_the_map_is_the_same():
     data = bytes(data)
 
     class Stored(io.BytesIO):
-        def data_ranges(self, offset, length):          # as a block map gives them: 1 MiB blocks
-            return [(1 << 20, 1 << 20), (20 << 20, 1 << 20)]
+        def data_ranges(self, offset, length):          # as a block map gives them: 1 MiB blocks, within the range asked
+            return [(max(a, offset), min(a + n, offset + length) - max(a, offset))
+                    for a, n in [(1 << 20, 1 << 20), (20 << 20, 1 << 20)] if a < offset + length and a + n > offset]
 
     full_runs, full = _scan(data, min_run=K)
     found = list(nonzero.scan(Stored(data), len(data), min_run=K, granularity=K))

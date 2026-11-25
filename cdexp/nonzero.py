@@ -69,14 +69,13 @@ def scan(fh, size: int, start: int = 0, min_run: int = 1 << 20, granularity: int
         first, last, held = None, None, 0
         return ()
 
-    from .sparse import data_ranges, holds_data
+    from .sparse import data_ranges
 
-    stored = data_ranges(fh, start, size - start)  # what the image stored: a block it never wrote reads as zeros
     totals["bytes_not_stored"] = 0
     at = start
     while at < size:
         want = min(piece, size - at)
-        if not holds_data(stored, at, at + want):
+        if not data_ranges(fh, at, want):          # the image never stored it: a block it never wrote reads as zeros
             totals["bytes_not_stored"] += want      # zeros by the image's own map: not read
             at += want
             totals["scanned_to"] = at
