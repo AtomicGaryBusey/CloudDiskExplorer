@@ -419,14 +419,58 @@ FUNCTIONS: list[Function] = [
             Requirement("search-4", "A match across the edge of two read windows is found once",
                         "one hit", ("tests/test_freesearch.py::"
                                     "test_windows_split_a_long_run_and_still_find_a_match_across",)),
+            Requirement("search-5", "Skipping blocks an image never stored changes no hit",
+                        "the same hits and context as a whole read, on data with unstored gaps and the patterns "
+                        "planted across their edges; a pattern of zeros reads everything",
+                        ("tests/test_freesearch.py::test_skipping_what_an_image_never_stored_finds_the_same_hits",
+                         "tests/test_freesearch.py::test_a_pattern_that_matches_zeros_reads_everything")),
         ),
         {"accuracy": "search-3 records its ground truth: hits against the copies planted in free blocks",
          "limit_of_detection": "search-3: a phrase that crosses a block edge is found"},
     ),
+    Function(
+        "deleted-ntfs-ext", "Deleted files on NTFS and ext", "index-slack, find --deleted-only on NTFS; ext-deleted",
+        "NTFS: deleted names left in a directory index's slack ($I30), and a deleted file's MFT record indexed as "
+        "deleted; ext: deleted inodes with their times, and a deleted file's name and data from the jbd2 journal's "
+        "earlier copies, refused where its blocks or inode slot were used again",
+        "NTFS volumes Windows wrote (the fixtures are ntfs-3g's), $LogFile and the change journal (their own "
+        "tests), and carving; ext without a journal copy beyond listing the inode; ReiserFS, F2FS, JFFS2, QNX and "
+        "ReFS; SWGDE's fragmented and partly overwritten cases are not each present; disks larger than the fixtures",
+        "an NTFS volume ntfs-3g wrote whose /big held 300 files, 40 then deleted, 10 renamed and 5 moved "
+        "(make-ntfs-slack.sh, with the list of each); an NTFS volume ntfs-3g wrote with a deleted file; an ext4 "
+        "volume mke2fs made, its file deleted by the test as ext4 deletes one (dtime set, links, size and extents "
+        "zeroed, blocks and inode freed, the directory entry dropped), with and without an earlier journal "
+        "transaction holding the inode's block: Linux did not make that deletion",
+        (
+            Requirement("dne-1", "Recover deleted, renamed and moved names from NTFS directory index slack",
+                        "each renamed and moved file named with where it is now; 25 of the 40 deleted names (ntfs-3g "
+                        "overwrote the other 15 when it shifted the index); no name the directory still holds",
+                        ("tests/test_indexslack.py::test_renamed_moved_and_deleted_entries_are_recovered",)),
+            Requirement("dne-2", "Index a deleted NTFS file as deleted",
+                        "the deleted file's entry with deleted = 1; a live file's alternate stream read",
+                        ("tests/test_filesystems.py::test_ntfs_deleted_entry_and_stream",)),
+            Requirement("dne-3", "List a deleted ext inode with its times, and say its data is lost without a copy",
+                        "the one deleted inode, its dtime, owner and mode; not recoverable with no journal copy",
+                        ("tests/test_ext_journal.py::test_scan_finds_the_deleted_inode_with_its_times",
+                         "tests/test_ext_journal.py::test_without_the_journal_the_data_is_lost_but_the_inode_is_listed")),
+            Requirement("dne-4", "Recover a deleted ext file's name and data from the journal",
+                        "its name, its earlier extents and its contents' SHA-256, from the journal's copy",
+                        ("tests/test_ext_journal.py::test_the_journal_gives_back_the_name_and_the_blocks",)),
+            Requirement("dne-5", "Do not read blocks or a slot used again as the deleted file's",
+                        "reallocated blocks said to be in use; another file's copy in the inode slot not used",
+                        ("tests/test_ext_journal.py::test_reallocated_blocks_are_said_to_be_in_use",
+                         "tests/test_ext_journal.py::test_a_copy_of_another_file_in_the_slot_is_not_used"),
+                        output="interpretation"),
+        ),
+        {"accuracy": "dne-1 records its ground truth: deleted names found against the 40 deleted",
+         "robustness": "dne-5: reused blocks and a reused inode slot are refused, not read as the deleted file",
+         "limit_of_detection": "dne-1: an index entry the file system overwrote is gone (15 of the 40 here)"},
+    ),
 ]
 
 NOT_COVERED: list[tuple[str, str]] = [
-    ("Deleted file recovery on NTFS, ext, ReiserFS, F2FS, JFFS2, QNX and ReFS (exFAT, XFS and UDF: `deleted`)",
+    ("Deleted file recovery on ReiserFS, F2FS, JFFS2, QNX and ReFS (exFAT, XFS and UDF: `deleted`; NTFS and "
+     "ext: `deleted-ntfs-ext`)",
      "tests exist per file system; no report collects them, and SWGDE's contiguous, fragmented and partly "
      "overwritten cases are not each present"),
     ("Carving (carved regions, sqlite and pst carving beyond sqlite-3)",

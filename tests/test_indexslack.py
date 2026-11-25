@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, indexslack
+from cdexp import cli, indexslack, validation
 import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
@@ -41,7 +41,7 @@ def _rows(capsys, *args) -> list[dict]:
     return list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
 
 
-def test_renamed_moved_and_deleted_entries_are_recovered(env, image, capsys):
+def test_renamed_moved_and_deleted_entries_are_recovered(env, image, capsys, record_property):
     rows = _rows(capsys, str(image))
     by_name = {}
     for row in rows:
@@ -57,6 +57,8 @@ def test_renamed_moved_and_deleted_entries_are_recovered(env, image, capsys):
                for name in deleted for r in by_name[name])
     touched = set(DONE["deleted"]) | set(DONE["renamed"]) | set(DONE["moved"])
     assert set(by_name) <= touched  # nothing the directory still holds is listed by default
+    validation.record(record_property, "deleted names found against the files deleted", set(DONE["deleted"]),
+                      set(deleted), false_positives=False)
 
 
 def test_all_lists_stale_copies_and_formats_work(env, image, capsys):

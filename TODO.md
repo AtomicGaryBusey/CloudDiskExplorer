@@ -34,10 +34,9 @@ to CHANGELOG, and its line here says so.
    made-up runs: no fixture has a deleted file whose blocks a live file holds.
 9. (Done 2026-11-25.) **The black-box agent's A5 and A6**: answered in cli.md (checked against the code: `cp`
    with one path missing copied nothing and made no folder).
-10. **The GUI's About box shows a dirty build.** From standards item 1. Done when `.dirty` shows there as in
-    `--version`. Check: sweep.py.
-11. **Validation reports for NTFS and ext deleted files, and carving.** From standards item 7, from the tests that
-    exist, with their ground-truth counts. Check: `cdexp validation --run` met, and `--compare` of two runs.
+10. (Done 2026-11-25.) **The GUI's About box shows a dirty build** (CHANGELOG).
+11. (Done 2026-11-25, NTFS and ext.) **Validation reports for deleted files** (`deleted-ntfs-ext`, CHANGELOG).
+    Left: carving (published carving images need the owner); NTFS deletions Windows made; ext deletions Linux made.
 12. (Closed 2026-11-25, not reproduced.) `test_gui_check_volume_matches_the_cli[2022]` took 1162 s on Windows at
     286b692d and 8.9 s at 554de98a, with more memory free; not looked at further unless it recurs.
 
@@ -176,8 +175,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    `--output` file, the index's metadata, `audit.jsonl` session lines, `preserve` records, `--version`, `about`,
    `GET /api/info`'s `build`.) Done 2026-11-25: the GUI's saved results get `NAME.provenance.json`, and with a
    case open the download's record line has its SHA-256; `case report` lists every GUI download with the hash of
-   what was sent (2026-11-25, files and ranges too). Left of it: the GUI's About box shows the commit but
-   not `.dirty`; output to stdout has no stamp (use `--output`).
+   what was sent (2026-11-25, files and ranges too); the GUI's About box names the exact build (the same day).
+   Left of it: output to stdout has no stamp (use `--output`).
 2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
    per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3. Done for the CLI 2026-11-21
@@ -214,10 +213,11 @@ Can be done alone, in this order (each needs the one before it only where said):
 7. (Done 2026-11-22: `cdexp validation`, `GET /api/validation`, `cdexp/validation.py`; ten functions, 43
    requirements; `--run` writes the reports.) Left:
    - (Done 2026-11-25: `deleted` for exFAT, XFS and UDF, `images` for AFF, AFF4, VMDK, qcow2, DMG and Ex01,
-     `search` for YARA and free-search.) Reports for what is left in `NOT_COVERED`: deleted files on NTFS, ext,
-     ReiserFS, F2FS, JFFS2, QNX and ReFS, with SWGDE's contiguous, fragmented and partly overwritten cases;
+     `search` for YARA and free-search, `deleted-ntfs-ext`.) Reports for what is left in `NOT_COVERED`: deleted
+     files on ReiserFS, F2FS, JFFS2, QNX and ReFS, with SWGDE's contiguous, fragmented and partly overwritten cases;
      carving; the remaining image formats; cloud snapshot access; the artifact analyses.
-   - Ground-truth counts in more tests: 7 record them (2026-11-25: exFAT and XFS deletions, free-search added).
+   - Ground-truth counts in more tests: 8 record them (2026-11-25: exFAT and XFS deletions, free-search and
+     NTFS index slack added).
    - (Done 2026-11-25: `cdexp validation --compare`; two runs of the new reports gave the same 38 outcomes.)
      Repeatability of the whole set, and across platforms (needs a Windows or Linux run).
    - Reproducibility across platforms (item 8).

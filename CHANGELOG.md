@@ -2,6 +2,20 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Validation: deleted files on NTFS and ext; free-search's skip (2026-11-25)
+- **A `deleted-ntfs-ext` report** (`cdexp validation`): deleted, renamed and moved names from NTFS directory index
+  slack, a deleted NTFS file indexed as deleted, deleted ext inodes with their times, a deleted ext file's name and
+  data from the journal, and reused blocks or inode slots refused. Its datasets are ntfs-3g volumes and an ext4
+  deletion the tests make as ext4 makes one: the report says Windows and Linux made neither. The index-slack test
+  records its ground truth (25 of the 40 deleted names; ntfs-3g overwrote the other 15 when it shifted the index).
+- **`search` gains search-5**: skipping blocks an image never stored changes no hit. Both reports met, and two
+  runs compared the same (23 outcomes).
+
+### The GUI's About box names the exact build (2026-11-25)
+- The About box showed the bare package version (`0.1.1.dev0`); it now shows the build `cdexp about` and
+  `--version` give, with its commit and `.dirty` when the code had changes on top of it (`GET /api/info`'s
+  `about.version`). The GUI sweep checks the dialog against `/api/info`'s build.
+
 ### The limits register: every reported limit has a test (2026-11-25)
 - The four limits whose report no test showed now each have one (tests/test_limits_reported.py), named in the
   register: a cloud files placeholder is refused, not read as zeros (a hydrated one reads as usual); rpm's
