@@ -3,6 +3,7 @@ VM's (admin version 36), where the reading was checked: all 66 grants of its thr
 their tccd containers, every code requirement as `csreq -t` printed it. The four requirements below are that VM's
 (Apple's daemons and Parallels Tools, signing identities that are public)."""
 
+import contextlib
 import plistlib
 import sqlite3
 import types
@@ -43,7 +44,11 @@ T = 1792521007                          # 2026-10-20T18:30:07Z
 
 
 def _database(rows, expired=(), policies=()) -> bytes:
-    db = sqlite3.connect(":memory:")
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        return _filled(db, rows, expired, policies)
+
+
+def _filled(db, rows, expired, policies) -> bytes:
     db.executescript(SCHEMA)
     db.execute("INSERT INTO admin VALUES ('version', 36)")
     db.executemany("INSERT INTO policies VALUES (?, ?, ?, ?)", policies)

@@ -46,7 +46,7 @@ def indexed(image, tmp_path_factory):
     for label, fs_type in VOLUMES.items():
         volume = get_volume(disk, label)
         assert volume.fs_type == fs_type
-        index.build_index(volume, disk, work / f"{label}.db", log=lambda *_: None)
+        index.build_index(volume, disk, work / f"{label}.db", log=lambda *_: None).db.close()
         out[label] = (volume, index.open_index(work / f"{label}.db"))
     yield disk, out
     for _, ix in out.values():

@@ -543,7 +543,8 @@ def check_password(fs: ArchiveFS) -> str:
         raise ArchiveError("nothing in this archive is encrypted")
     member = members[0]   # the first in archive order: in a solid archive, the one that needs no other
     with damage():
-        data = fs.open(member).read(min(member.size, 1 << 20))
+        with fs.open(member) as stream:         # a RAR member's temporary file: closed once read
+            data = stream.read(min(member.size, 1 << 20))
     crc = member.info.get("crc32")
     if len(data) == member.size and crc is not None and zlib.crc32(data) != crc:
         raise ArchiveError(f"wrong password: {member.path} decrypts to data that fails its CRC-32")

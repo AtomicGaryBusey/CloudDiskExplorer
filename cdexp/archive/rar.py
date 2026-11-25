@@ -900,7 +900,8 @@ class RarFS(ArchiveFS):
         """RAR 5 checksums made into MACs (encryption flag 0x02): check the CRC-32 that way."""
         if member.info.get("_mac_crc") is None or not self.passwords:
             return None
-        crc = _crc_of(self.open(member))
+        with self.open(member) as stream:       # a temporary file for a decompressed member: closed once read
+            crc = _crc_of(stream)
         for password in self._candidates(member):
             if self._crc_matches(member, password, crc):
                 return True, "the CRC-32 (stored as a MAC) matches"

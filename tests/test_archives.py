@@ -1239,8 +1239,12 @@ def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
     has the file's checksum (keyed with -p). Each piece had been decrypted from its own header's IV, whole blocks
     only, and a middle piece's checksum taken for the file's: such members read wrong, or failed. Read here with no
     bsdtar or 7-Zip, in reverse order, and checked."""
+    import tempfile
+
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setenv("PATH", "/nonexistent")
+    made, real = [], tempfile.TemporaryFile
+    monkeypatch.setattr(tempfile, "TemporaryFile", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
     want = json.loads((HERE / "rar7" / "manifest.json").read_text())
     disk = cli.open_any(str(HERE / "rar7" / first))
     assert len(disk.disks) == want["sets"][first]
@@ -1255,6 +1259,9 @@ def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
     for path, member in sorted(got.items(), reverse=True):
         assert hashlib.sha256(_read(fs, member)).hexdigest() == want["files"][path], (first, path)
     assert {r["status"] for r in check(fs)} == {"ok"}
+    # each member's temporary file closed once read: by the reads above, check-archive and the MAC check
+    # (verify), which had left theirs to the garbage collector
+    assert all(f.closed for f in made), sum(not f.closed for f in made)
     if "-hp" not in first:      # the names are readable without the password; the data is not
         locked = open_archive(get_volume(cli.open_any(str(HERE / "rar7" / first)), "0").fh, "rar", password="nope")
         with pytest.raises(ArchiveError, match="wrong password"):

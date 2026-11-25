@@ -292,9 +292,21 @@ def v1_image(tmp_path_factory):
 PARTITION_1X = 33619968
 
 
+_V1_FILES: list = []
+
+
 def _v1(path):
     f = open(path, "rb")
+    _V1_FILES.append(f)
     return Refs1FS(SubFile(f, PARTITION_1X, path.stat().st_size - PARTITION_1X - 512))
+
+
+@pytest.fixture(autouse=True)
+def _close_v1_files():
+    """_v1's image files (Refs1FS does not close its file), closed when the test ends."""
+    yield
+    while _V1_FILES:
+        _V1_FILES.pop().close()
 
 
 def test_boot_record_cannot_claim_more_than_the_image(v1_image, tmp_path):
