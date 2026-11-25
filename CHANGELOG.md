@@ -12,6 +12,9 @@
   outcome and each ground-truth count, said to be a repeatability check (same build and platform) or a
   reproducibility one; it exits 1 when they differ. Two runs of the three new reports gave the same 38 outcomes.
 - `--run --temp DIR` makes the folder when it does not exist (it failed with a bare FileNotFoundError).
+- **The GUI sweep checks the suggested folders** of the export dialog and of an analysis that exports (Check volume):
+  the home folder with its own separators, `cdexp-export`, the disk and the kind, and a UTC time with its `Z`,
+  within two minutes of now. It had only opened the dialogs.
 
 ### Results saved from the GUI carry their provenance (2026-11-25)
 - **Save as** saves `NAME.provenance.json` beside the results, as the CLI writes `OUTPUT.provenance.json` beside an

@@ -89,8 +89,9 @@ case), and the messages and docs on private files say what each platform does (p
     module images (no "not deleted" warning), so something else under the basetemp; a listing of what stays is
     asked for. test_refs_reader's test_gui_check_volume_matches_the_cli[2022] took 1162 s there alone (the whole
     file 479 s at a18774b3), with 11 GB of RAM free: look at what it waits on;
-  - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
-    with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
+  - (Done 2026-11-25: sweep.py checks the export dialog's and Check volume's suggested folders: the home folder with
+    its own separators, cdexp-export, the disk (and kind), and a UTC stamp with its Z within two minutes of now;
+    passed on macOS. On Windows the same check expects `\` separators.)
 - (Done 2026-11-25: `sparse.data_ranges`, for VHD, VHDX, volume windows and local sparse files; `mlog` and
   `nonzero-map` skip 4 MiB pieces that hold nothing stored; test_refs_efs 116 s to 21 s on the Mac.) Whole-volume
   scans read the zeros of a sparse image's unwritten blocks. Windows at fa88220d: test_refs_efs 363 s, its two

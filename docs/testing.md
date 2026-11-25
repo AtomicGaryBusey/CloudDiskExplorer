@@ -498,8 +498,10 @@ every Add disk source form, and the right-click menus with their keyboard reach.
 
 Each step records checks in `report.json` and prints them; the exit status is 1 when one fails. Checks compare with an
 independent reference where there is one: each download (file, file slack, MFT record slack, and the slack picked from
-the right-click menu) and each exported file against `cdexp cat`, the export's manifest against its files, the unlocks
-against the fixtures' passwords, the volume tables' buttons and the folder toolbar against the pane's edges. Look at
+the right-click menu) and each exported file against `cdexp cat`, the export's manifest against its files, a saved
+result against its `.provenance.json`, the export and analysis dialogs' suggested folders against the home folder
+and the clock (UTC, with its `Z`), the case badge against `cdexp case open` and `close`, the unlocks against the
+fixtures' passwords, the volume tables' buttons and the folder toolbar against the pane's edges. Look at
 the contact sheets too (`<out>/sheets`, four screenshots each, named): tests catch wrong data, the screenshots catch
 what tests do not, such as an alarming message. The output goes to `.cache/gui-sweep/<time>` (ignored by git) unless
 `--out` says otherwise; `--keep` keeps the test disks and the GUI's folders. The session token is read from the GUI's

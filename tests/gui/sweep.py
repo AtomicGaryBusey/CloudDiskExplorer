@@ -271,6 +271,8 @@ class Sweep:
         mono = page.evaluate("getComputedStyle(document.querySelector('.mono')).fontFamily")
         path = page.get_by_role("dialog").locator("b", has_text="ea.txt").first
         self.record("export-dialog", "one file: its path is in the monospace font", path.evaluate(font) == mono)
+        self.record("export-dialog", "the suggested folder is home, cdexp-export, the disk and a UTC stamp",
+                    *self.stamped(self.suggested(page), "meta"))
         page.keyboard.press("Escape")
         page.get_by_text("slack.bin", exact=True).first.click(modifiers=["Meta" if sys.platform == "darwin" else "Control"])
         page.get_by_role("button", name="Export").click()
@@ -280,6 +282,41 @@ class Sweep:
         self.record("export-dialog", "two files: \"2 items\" is not in the monospace font",
                     count.count() > 0 and count.evaluate(font) != mono, count.evaluate(font) if count.count() else "missing")
         page.keyboard.press("Escape")
+        # an analysis that exports: Check volume's folder, once a box that exports is ticked
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        page.get_by_role("menuitem", name=re.compile("^Check volume")).first.click()
+        page.wait_for_timeout(500)
+        page.get_by_role("dialog").get_by_text(re.compile("^Export the clusters marked bad")).first.click()
+        page.wait_for_timeout(300)
+        self.shot(page, "analysis-folder")
+        self.record("export-dialog", "an analysis's suggested folder is home, cdexp-export, the disk, the kind and a "
+                    "UTC stamp", *self.stamped(self.suggested(page), "history", "badclus"))
+        page.keyboard.press("Escape")
+
+    @staticmethod
+    def suggested(page) -> str:
+        """The open dialog's suggested folder: its input that holds cdexp-export."""
+        values = page.get_by_role("dialog").locator("input").evaluate_all("els => els.map(e => e.value)")
+        return next((v for v in values if "cdexp-export" in v), "")
+
+    @staticmethod
+    def stamped(value: str, disk: str, what: str | None = None) -> tuple[bool, str]:
+        """Whether a folder is stampedFolder's (format.ts): HOME, cdexp-export, then DISK[-WHAT]-YYYY-MM-DDTHH-MM-SSZ,
+        with the home's own separator (backslashes on Windows) and a UTC time within two minutes of now."""
+        from datetime import datetime, timezone
+
+        home = str(Path.home())
+        sep = "\\" if "\\" in home and "/" not in home else "/"
+        name = "-".join(x for x in (re.sub(r"[^\w.-]+", "_", disk), what) if x)
+        pattern = (re.escape(home.rstrip("/\\")) + re.escape(sep) + "cdexp-export" + re.escape(sep) + re.escape(name)
+                   + r"-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)Z")
+        match = re.fullmatch(pattern, value)
+        if not match:
+            return False, f"{value!r} is not {pattern}"
+        when = datetime.strptime("{}:{}:{}".format(*match.groups()), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        off = abs((datetime.now(timezone.utc) - when).total_seconds())
+        return off < 120, f"{value} ({off:.0f} s from now, UTC)"
 
     def step_analyses(self, page):
         self.open_volume(page, "history")
