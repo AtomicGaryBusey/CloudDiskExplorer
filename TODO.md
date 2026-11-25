@@ -62,15 +62,13 @@ to CHANGELOG, and its line here says so.
     bc2f5270: the suite 3,863 passed, 0 failed (18 ResourceWarnings, 55 GiB free at the lowest); 14 validation
     reports met or partly met; the GUI sweep 437 of 437. It found its own bug (a suite with skipped tests read as a
     step left out, and passed over in the verdict), fixed with a test.
-18. **Carving validation** (owner approved the download 2026-11-25). Downloaded and checked against NIST's
-    published MD5 and SHA-1: CFReDS' graphic file carving set, graphic-images.tbz2 (1,546,527,449 bytes: 8 dd
-    images of 237-333 MB, each with a log of where its files were placed: basic, nofill, simple-frag, partials,
-    disorder, braid, shifted, notshifted) and graphic-src.tbz2 (the 50 source pictures), in
-    ~/.local/share/cdexp-research/cfreds-carving (not unpacked). Found then: the set tests carving pictures (JPEG,
-    PNG, TIFF, GIF, BMP) from raw space, which cdexp does not do (header/footer carving was backlogged by the owner
-    on 2026-10-21, "Feature candidates"); cdexp's carving is ZIP records (zipscan), SQLite and PST, which these
-    images do not hold. Needs the owner: build a picture carver to validate against this set (or the "export free
-    space, run PhotoRec or scalpel, map back" route), or keep carving out of the validation reports.
+18. (Done 2026-11-25.) **Carving validation**, through PhotoRec (the owner's decision: an established carver, not
+    one of cdexp's own): `cdexp carve` and the `carving` report (CHANGELOG). PhotoRec 7.2 matches NIST CFTT's
+    published PhotoRec 7.0-WIP results on nofill, basic, braid and shifted; on simple-frag, partials and disorder it
+    differs (16 vs 22, 15 vs 16, 3 vs 6 complete: NIST judged "viewable" by eye, the test by bytes, and the
+    versions differ). Left: NIST's 2024 report on PhotoRec 7.2-WIP (its DHS copy is gone; an archived one was not
+    reached); carving free space only (export a volume's unallocated runs with a map back) rather than the whole
+    volume; the GUI; PhotoRec on Linux and Windows; the video carving set (images.tar.bz2, 12 GB) if wanted.
 
 Owner decisions of 2026-11-25 on the rest: the Windows reruns wait for a more substantive batch; the Windows VM's
 Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests, the unfiled upstream reports and the

@@ -1,0 +1,237 @@
+"""Picture carving with PhotoRec (CGSecurity, GPL), an established carver a public tool-testing program has tested on its
+graphic file carving images (the owner's decision, 2026-11-25: use a trusted carver rather than one of cdexp's own, so its
+forensic efficacy rests on that record).
+
+cdexp's part: it gives PhotoRec a disk's or a volume's bytes, read as cdexp reads them (any image format, a cloud
+disk, a volume of a partitioned disk), runs it with no prompts for the types asked, then maps each carved file's
+byte runs from PhotoRec's report.xml (DFXML) back to the disk's and the volume's offsets, hashes each file, and
+writes the rows of cdexp-manifest.csv, so a carved file is an export like any other (case report certifies it).
+What PhotoRec carves, and how well, is PhotoRec's: its version and command are in each row's notes and in the
+provenance. A plain local raw image read whole is given to PhotoRec as it is; anything else is first written to a
+temporary raw file in the output folder (sparse: blocks the image never stored are not written), deleted after."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TYPES = ("jpg", "png", "gif", "bmp", "tif")      # PhotoRec's names for the picture types asked by default
+NAME = re.compile(r"[ft]\d{7,}(?:_[A-Za-z0-9]+)*\.[A-Za-z0-9]{1,8}")   # PhotoRec's own output names
+COLUMNS = ["file", "type", "size", "sha256", "md5", "sha1", "disk_runs", "volume_runs", "thumbnail", "output"]
+PIECE = 4 << 20
+
+
+class CarveError(Exception):
+    pass
+
+
+@dataclass
+class Carved:
+    name: str
+    size: int
+    runs: list[tuple[int, int]]             # (offset in PhotoRec's input, length)
+    path: Path
+    hashes: dict = field(default_factory=dict)
+
+
+def photorec(path: str | None = None) -> str:
+    """The PhotoRec program: `path`, else CDEXP_PHOTOREC, else `photorec` on the PATH."""
+    found = path or os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec")
+    if not found or not Path(found).is_file():
+        raise CarveError("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
+                         "`brew install testdisk`), or give its path with --photorec")
+    return found
+
+
+def version(program: str) -> str:
+    """PhotoRec's version line, as `photorec /version` prints it."""
+    done = subprocess.run([program, "/version"], capture_output=True, text=True, timeout=60, check=False)
+    found = re.search(r"^Version:\s*(\S+)", done.stdout, re.MULTILINE)
+    if not found:
+        raise CarveError(f"{program} /version said no version: is it PhotoRec?")
+    return found.group(1)
+
+
+def command(program: str, image: Path, out: Path, types) -> list[str]:
+    """PhotoRec with no prompts (/cmd): the whole input as one partition-less space, only `types` searched."""
+    for t in types:
+        if not re.fullmatch(r"[a-z0-9]{1,12}", t):
+            raise CarveError(f"not a PhotoRec file type name: {t!r}")
+    options = ["partition_none", "fileopt", "everything", "disable"]
+    for t in types:
+        options += [t, "enable"]
+    return [program, "/log", "/d", str(out / "carved"), "/cmd", str(image), ",".join(options + ["search"])]
+
+
+def report(folder: Path) -> list[Carved]:
+    """The files PhotoRec carved into `folder`, from its report.xml (DFXML): each one's name, size and byte runs in
+    PhotoRec's input. Names are PhotoRec's own (f0000001.jpg); a name of another form is refused, not used."""
+    from defusedxml import (  # as cdexp parses all XML (no DTD, no entity)
+        DefusedXmlException,
+    )
+    from defusedxml import ElementTree as ET
+
+    path = folder / "report.xml"
+    try:
+        root = ET.fromstring(path.read_bytes())
+    except (DefusedXmlException, ET.ParseError) as exc:
+        raise CarveError(f"{path}: PhotoRec's report could not be read: {exc}") from None
+    out = []
+    for obj in root.iter():
+        if obj.tag.rsplit("}", 1)[-1] != "fileobject":
+            continue
+        fields = {child.tag.rsplit("}", 1)[-1]: child for child in obj}
+        name = (fields.get("filename").text or "").strip() if fields.get("filename") is not None else ""
+        name = name.rsplit("/", 1)[-1]
+        if not NAME.fullmatch(name):
+            raise CarveError(f"{path}: a carved file named {name!r}, not as PhotoRec names them")
+        size = int(fields["filesize"].text) if fields.get("filesize") is not None else 0
+        runs, left = [], size
+        for run in obj.iter():
+            if run.tag.rsplit("}", 1)[-1] == "byte_run" and left > 0:
+                n = min(int(run.get("len")), left)      # PhotoRec gives whole sectors: the file's own bytes only
+                runs.append((int(run.get("img_offset")), n))
+                left -= n
+        out.append(Carved(name, size, runs, folder / name))
+    named = {c.name for c in out}
+    # A thumbnail PhotoRec found inside a carved JPEG (t0000001.jpg in f0000001.jpg) is written beside it but is
+    # not in report.xml: listed with no runs of its own, as its parent's
+    for path in sorted(folder.iterdir()):
+        if path.name not in named and path.name.startswith("t") and NAME.fullmatch(path.name):
+            out.append(Carved(path.name, path.stat().st_size, [], path))
+    return out
+
+
+def hash_file(path: Path) -> dict:
+    md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
+    with open(path, "rb") as fh:
+        while block := fh.read(PIECE):
+            md5.update(block)
+            sha1.update(block)
+            sha256.update(block)
+    return {"md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest()}
+
+
+def write_raw(fh, size: int, target: Path, log) -> None:
+    """`size` bytes of `fh` into `target`, a new sparse file: a piece the image never stored, or all zeros, is
+    skipped (a hole), so a large, mostly empty disk does not fill the output volume. Stops, deleting the file,
+    before it would leave less than files.FREE_RESERVE free."""
+    from . import files, private, sparse
+
+    zero = bytes(PIECE)
+    written = 0
+    with os.fdopen(private.open_new(target, os.O_WRONLY | os.O_EXCL), "wb") as out:
+        sparse.mark_sparse(out)
+        try:
+            for at in range(0, size, PIECE):
+                n = min(PIECE, size - at)
+                if not sparse.data_ranges(fh, at, n):
+                    out.seek(n, 1)
+                    continue
+                fh.seek(at)
+                data = fh.read(n)
+                if len(data) < n:
+                    raise CarveError(f"short read at byte {at + len(data)} of {size}: the image ends early")
+                if data == zero[:n]:
+                    out.seek(n, 1)
+                    continue
+                out.write(data)
+                written += n
+                if written % (256 << 20) < n:
+                    free = files._free_space(out)
+                    if free is not None and free < files.FREE_RESERVE:
+                        raise CarveError(f"stopped after {written} bytes: only {free} bytes free where the copy "
+                                         f"is written")
+                    log(f"  copied {at + n >> 20} of {size >> 20} MiB for PhotoRec")
+            out.truncate(size)
+        except BaseException:
+            out.close()
+            target.unlink(missing_ok=True)
+            raise
+
+
+def run(session, opts, log, out_dir: Path):
+    """Carve the disk, or the volume given, with PhotoRec into out_dir; the rows of an ops.Result, and the
+    carved files' rows appended to out_dir/cdexp-manifest.csv."""
+    import datetime as dt
+    import time
+
+    from . import blob, cli, files, ops
+
+    program = photorec(getattr(opts, "photorec", None))
+    tool = f"PhotoRec {version(program)}"
+    types = [t.strip().lower() for t in (getattr(opts, "types", None) or ",".join(TYPES)).split(",") if t.strip()]
+    volume = session.volume if getattr(opts, "volume", None) is not None else None
+    if volume is not None:
+        fh, size, base = volume.fh, volume.size, volume.offset
+        where = f"volume {volume.label}"
+    else:
+        fh, size, base = session.disk, session.disk.size, 0
+        where = "the disk"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    before = {p.name for p in out_dir.glob("carved.*")}
+    direct = volume is None and isinstance(session.disk, blob.LocalDisk)
+    image = Path(session.disk.name) if direct else out_dir / ".cdexp-carve-input.raw"
+    started = time.perf_counter()
+    try:
+        if not direct:
+            log(f"copying {where} ({size} bytes) to a temporary raw file for PhotoRec: {image}")
+            write_raw(fh, size, image, log)
+        argv = command(program, image, out_dir, types)
+        log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
+        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise CarveError(f"PhotoRec exited with status {done.returncode}: {cli._printable(done.stderr[-500:])}")
+    finally:
+        if not direct:
+            image.unlink(missing_ok=True)
+    made = sorted((p for p in out_dir.glob("carved.*") if p.name not in before and p.is_dir()),
+                  key=lambda p: int(p.name.split(".")[1]) if p.name.split(".")[1].isdigit() else 0)
+    carved = [c for folder in made if (folder / "report.xml").is_file() for c in report(folder)]
+    source = blob.redact(session.source) if session.source.startswith("http") else session.source
+    manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv")
+    rows = []
+    try:
+        for c in carved:
+            if not c.path.is_file():
+                continue
+            c.hashes = hash_file(c.path)
+            disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
+            volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
+            thumbnail = c.name.startswith("t")
+            note = (f"carved by {tool} from {where}" + (f", disk bytes {disk_runs}" if disk_runs else "")
+                    + ("; a thumbnail embedded in the carved file f" + c.name[1:].split(".")[0] if thumbnail else ""))
+            size_on_disk = c.path.stat().st_size
+            write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
+                       c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
+                       dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(c.path), "", "carve",
+                       note])
+            rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
+                         "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
+                         "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,
+                         "output": str(c.path)})
+    finally:
+        manifest.close()
+    result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
+                        {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
+                         "command": argv, "input": where, "bytes": size,
+                         "seconds": round(time.perf_counter() - started, 1)})
+    result.rows = iter(rows)
+
+    def as_csv(rows, _summary):
+        yield ops._csv_line(COLUMNS)
+        for r in rows:
+            yield ops._csv_line([r[c] if r[c] is not None else "" for c in COLUMNS])
+
+    result.renderers = {"csv": as_csv, "json": ops._jsonl}
+    result.notes.append(f"{len(rows)} file(s) carved by {tool} from {where} into {out_dir} (manifest: "
+                        f"cdexp-manifest.csv); the carving is PhotoRec's: a file it finds is what its signatures and "
+                        f"rules make of the bytes, as a public tool-testing program has measured on graphic carving images. Files "
+                        f"not starting on a sector boundary are not found, and fragments out of order are joined "
+                        f"wrongly or not at all (docs: carve)")
+    return result

@@ -101,6 +101,15 @@ def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False) -> dic
     return result
 
 
+def with_datasets() -> None:
+    """The public datasets this machine keeps, named for the tests that use them, unless already set."""
+    import os
+
+    carving = Path.home() / ".local" / "share" / "cdexp-research" / "cfreds-carving" / "images-all"
+    if (carving / "images").is_dir() and (carving / "graphic-src").is_dir():
+        os.environ.setdefault("CDEXP_CARVING_IMAGES", str(carving))
+
+
 def run_suite(run: Path) -> dict:
     files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("test_*.py"))
     parts = []
@@ -159,6 +168,7 @@ def run(runs: Path, skip: set[str], keep: int) -> int:
     if shutil.disk_usage(ROOT).free < MIN_FREE:
         raise SystemExit(f"under {MIN_FREE >> 30} GiB free: not started (docs/testing.md)")
     runs.mkdir(parents=True, exist_ok=True)
+    with_datasets()
     folder = runs / (dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{commit}" + ("-dirty" if dirty else ""))
     folder.mkdir()
     summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),

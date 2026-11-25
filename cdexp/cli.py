@@ -5193,6 +5193,20 @@ def cmd_exif(args):
 
     session = Session(args)
     _emit(ops.run_exif(session, args, log), args.format, args.output)
+def cmd_carve(args):
+    """Pictures carved with PhotoRec from the disk, or a volume, into a folder, with a manifest (carve.py)."""
+    from . import carve
+
+    session = Session(args, need_volume=args.volume is not None)
+    try:
+        result = carve.run(session, args, log, Path(args.out))
+    except carve.CarveError as exc:
+        raise SystemExit(f"carve: {exc}") from None
+    finally:
+        session.close()
+    _emit(result, args.format, args.output)
+
+
 def cmd_zipscan(args):
     """ZIP records found by signature in a file, or in bytes of the disk (see ops.run_zipscan)."""
     from . import ops
@@ -7183,6 +7197,20 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "(default: every file the index has named as an image)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("carve", cmd_carve, "pictures carved from the disk, or a volume, by PhotoRec (CGSecurity's carver, "
+                                         "which a public tool-testing program has tested; installed apart): each carved file written to "
+                                         "--out with a row in cdexp-manifest.csv and its byte runs on the disk",
+                     volume=False)
+    p.add_argument("-v", "--volume", default=None, help="carve this volume (a label from `info`); default: the whole "
+                                                        "disk")
+    p.add_argument("--out", required=True, metavar="DIR", help="the folder the carved files and the manifest go in")
+    p.add_argument("--types", default=None, metavar="LIST",
+                   help="PhotoRec's file type names, comma-separated (default: jpg,png,gif,bmp,tif)")
+    p.add_argument("--photorec", metavar="PATH", help="the photorec program (default: $CDEXP_PHOTOREC, or photorec "
+                                                      "on the PATH)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write the rows here instead of stdout")
 
     p = disk_command("zipscan", cmd_zipscan, "ZIP records found by their PK signatures, for carved or damaged "
                                              "archives and ZIPs inside files (OOXML, JAR, APK, a ZIP in a disk "

@@ -101,6 +101,13 @@ KNOWN: list[Limit] = [
     Limit("ext-recovery-reallocated", "ext-deleted", "a deleted file's blocks may be another file's now",
           "the recovery column: \"partly reallocated: N of M blocks are in use now\"",
           "tests/test_ext_journal.py::test_reallocated_blocks_are_said_to_be_in_use", "a91f4c88"),
+    Limit("carve-sector-aligned", "carve (PhotoRec)", "a picture that does not start on a 512-byte sector boundary is "
+          "not carved (PhotoRec looks for headers at sector starts)", "the carve note: \"Files not starting on a "
+          "sector boundary are not found\"", "tests/test_carve.py::test_published_graphic_carving_images"),
+    Limit("carve-fragments", "carve (PhotoRec)", "fragments out of order, or braided with another file's, are joined "
+          "wrongly or not at all; a TIFF, which has no end marker, may carry the bytes that follow it",
+          "the carve note: \"fragments out of order are joined wrongly or not at all\"",
+          "tests/test_carve.py::test_published_graphic_carving_images"),
     Limit("reiser-f2fs-live-overlap", "reiserfs-deleted, f2fs-deleted", "a deleted file's blocks may be held by a "
           "live file", "the live_overlap column, and a note",
           "tests/test_limits_reported.py::test_a_deleted_files_blocks_held_by_a_live_file_are_said"),

@@ -2,6 +2,20 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### `carve`: pictures carved by PhotoRec (2026-11-25)
+- **`cdexp carve DISK [-v LABEL] --out DIR`** carves JPEG, PNG, GIF, BMP and TIFF pictures with PhotoRec, CGSecurity's
+  carver, run with no prompts (the owner's decision: an established, independently tested carver rather than one of
+  cdexp's own). cdexp gives it the disk's or the volume's bytes as cdexp reads them (a raw image as it is; anything
+  else through a temporary sparse copy), maps each carved file's runs from PhotoRec's `report.xml` back to the disk
+  and the volume (trimmed to the file's own bytes), hashes it, and writes its row in `cdexp-manifest.csv`, with the
+  PhotoRec version and the disk bytes in the notes. Embedded JPEG thumbnails are listed too. The report is read with
+  defusedxml, and a name PhotoRec would not give is refused.
+- **A `carving` validation report**: on pictures at known offsets, every file's runs read back give its bytes; on
+  NIST CFTT's eight graphic carving images (CFReDS), PhotoRec 7.2 matches NIST's published PhotoRec 7.0-WIP results on
+  the contiguous (47 of 47 complete), braided and shifted (nothing found) images, with no false positive in any.
+  Two new limits in the register: `carve-sector-aligned` and `carve-fragments`. Each check removed (the runs'
+  trimming, the volume's start, the thumbnails) fails a test.
+
 ### Local CI (2026-11-25)
 - **`tools/ci.py run`**: the suite in four parts with the disk guard and unclosed files counted, every validation
   report compared with the last run's, and the GUI sweep, with a dated record of each run in

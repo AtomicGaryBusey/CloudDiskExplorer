@@ -429,6 +429,42 @@ FUNCTIONS: list[Function] = [
          "limit_of_detection": "search-3: a phrase that crosses a block edge is found"},
     ),
     Function(
+        "carving", "Picture carving with PhotoRec", "carve",
+        "pictures (JPEG, PNG, GIF, BMP, TIFF) carved from a disk or a volume by PhotoRec, CGSecurity's carver, which "
+        "a public tool-testing program has tested on these images; cdexp's own part: the bytes PhotoRec is given, each carved file's "
+        "byte runs mapped back to the disk and the volume, its hashes and its manifest row",
+        "PhotoRec's carving itself beyond the cases below (that program's published reports on PhotoRec are its validation); file "
+        "types other than the five; carving free space only (the whole disk or volume is carved); images over the "
+        "fixtures' size",
+        "pictures Pillow writes, laid out on a raw disk and in an MBR partition at known offsets; a public tool-testing "
+        "program's graphic file carving images (eight raw images of 50 pictures, contiguous, with filler, fragmented in order "
+        "and out of it, braided, partial and shifted off sector boundaries), when CDEXP_CARVING_IMAGES names their "
+        "folder, against that program's published results for PhotoRec 7.0-WIP (July 2014)",
+        (
+            Requirement("carve-1", "Each carved file's runs are its bytes on the disk",
+                        "each picture carved byte for byte; its disk runs read back give its bytes; manifest rows "
+                        "with command carve and the PhotoRec version",
+                        ("tests/test_carve.py::test_a_raw_disk_is_carved_and_each_files_runs_are_its_bytes_on_the_disk",)),
+            Requirement("carve-2", "A volume's runs are given in the volume and on the disk",
+                        "volume runs from the volume's start, disk runs from the disk's; the temporary copy deleted",
+                        ("tests/test_carve.py::test_a_volume_is_copied_for_photorec_and_its_runs_are_given_on_the_disk_too",)),
+            Requirement("carve-3", "PhotoRec's report is read safely, a file's runs trimmed to its size",
+                        "runs of the file's own bytes; a thumbnail listed with its parent; a name not PhotoRec's, and "
+                        "a document type or entity, refused",
+                        ("tests/test_carve.py::test_photorecs_report_is_read_with_its_runs_trimmed_and_odd_names_refused",
+                         "tests/test_carve.py::test_without_photorec_it_says_how_to_get_it")),
+            Requirement("carve-4", "On published graphic carving test images, PhotoRec's published results are met",
+                        "contiguous pictures, with filler or none, all carved complete (47 of 47 with thumbnails, as "
+                        "the published report); none found off sector boundaries (as there); no false positive in any image",
+                        ("tests/test_carve.py::test_published_graphic_carving_images",), output="interpretation"),
+        ),
+        {"accuracy": "carve-1 and carve-2 against pictures at known offsets; carve-4 against the published results "
+                     "and the images' own logs (ground truth recorded for the contiguous images)",
+         "limit_of_detection": "carve-4: a file not starting on a sector boundary is not found; fragments out of "
+                               "order are joined wrongly or not at all (the disorder and braid images)",
+         "robustness": "carve-3: an odd report is refused, not followed"},
+    ),
+    Function(
         "deleted-ntfs-ext", "Deleted files on NTFS and ext", "index-slack, find --deleted-only on NTFS; ext-deleted",
         "NTFS: deleted names left in a directory index's slack ($I30), and a deleted file's MFT record indexed as "
         "deleted; ext: deleted inodes with their times, and a deleted file's name and data from the jbd2 journal's "
@@ -473,8 +509,8 @@ NOT_COVERED: list[tuple[str, str]] = [
      "ext: `deleted-ntfs-ext`)",
      "tests exist per file system; no report collects them, and SWGDE's contiguous, fragmented and partly "
      "overwritten cases are not each present"),
-    ("Carving (carved regions, sqlite and pst carving beyond sqlite-3)",
-     "no report; published carving test images need the owner"),
+    ("Carving other than pictures (carved regions, sqlite and pst carving beyond sqlite-3; pictures: `carving`)",
+     "no report"),
     ("Image formats not in `images`: Lx01, L01, AD1, sparse bundles, Parallels, VDI", "tests exist; no report"),
     ("Cloud snapshot access (Azure, EBS, GCP)", "integration procedures in docs/testing.md; no report"),
     ("The artifact analyses (usb, browser-history, mail, tasks and the rest)", "tests exist; no report"),

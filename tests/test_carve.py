@@ -1,0 +1,186 @@
+"""cdexp carve (cdexp/carve.py): pictures carved by PhotoRec, an established carver NIST CFTT has tested (the owner's
+decision, 2026-11-25). PhotoRec is installed apart: these tests skip without it. What is cdexp's own is checked
+here: the input PhotoRec is given, each carved file's byte runs mapped back to the disk and the volume, the hashes
+and the manifest rows. How well PhotoRec carves is checked against CFReDS' graphic carving images, when
+CDEXP_CARVING_IMAGES names the folder holding them (test_published_graphic_carving_images)."""
+
+import csv
+import hashlib
+import io
+import json
+import os
+import shutil
+import struct
+from pathlib import Path
+
+import pytest
+
+from cdexp import carve, cli, validation
+
+PHOTOREC = shutil.which("photorec") or os.environ.get("CDEXP_PHOTOREC")
+needs_photorec = pytest.mark.skipif(not PHOTOREC, reason="PhotoRec is not installed (brew install testdisk)")
+SECTOR = 512
+
+
+def _pictures() -> dict[str, bytes]:
+    """Three small pictures Pillow writes: a PNG, a JPEG and a BMP, of noise so no two compress alike."""
+    from PIL import Image
+
+    out = {}
+    for n, (name, fmt) in enumerate((("a.png", "PNG"), ("b.jpg", "JPEG"), ("c.bmp", "BMP"))):
+        image = Image.frombytes("RGB", (64, 48), bytes((i * 37 + n * 101) % 251 for i in range(64 * 48 * 3)))
+        buf = io.BytesIO()
+        image.save(buf, fmt)
+        out[name] = buf.getvalue()
+    return out
+
+
+def _laid_out(pictures: dict[str, bytes], gap: int = 3) -> tuple[bytearray, dict[str, int]]:
+    """The pictures one after another, each from a sector boundary, `gap` sectors of other bytes between them."""
+    data, at = bytearray(), {}
+    for name, raw in pictures.items():
+        data += b"\xa5" * (gap * SECTOR)
+        at[name] = len(data)
+        data += raw + bytes(-len(raw) % SECTOR)
+    data += b"\xa5" * (gap * SECTOR)
+    return data, at
+
+
+def _rows(capsys):
+    return list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+@needs_photorec
+def test_a_raw_disk_is_carved_and_each_files_runs_are_its_bytes_on_the_disk(env, capsys):
+    pictures = _pictures()
+    data, at = _laid_out(pictures)
+    image = env / "raw.img"
+    image.write_bytes(bytes(data))
+    cli.main(["carve", str(image), "--out", str(env / "out")])
+    rows = _rows(capsys)
+    by_hash = {hashlib.sha256(raw).hexdigest(): name for name, raw in pictures.items()}
+    found = {by_hash[r["sha256"]]: r for r in rows if r["sha256"] in by_hash}
+    assert set(found) == set(pictures), rows                          # each picture, byte for byte
+    for name, row in found.items():
+        runs = [tuple(map(int, x.split("+"))) for x in row["disk_runs"].split(";")]
+        assert b"".join(data[o:o + n] for o, n in runs) == pictures[name] and runs[0][0] == at[name]
+        assert Path(row["output"]).read_bytes() == pictures[name] and row["volume_runs"] == ""
+    manifest = list(csv.DictReader(open(env / "out" / "cdexp-manifest.csv", encoding="utf-8")))
+    assert {m["sha256"] for m in manifest} == {r["sha256"] for r in rows}
+    assert all(m["command"] == "carve" and m["path"].startswith("carved:") and "PhotoRec" in m["notes"]
+               for m in manifest)
+    assert not (env / "out" / ".cdexp-carve-input.raw").exists()       # a raw image is given to PhotoRec as it is
+
+
+@needs_photorec
+def test_a_volume_is_copied_for_photorec_and_its_runs_are_given_on_the_disk_too(env, capsys):
+    """A volume (here an MBR partition from sector 2048) is first written to a temporary raw file, deleted after;
+    the runs are the volume's, and the disk's are the volume's plus where it starts."""
+    pictures = _pictures()
+    inner, at = _laid_out(pictures)
+    start = 2048 * SECTOR
+    size = len(inner) + (-len(inner) % (1 << 20))
+    mbr = bytearray(SECTOR)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x83, b"\0\0\0", start // SECTOR, size // SECTOR)
+    mbr[510:] = b"\x55\xaa"
+    disk = bytes(mbr) + bytes(start - SECTOR) + bytes(inner) + bytes(size - len(inner))
+    image = env / "disk.img"
+    image.write_bytes(disk)
+    label = cli.volumes(cli.open_any(str(image)))[0].label if hasattr(cli, "volumes") else "0"
+    cli.main(["carve", str(image), "-v", label, "--out", str(env / "out")])
+    rows = _rows(capsys)
+    by_hash = {hashlib.sha256(raw).hexdigest(): name for name, raw in pictures.items()}
+    found = {by_hash[r["sha256"]]: r for r in rows if r["sha256"] in by_hash}
+    assert set(found) == set(pictures), rows
+    for name, row in found.items():
+        volume_runs = [tuple(map(int, x.split("+"))) for x in row["volume_runs"].split(";")]
+        disk_runs = [tuple(map(int, x.split("+"))) for x in row["disk_runs"].split(";")]
+        assert volume_runs[0][0] == at[name] and disk_runs[0][0] == start + at[name]
+        assert b"".join(disk[o:o + n] for o, n in disk_runs) == pictures[name]
+    assert not (env / "out" / ".cdexp-carve-input.raw").exists()
+
+
+def test_photorecs_report_is_read_with_its_runs_trimmed_and_odd_names_refused(tmp_path):
+    folder = tmp_path / "carved.1"
+    folder.mkdir()
+    (folder / "f0000001.jpg").write_bytes(b"x" * 1000)
+    (folder / "t0000001.jpg").write_bytes(b"thumb")
+    (folder / "report.xml").write_text(
+        "<?xml version='1.0'?><dfxml><fileobject><filename>f0000001.jpg</filename><filesize>1000</filesize>"
+        "<byte_runs><byte_run offset='0' img_offset='512' len='512'/><byte_run offset='512' img_offset='4096' "
+        "len='1024'/></byte_runs></fileobject></dfxml>", encoding="utf-8")
+    found = {c.name: c for c in carve.report(folder)}
+    assert found["f0000001.jpg"].runs == [(512, 512), (4096, 488)]       # the file's 1000 bytes, not two sectors
+    assert found["t0000001.jpg"].runs == []                               # a thumbnail: its parent's runs
+    (folder / "report.xml").write_text("<dfxml><fileobject><filename>../../etc/passwd</filename><filesize>1"
+                                       "</filesize></fileobject></dfxml>", encoding="utf-8")
+    with pytest.raises(carve.CarveError, match="not as PhotoRec names them"):
+        carve.report(folder)
+    (folder / "report.xml").write_text("<?xml version='1.0'?><!DOCTYPE d [<!ENTITY e 'x'>]><dfxml>&e;</dfxml>",
+                                       encoding="utf-8")
+    with pytest.raises(carve.CarveError, match="could not be read"):
+        carve.report(folder)
+
+
+def test_without_photorec_it_says_how_to_get_it(env, monkeypatch):
+    monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(carve.CarveError, match="TestDisk"):
+        carve.photorec()
+    with pytest.raises(carve.CarveError, match="not a PhotoRec file type"):
+        carve.command("photorec", Path("x"), env, ["jpg;rm"])
+
+
+# -- CFReDS' graphic file carving images, against NIST CFTT's published PhotoRec results ---------------------------
+
+CFREDS = os.environ.get("CDEXP_CARVING_IMAGES")
+# NIST CFTT, "Test Results for Graphic File Carving Tool: PhotoRec 7.0-WIP" (July 2014), tables 1-7: files carved,
+# viewable-complete and viewable-incomplete per image (the 7 thumbnails counted as files)
+NIST_PHOTOREC_7_0 = {"nofill": (47, 47, 0), "basic": (47, 47, 0), "simple-frag": (27, 22, 5),
+                     "partials": (21, 16, 5), "disorder": (15, 6, 9), "braid": (17, 13, 4), "shifted": (0, 0, 0)}
+
+
+@needs_photorec
+@pytest.mark.skipif(not CFREDS, reason="CDEXP_CARVING_IMAGES (the folder of CFReDS' graphic carving images and "
+                                       "their graphic-src) is not set")
+@pytest.mark.parametrize("case", sorted(NIST_PHOTOREC_7_0))
+def test_published_graphic_carving_images(case, env, capsys, record_property):
+    """Each carved file graded by its bytes against the 50 source pictures: complete (the source, or the source then
+    extra bytes, NIST's "minor alteration"), a thumbnail, incomplete (a prefix of a source), or none of them (a false
+    positive). Contiguous files, with filler or none, all come back complete; files not on a sector boundary are
+    not found; no false positive in any image."""
+    root = Path(CFREDS)
+    image = next((root / "images").glob(f"graphic-{case}_*.dd"))
+    sources = {p.name: p.read_bytes() for p in (root / "graphic-src").iterdir()
+               if p.suffix.lower() in (".jpg", ".png", ".gif", ".bmp", ".tiff", ".tif")}
+    cli.main(["carve", str(image), "--out", str(env / case)])
+    rows = _rows(capsys)
+    grade = {"complete": 0, "thumbnail": 0, "incomplete": 0, "other": 0}
+    for row in rows:
+        data = Path(row["output"]).read_bytes()
+        if row["thumbnail"] == "True":
+            grade["thumbnail"] += 1
+        elif any(data.startswith(s) for s in sources.values()):
+            grade["complete"] += 1
+        elif len(data) >= SECTOR and any(s.startswith(data[:4096]) for s in sources.values()):
+            grade["incomplete"] += 1
+        else:
+            grade["other"] += 1
+    carved, complete, incomplete = NIST_PHOTOREC_7_0[case]
+    record_property("cfreds_grade", json.dumps({"case": case, **grade, "nist_7_0": NIST_PHOTOREC_7_0[case]}))
+    if case in ("nofill", "basic"):         # one group of files laid out whole: its log's "Files:" line lists them
+        log = next((root / "images").glob(f"graphic-{case}_*-log.txt")).read_text(errors="replace")
+        placed = set(log.split("Files:", 1)[1].split("=", 1)[0].split())
+        found_complete = {n for n, s in sources.items() for row in rows if row["thumbnail"] != "True"
+                          and Path(row["output"]).read_bytes().startswith(s)}
+        validation.record(record_property, f"{case}: pictures placed, carved complete", placed, found_complete)
+    assert grade["other"] == 0, grade                                      # no false positive
+    if case in ("nofill", "basic", "shifted"):
+        assert (grade["complete"] + grade["thumbnail"], grade["incomplete"]) == (complete, incomplete), grade

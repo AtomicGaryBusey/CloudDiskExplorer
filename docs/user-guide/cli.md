@@ -3739,6 +3739,33 @@ DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS ed
 Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
 they were taken, at (-16, 23) and (10, 11).
 
+### carve
+
+Carve pictures (JPEG, PNG, GIF, BMP, TIFF) from a disk, or one volume, with
+[PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec), an established carver that NIST CFTT has tested on its graphic
+file carving images. PhotoRec is installed apart (it comes with TestDisk: `brew install testdisk` on macOS, the
+`testdisk` package on Linux, the TestDisk download on Windows); cdexp does no carving of its own.
+
+```
+cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--format csv|json] [-o FILE]
+```
+
+cdexp gives PhotoRec the bytes as cdexp reads them: a plain local raw image whole as it is, anything else (a VHD, an
+E01, a cloud disk, a volume) first copied to a temporary raw file in `DIR` (sparse: blocks the image never stored are
+not written), deleted after. PhotoRec runs with no prompts (`/cmd`), with only the types asked enabled. Each carved
+file is in `DIR/carved.N`, with a row in `DIR/cdexp-manifest.csv` (command `carve`, path `carved:NAME`, its MD5,
+SHA-1 and SHA-256, and in its notes the PhotoRec version and the disk bytes it came from), so `case report` lists it
+as an export. One row per carved file on stdout: `file`, `type`, `size`, `sha256`, `md5`, `sha1`, `disk_runs` and
+`volume_runs` (`OFFSET+LENGTH;...`: the file's own bytes on the disk and in the volume, read from PhotoRec's
+`report.xml`), `thumbnail` (a JPEG's embedded thumbnail PhotoRec wrote beside it: it has no runs of its own) and
+`output`.
+
+What PhotoRec finds is its own work, and its limits are its own (`cdexp limits`): a file that does not start on a
+512-byte sector boundary is not found, fragments out of order or braided with another file's are joined wrongly or
+not at all, and a TIFF, which has no end marker, may carry the bytes after it. On NIST's eight graphic carving
+images, PhotoRec 7.2 gave what NIST published for 7.0-WIP on the contiguous, braided and shifted images; the
+`carving` validation report has the details.
+
 ### zipscan
 
 List the ZIP records in a file, or in bytes of the disk, found by their signatures rather than from the archive's
