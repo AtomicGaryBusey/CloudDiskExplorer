@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### `case report` lists the GUI's downloads, each with the hash of what was sent (2026-11-25)
+- **Every download the GUI streams is hashed as it is sent**: a file's, a byte range's and a saved result's line in
+  the examination record has the `sha256` and `size` of the bytes sent and `complete` (false when the client went
+  away or the read failed after the headers). Only a saved result's had them (feature `download-hashes`).
+- **`case report` lists them** after the exports, under the certification drafts: when, which disk, volume and
+  file, the size and SHA-256 sent, and whether the response ended, a partial one marked. They have no manifest and
+  the program does not know where the browser saved them, so the draft says to hash each saved copy and compare.
+
 ### Tests: what each test opened is closed before its folder is removed (2026-11-25)
 - **A passed test's temporary folder was removed while its disks were still open.** Fixtures end in the reverse of
   their setup, and the fixture that closes what a test opened (conftest.py) is autouse, so it was set up first and

@@ -195,7 +195,28 @@ def draft(directory: Path) -> dict:
         "not_covered_commands": sorted(uncovered),
         "limits": {"known": register["known"], "not_reported": register["not_reported"]},
         "exports": exports,
+        "downloads": _downloads(work),
     }
+
+
+DOWNLOADS = {"GET download", "GET raw", "GET jobs result download"}
+
+
+def _downloads(work: list[dict]) -> list[dict]:
+    """The GUI's downloads (a file, a byte range, a saved result), with the SHA-256 and size of the bytes the server
+    sent (recorded since 2026-11-25; None before) and whether the response ended. They have no manifest: what the
+    browser saved, and where, is not known to the program."""
+    out = []
+    for e in work:
+        if e.get("event") != "gui" or e.get("action") not in DOWNLOADS:
+            continue
+        q = e.get("query") if isinstance(e.get("query"), dict) else {}
+        what = q.get("file") or q.get("path") or (f"bytes {q.get('offset')}+{q.get('length')}" if "offset" in q else None)
+        out.append({"action": e["action"], "at": e.get("at"), "build": e.get("build"), "disk": e.get("disk"),
+                    "volume": e.get("volume") or q.get("volume"), "what": what, "stream": q.get("stream") or None,
+                    "status": e.get("status"), "sha256": q.get("sha256"), "size": q.get("size"),
+                    "complete": q.get("complete")})
+    return out
 
 
 def _not_ended(entries: list[dict]) -> list[dict]:
@@ -326,6 +347,22 @@ def markdown(data: dict) -> str:
               ""]
     if not data["exports"]:
         lines += ["The record names no export: there is no copied data to certify from it.", ""]
+    if data["downloads"]:
+        lines += ["Downloaded through the GUI (no manifest: the program hashed the bytes it sent, but does not know "
+                  "where the browser saved them; hash each saved copy and compare before certifying it):", "",
+                  "| At | Action | Disk | Volume | What | Size sent | SHA-256 sent | Ended |", "|---|---|---|---|---|---|---|---|"]
+        for d in data["downloads"][:200]:
+            ended = ("yes" if d["complete"] else "**no: the copy is partial**" if d["complete"] is False else
+                     "not recorded")
+            if d["status"] not in (0, "0", 200, "200", "ok", None):
+                ended = f"**failed** ({_md(d['status'])})"
+            lines.append(f"| {_md(d['at'])} | {_md(d['action'])} | {_md(d['disk'])} | {_md(d['volume'])} | "
+                         f"{_md(d['what'])}{' : ' + _md(d['stream']) if d['stream'] else ''} | "
+                         f"{_md(d['size']) if d['size'] is not None else '-'} | "
+                         f"{_md(d['sha256']) if d['sha256'] else 'not recorded'} | {ended} |")
+        if len(data["downloads"]) > 200:
+            lines.append(f"| ... | {len(data['downloads']) - 200} more in the record | | | | | | |")
+        lines.append("")
     for x in data["exports"]:
         state = ("unchanged since it was recorded" if x["manifest_unchanged"] else
                  "**changed since it was recorded** (a later export into the same folder adds rows; check the "

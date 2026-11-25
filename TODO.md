@@ -17,10 +17,8 @@ to CHANGELOG, and its line here says so.
    each test's tmp_path, removed while its files were still open (conftest.py's closer ended after it); the nine
    files keeping 0.3 to 5.5 GB of module images remove them. Left: the Windows rerun of this; files under 300 MB
    apparent still keep their module images to the end of the run (59 files measured, CHANGELOG).
-2. **`case report` lists GUI result downloads.** From standards item 1 and 10: their record lines carry `sha256`,
-   `size` and `complete` since 2026-11-25. Done when the report lists them beside the exports, says they have no
-   manifest, and marks an incomplete one. Check: a test with a download line; the list empty with the change
-   reverted.
+2. (Done 2026-11-25.) **`case report` lists GUI downloads**, files and byte ranges too: every streamed download is
+   hashed as it is sent (CHANGELOG). Left: the browser's saved copy is not known to the program (hash it).
 3. **A GUI request killed mid-way leaves a line.** From standards item 2. Done when the GUI's evidence-reading and
    exporting requests write a start line as the CLI's commands do, and `case report` lists those that never ended.
    Check: a server killed during a request, then the report.
@@ -184,8 +182,8 @@ Can be done alone, in this order (each needs the one before it only where said):
 1. (Done 2026-11-21: `cdexp/build.py`; the manifest's `tool_version`, `OUTPUT.provenance.json` beside each
    `--output` file, the index's metadata, `audit.jsonl` session lines, `preserve` records, `--version`, `about`,
    `GET /api/info`'s `build`.) Done 2026-11-25: the GUI's saved results get `NAME.provenance.json`, and with a
-   case open the download's record line has its SHA-256. Left of it: `case report` does not yet list GUI result
-   downloads among the exports (their record lines have the hash now); the GUI's About box shows the commit but
+   case open the download's record line has its SHA-256; `case report` lists every GUI download with the hash of
+   what was sent (2026-11-25, files and ranges too). Left of it: the GUI's About box shows the commit but
    not `.dirty`; output to stdout has no stamp (use `--output`).
 2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
@@ -269,8 +267,8 @@ Can be done alone, in this order (each needs the one before it only where said):
     - Legal review of the wording, which the owner's list already holds. The rules are paraphrased from their text:
       902(11)'s notice, 902(13) and 902(14).
     - (Done 2026-11-22.) The record names each line's libraries, and the report lists the ones each build used.
-    - GUI downloads have no manifest (item 1), so they are not among the exports a certification lists; their
-      record lines now carry the SHA-256 (2026-11-25), so `case report` could list them.
+    - (Done 2026-11-25.) GUI downloads have no manifest, so `case report` lists them apart from the exports, with
+      the SHA-256 and size of what was sent and whether it ended.
     - The plan's D3 to D8: contraband handling, CJIS deployment notes, SOPs, a guide to the wording of findings,
       and what a lab must still do.
 

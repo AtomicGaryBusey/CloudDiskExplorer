@@ -432,3 +432,49 @@ def test_a_saved_result_has_its_provenance_and_the_record_its_hash(gui, images, 
         assert download["query"]["complete"] is True
     finally:
         case.close_case(cli.CONFIG)
+
+
+def test_the_case_report_lists_gui_downloads_with_what_was_sent(gui, images, env):
+    """Self-serve item 2: every download the GUI streams (a file, a saved result) has the SHA-256 and size of the
+    bytes it sent in its record line, and `case report` lists them beside the exports, as having no manifest."""
+    import hashlib
+    import json
+
+    from cdexp import case, casereport
+
+    folder = env / "case-downloads"
+    case.open_case(cli.CONFIG, folder, "d-1", None)
+    try:
+        label = quote(_label(gui, "ntfs-slack"), safe="")
+        ticket = gui.json("POST", f"/api/disks/ntfs-slack/volumes/{label}/download-ticket",
+                          {"path": "/other/new.txt"}, expect=201)["ticket"]
+        response, raw = gui.request("GET", f"/api/disks/ntfs-slack/volumes/{label}/download?ticket={ticket}",
+                                    token=False)
+        assert response.status == 200 and raw
+        job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history")})
+        result = _saved(gui, job, "txt")
+    finally:
+        case.close_case(cli.CONFIG)
+    lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    file_line = next(e for e in lines if e.get("action") == "GET download")
+    assert file_line["query"]["sha256"] == hashlib.sha256(raw).hexdigest() and file_line["query"]["size"] == len(raw)
+    data = casereport.draft(folder)
+    by = {d["action"]: d for d in data["downloads"]}
+    assert set(by) == {"GET download", "GET jobs result download"}
+    assert by["GET download"]["what"] == "/other/new.txt" and by["GET download"]["complete"] is True
+    assert by["GET jobs result download"]["sha256"] == hashlib.sha256(result).hexdigest()
+    text = casereport.markdown(data)
+    assert "Downloaded through the GUI (no manifest" in text and hashlib.sha256(raw).hexdigest() in text
+
+
+def test_the_case_report_marks_a_partial_or_unhashed_download():
+    """A download that did not end is said to be partial, and one recorded before downloads were hashed says so."""
+    from cdexp import casereport
+
+    work = [{"event": "gui", "action": "GET download", "at": "t1", "disk": "d", "volume": "0", "status": "ok",
+             "query": {"path": "/a", "sha256": "ab" * 32, "size": 5, "complete": False}},
+            {"event": "gui", "action": "GET download", "at": "t2", "disk": "d", "volume": "0", "status": "ok",
+             "query": {"path": "/b"}},
+            {"event": "gui", "action": "GET registry", "at": "t3", "status": "ok", "query": {}}]
+    found = casereport._downloads(work)
+    assert [(d["what"], d["complete"], d["sha256"]) for d in found] == [("/a", False, "ab" * 32), ("/b", None, None)]

@@ -6233,7 +6233,10 @@ a draft for you and counsel: it paraphrases the rules and is not legal advice.
   hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
   copy is hashed again against its manifest row (`matches`, `differs` or `missing`). The rule's notice requirement
   is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is
-  left as a `[bracketed]` placeholder.
+  left as a `[bracketed]` placeholder. The GUI's downloads (a file, a byte range, a saved result) are listed after
+  the exports with the SHA-256 and size of the bytes the server sent and whether the response ended: they have no
+  manifest, and the program does not know where the browser saved them, so hash each saved copy and compare. A
+  download recorded before 2026-11-25 has no hash (a saved result's has, from that day).
 - **The tool's part of an expert disclosure** (Rule 16(a)(1)(G), Rule 26(a)(2)(B)): its description, the versions
   used, validation and limits. The witness's own opinions, bases, qualifications and history are left to the
   witness.
