@@ -108,10 +108,11 @@ class Photo:
         if self.media == "video":       # a video's location has no GPS time, nor a DateTime to compare: neither is a sign
             return signs
         if not self.gps_time:
-            signs.append("no GPS time: a receiver's fix records one")
+            signs.append("no GPS time: a receiver's fix usually records one")
         later = _seconds_between(self.datetime_original, self.datetime)
         if later is not None and later > 60:        # a camera's own processing takes seconds, not minutes
-            signs.append(f"changed after it was taken: DateTime {self.datetime[:19]} is {later // 60} min {later % 60} "
+            signs.append(f"likely saved again after it was taken: DateTime {self.datetime[:19]} is {later // 60} "
+                         f"min {later % 60} "
                          f"s after DateTimeOriginal {self.datetime_original[:19]}"
                          + (f", saved by {self.software}" if self.software else ""))
         return signs
@@ -232,7 +233,7 @@ def _time(raw: str | None, offset: str | None, subsec: str | None, name: str, no
         if _OFFSET.match(offset) and offset[1:3] <= "23" and offset[4:] <= "59":
             shown += offset
         else:
-            notes.append(f"{name}'s offset {offset!r} is not ±HH:MM; the time is shown as the camera's local clock")
+            notes.append(f"{name}'s offset {offset!r} is not ±HH:MM; the time is shown as the writer's local clock")
     return shown
 
 
@@ -373,7 +374,8 @@ def _fill(tags: dict, photo: Photo) -> None:
     photo.height = _first(tags.get("EXIF ExifImageLength")) or _first(tags.get("Image ImageLength"))
     local = photo.local_times
     if local:
-        notes.append(f"{', '.join(local)}: the camera's local clock, no offset recorded (not UTC)")
+        notes.append(f"{', '.join(local)}: the writer's local clock (the camera's, or the software that saved it), "
+                     f"no offset recorded (not UTC)")
 
 
 def is_image_name(name: str) -> bool:

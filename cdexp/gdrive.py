@@ -111,7 +111,7 @@ def log_events(text: str, notes: list):
                                   "UPLOAD" else "download: Drive's change applied here"))
         elif body.startswith("Share Google document: "):
             out.append(_event(when, line_no, "shared", path=body[len("Share Google document: "):],
-                              note="Share chosen from Explorer's context menu"))
+                              note="the client logged a share (its share dialog, which Explorer's context menu opens)"))
         elif m := CLOUD_ENTRY.search(body):
             out.append(_event(when, line_no, "snapshot: cloud entry", name=None if m["name"] == "None" else m["name"],
                               doc_id=m["doc_id"]))

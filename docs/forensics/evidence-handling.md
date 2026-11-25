@@ -154,6 +154,11 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `jumplists` | `application` | a table of known AppIDs |
 | `check-disk` | region kinds | the shape of the sectors: "most likely" where the shape alone decides it |
 | analyses that type files | `file_type`, `type_mismatch` | the file's signature compared with its extension |
+| `packages` | install commands run outside the installer (`installs_by_hand`) | apt's command line with no installer progress pipe: typed by hand, or run by a script |
+| `exif` | `edit_signs` ("likely saved again after it was taken", "no GPS time") | DateTime more than 60 s after DateTimeOriginal; a GPS position with no GPS time |
+| `sqlite`, `google-drive` | `deleted` rows | a cell in free space: a deleted row, or an old one an update left |
+| `spotlight` | `deleted`, `renamed` | the store's file ID matched against the live files: deleted, or moved off the volume |
+| `persistence` | `last_used` read as the job's last run | BTM's own last-used time, whose meaning Apple does not document |
 
 ## Limits
 

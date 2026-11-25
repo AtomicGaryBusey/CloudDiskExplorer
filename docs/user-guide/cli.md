@@ -2082,7 +2082,7 @@ puts its size and SHA-256 on stderr; `cat PATH::$EA` writes the whole raw list. 
 and its SHA-256, and the GUI's API gives the value whole, as hex (`value_hex`), up to 4 KiB.
 
 `cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
-Windows never shows it, so anything there was hidden by editing the MFT; `stat`, `find --with dir-data`
+Windows never shows it, so anything there was most likely written by editing the MFT directly; `stat`, `find --with dir-data`
 and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.
 
 `--before-recall` writes a deduplicated file as it was before it was last written to. Writing to a deduplicated file
@@ -2878,9 +2878,10 @@ architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is c
 `timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
 webserver, `eggdrop` (an IRC bot) was installed at 2016-05-04 15:44:58 UTC by `apt-get install eggdrop`.
 
-**Installs typed by hand.** apt's history keeps each run's command line. The installer runs apt with
+**Installs run outside the installer** (typed by hand, or run by a script). apt's history keeps each run's
+command line. The installer runs apt with
 `-o APT::Status-Fd=N` (its progress pipe); a command a person typed has none. Rows installed by such a command say so
-in `note`, and a note lists every typed install command, oldest first, with its time, who asked (`Requested-By`, when
+in `note`, and a note lists every install command run outside the installer (typed by hand, or run by a script), oldest first, with its time, who asked (`Requested-By`, when
 apt recorded it), how long after the installer's last run, and the packages it installed (`summary.installs_by_hand`
 counts them). On the webserver image the last three, 31 days after the installer, are `apt-get install ngircd`,
 `apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
@@ -2932,7 +2933,7 @@ One row per event or database row: `user`, `folder`, `source`, `time`, `event`, 
 - From `sync_log.log` (its lines carry their own offset): `client started` (its build), `signed in` (the account),
   `local create`, `modify`, `delete`, `move` (the file system's events, at the time each carries), each change a
   worker completed (`upload create`: a local file sent to Drive; `upload delete`: one deleted here, and so from
-  Drive; `download create`, `download change_acl`, ...), `shared` (Share chosen from Explorer's context menu), the
+  Drive; `download create`, `download change_acl`, ...), `shared` (the client logged a share: its share dialog, which Explorer's context menu opens), the
   entries the client wrote to snapshot.db, `signed out`, and `client deleted its file`.
 - From `snapshot.db`: `cloud entry` (a Drive item: `doc_id`, its ID in its drive.google.com link, name, times, size,
   MD5 `checksum`, `shared`) and `local entry` (a synced file: its file ID `ino`, path, time, size, MD5).

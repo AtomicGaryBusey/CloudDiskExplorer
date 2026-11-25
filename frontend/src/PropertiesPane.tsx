@@ -502,7 +502,7 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
           warn={
             info.short_name_generated
               ? undefined
-              : "Not derived from the long name: left by a rename, or set with SetFileShortName to hide behind another name"
+              : "Not derived from the long name: left by a rename, or set with SetFileShortName (which can hide a file behind another name)"
           }
         />
       )}
@@ -538,7 +538,7 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
           name="Unnamed $DATA on a directory"
           value={`${formatCount(info.dir_data)} bytes`}
           mono
-          warn="NTFS never gives a directory an unnamed $DATA attribute and Windows never shows one: this is data hidden by editing the MFT (cdexp cat 'DIR::$DATA')."
+          warn="NTFS never gives a directory an unnamed $DATA attribute and Windows never shows one: it was most likely written by editing the MFT directly, which keeps it out of Windows' view (cdexp cat 'DIR::$DATA')."
         />
       )}
       {info.record_slack && (
@@ -550,7 +550,7 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
         />
       )}
       {info.txf && (
-        <Prop name="Transactional NTFS" value="$TXF_DATA present" warn="The file took part in an NTFS transaction (TxF). TxF is deprecated and rarely used by applications; malware has used it (process doppelgänging)" />
+        <Prop name="Transactional NTFS" value="$TXF_DATA present" warn="The file took part in an NTFS transaction (TxF). TxF is deprecated and rarely used by applications, though Windows servicing used it on Vista and 7; malware has used it (process doppelgänging)" />
       )}
     </>
   );

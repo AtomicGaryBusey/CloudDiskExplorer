@@ -806,7 +806,8 @@ def run_fat_orphans(session, opts, log) -> Result:
             result.notes.append(
                 f"{impossible} FAT entries (clusters {stats['impossible_first']} to {stats['impossible_last']}) hold "
                 f"values no FAT writes (not free, a cluster number, the bad mark or an end mark): that part of the "
-                f"FAT was overwritten by other data (a file system made later over this one, say), so it no longer "
+                f"FAT appears overwritten by other data (a file system made later over this one, say, or damage), "
+                f"so it no longer "
                 f"says whether those clusters were in use; they were searched too, and entries there that happen "
                 f"to hold a possible value cannot be told apart")
         if fsinfo is not None and fsinfo != stats.get("free"):
@@ -2217,8 +2218,9 @@ def run_exif(session, opts, log) -> Result:
                             f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
                             f"altitude metres (below sea level negative), gps_time UTC")
         if local:
-            result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the camera's local "
-                                f"clock, in no stated zone: given without Z, not UTC")
+            result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the local "
+                                f"clock of the camera or the software that wrote them, in no stated zone: given "
+                                f"without Z, not UTC")
         if not opts.path:
             result.notes.append("with no path: every file the index has whose name is an image's, live and deleted; "
                                 "name a folder to find images under other names too")
@@ -2493,8 +2495,9 @@ def run_doc_meta(session, opts, log) -> Result:
                                 f"bytes)")
         result.notes.append(f"{len(found) - zips} document(s) the index has, {read} read; times are UTC, as the "
                             f"application wrote them "
-                            f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the total time the document was open "
-                            f"for editing; a deleted document is read where its data is still there")
+                            f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the editing time the application "
+                            f"counted (Word counts time the document was open, not time spent on it); a deleted "
+                            f"document is read where its data is still there")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
 
     return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
@@ -4221,7 +4224,8 @@ def run_spotlight(session, opts, log) -> Result:
             "times are UTC; path is built from the store's own parents and names; scope is what the store indexes "
             "(this volume, the boot or Preboot volume, or an app's content, whose items are not files); on_volume, "
             "for this volume's store, says whether the item's ID (its inode) is on the volume now (live; missing: no "
-            "live file has it, deleted; renamed: the inode has another name); created, modified, added, last_used, use_count and where_froms "
+            "live file has it: deleted, or moved off the volume; renamed: a live file has the ID under another "
+            "name); created, modified, added, last_used, use_count and where_froms "
             "are what Spotlight recorded when it last indexed the item (updated); copy .store.db rows are items only "
             "in the store's second copy")
         if not by_folder:
@@ -4596,7 +4600,8 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Re
                             "(removed, or on another volume: open macOS as it boots to see the system and data "
                             "volumes together); a folder's size and time are not compared; a record outside the "
                             "package's root (.) is listed as the bill of materials names it and not compared. The "
-                            "bill of materials was written at install time: a file updated since then differs too")
+                            "bill of materials lists the files as the package held them: a file updated since then "
+                            "differs too")
         result.notes.extend(notes)
 
     return _simple_result("installs", INSTALL_FILES_COLUMNS, rows)
@@ -4839,7 +4844,8 @@ def run_persistence(session, opts, log) -> Result:
             "times are UTC; one row per launchd job and per Background Task Management (BTM) record of it (an agent "
             "in /Library/LaunchAgents has one per user); disabled is launchd's override (launchctl disable/enable) "
             "where there is one, else the plist's Disabled key; btm_state is what Login Items & Extensions shows "
-            "(enabled or disabled, allowed or not, notified or not); last_used is when BTM last saw the job run; "
+            "(enabled or disabled, allowed or not, notified or not); last_used is BTM's own last-used time (taken "
+            "as when it last saw the job run); "
             "BTM records with no plist here are listed as background items (login items, apps, and jobs whose plist "
             "was removed)")
         if skipped:
@@ -6853,7 +6859,7 @@ def run_packages(session, opts, log) -> Result:
     problems: list = []
 
     # apt's history keeps each run's command line. The installer runs apt with -o APT::Status-Fd=N (its progress
-    # pipe); one a person typed has none: the installs typed by hand, after the system was installed, are what an
+    # pipe); one a person or a script ran has none: the installs run outside the installer, after the system was installed, are what an
     # examiner looks for (the cdexp MCP server's round 29: the webserver's last, `apt-get install eggdrop`, a month
     # after the installer, was missed among 2,066 rows two rounds running)
     typed: dict = {}            # command line -> [first time, requested_by, packages]
@@ -6896,7 +6902,8 @@ def run_packages(session, opts, log) -> Result:
                         if item.get("package") and len(seen[2]) < 50:
                             seen[2].append(item["package"])
                         item = dict(item, note="; ".join(filter(None, [
-                            item.get("note"), "by a command typed by hand (apt's command line), not the installer's"])))
+                            item.get("note"), "by a command run outside the installer (apt's command line: typed "
+                            "by hand, or run by a script)"])))
                     listed += 1
                     if listed > packages.MAX_ROWS:
                         problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
@@ -6924,7 +6931,8 @@ def run_packages(session, opts, log) -> Result:
                              + f": {', '.join(sorted(set(pkgs))[:8])}" + (" ..." if len(set(pkgs)) > 8 else "")
                              for command, (when, who, pkgs) in ordered[-30:])
             result.notes.append(
-                f"{len(typed)} install command(s) typed by hand (apt's history: without the installer's progress pipe, "
+                f"{len(typed)} install command(s) run outside the installer, by hand or by a script (apt's history: "
+                f"without the installer's progress pipe, "
                 f"APT::Status-Fd)" + (f"; the installer's last ran {packages.utc_text(end)}" if end else "")
                 + (f"; the last 30 of them" if len(typed) > 30 else "") + ", oldest first: " + said)
         result.notes.append(f"{len(sources)} file(s), {listed} row(s); dpkg.log and apt's history record local "
@@ -6980,7 +6988,8 @@ def run_sqlite(session, opts, log) -> Result:
             result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
         result.summary.update(records=listed)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
-                            f"copy (an earlier version of its page, in the -wal), deleted (carved from free space, "
+                            f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
+                            f"DELETE: an update leaves old cells too; carved from free space, "
                             f"or in a page no table reaches); values as JSON, blobs in hex; read without SQLite, "
                             f"so a database deleted or written over is read from what is left")
 
@@ -7261,7 +7270,8 @@ def run_google_drive(session, opts, log) -> Result:
         result.summary.update(folders=len(folders), rows=listed, problems=len(problems))
         result.notes.append(f"{len(folders)} Google Drive account folder(s), {listed} row(s); times UTC (the log's "
                             f"lines carry their offset); state: a database row live, in an older copy of its page, "
-                            f"or deleted (read from free space); doc_id is the item's ID in its drive.google.com link"
+                            f"or deleted (read from free space: a deleted row, or one an update left behind); "
+                            f"doc_id is the item's ID in its drive.google.com link"
                             + ("; ino is the NTFS file reference: mft_entry and mft_sequence, and file_now says "
                                "whether that MFT record holds the file now" if ntfs else ""))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
@@ -7309,7 +7319,8 @@ def run_sticky_notes(session, opts, log) -> Result:
         result.summary.update(files=len(found), notes=listed, problems=len(problems))
         result.notes.append(f"{len(found)} file(s), {listed} note(s); times UTC: created and modified are the note's "
                             f"storage's, id_time the note ID's own (a version 1 UUID: when Sticky Notes made the ID); "
-                            f"source storage is a live note, Metafile and free space a deleted one's traces")
+                            f"source storage is a live note; Metafile is a deleted note's ID, free space the text "
+                            f"of a deleted note or an older copy of a live one")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

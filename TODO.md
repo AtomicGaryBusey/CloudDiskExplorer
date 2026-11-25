@@ -158,9 +158,10 @@ Can be done alone, in this order (each needs the one before it only where said):
 5. (Done 2026-11-21.) **Fact versus inference** (C-118 15.2, 27042 8.2): an audit of the column lists and the notes
    of usb, burns, clock-changes, pcap, browser-history, mail, journal, recycle-bin, owner, xfs-deleted, tasks,
    explorer, shellbags and check-disk; the wording fixed, and the derived columns listed in evidence-handling.md
-   ("Recorded and derived"). Left: the notes of orphans, udf-history, f2fs/reiserfs, ext-journal, logfile, dedup,
-   sqlite, spotlight, biome, fsevents, tcc, persistence, installs, unified-log, text-log, packages, gdrive, sticky,
-   exif, doc-meta, search-index and the GUI's own strings were not audited; a per-column recorded/derived flag in
+   ("Recorded and derived"). Done 2026-11-25: the rest of the analyses and the GUI's own strings audited, 18
+   wordings hedged (CHANGELOG). Left of it: dedup's `deleted` status value (its note hedges it; a new value would
+   change what clients match); whether a receipt's .bom carries install-time dates (the wording no longer says);
+   the help modules (mp4meta's comments) read only for their output strings; a per-column recorded/derived flag in
    the output itself belongs with item 6's register. Unverified: whether Linux sets an XFS inode's ctime when it
    frees it, or only at the last unlink (the wording now says which is not checked); whether Windows before 11
    hashes task files the same way.

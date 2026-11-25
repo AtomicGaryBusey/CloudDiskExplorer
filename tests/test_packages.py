@@ -103,12 +103,12 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     first, dependency, installer, upgrade = apt
     assert (first["package"], first["commandline"], first["requested_by"], first["time"]) == (
         "eggdrop", "apt-get install eggdrop", "alice (1000)", "2016-05-04T15:44:58Z")
-    assert dependency["note"] == ("installed as a dependency (automatic); by a command typed by hand (apt's command "
-                                  "line), not the installer's")
+    assert dependency["note"] == ("installed as a dependency (automatic); by a command run outside the installer "
+                                  "(apt's command line: typed by hand, or run by a script)")
     assert installer["note"] is None and "typed by hand" not in (upgrade["note"] or "")
     # The cdexp MCP server's round 29: the installs typed by hand, listed with how long after the installer
-    (said,) = [n for n in result.notes if "typed by hand" in n]
-    assert said.startswith("1 install command(s) typed by hand") and "installer's last ran 2016-04-03T16:06:12Z" in said
+    (said,) = [n for n in result.notes if "run outside the installer, by hand or by a script" in n]
+    assert said.startswith("1 install command(s) run outside the installer") and "installer's last ran 2016-04-03T16:06:12Z" in said
     assert "2016-05-04T15:44:58Z `apt-get install eggdrop` (by alice (1000)), 31 days after the installer: eggdrop, " \
            "eggdrop-data" in said
     assert result.summary["installs_by_hand"] == 1

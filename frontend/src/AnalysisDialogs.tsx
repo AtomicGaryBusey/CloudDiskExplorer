@@ -145,7 +145,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "dedup", label: "Deduplication…", icon: <DocumentSearch16Regular />, hint: "cdexp dedup: every stream in the Data Deduplication chunk store and the files that name it; streams no file names (deleted or rewritten files, until garbage collection) are rebuilt" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "udf-history", label: "Earlier directory versions…", icon: <History16Regular />, hint: "cdexp udf-history: files and folders earlier versions of the UDF directories still name (write-once and VAT discs keep them): deleted and renamed ones, with their data (reads the whole volume)" },
-  { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories deleted with their parent, found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
+  { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories no live directory names any more (deleted with their parent, or left by a reformat), found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
   { kind: "recycle-bin", label: "Recycle Bin…", icon: <History16Regular />, hint: "cdexp recycle-bin: the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): each deleted item's original path, when it was deleted, its size, and whether the item is still there" },
   { kind: "owner", label: "Owner of offsets…", icon: <DocumentSearch16Regular />, hint: "cdexp owner: which file's data is at each byte offset (the entry, the stream and the offset within it; deleted entries too); reads every file's location once" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
@@ -176,7 +176,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "ds-store", label: ".DS_Store files…", icon: <DocumentSearch16Regular />, hint: "cdexp ds-store: the items the Finder recorded in each folder (often since deleted or moved), their recorded times, sizes, comments and Trash put-back places" },
   { group: "macOS", kind: "recent", label: "Recent items…", icon: <History16Regular />, hint: "cdexp recent: each user's recent apps, documents, servers and folders, each app's Open Recent, the Finder sidebar and tags, with where each item was" },
   { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time; or the files a package installed, compared with the volume" },
-  { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, last run); login items, records of removed jobs, and login hooks" },
+  { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, its last-used time); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
@@ -1078,7 +1078,7 @@ export function AnalysisDialog({
               {kind === "doc-meta" && (
                 <>
                   <Checkbox checked={byContent} onChange={(_, d) => setByContent(!!d.checked)}
-                            label="Under the folders named, also documents renamed to hide them, found by their first bytes (--by-content)" />
+                            label="Under the folders named, also documents under names that are not a document's (renamed, perhaps to hide them), found by their first bytes (--by-content)" />
                   <Checkbox checked={recovered} onChange={(_, d) => setRecovered(!!d.checked)}
                             label="Also the documents this volume's recovery finds: fat-orphans, udf-history or ext-deleted (--recovered)" />
                 </>

@@ -99,7 +99,8 @@ def test_a_photo_with_gps():
     assert p.longitude_dms.startswith("28° 17' 6\" E (28/1 17/1 ")
     assert (p.altitude, p.gps_time, p.map_datum) == (1250.5, "2024-05-01T07:59:57.500Z", "WGS-84")
     assert (p.orientation, p.width, p.height) == ("6 (Rotated 90 CW)", 6000, 4000)
-    assert any("DateTimeDigitized, DateTime: the camera's local clock, no offset recorded" in n for n in p.notes)
+    assert any("DateTimeDigitized, DateTime: the writer's local clock (the camera's, or the software that saved it), "
+               "no offset recorded" in n for n in p.notes)
     assert not p.datetime_digitized.endswith("Z")
 
 
@@ -303,8 +304,8 @@ def test_gps_edit_signs():
            (0x0004, RATIONAL, [(23, 1), (0, 1), (0, 1)])]
     signs = _read(jpeg(tiff(ifd0, exif_ifd, gps))).gps_edit_signs
     assert signs[0].startswith("the position is in whole degrees (-16, 23)")
-    assert signs[1] == "no GPS time: a receiver's fix records one"
-    assert signs[2] == ("changed after it was taken: DateTime 2021-04-29T15:33:32 is 12 min 49 s after "
+    assert signs[1] == "no GPS time: a receiver's fix usually records one"
+    assert signs[2] == ("likely saved again after it was taken: DateTime 2021-04-29T15:33:32 is 12 min 49 s after "
                         "DateTimeOriginal 2021-04-29T15:20:43, saved by GIMP 2.10.18")
 
 

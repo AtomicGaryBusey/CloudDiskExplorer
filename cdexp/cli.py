@@ -2589,7 +2589,8 @@ def _exif_fields(session, row, file_type: str | None = None, opened=None) -> lis
     if photo.datetime_original:
         local = "DateTimeOriginal" in photo.local_times
         fields.append(("taken (EXIF DateTimeOriginal)", photo.datetime_original +
-                       ("  (the camera's local clock, no offset recorded)" if local else "")))
+                       ("  (the writer's local clock, the camera's or the software's, no offset "
+                        "recorded)" if local else "")))
     return fields
 
 
@@ -7175,7 +7176,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("exif", cmd_exif, "EXIF and GPS from photos: one row per file (camera make and model, software, "
                                        "when it was taken, digitized and changed, GPS latitude and longitude in "
                                        "decimal degrees, altitude, GPS time in UTC, map datum, orientation, size); "
-                                       "times without an offset are the camera's local clock")
+                                       "times without an offset are the writer's local clock (the camera's or the "
+                                       "software's)")
     p.add_argument("path", nargs="*", metavar="PATH", help="an image file, or a folder for every image under it (by "
                                                            "extension, or by its first bytes), deleted ones too "
                                                            "(default: every file the index has named as an image)")

@@ -140,7 +140,8 @@ def read(fh, notes: list, with_text: bool = True):
     if state is None:
         raise ValueError("not an ESE database (no 0x89abcdef signature)")
     if state == 2:
-        notes.append("the database was not shut down cleanly (Windows Search was running): read as its pages are; "
+        notes.append("the database was not shut down cleanly (likely Windows Search was running when the image was "
+                     "taken, or it stopped without closing the database): read as its pages are; "
                      "changes held only in its transaction logs (MSS*.log) are not applied")
     fh.seek(0)
     db = ESE(fh)

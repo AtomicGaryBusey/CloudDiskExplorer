@@ -2,6 +2,20 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Fact and inference: the rest of the analyses and the GUI (2026-11-25)
+- **A second audit** (ISO/IEC 27042 8.2, FSR-C-118 15.2) of the analyses the first left out, and of the GUI's own
+  text, found inferences worded as facts. Now hedged as the evidence allows: `packages`' installs "typed by hand"
+  (a script writes the same line: "run outside the installer, by hand or by a script"; the summary key stays
+  `installs_by_hand`); `exif`'s "changed after it was taken" ("likely saved again") and the camera's clock (the
+  writer's: the camera's or the software that saved it); `sqlite`'s and `google-drive`'s deleted rows (an update
+  leaves old cells too); `spotlight`'s deleted files (or moved off the volume); Windows Search's dirty database
+  (likely running, or stopped without closing it); `sticky-notes`' Metafile and free-space traces; a directory's
+  unnamed `$DATA` (most likely written by editing the MFT); `fat-orphans`' cause (or left by a reformat) and an
+  overwritten FAT (or damage); `persistence`'s `last_used`; `doc-meta`'s `editing_time`; `installs`' bill of
+  materials; Google Drive's "shared" (the client logged a share); and the GUI's hints for SetFileShortName and
+  TxF. The derived columns are added to evidence-handling.md's "Recorded and derived". `dedup`'s `deleted` status
+  is left as it is: its note says it means deleted or rewritten.
+
 ### Validation: three more functions, ground truth, and repeatability (2026-11-25)
 - **Three more validation reports** (`cdexp validation`): deleted files on exFAT, XFS and UDF (`deleted`); AFF,
   AFF4, VMDK, qcow2, DMG and Ex01 images against an independent writer's or reader's hashes, or the image's own
