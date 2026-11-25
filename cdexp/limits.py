@@ -58,7 +58,8 @@ KNOWN: list[Limit] = [
           "a note on each ReFS 1.x volume: \"ReFS 1.N: block reference counts are not read\"",
           "tests/test_refs1x.py::test_the_volume_says_its_reference_counts_are_not_read"),
     Limit("cloud-placeholder", "NTFS", "a cloud files placeholder (OneDrive and others) has no contents on the disk",
-          "reading it: \"cloud files placeholder: the contents are not on this disk\"", None, _UNTRACED),
+          "reading it: \"cloud files placeholder: the contents are not on this disk\"",
+          "tests/test_limits_reported.py::test_cloud_placeholder_is_refused_not_read_as_zeros", _UNTRACED),
     Limit("cdi-not-read", "optical images", "DiscJuggler CDI images are not read",
           "refused by its trailer: \"a DiscJuggler CDI image (version N): CDI images are not read\"",
           "tests/test_rawcd.py::test_a_discjuggler_cdi_image_is_refused_by_name"),
@@ -78,9 +79,11 @@ KNOWN: list[Limit] = [
           "client's databases", "a note naming its folders: \"Drive for desktop (DriveFS) is not read, and its "
           "folder is here: ...\"", "tests/test_gdrive.py::test_a_drive_for_desktop_folder_is_named_as_not_read"),
     Limit("rpm-berkeleydb", "packages", "rpm's Berkeley DB package database is not read (rpmdb.sqlite is)",
-          "a problem: \"rpm's Berkeley DB package database is not read\"", None),
+          "a problem: \"rpm's Berkeley DB package database is not read\"",
+          "tests/test_limits_reported.py::test_rpm_berkeley_db_is_a_problem_not_silence"),
     Limit("qcow-external-data", "qcow2 images", "external data files and subclusters are not read",
-          "refused, naming the feature: \"...: not read\"", None),
+          "refused, naming the feature: \"...: not read\"",
+          "tests/test_limits_reported.py::test_qcow2_external_data_and_subclusters_are_refused_by_name"),
     # Where reading rests on something it cannot check
     Limit("spaces-mirror-copy", "Storage Spaces", "a mirror is read from its lowest-numbered copy; one imaged during a "
           "repair may be stale there", "only by check-disk: \"mirror copies differ (Storage Spaces; reads use the "
@@ -99,7 +102,8 @@ KNOWN: list[Limit] = [
           "the recovery column: \"partly reallocated: N of M blocks are in use now\"",
           "tests/test_ext_journal.py::test_reallocated_blocks_are_said_to_be_in_use", "a91f4c88"),
     Limit("reiser-f2fs-live-overlap", "reiserfs-deleted, f2fs-deleted", "a deleted file's blocks may be held by a "
-          "live file", "the live_overlap column, and a note", None),
+          "live file", "the live_overlap column, and a note",
+          "tests/test_limits_reported.py::test_a_deleted_files_blocks_held_by_a_live_file_are_said"),
     Limit("macos-wifi-unchecked", "network (macOS)", "the remembered Wi-Fi networks' names are checked against "
           "networksetup on a real Mac (macOS 27.2.1); their times, access points, places and private MAC addresses "
           "are read by key name, and no Apple tool shows them to check against", "a note: \"Wi-Fi networks: the "

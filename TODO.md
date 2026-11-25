@@ -30,9 +30,8 @@ to CHANGELOG, and its line here says so.
    before and after.
 7. (Done 2026-11-25.) **Release: functions that import inside their body** (CHANGELOG). Left: a module
    imported by code a test runs in a subprocess (the tracer does not see that code at all).
-8. **Limits with no test.** From standards item 6: cloud-placeholder, rpm-berkeleydb, qcow-external-data and
-   reiser-f2fs-live-overlap. Done when each has a test that meets the limit and sees the report. Check: the test
-   fails with the report removed.
+8. (Done 2026-11-25.) **Limits with no test**: all four have one (CHANGELOG). The live-overlap test uses
+   made-up runs: no fixture has a deleted file whose blocks a live file holds.
 9. (Done 2026-11-25.) **The black-box agent's A5 and A6**: answered in cli.md (checked against the code: `cp`
    with one path missing copied nothing and made no folder).
 10. **The GUI's About box shows a dirty build.** From standards item 1. Done when `.dirty` shows there as in
@@ -208,8 +207,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    hashes task files the same way.
 6. (Done 2026-11-22: `cdexp limits`, `GET /api/limits`, `cdexp/limits.py`; the recycle-bin shadow-copy and bin-name
    caps now noted when met; 2026-11-22: the eight limits not reported at the time now are, each with a test.)
-   Left, the register's own lists: spaces-mirror-copy is said only by check-disk; reports with no test
-   (cloud-placeholder, rpm-berkeleydb, qcow-external-data, reiser-f2fs-live-overlap). refs-compression is said per
+   Left, the register's own lists: spaces-mirror-copy is said only by check-disk. (Every reported limit has a
+   test since 2026-11-25.) refs-compression is said per
    volume (3.9 and later), not per file: how ReFS marks a compressed file is not known without such a volume. The 533 caps are listed, not each checked for a note when met: most are bounds
    against hostile input, but any that cuts real output short silently belongs in KNOWN.
 7. (Done 2026-11-22: `cdexp validation`, `GET /api/validation`, `cdexp/validation.py`; ten functions, 43

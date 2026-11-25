@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The limits register: every reported limit has a test (2026-11-25)
+- The four limits whose report no test showed now each have one (tests/test_limits_reported.py), named in the
+  register: a cloud files placeholder is refused, not read as zeros (a hydrated one reads as usual); rpm's
+  Berkeley DB is a problem in `packages`' notes; a qcow2 naming an external data file or extended L2 entries is
+  refused by name; and a deleted ReiserFS or F2FS file's runs that a live file holds are flagged (`live_overlap`).
+  Removing the rpm or qcow2 report fails its test.
+
 ### Releases: a module imported inside a function that ran is attributed (2026-11-25)
 - **A constants-only change to a module imported inside a function counts against the functions whose tests ran
   that function** (`release.function_imports`): the code map names each code object a function's tests ran by
