@@ -176,7 +176,8 @@ bracketed placeholders, and have counsel decide what the case needs. See [the CL
 `cdexp validation --run --output-dir DIR` reruns those tests on your platform and writes one report per function:
 the build, the platform, each requirement's expected and actual result, the anomalies, and false positive and
 negative rates where a test records ground truth. Use the reports to verify, on your own machine, the build you
-will use. They are not your laboratory's validation. Most of the tests are the developers' own. The independent
+will use; run them twice and compare the runs with `cdexp validation --compare` for repeatability. They are not
+your laboratory's validation. Most of the tests are the developers' own. The independent
 ones (`tests/blackbox`) were written from the requirements and the documentation by an AI agent of the same family
 the developers use, so they are independent in how they were written, not in who wrote them. The test data is small
 and mostly synthetic, and the verdict says only whether the listed requirements were met. Whether the method is fit

@@ -1073,7 +1073,8 @@ cdexp limits [--caps] [--format text|json]
 
 Each function's requirements, the result each one expects, and the tests that check it (ISO/IEC 27041 5.8.3):
 E01 images, VHD and VHDX images, hash-set matching, grep, FAT deleted files, ext4/XFS/NTFS listing, export,
-registry hives, SQLite records and timelines. It also lists the functions that have no report yet. `GET /api/validation`
+registry hives, SQLite records, timelines, deleted files on exFAT, XFS and UDF, the other image formats (AFF,
+AFF4, VMDK, qcow2, DMG, Ex01), and YARA and free-space search. It also lists the functions that have no report yet. `GET /api/validation`
 serves the same list.
 
 `--run` runs those tests and writes one validation report per function into `--output-dir`. It needs a source
@@ -1085,8 +1086,8 @@ checkout with the `[dev]` extra, because the tests are not installed with the pa
 - each requirement with its expected result, its actual result per test, and whether its output is a fact or an
   interpretation;
 - the anomalies (each failed or skipped case, with pytest's reason);
-- false positive and false negative counts and rates, where a test records ground truth (hash sets, FAT deletions,
-  SQLite freelist rows, the listing manifest). Elsewhere it says "not measured": no rate is invented;
+- false positive and false negative counts and rates, where a test records ground truth (hash sets, FAT, exFAT and
+  XFS deletions, SQLite freelist rows, the listing manifest, free-space search hits). Elsewhere it says "not measured": no rate is invented;
 - ILAC G19's characteristics (accuracy, repeatability, reproducibility, robustness, limit of detection), with
   "not assessed" where no test bears on one;
 - the function's limits from `cdexp limits`.
@@ -1101,9 +1102,15 @@ and `not met` when one failed or did not run. `index.json` lists the reports wit
 developers' own, and every report says so: a lab reruns the reports on its own platform to verify them, and does
 not treat them as its own validation.
 
+`--compare RUN RUN [...]` compares the output folders of two or more runs: each requirement's status, each test's
+outcome and cases, and each ground-truth count. Runs of the same build on the same platform make it a repeatability
+check; another build or platform makes it a reproducibility one, and the answer says which. It exits 1 when the runs
+differ, and lists each difference.
+
 ```
 cdexp validation [--function ID ...] [--format text|json]
 cdexp validation --run --output-dir DIR [--function ID ...] [--temp DIR] [--format text|json]
+cdexp validation --compare RUN RUN [...] [--format text|json]
 ```
 
 ### reproduce

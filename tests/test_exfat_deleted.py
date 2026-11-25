@@ -30,11 +30,15 @@ def _paths(capsys, image, *extra) -> list:
             if "  /" in line and "/._" not in line]
 
 
-def test_a_deleted_tree_is_entered_and_read(env, image, capsysbinary):
+def test_a_deleted_tree_is_entered_and_read(env, image, capsysbinary, record_property):
+    from cdexp import validation
+
     cli.main(["find", str(image), "*", "--deleted-only"])
     found = [line.split("  /", 1)[1].rsplit("  @", 1)[0] for line in capsysbinary.readouterr().out.decode().splitlines()
              if "  /" in line and "/._" not in line]
-    assert found == ["gone dir", "gone dir/a gone file.txt", "gone dir/inner", "gone dir/inner/deep.txt", "moving dir"]
+    want = ["gone dir", "gone dir/a gone file.txt", "gone dir/inner", "gone dir/inner/deep.txt", "moving dir"]
+    validation.record(record_property, "deleted names found against the names deleted", set(want), set(found))
+    assert found == want
     cli.main(["cat", str(image), "/gone dir/a gone file.txt"])
     cli.main(["cat", str(image), "/gone dir/inner/deep.txt"])
     assert capsysbinary.readouterr().out == b"gone file contents\ninner\n"

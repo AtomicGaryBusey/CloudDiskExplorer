@@ -47,12 +47,17 @@ def _session(data):
                                                               is_contiguous=True), disk=None, index=None)
 
 
-def test_free_blocks_only_in_both_encodings(planted):
+def test_free_blocks_only_in_both_encodings(planted, record_property):
+    from cdexp import validation
+
     data, bs, start, across, live = planted
     opts = types.SimpleNamespace(text=[SECRET], hex=[], ignore_case=True, max_bytes=None)
     result = ops.run_free_search(_session(data), opts, lambda m: None)
     hits = sorted((h["offset"], h["encoding"]) for h in result.rows)
-    assert hits == [(start * bs + 100, "utf-8"), ((start + 1) * bs + 7, "utf-16le"), (across, "utf-8")]
+    want = [(start * bs + 100, "utf-8"), ((start + 1) * bs + 7, "utf-16le"), (across, "utf-8")]
+    validation.record(record_property, "hits in free blocks against the copies planted there (a live block's copy "
+                      "is not one)", set(want), set(hits))
+    assert hits == want
     assert not any(live * bs <= offset < (live + 1) * bs for offset, _ in hits)      # the live file's block: not read
     first = next(h for h in ops.run_free_search(_session(data), opts, lambda m: None).rows)
     assert first["block"] == start and first["disk_offset"] == 1048576 + start * bs + 100

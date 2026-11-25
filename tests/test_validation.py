@@ -151,3 +151,40 @@ def test_the_independent_tests_are_mapped_by_the_requirements_they_name():
     sqlite = next(f for f in published["functions"] if f["id"] == "sqlite")
     assert all(r["independent_tests"] for r in sqlite["requirements"])
     assert "independent test: tests/blackbox/" in validation.text({"sqlite"})
+
+
+def _run_folder(folder: Path, found: int = 5, build_version: str = "1.0", status: str = "passed") -> Path:
+    folder.mkdir()
+    report = {"function": "deleted", "build": {"version": build_version}, "platform": {"system": "Darwin"},
+              "requirements": [{"id": "deleted-1", "status": status, "tests": [
+                  {"test": "tests/t.py::test_a", "status": status, "cases": 1, "passed": int(status == "passed"),
+                   "failed": int(status == "failed"), "skipped": 0,
+                   "ground_truth": [{"what": "names", "case": "tests/t.py::test_a", "expected": 5, "found": found,
+                                     "false_positives": 0, "false_negatives": 5 - found}]}]}]}
+    (folder / "validation-deleted.json").write_text(json.dumps(report), encoding="utf-8")
+    return folder
+
+
+def test_two_runs_are_compared_for_repeatability_or_reproducibility(tmp_path, capsys):
+    """ILAC G19 3.10's repeatability: the same reports run twice on one build and platform give the same outcomes
+    and ground-truth counts (cdexp validation --compare). Another build makes it a reproducibility comparison."""
+    a, b = _run_folder(tmp_path / "a"), _run_folder(tmp_path / "b")
+    same = validation.compare([a, b])
+    assert same["same"] and same["kind"] == ["repeatability"] and same["compared"] == 2
+    c = _run_folder(tmp_path / "c", found=4)
+    differ = validation.compare([a, c])
+    assert not differ["same"] and [d["test"] for d in differ["differences"]] == ["tests/t.py::test_a"]
+    assert differ["differences"][0]["first"]["ground_truth"][0][3] == 5
+    assert differ["differences"][0]["this"]["ground_truth"][0][3] == 4
+    assert validation.compare([a, _run_folder(tmp_path / "d", build_version="1.1")])["kind"] == ["reproducibility"]
+    failed = validation.compare([a, _run_folder(tmp_path / "e", status="failed")])
+    assert {d["requirement"] for d in failed["differences"]} == {"deleted-1"} and len(failed["differences"]) == 2
+    cli.main(["validation", "--compare", str(a), str(b)])
+    assert "the same in every run" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["validation", "--compare", str(a), str(c)])
+    assert stopped.value.code == 1 and "1 difference(s)" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="two or more runs"):
+        cli.main(["validation", "--compare", str(a)])
+    with pytest.raises(SystemExit, match="no validation-"):
+        cli.main(["validation", "--compare", str(a), str(tmp_path)])

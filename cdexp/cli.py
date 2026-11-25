@@ -2097,6 +2097,27 @@ def cmd_limits(args):
 
 def cmd_validation(args):
     from . import validation
+    if args.compare:
+        if args.run or args.function or args.output_dir or args.temp:
+            raise SystemExit("--compare takes only the runs' folders (and --format)")
+        if len(args.compare) < 2:
+            raise SystemExit("--compare needs two or more runs")
+        try:
+            found = validation.compare(args.compare)
+        except (ValueError, OSError, KeyError) as exc:
+            raise SystemExit(f"--compare: {exc}")
+        if args.format == "json":
+            print(json.dumps(found, indent=2, default=str))
+        else:
+            print(f"{found['compared']} requirement and test outcomes compared ({', '.join(found['kind'])}): "
+                  + ("the same in every run" if found["same"] else f"{len(found['differences'])} difference(s)"))
+            for d in found["differences"]:
+                what = d.get("difference") or f"{d.get('first')} -> {d.get('this')}"
+                where = " ".join(x for x in (d["function"], d.get("requirement"), d.get("test")) if x)
+                print(f"  {d['run']}: {where}: {what}")
+        if not found["same"]:
+            raise SystemExit(1)
+        return
     if not args.run:
         if args.output_dir or args.temp:
             raise SystemExit("--output-dir and --temp go with --run")
@@ -6363,6 +6384,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--function", action="append", metavar="ID", help="only this function (repeatable)")
     p.add_argument("--output-dir", type=Path, help="where --run writes the reports (required with --run)")
     p.add_argument("--temp", type=Path, help="the folder the tests' temporary files go under (default: the system's)")
+    p.add_argument("--compare", nargs="+", type=Path, metavar="RUN",
+                   help="compare two or more --run output folders: repeatability (same build and platform) or "
+                        "reproducibility; exit status 1 when they differ")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_validation)
 

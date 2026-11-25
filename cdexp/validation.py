@@ -63,8 +63,8 @@ class Function:
 
 CHARACTERISTICS = ("accuracy", "repeatability", "reproducibility", "robustness", "limit_of_detection")
 _NOT_ASSESSED = "not assessed"
-_REPEAT = ("not assessed by one run: rerun the report and compare the actual results (the tests use fixed data, "
-           "no clock or random input unless seeded)")
+_REPEAT = ("not assessed by one run: run the reports again and compare the two runs (cdexp validation --compare "
+           "RUN RUN; the tests use fixed data, no clock or random input unless seeded)")
 _REPRODUCE = ("not assessed: the same tests on Linux, macOS and Windows are standards item 8 (the per-platform "
               "differences known are in docs/platforms.md)")
 
@@ -319,15 +319,119 @@ FUNCTIONS: list[Function] = [
         ),
         {"accuracy": "timeline-2 runs Sleuth Kit's mactime on the output where it is installed"},
     ),
+    Function(
+        "deleted", "Deleted files on exFAT, XFS and UDF", "find --deleted-only, ls and cat on exFAT; xfs-deleted; "
+        "udf-history",
+        "deleted entries listed and their data read where the file system still holds it: exFAT's deleted directory "
+        "entries and trees, XFS's freed inodes with their extents, UDF's earlier directory versions on a disc",
+        "FAT (its own function, above), NTFS, ext, ReiserFS, F2FS, JFFS2, QNX and ReFS (their own tests, no report "
+        "yet); SWGDE's fragmented and partly overwritten cases are not each present; disks larger than the fixtures",
+        "an exFAT image macOS wrote and then deleted a tree on (tests/fixtures/exfat-deleted-dirs.img.gz); an XFS "
+        "volume Linux wrote and deleted files on, with each file's inode, extents and SHA-256 taken before the "
+        "delete (xfs-deleted.json); a UDF disc with folders deleted and renamed between sessions",
+        (
+            Requirement("deleted-1", "List an exFAT volume's deleted tree and read its files",
+                        "the five deleted names, and each deleted file's bytes as written",
+                        ("tests/test_exfat_deleted.py::test_a_deleted_tree_is_entered_and_read",)),
+            Requirement("deleted-2", "Do not read a deleted exFAT file whose clusters are in use again",
+                        "its contents are refused, and why is said",
+                        ("tests/test_exfat_deleted.py::"
+                         "test_a_deleted_file_whose_clusters_are_in_use_again_is_not_read",)),
+            Requirement("deleted-3", "Find XFS's deleted files with their extents and data",
+                        "every file deleted is found with the extents and SHA-256 it had before the delete; a file "
+                        "made and deleted within one mount is not invented",
+                        ("tests/test_xfs_deleted.py::test_the_deleted_files_and_their_data",)),
+            Requirement("deleted-4", "Recover a UDF disc's deleted and renamed folders",
+                        "the five folders of earlier sessions, 17 files, the earlier names, and a file's data runs "
+                        "and SHA-256", ("tests/test_udf_history.py::test_deleted_and_renamed_folders_come_back",),
+                        output="interpretation"),
+        ),
+        {"accuracy": "deleted-1 and deleted-3 record their ground truth: names and files found against those deleted",
+         "robustness": "deleted-2: a file whose clusters were reused is refused, not read as other data",
+         "limit_of_detection": "deleted-3: a file made and deleted within one mount leaves nothing on XFS and is not "
+                               "found"},
+    ),
+    Function(
+        "images", "Other image formats: AFF, AFF4, VMDK, qcow2, DMG and Ex01", "every command on such an image",
+        "the bytes of the disk each format holds, against an independent reader or the hashes the image stores",
+        "AFF4 Canonical Reference Images (their tests need the images' folder: CDEXP_AFF4_REFERENCE); encrypted "
+        "AFF and Ex01; DMG's encrypted forms; images over the fixtures' size",
+        "AFF: Digital Corpora's ntfs1-gen0.aff (aimage, afflib 3.2.4) and its stored MD5, SHA-1 and SHA-256; AFF4: "
+        "containers pyaff4 0.34 wrote; VMDK and qcow2: images qemu-img made, against qemu-img's reading; DMG: "
+        "images hdiutil made from known files; Ex01: sets libewf's ewfacquire wrote, against the SHA-256 of what "
+        "was acquired",
+        (
+            Requirement("images-1", "AFF: read the disk and verify its stored hashes",
+                        "check-image's MD5, SHA-1 and SHA-256 checks match; an NTFS volume is found",
+                        ("tests/test_aff.py::test_digital_corpora_ntfs1_gen0",)),
+            Requirement("images-2", "AFF: a page that does not decompress is an error, not other bytes",
+                        "an error naming the page",
+                        ("tests/test_aff.py::test_a_page_that_does_not_decompress_is_an_error_not_other_bytes",)),
+            Requirement("images-3", "AFF4: read the disk pyaff4 wrote",
+                        "the SHA-256 and size pyaff4 was given, symbolic streams and zero runs included",
+                        ("tests/test_aff4.py::test_containers_pyaff4_wrote",)),
+            Requirement("images-4", "AFF4: a damaged chunk is an error and a check-image finding",
+                        "an error, and check-image names it",
+                        ("tests/test_aff4.py::test_a_damaged_chunk_is_an_error_and_a_check_image_finding",)),
+            Requirement("images-5", "VMDK: read descriptors, extents and snapshot chains as qemu-img reads them",
+                        "each disk's SHA-256 and size as qemu-img gives them",
+                        ("tests/test_vmdk.py::test_descriptors_extents_and_snapshot_chains_read_as_qemu_reads_them",)),
+            Requirement("images-6", "VMDK: a damaged extent is an error, not wrong data",
+                        "errors, never other bytes",
+                        ("tests/test_vmdk.py::test_damaged_extents_are_errors_not_wrong_data",)),
+            Requirement("images-7", "qcow2: read images as qemu-img reads them",
+                        "each image's SHA-256 and size as qemu-img gives them",
+                        ("tests/test_qcow.py::test_images_read_as_qemu_reads_them",)),
+            Requirement("images-8", "qcow2: a missing backing file is refused, not read as zeros",
+                        "refused with the file's name",
+                        ("tests/test_qcow.py::test_a_missing_backing_file_is_refused_not_zeros",)),
+            Requirement("images-9", "DMG: every file reads back from each compression kind",
+                        "each known file's bytes, from every kind of chunk",
+                        ("tests/test_dmg.py::test_every_file_reads_back",)),
+            Requirement("images-10", "Ex01: read each set as it was acquired",
+                        "each disk's SHA-256 and size as acquired, and the MD5 and SHA-1 the set stores",
+                        ("tests/test_ex01.py::test_each_set_reads_as_it_was_made",)),
+            Requirement("images-11", "Ex01: damage is an error, never other bytes",
+                        "errors", ("tests/test_ex01.py::test_damage_is_an_error_never_other_bytes",)),
+        ),
+        {"accuracy": "images-3, -5, -7 and -10 against an independent writer's or reader's hashes; images-1 against "
+                     "the hashes the image stores",
+         "robustness": "images-2, -4, -6, -8 and -11: damage and missing parts are errors, never other bytes"},
+    ),
+    Function(
+        "search", "Content search: YARA rules and free-space search", "yara, free-search",
+        "YARA rules over the volume's files (yara-x), with each match's offsets; a text or byte search of an ext "
+        "volume's free blocks only, in UTF-8 and UTF-16LE",
+        "YARA's own rule engine (yara-x's); free-search on file systems other than ext; volumes larger than the "
+        "fixtures",
+        "files written with known contents and rules matching some of them; an ext volume with a phrase planted in "
+        "free blocks (one across a block edge, one in UTF-16LE) and in a live file's block",
+        (
+            Requirement("search-1", "Report each file each rule matches, with the match's offset",
+                        "the five (file, rule) pairs, with offsets, tags and meta; unreadable files counted",
+                        ("tests/test_yara.py::test_the_yara_command",)),
+            Requirement("search-2", "Rules that do not compile or are missing are refused",
+                        "an error naming the rule file",
+                        ("tests/test_yara.py::test_rules_that_do_not_compile_or_are_missing",)),
+            Requirement("search-3", "Find a phrase in free blocks only, in both encodings and across a block edge",
+                        "the three planted copies in free blocks; not the one in a live file's block",
+                        ("tests/test_freesearch.py::test_free_blocks_only_in_both_encodings",)),
+            Requirement("search-4", "A match across the edge of two read windows is found once",
+                        "one hit", ("tests/test_freesearch.py::"
+                                    "test_windows_split_a_long_run_and_still_find_a_match_across",)),
+        ),
+        {"accuracy": "search-3 records its ground truth: hits against the copies planted in free blocks",
+         "limit_of_detection": "search-3: a phrase that crosses a block edge is found"},
+    ),
 ]
 
 NOT_COVERED: list[tuple[str, str]] = [
-    ("Deleted file recovery on NTFS, exFAT, ext, XFS, ReiserFS, F2FS, UDF, JFFS2, QNX and ReFS",
+    ("Deleted file recovery on NTFS, ext, ReiserFS, F2FS, JFFS2, QNX and ReFS (exFAT, XFS and UDF: `deleted`)",
      "tests exist per file system; no report collects them, and SWGDE's contiguous, fragmented and partly "
      "overwritten cases are not each present"),
-    ("Carving (free-search, carved regions)", "no report; published carving test images need the owner"),
-    ("YARA and free-space search", "no report"),
-    ("Other image formats (AFF, AFF4, VMDK, qcow2, DMG, Ex01) and check-image on them", "tests exist; no report"),
+    ("Carving (carved regions, sqlite and pst carving beyond sqlite-3)",
+     "no report; published carving test images need the owner"),
+    ("Image formats not in `images`: Lx01, L01, AD1, sparse bundles, Parallels, VDI", "tests exist; no report"),
     ("Cloud snapshot access (Azure, EBS, GCP)", "integration procedures in docs/testing.md; no report"),
     ("The artifact analyses (usb, browser-history, mail, tasks and the rest)", "tests exist; no report"),
 ]
@@ -737,6 +841,49 @@ def select(ids: list[str] | None) -> list[Function]:
     return [by_id[i] for i in ids]
 
 
+def _outcomes(folder: Path) -> tuple[dict, dict]:
+    """A run's reports, as compared: {(function, requirement, test): what it gave}, and the run's build and platform."""
+    found, where = {}, {}
+    for path in sorted(Path(folder).glob("validation-*.json")):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        where[report["function"]] = {"build": report.get("build"), "platform": report.get("platform")}
+        for requirement in report["requirements"]:
+            found[(report["function"], requirement["id"], None)] = {"status": requirement["status"]}
+            for test in requirement["tests"]:
+                found[(report["function"], requirement["id"], test["test"])] = {
+                    k: test[k] for k in ("status", "cases", "passed", "failed", "skipped")} | {
+                    "ground_truth": sorted((g["what"], g["case"], g["expected"], g["found"], g["false_positives"],
+                                            g["false_negatives"]) for g in test.get("ground_truth", []))}
+    return found, where
+
+
+def compare(runs: list[Path]) -> dict:
+    """Two or more runs' reports (cdexp validation --run) compared: each requirement's status, each test's outcome
+    and cases, and each ground-truth count. The same build on the same platform is a repeatability check (ILAC G19
+    3.10); other builds or platforms make it a reproducibility one, and the answer says which."""
+    first, first_where = _outcomes(runs[0])
+    if not first:
+        raise ValueError(f"{runs[0]}: no validation-*.json reports")
+    differences, kinds = [], set()
+    for other in runs[1:]:
+        found, where = _outcomes(other)
+        if not found:
+            raise ValueError(f"{other}: no validation-*.json reports")
+        for function in sorted(set(first_where) | set(where)):
+            a, b = first_where.get(function), where.get(function)
+            if a is None or b is None:
+                differences.append({"run": str(other), "function": function,
+                                    "difference": f"only in {runs[0] if b is None else other}"})
+                continue
+            kinds.add("repeatability" if a == b else "reproducibility")
+        for key in sorted(set(first) | set(found), key=lambda k: tuple("" if x is None else x for x in k)):
+            if key[0] in first_where and key[0] in where and first.get(key) != found.get(key):
+                differences.append({"run": str(other), "function": key[0], "requirement": key[1], "test": key[2],
+                                    "first": first.get(key), "this": found.get(key)})
+    return {"runs": [str(r) for r in runs], "kind": sorted(kinds), "compared": len(first),
+            "same": not differences, "differences": differences}
+
+
 def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=print,
         code_map: Path | None = None) -> dict:
     """Run the cited tests and write one report per function into output_dir; returns the index.
@@ -749,6 +896,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     nodes = sorted({t for f in chosen for r in f.requirements for t in (*r.tests, *extra.get(r.id, []))})
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if temp is not None:
+        Path(temp).mkdir(parents=True, exist_ok=True)       # a --temp not made yet was a bare FileNotFoundError
     work = Path(tempfile.mkdtemp(prefix="cdexp-validation-", dir=temp))
     results_file = work / "results.json"
     code_file = work / "code.json"

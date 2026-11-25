@@ -28,12 +28,17 @@ def image(tmp_path_factory):
     return path
 
 
-def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys):
+def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, record_property):
     monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
     out = tmp_path / "out.json"
     cli.main(["xfs-deleted", str(image), "--format", "json", "-o", str(out)])
     rows = {r["inode"]: r for r in map(json.loads, out.read_text().splitlines()) if "inode" in r}
+    from cdexp import validation
+
+    deleted = {before["inode"] for before in MANIFEST.values()}       # the files the fixture's script deleted
+    validation.record(record_property, "deleted files found against the files deleted", deleted, set(rows) & deleted,
+                      false_positives=False)
     raw = image.read_bytes()
     for path, before in MANIFEST.items():
         row = rows[before["inode"]]

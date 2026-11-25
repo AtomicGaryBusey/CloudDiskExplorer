@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Validation: three more functions, ground truth, and repeatability (2026-11-25)
+- **Three more validation reports** (`cdexp validation`): deleted files on exFAT, XFS and UDF (`deleted`); AFF,
+  AFF4, VMDK, qcow2, DMG and Ex01 images against an independent writer's or reader's hashes, or the image's own
+  (`images`); and YARA rules and free-space search (`search`). 19 requirements; all met on macOS.
+- **More ground truth:** the exFAT and XFS deletion tests and the free-space search test record expected and found
+  counts, so their reports give false positive and negative counts.
+- **`cdexp validation --compare RUN RUN`** compares two or more runs' reports: each requirement's status, each test's
+  outcome and each ground-truth count, said to be a repeatability check (same build and platform) or a
+  reproducibility one; it exits 1 when they differ. Two runs of the three new reports gave the same 38 outcomes.
+- `--run --temp DIR` makes the folder when it does not exist (it failed with a bare FileNotFoundError).
+
 ### Results saved from the GUI carry their provenance (2026-11-25)
 - **Save as** saves `NAME.provenance.json` beside the results, as the CLI writes `OUTPUT.provenance.json` beside an
   `--output` file: the analysis, each volume it read, the job's times, the exact build, and the results' SHA-256

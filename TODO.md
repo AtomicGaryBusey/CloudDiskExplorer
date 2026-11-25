@@ -171,11 +171,13 @@ Can be done alone, in this order (each needs the one before it only where said):
    against hostile input, but any that cuts real output short silently belongs in KNOWN.
 7. (Done 2026-11-22: `cdexp validation`, `GET /api/validation`, `cdexp/validation.py`; ten functions, 43
    requirements; `--run` writes the reports.) Left:
-   - Reports for the functions in `NOT_COVERED`: deleted files on the other file systems, with SWGDE's contiguous,
-     fragmented and partly overwritten cases; carving; YARA and free-search; the other image formats; cloud
-     snapshot access; the artifact analyses.
-   - Ground-truth counts in more tests: only 4 record them.
-   - Repeatability: run the reports twice and compare.
+   - (Done 2026-11-25: `deleted` for exFAT, XFS and UDF, `images` for AFF, AFF4, VMDK, qcow2, DMG and Ex01,
+     `search` for YARA and free-search.) Reports for what is left in `NOT_COVERED`: deleted files on NTFS, ext,
+     ReiserFS, F2FS, JFFS2, QNX and ReFS, with SWGDE's contiguous, fragmented and partly overwritten cases;
+     carving; the remaining image formats; cloud snapshot access; the artifact analyses.
+   - Ground-truth counts in more tests: 7 record them (2026-11-25: exFAT and XFS deletions, free-search added).
+   - (Done 2026-11-25: `cdexp validation --compare`; two runs of the new reports gave the same 38 outcomes.)
+     Repeatability of the whole set, and across platforms (needs a Windows or Linux run).
    - Reproducibility across platforms (item 8).
    - The reports in CI on each release (the release process exists since 2026-11-23: `tools/release.py build`
      runs every report on the release commit; CI runs only by hand).
