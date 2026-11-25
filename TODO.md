@@ -73,8 +73,11 @@ case), and the messages and docs on private files say what each platform does (p
     the tests' own indexes and disks; in the product, open_space, build_index and the zone of record's other-volume
     indexes now close on failure or once read. Windows at c1978cc6: test_spaces 70 of 70 with no warning at all.
     test_dedup, test_refs_reader, test_gui and test_zone_of_record end with no unclosed disk or index file on the Mac
-    (close_opened in conftest.py). Left: HTTP client sockets and a subprocess pipe in test_gui (no file locked); the
-    other test files not yet run with -W default;
+    (close_opened in conftest.py), and on Windows at a18774b3 (all passed; test_spaces 70 of 70, no warning). That
+    run found 3 in-memory SQLite databases in test_zone_of_record, the GUI child's pipes in test_gui (read as
+    cp1252), and 44 GB (test_dedup) and 12 GB (test_refs_reader) of unpacked images left in temp: all fixed the same
+    day; on the Mac the five files leave 4.8 MB and only loopback sockets. Left: those HTTP client sockets (test_gui
+    5, test_refs_reader 1, no file locked); the other test files not yet run with -W default;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev

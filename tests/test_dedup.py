@@ -41,7 +41,8 @@ def _unpack(name: str, out):
 @pytest.fixture(scope="module")
 def images(tmp_path_factory):
     d = tmp_path_factory.mktemp("dedup")
-    return {v: _unpack(f"dedup-{v}.vhd.xz", d / f"dedup-{v}.vhd") for v in VERSIONS}
+    yield {v: _unpack(f"dedup-{v}.vhd.xz", d / f"dedup-{v}.vhd") for v in VERSIONS}
+    fixturecopy.remove(d, "dedup")   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.fixture
@@ -312,7 +313,8 @@ GONE = ("/gone.bin", "/gone-copy.bin", "/gone-text.txt", "/rewritten.bin")
 @pytest.fixture(scope="module")
 def orphan_images(tmp_path_factory):
     d = tmp_path_factory.mktemp("dedup-orphans")
-    return {v: _unpack(f"dedup-orphans-{v}.vhd.xz", d / f"dedup-orphans-{v}.vhd") for v in VERSIONS}
+    yield {v: _unpack(f"dedup-orphans-{v}.vhd.xz", d / f"dedup-orphans-{v}.vhd") for v in VERSIONS}
+    fixturecopy.remove(d, "dedup-orphans")   # tmp_path_factory's folders stay otherwise
 
 
 def _dedup_rows(image, capsys, *extra):
@@ -424,7 +426,8 @@ RECALL_MANIFESTS = {v: json.loads((FIXTURES / f"dedup-recall-{v}.json").read_tex
 @pytest.fixture(scope="module")
 def recall_images(tmp_path_factory):
     d = tmp_path_factory.mktemp("dedup-recall")
-    return {v: _unpack(f"dedup-recall-{v}.vhd.xz", d / f"dedup-recall-{v}.vhd") for v in RECALL}
+    yield {v: _unpack(f"dedup-recall-{v}.vhd.xz", d / f"dedup-recall-{v}.vhd") for v in RECALL}
+    fixturecopy.remove(d, "dedup-recall")   # tmp_path_factory's folders stay otherwise
 
 
 def _recall(version, phase):

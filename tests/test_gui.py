@@ -695,7 +695,9 @@ def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
     child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
                               "gui", "--no-browser", "--exit-on-stdin-eof"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             env={**os.environ, "CDEXP_CONFIG": str(env / "config"), "CDEXP_CACHE": str(env / "cache")})
+                             encoding="utf-8", errors="replace",     # not the locale's (cp1252 on Windows)
+                             env={**os.environ, "CDEXP_CONFIG": str(env / "config"), "CDEXP_CACHE": str(env / "cache"),
+                                  "PYTHONIOENCODING": "utf-8"})
     try:
         assert "#token=" in child.stdout.readline()
         child.stdin.write("ignored\n")
@@ -708,6 +710,9 @@ def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
     finally:
         if child.poll() is None:
             child.kill()
+            child.wait(timeout=20)
+        for pipe in (child.stdin, child.stdout, child.stderr):
+            pipe.close()                    # unclosed, two ResourceWarnings (Windows run of a18774b3)
 
 
 def _files_holding(root, *needles):

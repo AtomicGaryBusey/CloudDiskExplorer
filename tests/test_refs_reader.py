@@ -57,7 +57,8 @@ def volume(request, tmp_path_factory):
     name = request.param
     path = _unpack(name, tmp_path_factory.mktemp("refs") / f"refs-{name}.vhd")
     manifest = json.loads(lzma.decompress((FIXTURES / f"refs-{name}.json.xz").read_bytes()).decode("utf-8-sig"))
-    return name, path, manifest
+    yield name, path, manifest
+    fixturecopy.remove(path.parent, f"refs-{name}")     # tmp_path_factory's folders stay otherwise
 
 
 def test_checksum_functions():

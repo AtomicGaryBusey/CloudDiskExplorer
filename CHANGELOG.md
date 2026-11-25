@@ -30,6 +30,11 @@
   the disks, CLI sessions and indexes a test makes; test_dedup and test_refs_reader use it too). These files now
   end with no unclosed disk or index file. test_spaces ends with no ResourceWarning
   (Windows counted 42 unclosed disks, 7 member files and 182 SQLite connections).
+- The tests delete the images they unpack: test_dedup and test_refs_reader kept theirs to the end of the run, in
+  module-scoped temporary folders that pytest's "failed" retention does not remove (44 GB and 12 GB left on Windows
+  at a18774b3). A folder that cannot be deleted is a warning (`fixturecopy.remove`, which test_spaces uses too).
+  test_zone_of_record closes its in-memory indexes, and test_gui closes the GUI child's pipes and reads them as
+  UTF-8, not the locale's code page (cp1252 on Windows).
 
 ### Fixes from the first Windows run of 0.1.0 (2026-11-24)
 The Windows session ran 209 of the 212 test files on 0.1.0: 3,603 tests, 6 failed.

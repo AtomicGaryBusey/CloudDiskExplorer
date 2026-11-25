@@ -253,7 +253,7 @@ def test_times_before_created_are_flagged():
     assert "flag" not in z.times({**exfat, "btime": 90_000 * sec + 1_450_000_000}, "exfat", None)["atime"]
 
 
-def test_mirrored_offsets_read_as_macos(tmp_path):
+def test_mirrored_offsets_read_as_macos(tmp_path, request):
     """When macOS wrote on an exFAT volume and other entries recorded -P, an entry recording +P is read as macOS's -P
     (MCP round 11: on usb-0716 Windows wrote -04:00 and the Mac +04:00, and every +04:00 entry showed local +04:00);
     the -P entries are the other writer's, with no macOS note. Without the mirror, or without macOS, as before."""
@@ -263,6 +263,7 @@ def test_mirrored_offsets_read_as_macos(tmp_path):
 
     def index(*entries):
         db = sqlite3.connect(":memory:")
+        request.addfinalizer(db.close)          # unclosed, three ResourceWarnings (Windows run of a18774b3)
         db.execute("CREATE TABLE entries (name TEXT, ntfs TEXT)")
         db.executemany("INSERT INTO entries VALUES (?, ?)",
                        [(name, json.dumps({"utc_offsets": offsets})) for name, offsets in entries])

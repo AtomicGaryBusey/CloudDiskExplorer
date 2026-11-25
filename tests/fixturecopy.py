@@ -55,3 +55,22 @@ def unpack(source, destination):
     with opener(source) as src, open(destination, "wb") as dst:
         copyfileobj(src, dst)
     return destination
+
+
+def remove(folder, what: str) -> None:
+    """Delete an unpacked fixture folder, with a warning for each folder that stays: on Windows an open file cannot
+    be removed, and module-scoped tmp_path_factory folders are not removed by tmp_path_retention_policy "failed"
+    (test_dedup left 44 GB and test_refs_reader 12 GB in the Windows run of a18774b3)."""
+    import gc
+    import shutil
+    import sys
+    import warnings
+
+    gc.collect()                # file objects of disks the tests dropped, closed before their files are deleted
+    failed = []
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=lambda _f, path, exc: failed.append(f"{path}: {exc}"))
+    else:                       # 3.10 and 3.11: onerror, with the exception as exc_info
+        shutil.rmtree(folder, onerror=lambda _f, path, info: failed.append(f"{path}: {info[1]}"))
+    if failed:
+        warnings.warn(f"{what} not deleted ({len(failed)} paths): {failed[0]}", stacklevel=2)

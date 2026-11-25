@@ -288,9 +288,6 @@ def _free_pools_no_later_test_uses(request, close_opened):
     Every disk a test opens with cli.open_any (close_opened, in conftest.py), and every member file _members opens,
     is closed when the test ends, before the pools are deleted: the tests drop them unclosed, and before this only
     garbage collection closed them (42 disks and 7 member files in the Windows run of 7bdb6e12)."""
-    import gc
-    import shutil
-    import sys
     import warnings
 
     yield
@@ -311,16 +308,8 @@ def _free_pools_no_later_test_uses(request, close_opened):
     done = [key for key in _UNPACKED if key not in later]
     if not done:
         return
-    gc.collect()                # file objects of disks the tests dropped, closed before their files are deleted
     for key in done:
-        folder = _UNPACKED.pop(key)
-        failed = []
-        if sys.version_info >= (3, 12):
-            shutil.rmtree(folder, onexc=lambda _f, path, exc: failed.append(f"{path}: {exc}"))
-        else:                   # 3.10 and 3.11: onerror, with the exception as exc_info
-            shutil.rmtree(folder, onerror=lambda _f, path, info: failed.append(f"{path}: {info[1]}"))
-        if failed:
-            warnings.warn(f"pool {key} not deleted ({len(failed)} paths): {failed[0]}", stacklevel=1)
+        fixturecopy.remove(_UNPACKED.pop(key), f"pool {key}")
 
 
 def _unpack(tmp_path_factory, name):
