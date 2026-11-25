@@ -3984,8 +3984,9 @@ Behavior:
   are one path), the directory is written as `user (dir)`; the manifest keeps each file's real path.
 - **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
-- **Errors.** A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped;
-  the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
+- **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
+  PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
+  A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
   point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name without a manifest row. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
@@ -4687,7 +4688,8 @@ The files are those the index selects: by `--name` (`*` and `?`, any case), `--u
 or `--regex` (a Python regular expression over the bytes as UTF-8); `-i` ignores the case of ASCII letters.
 
 One row per match: `path`, `offset` in the file, `pattern`, `encoding`, `context` (the bytes around it as text, the
-match in brackets), `size`, `deleted`, `ref`. A file is read in 4 MiB pieces; a match crossing from one into the next
+match in brackets), `size`, `deleted`, `ref`, and `note`: `more matches in this file not listed` on a file's last
+row when `--max-file-hits` cut its matches short, else empty. A file is read in 4 MiB pieces; a match crossing from one into the next
 is found (a regular expression's up to 4,096 bytes long). Files larger than `--max-size` (256 MiB) are skipped,
 `--max-bytes` stops the search after that much, and at most `--max-file-hits` (100) matches are listed per file and
 `--max-hits` (10,000) in all; the notes say what was not searched and which files could not be read. No match in a

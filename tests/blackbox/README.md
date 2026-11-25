@@ -192,8 +192,9 @@ to watch the corrupt-record count. Every other file still reads correctly
 - **A4. ewf/README.md and FTK's SHA-1.** README gives `-d sha1` for all four sets but also says FTK's has no
   digest section; check-image reports `sha1 check: not stored in the image` for it, which ewf-2's expected
   result ("sha1 check: matches") does not allow for. The test expects "not stored" for FTK's set.
-- **A5. `grep`'s columns.** cli.md lists `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`,
+- **A5. `grep`'s columns.** (Answered 2026-11-25: cli.md lists `note` and what it holds.) cli.md lists `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`,
   `ref`; the output also has `note`, which is where grep-3's "more" marker is. The tests accept the extra column.
-- **A6. `cp` of a path that is not in the volume.** cli.md "cp" (Errors) describes per-file failures (`! PATH`,
+- **A6. `cp` of a path that is not in the volume.** (Answered 2026-11-25: cli.md says a path not found stops
+  the command before anything is copied.) cli.md "cp" (Errors) describes per-file failures (`! PATH`,
   the summary, status 1); a path that is not found instead stops the command before anything is copied
   (`not found: PATH`, status 1). Both are status 1; the tests assert only that.

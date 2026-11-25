@@ -34,8 +34,8 @@ to CHANGELOG, and its line here says so.
 8. **Limits with no test.** From standards item 6: cloud-placeholder, rpm-berkeleydb, qcow-external-data and
    reiser-f2fs-live-overlap. Done when each has a test that meets the limit and sees the report. Check: the test
    fails with the report removed.
-9. **The black-box agent's A5 and A6.** cli.md gains `grep`'s `note` column; `cp` of a missing path: say what it
-   does (stops before copying anything) where cli.md describes errors. Check: the docs against the code.
+9. (Done 2026-11-25.) **The black-box agent's A5 and A6**: answered in cli.md (checked against the code: `cp`
+   with one path missing copied nothing and made no folder).
 10. **The GUI's About box shows a dirty build.** From standards item 1. Done when `.dirty` shows there as in
     `--version`. Check: sweep.py.
 11. **Validation reports for NTFS and ext deleted files, and carving.** From standards item 7, from the tests that
@@ -251,9 +251,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    - Requirements with no independent test: export-2 (the GUI's manifest), export-5 (a full destination disk) and
      listing-2 (the prefetch planners, which cannot be switched off from the command line). ewf-1 is compared
      with the raw floppy rather than another reader, and reg-3 has no published Marvin32 vectors.
-   - The agent's documentation ambiguities A1-A6 in tests/blackbox/README.md. A3 asks whether log entries older
-     than the hive should be reported. A5: `grep`'s `note` column is not in cli.md. A6: `cp` of a missing path
-     stops before copying anything.
+   - The agent's documentation ambiguities A1-A4 in tests/blackbox/README.md (A5 and A6 answered 2026-11-25). A3
+     asks whether log entries older than the hive should be reported.
    - (Done 2026-11-22.) The audit of cdexp's other dissect datetimes for the same float loss fixed event log,
      Btrfs, UFS and UDF times (CHANGELOG).
 10. (Done 2026-11-22: `cdexp case report`, `cdexp/casereport.py`.) It drafts a tools-and-limits section, FRE
