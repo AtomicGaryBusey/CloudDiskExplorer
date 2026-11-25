@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### free-search skips what an image never stored (2026-11-25)
+- **`free-search` reads only the stored parts of each piece of free space**, with the zeros on each side that a
+  match and its 48 bytes of context could reach, when the image says the rest was never stored (a VHD or VHDX
+  block never written, a hole of a sparse local file): those zeros match no text pattern, and a UTF-16 match
+  running into them is still found whole. A `--hex` pattern that matches zeros alone reads everything, as before.
+  The hits and their context are the same: compared on random data with unstored gaps and patterns planted across
+  their edges, UTF-16 ones at odd offsets (a test fails if either margin is dropped). On a 300 MB sparse ext image
+  the search took 0.25 s, was 8.5 s. A note says how much was left out. `evtx --free` searches the same way.
+
 ### The examination record: GUI requests and jobs that never ended (2026-11-25)
 - **A recorded GUI request writes a `gui started` line before it is handled** (a ticketed download once its ticket
   is redeemed), and its line names it (`start_seq`). **A job a request started writes `gui job ended`** when it

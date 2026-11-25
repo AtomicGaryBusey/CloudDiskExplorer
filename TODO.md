@@ -21,11 +21,8 @@ to CHANGELOG, and its line here says so.
    hashed as it is sent (CHANGELOG). Left: the browser's saved copy is not known to the program (hash it).
 3. (Done 2026-11-25.) **A GUI request or job killed mid-way leaves a line**: `gui started` and `gui job ended`
    (CHANGELOG). Left: a job still running when its case is closed gets no end line in that case's record.
-4. **Free-search skips unwritten blocks.** From the sparse work. A piece with nothing stored is all zeros, so it
-   is skipped unless a pattern can match within zeros alone; the windows on each side are searched with the zeros
-   they would have read, up to the longest match. Done when results are the same with and without the skip on
-   images with unwritten blocks, UTF-16 patterns at odd offsets across a boundary included. Check: the result
-   compared, and the bytes read counted.
+4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
+   whose stored part is mostly zeros is still read whole where it is stored.
 5. **Stored-range maps for qcow2 and VMDK.** From the sparse work: their L2 and grain tables say which clusters
    are stored, and today they give the whole range. Done when `data_ranges` reads them (bounded per piece, as the
    VHDX fix), with backing files followed as VHD's parent is. Check: a mostly empty image scanned with and without.
@@ -142,8 +139,7 @@ case), and the messages and docs on private files say what each platform does (p
   `nonzero-map` skip 4 MiB pieces that hold nothing stored; test_refs_efs 116 s to 21 s on the Mac.) Whole-volume
   scans read the zeros of a sparse image's unwritten blocks. Windows at fa88220d: test_refs_efs 363 s, its two
   MLog-reading tests 147 s and 129 s. Left:
-  - free-search: not done, since UTF-16 patterns hold zero bytes and a match can run into an unwritten block; it
-    needs the windows next to a skipped one read far enough into it (the pattern's longest match) to be safe;
+  - (Done 2026-11-25.) free-search, reading the zeros beside a skipped range as far as a match and its context;
   - the other image formats' maps: VMDK, qcow2, VDI, UDIF, EWF, sparse bundles and Parallels give the whole range;
   - a VHD's or VHDX's own file, when it is a sparse local file itself, is not asked in turn;
   - the Windows timing of test_refs_efs with this (the next Windows run).

@@ -173,8 +173,12 @@ def search(fh, runs, block_size: int, regex, names: dict, longest: int, prefetch
         if pending:
             yield pending
 
+    # Whether the patterns can match within zeros alone (a hex pattern of zero bytes): then every byte is read, the
+    # zeros an image never stored included; otherwise those are skipped (_reads)
+    zeros_match = regex.search(bytes(longest)) is not None
+    skipped: list[int] = []
     for pieces in windows():
-        for hit in _window(fh, pieces, regex, names, longest, prefetch):
+        for hit in _window(fh, pieces, regex, names, longest, prefetch, zeros_match, skipped):
             hit["block"] = hit["offset"] // block_size
             yield hit
             hits += 1
@@ -189,6 +193,11 @@ def search(fh, runs, block_size: int, regex, names: dict, longest: int, prefetch
                 f"{_duration((budget - done) / rate)} left)")
     notes.append(f"{total >> 20} MiB of free space in {len(runs)} runs; {done >> 20} MiB searched in "
                  f"{time.perf_counter() - started:.1f} s")
+    if sum(skipped):
+        left_out = sum(skipped)
+        amount = f"{left_out >> 20} MiB" if left_out >= 1 << 20 else f"{max(1, left_out >> 10)} KiB"
+        notes.append(f"{amount} of it not read: the image never stored those blocks, so they are zeros, which no "
+                     f"pattern matches")
 
 
 def _duration(seconds: float) -> str:
@@ -200,20 +209,53 @@ def _duration(seconds: float) -> str:
     return f"{seconds // 3600} h {round(seconds % 3600 / 60)} min"
 
 
-def _window(fh, pieces, regex, names, longest, prefetch):
-    if prefetch is not None:
-        prefetch(pieces)
+def _reads(fh, pieces, longest: int, zeros_match: bool, skipped: list) -> list[tuple[int, int, int, int]]:
+    """What to read for each piece: (piece offset, piece length, read start, read length). A piece is read whole
+    and a little past (a match that crosses into the next piece), as before, unless the image says part of that is
+    not stored (sparse.data_ranges: a VHD or VHDX block never written, a hole of a local sparse file), which reads
+    as zeros. A match can lie within zeros alone only if `zeros_match`; otherwise every match overlaps a stored
+    byte, so only the stored ranges are read, each with longest - 1 and CONTEXT bytes of zeros on both sides: the
+    hits and their context are the same as when the whole piece is read. `skipped` gets the bytes not read."""
+    from .sparse import data_ranges
+
+    out = []
     for offset, length in pieces:
-        fh.seek(offset)
-        data = fh.read(length + longest - 1)        # a little past: a match that crosses into the next piece
+        span = length + longest - 1                      # what the whole read of this piece covers
+        stored = [] if zeros_match else data_ranges(fh, offset, span + CONTEXT)
+        if zeros_match or stored == [(offset, span + CONTEXT)]:
+            out.append((offset, length, offset, span))
+            continue
+        pad = longest - 1 + CONTEXT
+        reads: list[list[int]] = []
+        for at, n in stored:
+            first, last = max(offset, at - pad), min(offset + span, at + n + pad)
+            if first >= last:
+                continue
+            if reads and first <= reads[-1][1]:
+                reads[-1][1] = max(reads[-1][1], last)
+            else:
+                reads.append([first, last])
+        skipped.append(span - sum(b - a for a, b in reads))
+        out += [(offset, length, a, b - a) for a, b in reads]
+    return out
+
+
+def _window(fh, pieces, regex, names, longest, prefetch, zeros_match: bool = True, skipped: list | None = None):
+    reads = _reads(fh, pieces, longest, zeros_match, skipped if skipped is not None else [])
+    if prefetch is not None:
+        prefetch([(at, n) for _, _, at, n in reads])
+    for offset, length, at, n in reads:
+        fh.seek(at)
+        data = fh.read(n)
         for match in regex.finditer(data):
-            if match.start() >= length:
+            if at + match.start() >= offset + length:
                 break                               # starts in the next piece: found there
             name = match.lastgroup
             pattern, encoding = names[name]
-            at = offset + match.start()
-            before = data[max(0, match.start() - CONTEXT):match.start()]
+            hit = at + match.start()
+            # the context the whole piece's read gives: nothing before the piece's own start
+            before = data[max(0, match.start() - CONTEXT, offset - at):match.start()]
             after = data[match.end():match.end() + CONTEXT]
-            yield {"offset": at, "pattern": pattern, "encoding": encoding,
+            yield {"offset": hit, "pattern": pattern, "encoding": encoding,
                    "context": _shown(before, encoding) + "[" + _shown(match.group(), encoding) + "]"
                    + _shown(after, encoding)}

@@ -1,17 +1,16 @@
 """sparse.data_ranges: what a disk stored, through its layers, so whole-volume scans need not read the zeros of
 blocks an image never wrote (the ReFS MLog scan of the empty 50 GiB Dev Drive read 50 GiB of them)."""
 
+import io
 import os
 import sys
 
-import pytest
+from test_refs_mlog_scan import _page, _Store, _volume
 
 from cdexp import sparse
 from cdexp.blob import LocalDisk
 from cdexp.disk import SubFile
 from cdexp.refs import mlog
-
-from test_refs_mlog_scan import _Store, _page, _volume
 
 
 def test_merged_joins_what_touches_and_holds_data_finds_overlaps():
@@ -51,12 +50,14 @@ def test_a_partly_present_vhdx_block_gives_one_run_per_owner_not_per_sector():
 
     disk = vhdx.VhdxDisk.__new__(vhdx.VhdxDisk)
     disk.size, disk.block_size, disk.logical_sector, disk.chunk_ratio = 4 << 20, 2 << 20, 512, 4
-    disk.parent = object()
+    disk.fh, disk.parent = io.BytesIO(), None     # what close() needs: the object is never opened
     bitmap = bytearray(1 << 20)
     bitmap[0:8] = b"\xff" * 8                                    # the first 64 sectors of block 0 here, the rest the parent's
     disk._entry_for = lambda block: (vhdx.PARTIALLY_PRESENT, 8 << 20)
     disk._bitmap = lambda block: bytes(bitmap)
+    disk.parent = object()
     runs = list(disk.block_runs(0, 2 << 20))
+    disk.parent = None
     assert runs == [(0, 64 * 512, 8 << 20), (64 * 512, (2 << 20) - 64 * 512, "parent")]
 
 

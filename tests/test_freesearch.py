@@ -158,3 +158,84 @@ def test_progress_says_the_speed_and_time_left_and_a_cancel_keeps_the_hits_found
     assert page["summary"]["cancelled"] is True
     assert page["summary"]["notes"][0].startswith(f"cancelled: these {page['total']} row(s) are what was found before "
                                                   f"the cancel, not the whole result; it had read ")
+
+
+class _Unstored(io.BytesIO):
+    """An image whose `holes` (offset, length) were never stored: zeros, as sparse.data_ranges is told. It counts
+    the bytes read."""
+
+    def __init__(self, data: bytes, holes):
+        buf = bytearray(data)
+        for at, n in holes:
+            buf[at:at + n] = bytes(n)
+        super().__init__(bytes(buf))
+        self.holes, self.bytes_read = sorted(holes), 0
+
+    def read(self, n=-1):
+        data = super().read(n)
+        self.bytes_read += len(data)
+        return data
+
+    def data_ranges(self, offset, length):
+        out, pos, end = [], offset, offset + length
+        for at, n in self.holes:
+            if at + n <= pos or at >= end:
+                continue
+            if at > pos:
+                out.append((pos, at - pos))
+            pos = max(pos, at + n)
+        if pos < end:
+            out.append((pos, end - pos))
+        return out
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_skipping_what_an_image_never_stored_finds_the_same_hits(seed):
+    """Self-serve item 4: free-search skips the zeros of blocks an image never stored, and finds exactly what a
+    whole read finds, context included: patterns planted across each hole's edges, UTF-16 ones at odd offsets."""
+    import random
+
+    rng = random.Random(seed)
+    block, size = 4096, 4 << 20
+    data = bytearray(rng.choice([b"x", b"\x00", b"q"]) * size)
+    for _ in range(2000):
+        at = rng.randrange(size - 64)
+        data[at:at + 16] = rng.randbytes(16)
+    holes = []
+    for _ in range(6):
+        at = rng.randrange(0, size - (512 << 10), block)
+        holes.append((at, rng.choice([64 << 10, 256 << 10, 512 << 10])))
+    holes = [(a, n) for a, n in sorted(holes)]
+    words = ["needle", "Kéy", "TOKEN99"]
+    for at, n in holes:
+        for edge in (at, at + n):
+            for word in words:
+                for encoding in ("utf-8", "utf-16-le"):
+                    raw = word.encode(encoding)
+                    for shift in (-len(raw), -len(raw) // 2 - 1, 0, 1):
+                        pos = edge + shift + rng.choice([0, 1])
+                        if 0 <= pos and pos + len(raw) <= size and not any(a <= pos < a + m or a < pos + len(raw) <= a + m
+                                                                            for a, m in holes):
+                            data[pos:pos + len(raw)] = raw
+    runs = [(0, size // block // 3), (size // block // 3 + 5, size // block - size // block // 3 - 5)]
+    regex, names, longest = freesearch.compile_patterns(words, ["dead beef"], ignore_case=True)
+    plain = io.BytesIO(bytes(_Unstored(bytes(data), holes).getvalue()))
+    sparse_fh = _Unstored(bytes(data), holes)
+    want = list(freesearch.search(plain, runs, block, regex, names, longest))
+    notes = []
+    got = list(freesearch.search(sparse_fh, runs, block, regex, names, longest, notes=notes))
+    assert got == want and want
+    assert sparse_fh.bytes_read < size - sum(n for _, n in holes) // 2
+    assert any("not read: the image never stored" in n for n in notes)
+
+
+def test_a_pattern_that_matches_zeros_reads_everything():
+    """A hex pattern of zero bytes matches the zeros an image never stored: nothing is skipped then."""
+    data = b"a" * 8192 + bytes(8192) + b"b" * 8192
+    regex, names, longest = freesearch.compile_patterns([], ["00 00 00 00"], ignore_case=False)
+    fh = _Unstored(data, [(8192, 8192)])
+    notes = []
+    got = list(freesearch.search(fh, [(0, 6)], 4096, regex, names, longest, notes=notes))
+    want = list(freesearch.search(io.BytesIO(data), [(0, 6)], 4096, regex, names, longest))
+    assert got == want and len(got) == 2048 and fh.bytes_read >= len(data)
+    assert not any("not read" in n for n in notes)
