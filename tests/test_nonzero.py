@@ -650,3 +650,38 @@ def test_fat_files_have_their_allocated_bytes(env, tmp_path, name):  # noqa: F81
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND size > 0")}
     assert got and got == expected
     session.close()
+
+
+def test_what_the_image_did_not_store_is_not_read_and_the_map_is_the_same():
+    """sparse.data_ranges: a piece the image never stored is zeros by its own map, so it is not read; the runs and
+    counts are those of a full read, and bytes_not_stored says how much was left unread."""
+    data = bytearray(24 << 20)                          # data at 1 MiB and at 20 MiB; 16 MiB between never stored
+    data[1 << 20:2 << 20] = b"\xaa" * (1 << 20)
+    data[(20 << 20) + 100] = 1
+    data = bytes(data)
+
+    class Stored(io.BytesIO):
+        def data_ranges(self, offset, length):          # as a block map gives them: 1 MiB blocks
+            return [(1 << 20, 1 << 20), (20 << 20, 1 << 20)]
+
+    full_runs, full = _scan(data, min_run=K)
+    found = list(nonzero.scan(Stored(data), len(data), min_run=K, granularity=K))
+    runs, totals = found[:-1], found[-1]
+    assert runs == full_runs and totals["nonzero_blocks"] == full["nonzero_blocks"]
+    assert totals["bytes_read"] + totals["bytes_not_stored"] == len(data) and totals["bytes_not_stored"] == 16 << 20
+    assert totals["scanned_to"] == len(data) and not totals["read_ended_early"]
+
+
+def test_a_volume_past_the_end_of_its_image_file_still_says_the_read_ended_early(tmp_path):
+    """A file cut short under a window that is longer: the bytes past its end are not taken for unwritten ones."""
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import SubFile
+
+    path = tmp_path / "cut.img"
+    path.write_bytes(b"\x01" * (8 << 20))
+    disk = LocalDisk(str(path))
+    try:
+        found = list(nonzero.scan(SubFile(disk, 0, 32 << 20), 32 << 20, min_run=K))
+        assert found[-1]["read_ended_early"] and found[-1]["scanned_to"] == 8 << 20
+    finally:
+        disk.close()

@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Whole-volume scans skip what an image never stored (2026-11-25)
+- **`mlog` and `nonzero-map` no longer read the zeros of blocks an image never wrote.** A new `data_ranges` query
+  (cdexp/sparse.py) asks each layer what of a range it stored: a VHD's or VHDX's block map (a differencing disk's
+  parent for what it does not hold), a volume's window onto its disk, and a local file's holes (SEEK_DATA, on
+  macOS and Linux). A layer that cannot say gives the whole range, and bytes past an image's end count as
+  stored, so a file cut short still says the read ended early. A 4 MiB piece holding nothing stored is not read:
+  the empty 50 GiB Dev Drive fixture stores 303 MiB, and test_refs_efs took 21 s on the Mac where it took 116 s.
+  `nonzero-map`'s summary has `bytes_not_stored` (feature `nonzero-not-stored`), with a note.
+
 ### Closing what is opened, across the whole suite (2026-11-25)
 - **A command that stops on an error closes what it opened.** Commands closed their Session when they finished, but
   one that stopped on an error (a path not on the volume, a bad option) left its disk and index open until the

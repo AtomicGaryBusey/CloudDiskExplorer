@@ -235,6 +235,32 @@ def _ntfs_files(disk) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("layer", list(LAYERS))
+def test_what_a_layer_did_not_store_reads_as_zeros(windows, layer):
+    """sparse.data_ranges through each Windows-made layer, its parents included: every byte left out reads as zero,
+    and the blocks never written are left out (a whole-volume scan need not read them)."""
+    from cdexp import sparse
+
+    d, _ = windows
+    disk = cli.open_any(str(d / LAYERS[layer]))
+    try:
+        ranges = sparse.data_ranges(disk, 0, disk.size)
+        assert all(0 <= at and n > 0 and at + n <= disk.size for at, n in ranges)
+        assert sparse.holds_data(sparse.data_ranges(disk, disk.size - 4096, 8192), disk.size, disk.size + 4096)
+        if layer != "fixed":
+            assert sum(n for _, n in ranges) < disk.size // 2, ranges
+        pos = 0
+        for at, n in ranges + [(disk.size, 0)]:
+            while pos < at:                                   # a gap: what the image never stored
+                disk.seek(pos)
+                data = disk.read(min(4 << 20, at - pos))
+                assert data and data.count(0) == len(data), (layer, pos)
+                pos += len(data)
+            pos = at + n
+    finally:
+        disk.close()
+
+
+@pytest.mark.parametrize("layer", list(LAYERS))
 def test_every_windows_layer_reads_as_windows_saw_it(windows, layer):
     d, manifest = windows
     disk = cli.open_any(str(d / LAYERS[layer]))       # parents found from their locators' relative paths

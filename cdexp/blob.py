@@ -938,3 +938,13 @@ class LocalDisk(io.FileIO):
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
         return 0
+
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) the file holds data in: its holes read as zeros (sparse.py)."""
+        from .sparse import file_data_ranges
+
+        start, end = max(0, offset), offset + length
+        found = file_data_ranges(self.name, start, min(end, self.size) - start)
+        if end > self.size:                             # past the file's end: a read there comes up short, and says so
+            found.append((max(start, self.size), end - max(start, self.size)))
+        return found

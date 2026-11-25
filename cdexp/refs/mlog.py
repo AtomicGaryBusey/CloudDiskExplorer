@@ -95,11 +95,18 @@ def _pages(data: bytes, base: int, out: list) -> None:
 
 def _records(store):
     """(LSN, record bytes) of every MLog data record in the volume, in LSN order: each 4 KiB page that starts with
-    "MLog" and has version 2 at +0xA8. Up to the first page that cannot be read (an image cut short)."""
+    "MLog" and has version 2 at +0xA8. Up to the first page that cannot be read (an image cut short). A piece the
+    image never stored (an unwritten VHDX block: sparse.data_ranges) reads as zeros and holds no page: not read."""
+    from ..sparse import data_ranges, holds_data
+
     out = []
     end = store.boot.clusters * store.cluster
+    place = getattr(store, "offset", 0)
+    stored = [(at - place, n) for at, n in data_ranges(getattr(store, "fh", None), place, end)]
     for base in range(0, end, SCAN):
         size = min(SCAN, end - base)
+        if not holds_data(stored, base, base + size):
+            continue
         try:
             data = store.read(base, size)
         except Exception:

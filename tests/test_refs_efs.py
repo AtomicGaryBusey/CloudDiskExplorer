@@ -113,7 +113,8 @@ def _indexed(server, name, path):  # noqa: F811
     server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
     label = next(v["label"] for v in server.json("GET", f"/api/disks/{name}")["volumes"] if v["fs_type"] == "refs")
     job = server.json("POST", f"/api/disks/{name}/volumes/{label}/index", {}, expect=202)["job"]
-    # The 50 GiB Dev Drive's index reads its metadata log: 20 s on the Mac, 81 s on the Windows laptop (2026-11-24)
+    # The 50 GiB Dev Drive's index reads its metadata log: 20 s on the Mac, 81 s on the Windows laptop (2026-11-24);
+    # since it reads only the 303 MiB the image stored (sparse.data_ranges), about 5 s on the Mac (2026-11-25)
     assert server.wait_job(job["id"], timeout=300)["status"] == "done"
     return label
 

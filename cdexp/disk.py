@@ -83,6 +83,13 @@ class SubFile(io.RawIOBase):
         buffer[: len(data)] = data
         return len(data)
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) the parent may hold data in (sparse.data_ranges), in window offsets."""
+        from .sparse import data_ranges
+
+        start, end = max(0, offset), min(self.size, offset + length)
+        return [(at - self.offset, n) for at, n in data_ranges(self.parent, self.offset + start, end - start)]
+
 
 def open_source(source: str, cache_dir: Path | None = None, **kwargs):
     if source.startswith("gcp://"):

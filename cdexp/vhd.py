@@ -247,6 +247,21 @@ class VhdDisk(io.RawIOBase):
                         pos += m
             offset += n
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges): the blocks stored in this file, and
+        what a differencing disk's parent holds for the rest. A block never written reads as zeros."""
+        from .sparse import data_ranges
+
+        out = []
+        for voff, n, where in self.block_runs(offset, length):
+            if where == "parent":
+                out += data_ranges(self.parent, voff, n)
+            elif where is not None:
+                out.append((voff, n))
+        if offset + length > self.size:                 # past the disk's end: a read there comes up short, and says so
+            out.append((max(offset, self.size), offset + length - max(offset, self.size)))
+        return out
+
     def readable(self):
         return True
 

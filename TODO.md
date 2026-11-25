@@ -86,11 +86,15 @@ case), and the messages and docs on private files say what each platform does (p
     ...: fixturecopy.remove them as test_dedup does); the Windows rerun of this;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
-- Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
-  Drive fixture still takes 17 s, nearly all of it zeros. The VHDX and VHD readers know which blocks are unwritten
-  (`block_runs`), but nothing passes that up through a volume's window. A "ranges with data" query through the
-  layers would let MLog, free-search and the carvers skip them. Windows at fa88220d: test_refs_efs 363 s (the Mac
-  116 s), its two MLog-reading tests 147 s and 129 s, with 7 GB free throughout: not only load.
+- (Done 2026-11-25: `sparse.data_ranges`, for VHD, VHDX, volume windows and local sparse files; `mlog` and
+  `nonzero-map` skip 4 MiB pieces that hold nothing stored; test_refs_efs 116 s to 21 s on the Mac.) Whole-volume
+  scans read the zeros of a sparse image's unwritten blocks. Windows at fa88220d: test_refs_efs 363 s, its two
+  MLog-reading tests 147 s and 129 s. Left:
+  - free-search: not done, since UTF-16 patterns hold zero bytes and a match can run into an unwritten block; it
+    needs the windows next to a skipped one read far enough into it (the pattern's longest match) to be safe;
+  - the other image formats' maps: VMDK, qcow2, VDI, UDIF, EWF, sparse bundles and Parallels give the whole range;
+  - a VHD's or VHDX's own file, when it is a sparse local file itself, is not asked in turn;
+  - the Windows timing of test_refs_efs with this (the next Windows run).
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
   or a real focus race. Look when it recurs.

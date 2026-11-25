@@ -7112,6 +7112,9 @@ def run_nonzero_map(session, opts, log) -> Result:
                    f"not_live_ranges and not listed; a narrower scan lists them)" if cut_ranges[0] else "")
                 + (f". {unknown} file(s) of the index, deleted ones among them, could not be located (resident, "
                    f"compressed or damaged): a live one's bytes count as in no live file" if unknown else ""))
+        if totals.get("bytes_not_stored"):
+            result.notes.append(f"{totals['bytes_not_stored']} bytes were not read: the image never stored them (its "
+                                f"own block map says so, or they are holes of a sparse file), so they read as zeros")
         if totals["truncated"]:
             result.notes.append(f"stopped at {totals['max_runs']} runs: scan on with start {totals['next_offset']} "
                                 f"(--start, API start)")

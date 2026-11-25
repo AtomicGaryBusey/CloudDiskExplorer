@@ -1,0 +1,81 @@
+"""sparse.data_ranges: what a disk stored, through its layers, so whole-volume scans need not read the zeros of
+blocks an image never wrote (the ReFS MLog scan of the empty 50 GiB Dev Drive read 50 GiB of them)."""
+
+import os
+import sys
+
+import pytest
+
+from cdexp import sparse
+from cdexp.blob import LocalDisk
+from cdexp.disk import SubFile
+from cdexp.refs import mlog
+
+from test_refs_mlog_scan import _Store, _page, _volume
+
+
+def test_merged_joins_what_touches_and_holds_data_finds_overlaps():
+    ranges = sparse.merged([(10, 5), (0, 4), (15, 5), (30, 0), (2, 3)])
+    assert ranges == [(0, 5), (10, 10)]
+    assert sparse.holds_data(ranges, 4, 6) and sparse.holds_data(ranges, 19, 40)
+    assert not sparse.holds_data(ranges, 5, 10) and not sparse.holds_data(ranges, 20, 99)
+
+
+def test_a_layer_that_cannot_say_gives_the_whole_range():
+    assert sparse.data_ranges(object(), 100, 50) == [(100, 50)]
+    assert sparse.data_ranges(None, 0, 0) == []
+
+
+class _Stored:
+    """A disk that stored only [at, at + n) for each of `pieces`."""
+
+    def __init__(self, *pieces):
+        self.pieces = pieces
+
+    def data_ranges(self, offset, length):
+        return [(max(a, offset), min(a + n, offset + length) - max(a, offset)) for a, n in self.pieces
+                if a < offset + length and a + n > offset]
+
+
+def test_a_window_gives_its_parents_ranges_in_its_own_offsets():
+    window = SubFile(_Stored((1000, 100), (5000, 100)), 900, 4150)
+    assert sparse.data_ranges(window, 0, window.size) == [(100, 100), (4100, 50)]
+    assert sparse.data_ranges(window, 200, 3000) == []
+
+
+def test_a_local_sparse_files_holes_are_left_out(tmp_path):
+    path = tmp_path / "sparse.img"
+    with open(path, "wb") as f:
+        f.seek(64 << 20)
+        f.write(b"x" * 4096)
+        f.seek(128 << 20)
+        f.write(b"y" * 4096)
+    disk = LocalDisk(str(path))
+    try:
+        ranges = sparse.data_ranges(disk, 0, disk.size)
+        if not hasattr(os, "SEEK_DATA") or sys.platform == "win32":
+            assert ranges == [(0, disk.size)]                 # no SEEK_DATA: all of it may hold data
+            return
+        assert sum(n for _, n in ranges) < 16 << 20, ranges   # the file system's allocation unit, not 128 MiB
+        for start, length in [(0, 64 << 20), (64 << 20, 4096), (128 << 20, 4096)]:
+            disk.seek(start)
+            data = disk.read(length)
+            assert data.count(0) == len(data) or sparse.holds_data(ranges, start, start + length)
+        assert sparse.holds_data(ranges, 64 << 20, (64 << 20) + 4096)
+        assert sparse.holds_data(ranges, 128 << 20, (128 << 20) + 4096)
+    finally:
+        disk.close()
+
+
+def test_the_mlog_scan_reads_only_what_the_image_stored():
+    """Three pages in a 48 MiB volume, of which the image stored only the 4 MiB pieces holding them: three reads,
+    the same records as a full scan."""
+    pages = 12 * 1024
+    data = _volume(pages, {5: _page(9), 5000: _page(3), pages - 1: _page(7)})
+    full = _Store(data)
+    expected = mlog._records(full)
+    assert full.reads == 12
+    stored = _Store(data)
+    stored.fh, stored.offset = _Stored((0, 8192), (5000 * 4096, 4096), ((pages - 1) * 4096, 4096)), 0
+    assert mlog._records(stored) == expected and [lsn for lsn, _ in expected] == [3, 7, 9]
+    assert stored.reads == 3

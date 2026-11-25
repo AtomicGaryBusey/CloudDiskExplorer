@@ -4725,8 +4725,11 @@ are not files, deleted files' data and the zero gaps a run joins across are in i
 too; `owner` says what holds a given offset.
 
 The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`,
-`nonzero_blocks` and `bytes_read` (what was read: past `scanned_to` when the run limit ended the scan). A zero block says only that its bytes are zero: an unwritten block, a wiped one and a file's own
-zeros read alike.
+`nonzero_blocks`, `bytes_read` (what was read: past `scanned_to` when the run limit ended the scan) and
+`bytes_not_stored`: what was not read because the image never stored it, by its own block map (a VHD or VHDX
+block never written) or as holes of a sparse local file (macOS and Linux; Windows has no way to ask). Those bytes
+read as zeros, so the map is the same as with them read. A zero block says only that its bytes are zero: an
+unwritten block, a wiped one and a file's own zeros read alike.
 
 ### free-search
 
@@ -4972,6 +4975,10 @@ is a delete (a directory: its name removed and not given back); a name removed a
 re-keyed under a new name, is a rename (same directory) or a move. The log is on by default (the change
 journal is not), so it can show what the journal cannot; it is circular, so it holds the most recent
 operations only.
+
+The log's pages are found by reading the whole volume, in 4 MiB pieces. A piece the image never stored (a VHD
+or VHDX block never written, a hole of a sparse local file) reads as zeros and holds no page, so it is not
+read: the empty 50 GiB Dev Drive fixture stores 303 MiB.
 
 | Column | Meaning |
 |---|---|
