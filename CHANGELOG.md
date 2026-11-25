@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Releases: a module imported inside a function that ran is attributed (2026-11-25)
+- **A constants-only change to a module imported inside a function counts against the functions whose tests ran
+  that function** (`release.function_imports`): the code map names each code object a function's tests ran by
+  file and first line, so the imports in exactly those bodies are followed, with what the imported files import at
+  module level. Its module-level code runs at the first such import in the process, which may be under another
+  function's test or before the tracer, so it had been listed as no function's. An import in a function no test
+  ran is still not followed. A test fails if every function's imports are followed, or none.
+
 ### qcow2 and VMDK images say which blocks they stored (2026-11-25)
 - **qcow2's L1 and L2 tables and a sparse VMDK's grain tables now answer `sparse.data_ranges`**, a piece at a
   time as VHDX does, so `mlog`, `nonzero-map` and `free-search` skip their unwritten clusters and grains: stored

@@ -299,13 +299,16 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
             paths = R.changed_files(ROOT, previous_commit, head)
             new_names = R.identities(ROOT, head, code_map_files(code_map))
             old_names = R.identities(ROOT, previous_commit, code_map_files(old_map)) if old_map else {}
-            # what each function's tests import at module level: constants that ran at import, before the tracer
+            # what each function's tests import at module level, and its traced code inside its functions:
+            # module-level code that ran at import, before the tracer or under another test
             tests_now = {t for e in code_map["functions"].values() for t in e.get("test_files", [])}
-            imported = R.imported_by_function(code_map, R.module_imports(ROOT, head, tests_now))
+            imported = R.imported_by_function(code_map, R.module_imports(ROOT, head, tests_now),
+                                              R.function_imports(ROOT, head, code_map))
             old_imported = None
             if old_map:
                 tests_then = {t for e in old_map["functions"].values() for t in e.get("test_files", [])}
-                old_imported = R.imported_by_function(old_map, R.module_imports(ROOT, previous_commit, tests_then))
+                old_imported = R.imported_by_function(old_map, R.module_imports(ROOT, previous_commit, tests_then),
+                                                      R.function_imports(ROOT, previous_commit, old_map))
             found, outside = R.functions_changed(
                 code_map, new_changes, libraries, names, old_map=old_map, old_changes=old_changes,
                 old_names=old_names, new_names=new_names, changed_tests={p for p in paths if p.startswith("tests/")},

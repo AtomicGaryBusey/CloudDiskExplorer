@@ -41,8 +41,10 @@ function is **changed** when one of these holds:
   Python 3.10's traces have no qualified names (`read`, not `Reader.read`).
 - Module-level code differs in a file its tests ran code from, or in a file its test files import at module level
   (directly, or through the files they import, the tests' own helpers included). Module-level code is what lies
-  outside every definition, such as constants and imports. An import inside a function does not count: `cli.py`
-  imports nearly everything that way, and would tie every change to every function.
+  outside every definition, such as constants and imports. An import inside a function counts only when that
+  function ran in its tests (the code map says which, by first line), with what the imported file imports at module
+  level: `cli.py` imports nearly everything that way, and counting every function's imports would tie every
+  change to every function.
 - Its tests reach different code: a definition or library they ran before and not now, or now and not before.
 - A library its tests ran, on either release, is locked differently in `requirements.lock`. Every entry is compared
   whole: version, environment marker and hashes. A universal lock can name a package once per marker (in 0.1.0,
@@ -68,8 +70,8 @@ release can mark a function changed that a closer look would clear, but it does 
 - module-level code (constants, tables, imports) as such: it runs at import, before the tracer starts. A change
   there counts against every function whose tests ran other code of that file, or whose test files import it at
   module level (since 2026-11-25; the first real build, a test 0.1.1, listed `cdexp/__init__.py` as code no
-  function's tests ran, though every function imports it). A file imported only inside a function, whose code no
-  test ran, is still listed, not attributed;
+  function's tests ran, though every function imports it), or whose traced code imports it inside a function
+  that ran (since 2026-11-25 too). A file imported only inside a function no test ran is listed, not attributed;
 - changes outside cdexp's Python code, such as test fixtures and the GUI's JavaScript (listed, not attributed);
 - functions with no validation report yet (`NOT_COVERED` in `cdexp/validation.py`).
 

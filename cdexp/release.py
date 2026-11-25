@@ -192,33 +192,111 @@ def identities(root: Path, rev: str, files) -> dict[str, dict[int, str]]:
     return out
 
 
+def _package_of(file: str) -> str:
+    package = file[:-3].replace("/", ".")
+    return package[:-len(".__init__")] if package.endswith(".__init__") else package.rpartition(".")[0]
+
+
+def _names(node, package: str) -> set[str]:
+    """The dotted names one import statement imports (`from pkg import module` gives pkg.module too)."""
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    base = node.module or ""
+    if node.level:
+        parts = package.split(".") if package else []
+        parts = parts[:len(parts) - (node.level - 1)] if node.level > 1 else parts
+        base = ".".join(parts + ([base] if base else []))
+    return {base} | {f"{base}.{alias.name}" for alias in node.names}
+
+
 def _module_level_imports(source: str, file: str) -> set[str]:
     """The modules a file imports at module level (run when it is imported: not inside a def), as dotted names."""
-    package = file[:-3].replace("/", ".")
-    if package.endswith(".__init__"):
-        package = package[:-len(".__init__")]
-    else:
-        package = package.rpartition(".")[0]
-    found = set()
+    package, found = _package_of(file), set()
 
     def walk(node):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 continue                        # runs when called, not when the module is imported
-            if isinstance(child, ast.Import):
-                found.update(alias.name for alias in child.names)
-            elif isinstance(child, ast.ImportFrom):
-                base = child.module or ""
-                if child.level:
-                    parts = package.split(".") if package else []
-                    parts = parts[:len(parts) - (child.level - 1)] if child.level > 1 else parts
-                    base = ".".join(parts + ([base] if base else []))
-                found.add(base)
-                found.update(f"{base}.{alias.name}" for alias in child.names)   # `from pkg import module`
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                found.update(_names(child, package))
             walk(child)
 
     walk(ast.parse(source))
     return found
+
+
+def _imports_in_functions(source: str, file: str, first_lines: set[int]) -> set[str]:
+    """The modules the functions of a file that start at `first_lines` (a code object's co_firstlineno: the first
+    decorator's line, else the def's) import in their own bodies, as dotted names: what they imported when they
+    ran. A def nested in one is its own code object, with its own first line, so it is not looked into here."""
+    package, found = _package_of(file), set()
+
+    def body(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                found.update(_names(child, package))
+            body(child)
+
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                min([node.lineno] + [d.lineno for d in node.decorator_list]) in first_lines:
+            body(node)
+    return found
+
+
+class _Imports:
+    """The repository's .py files at rev, and which of them a module name is (tests' own helpers included)."""
+
+    def __init__(self, root: Path, rev: str):
+        self.root, self.rev = root, rev
+        self.tracked = {line for line in git(root, "ls-tree", "-r", "--name-only", "--full-tree", rev).splitlines()
+                        if line.endswith(".py")}
+        self.direct: dict[str, set[str]] = {}
+        self.sources: dict[str, str | None] = {}
+
+    def source(self, file: str) -> str | None:
+        if file not in self.sources:
+            try:
+                self.sources[file] = git(self.root, "show", f"{self.rev}:{file}") if file in self.tracked else None
+            except subprocess.CalledProcessError:
+                self.sources[file] = None
+        return self.sources[file]
+
+    def files_of(self, name: str) -> set[str]:
+        out = set()
+        for prefix in ("", "tests/"):
+            path = prefix + name.replace(".", "/")
+            for candidate in (path + ".py", path + "/__init__.py"):
+                if candidate in self.tracked:
+                    out.add(candidate)
+        parts = name.split(".")
+        for i in range(1, len(parts)):          # the packages above it run their __init__ first
+            init = "/".join(parts[:i]) + "/__init__.py"
+            if init in self.tracked:
+                out.add(init)
+        return out
+
+    def imports_of(self, file: str) -> set[str]:
+        if file not in self.direct:
+            try:
+                text = self.source(file)
+                names = _module_level_imports(text, file) if text is not None else set()
+            except (SyntaxError, ValueError):
+                names = set()
+            self.direct[file] = {f for name in names for f in self.files_of(name)} - {file}
+        return self.direct[file]
+
+    def closure(self, starts) -> set[str]:
+        """The files `starts` import at module level, directly or through them (not the starts themselves)."""
+        seen, todo = set(), list(starts)
+        while todo:
+            for found in self.imports_of(todo.pop()):
+                if found not in seen:
+                    seen.add(found)
+                    todo.append(found)
+        return seen
 
 
 def module_imports(root: Path, rev: str, starts) -> dict[str, set[str]]:
@@ -226,48 +304,38 @@ def module_imports(root: Path, rev: str, starts) -> dict[str, set[str]]:
     files whose module-level code a test file runs as it is imported, before any test (so before the code map's
     tracer). A name is a file when rev has NAME.py or NAME/__init__.py, at the root or under tests/ (the tests'
     own helpers, imported as top-level modules); a package's __init__.py comes with each of its modules."""
-    tracked = {line for line in git(root, "ls-tree", "-r", "--name-only", "--full-tree", rev).splitlines()
-               if line.endswith(".py")}
-    direct: dict[str, set[str]] = {}
+    imports = _Imports(root, rev)
+    return {start: imports.closure([start]) for start in starts}
 
-    def files_of(name: str) -> set[str]:
-        out = set()
-        for prefix in ("", "tests/"):
-            path = prefix + name.replace(".", "/")
-            for candidate in (path + ".py", path + "/__init__.py"):
-                if candidate in tracked:
-                    out.add(candidate)
-        parts = name.split(".")
-        for i in range(1, len(parts)):          # the packages above it run their __init__ first
-            init = "/".join(parts[:i]) + "/__init__.py"
-            if init in tracked:
-                out.add(init)
-        return out
 
-    def imports_of(file: str) -> set[str]:
-        if file not in direct:
-            try:
-                names = _module_level_imports(git(root, "show", f"{rev}:{file}"), file)
-            except (subprocess.CalledProcessError, SyntaxError, ValueError):
-                names = set()
-            direct[file] = {f for name in names for f in files_of(name)} - {file}
-        return direct[file]
-
+def function_imports(root: Path, rev: str, code_map: dict | None) -> dict[str, set[str]]:
+    """{function id: the files the code its tests ran imports inside its own bodies, with what those import at
+    module level} at rev. A module imported in a function runs its module-level code at the first such import in
+    the process, which may be under another test, or before the tracer: so a constants-only change to it counts
+    against each function whose traced code imports it, though none of its own code ran in their tests."""
+    imports = _Imports(root, rev)
     out = {}
-    for start in starts:
-        seen, todo = set(), [start]
-        while todo:
-            for found in imports_of(todo.pop()):
-                if found not in seen:
-                    seen.add(found)
-                    todo.append(found)
-        out[start] = seen
+    for fid, entry in (code_map or {}).get("functions", {}).items():
+        lazy: set[str] = set()
+        for file, items in entry.get("code", {}).items():
+            text = imports.source(file)
+            if text is None:
+                continue
+            try:
+                names = _imports_in_functions(text, file, {line for line, _ in items})
+            except (SyntaxError, ValueError):
+                continue
+            lazy |= {f for name in names for f in imports.files_of(name)}
+        out[fid] = (lazy | imports.closure(lazy)) - set(entry.get("code", {}))
     return out
 
 
-def imported_by_function(code_map: dict | None, imports: dict[str, set[str]]) -> dict[str, set[str]]:
-    """{function id: the files its test files import at module level} (module_imports of its test_files)."""
-    return {fid: set().union(*(imports.get(t, set()) for t in entry.get("test_files", [])))
+def imported_by_function(code_map: dict | None, imports: dict[str, set[str]],
+                         lazy: dict[str, set[str]] | None = None) -> dict[str, set[str]]:
+    """{function id: the files its test files import at module level (module_imports of its test_files), and those
+    its traced code imports in its functions' bodies (function_imports)}."""
+    return {fid: set().union(*(imports.get(t, set()) for t in entry.get("test_files", [])),
+                             (lazy or {}).get(fid, set()))
             for fid, entry in (code_map or {}).get("functions", {}).items()}
 
 

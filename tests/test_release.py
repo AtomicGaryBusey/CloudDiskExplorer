@@ -803,3 +803,30 @@ def test_the_sdist_must_build_the_wheel_the_release_ships(tmp_path):
         raise RuntimeError("no backend")
 
     assert R.rebuild_problems(sdist, release, broken) == ["pkg-1.0.tar.gz: building a wheel from it failed: no backend"]
+
+
+def test_a_constant_imported_inside_a_function_that_ran_is_attributed_to_it(tmp_path):
+    """Self-serve item 7: a module imported inside a function runs its module-level code at the first such import
+    in the process (under another test, or before the tracer), so a constants-only change to it was listed as no
+    function's. Now the imports in the bodies of the functions a function's tests ran (function_imports), and what
+    those import at module level, carry it; a function whose tests did not run that body does not get it."""
+    repo = _repo(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/lazy.py": "import functools\n\n\n@functools.lru_cache\ndef go():\n    from . import other\n    return other.X\n"
+                       "\n\ndef idle():\n    from . import unused\n    return unused.Y\n",
+        "pkg/other.py": "from .deeper import Z\nX = Z\n",
+        "pkg/deeper.py": "Z = 1\n",
+        "pkg/unused.py": "Y = 1\n",
+        "tests/test_b.py": "from pkg import lazy\n\ndef test_b():\n    lazy.go()\n",
+    })
+    before = _git(repo, "rev-parse", "HEAD").strip()
+    head = _commit(repo, {"pkg/deeper.py": "Z = 2\n", "pkg/unused.py": "Y = 2\n"}, "constants")
+    code_map = {"functions": {"b": {"code": {"pkg/lazy.py": [[4, "go"]]}, "libraries": {},
+                                    "test_files": ["tests/test_b.py"]}}}
+    lazy = R.function_imports(repo, head, code_map)
+    assert lazy == {"b": {"pkg/other.py", "pkg/deeper.py", "pkg/__init__.py"}}
+    changes = R.changed_definitions(repo, head, R.side(R.changed_ranges(repo, before, head, ("pkg",)), "new"))
+    imported = R.imported_by_function(code_map, R.module_imports(repo, head, ["tests/test_b.py"]), lazy)
+    found, outside = R.functions_changed(code_map, changes, {}, {"b": "B"}, baseline=False, imported=imported)
+    assert {c.id: c.modules for c in found} == {"b": ["pkg/deeper.py"]}
+    assert outside["modules"] == ["pkg/unused.py"]               # idle() did not run: its import is not followed

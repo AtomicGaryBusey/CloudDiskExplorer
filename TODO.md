@@ -28,9 +28,8 @@ to CHANGELOG, and its line here says so.
 6. **Files the tests open and leave to the garbage collector.** About 140 plain `open()` calls. Done when
    `-W error::ResourceWarning` passes for the suite on the Mac, loopback sockets aside. Check: the warning count
    before and after.
-7. **Release: functions that import inside their body.** From the release checks: a file imported only inside a
-   function, whose code no test ran, is still listed as changed for every function. Done when the static import
-   closure follows function-level imports of the traced functions. Check: a constants change in such a file.
+7. (Done 2026-11-25.) **Release: functions that import inside their body** (CHANGELOG). Left: a module
+   imported by code a test runs in a subprocess (the tracer does not see that code at all).
 8. **Limits with no test.** From standards item 6: cloud-placeholder, rpm-berkeleydb, qcow-external-data and
    reiser-f2fs-live-overlap. Done when each has a test that meets the limit and sees the report. Check: the test
    fails with the report removed.
@@ -275,8 +274,7 @@ line (CHANGELOG 0.1.1.dev0). An unsigned end-to-end build of a throwaway 0.1.1 a
 (validation, pinned backend, installed wheel, promotion); its reach comparison marked no function, so the traces
 were stable between the two runs. Done 2026-11-25: `build` checks that the sdist rebuilds the same wheel (an
 offline build of the tree did); a constants-only change is attributed to the functions whose tests import its file
-at module level (static, from the commit). Left: a file imported only inside a function, whose code no test ran,
-is still listed; the rebuild is not repeated by `verify` or on another machine; release pages when the owner wants
+at module level (static, from the commit). A module imported inside a function that ran is attributed too (2026-11-25). Left: the rebuild is not repeated by `verify` or on another machine; release pages when the owner wants
 them; the reports in CI per release.)
 Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
