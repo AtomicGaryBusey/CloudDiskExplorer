@@ -122,3 +122,23 @@ def test_the_report_names_the_libraries_each_action_was_recorded_with(worked, mo
     text = casereport.markdown(data)
     assert "dissect.util 99.0" in text
     assert f"The record does not name the libraries of {casereport._md(build.version())} (1 action(s))" in text
+
+
+def test_gui_requests_and_jobs_with_no_end_are_listed(tmp_path):
+    """A GUI stopped during a download leaves its "gui started" line alone; one stopped during a job leaves the
+    request's line naming the job, and no "gui job ended". Both are listed, and an ended pair is not."""
+    lines = [{"event": "case opened", "case": "c"},
+             {"event": "gui started", "action": "GET download", "disk": "d", "volume": "0", "pid": 7},
+             {"event": "gui started", "action": "POST analysis grep", "disk": "d", "volume": "0", "pid": 7},
+             {"event": "gui", "action": "POST analysis grep", "disk": "d", "volume": "0", "status": "ok",
+              "start_seq": 2, "job": "4", "pid": 7},
+             {"event": "gui started", "action": "GET registry", "pid": 7},
+             {"event": "gui", "action": "GET registry", "status": "ok", "start_seq": 4, "pid": 7}]
+    for entry in lines:
+        case.append(tmp_path, entry, stamp="at")
+    data = casereport.draft(tmp_path)
+    assert [(e["what"], e["action"], e["job"]) for e in data["gui_not_ended"]] == [
+        ("request", "GET download", None), ("job", "POST analysis grep", "4")]
+    text = casereport.markdown(data)
+    assert "GUI requests and jobs that started and have no line saying they ended" in text
+    assert "the job 4 that POST analysis grep started on d/0" in text

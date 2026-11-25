@@ -19,9 +19,8 @@ to CHANGELOG, and its line here says so.
    apparent still keep their module images to the end of the run (59 files measured, CHANGELOG).
 2. (Done 2026-11-25.) **`case report` lists GUI downloads**, files and byte ranges too: every streamed download is
    hashed as it is sent (CHANGELOG). Left: the browser's saved copy is not known to the program (hash it).
-3. **A GUI request killed mid-way leaves a line.** From standards item 2. Done when the GUI's evidence-reading and
-   exporting requests write a start line as the CLI's commands do, and `case report` lists those that never ended.
-   Check: a server killed during a request, then the report.
+3. (Done 2026-11-25.) **A GUI request or job killed mid-way leaves a line**: `gui started` and `gui job ended`
+   (CHANGELOG). Left: a job still running when its case is closed gets no end line in that case's record.
 4. **Free-search skips unwritten blocks.** From the sparse work. A piece with nothing stored is all zeros, so it
    is skipped unless a pattern can match within zeros alone; the windows on each side are searched with the zeros
    they would have read, up to the longest match. Done when results are the same with and without the skip on
@@ -190,8 +189,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3. Done for the CLI 2026-11-21
    (`cdexp case`; `cat` is a command, so what it showed is recorded). The GUI's requests that read or export evidence
    or change state are recorded too (same day). Done 2026-11-25: a `command started` line as each command starts
-   (`case report` lists those with no end), and the GUI's title bar shows the open case (`GET /api/case`). Left: a
-   GUI request killed mid-way leaves no line (its line is written when it ends).
+   (`case report` lists those with no end), and the GUI's title bar shows the open case (`GET /api/case`). Done 2026-11-25: GUI requests
+   write a start line too, and the jobs they start an end line, so a GUI stopped mid-way leaves a trace.
 3. (Done 2026-11-21, by finding it already so: the GUI has no preview, thumbnail or content view; opening a file
    downloads it, the Hash sets results have no open action, and with a case open each download is recorded.
    Written up in evidence-handling.md.) Possible later, if the owner wants it: ask before downloading a file a

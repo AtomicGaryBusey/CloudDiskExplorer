@@ -196,7 +196,10 @@ authority set with `cdexp case authority`, and what was exported (the manifest, 
 A `cdexp gui` running meanwhile records each download (the file views among them), raw read, registry or
 system view, export, analysis and change of state, so the record is also a viewing log.
 A command writes one line as it starts and one as it ends, so a command that was killed, or a machine that
-stopped, still leaves the first; `cdexp case report` lists those. The GUI shows in its title bar whether a case is
+stopped, still leaves the first; `cdexp case report` lists those. The GUI's recorded requests do the same (a
+ticketed download's start line once its ticket is redeemed), and a job a request starts (an analysis, an export,
+an index build) writes a line when it ends, naming that request's start: a GUI stopped during a download or a job
+leaves a start with no end, which `case report` lists too. The GUI shows in its title bar whether a case is
 open: with none open, nothing it does is recorded.
 Each line carries the SHA-256 of the one before it. `cdexp case verify` finds a line that was changed, removed or
 added. Record the last line's hash, which `case close` prints, in your notes: it anchors the record against a

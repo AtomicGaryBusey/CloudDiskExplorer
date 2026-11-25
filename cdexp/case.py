@@ -379,22 +379,68 @@ def record_command(config: Path, args, started: str, status: int | str, exports:
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 
 
+def record_gui_start(config: Path, action: str, disk: str | None, volume: str | None, query: dict,
+                     log) -> tuple[str, int] | None:
+    """Before a recorded GUI request is handled: a "gui started" line, so a request (a long download) or the job it
+    starts (an analysis, an export) that a stopped GUI never ended still leaves a trace. Its body is not read yet:
+    the end line records it. Returns (the case's folder, the line's seq) for the end lines to name, or None (no case
+    open, or the line not written: said)."""
+    state = current(config)
+    if state is None:
+        return None
+    entry = {"event": "gui started", **base_entry(state), "action": action, "disk": disk, "volume": volume,
+             "query": clean({k: v for k, v in query.items() if k != "ticket"}), "at": None}
+    try:
+        written = append(Path(state["dir"]), entry, stamp="at")
+    except (OSError, ValueError) as exc:
+        log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
+        return None
+    return state["dir"], written["seq"]
+
+
 def record_gui(config: Path, action: str, disk: str | None, volume: str | None, query: dict, body: dict | None,
-               status: int | str, log, sent: dict | None = None) -> None:
+               status: int | str, log, start: tuple[str, int] | None = None, job: str | None = None,
+               sent: dict | None = None) -> None:
     """One GUI request in the open case's record (gui/server.py picks which: what reads or exports evidence and
     what changes state, not browsing). `body` None means its fields are not recorded (a key or password in it).
-    `sent` is a download's SHA-256, size and whether it ended, as the server sent it: kept apart from `query`, which
-    the client wrote and could fill with any values (commit review of 3b3ace33)."""
+    `start` is its "gui started" line (record_gui_start), named by start_seq when it is in this case's record;
+    `job` the id of the job the request started, whose end is a line of its own (record_gui_job_end). `sent` is a
+    download's SHA-256, size and whether it ended, as the server sent it: kept apart from `query`, which the client
+    wrote and could fill with any values (commit review of 3b3ace33)."""
     state = current(config)
     if state is None:
         return
     entry = {"event": "gui", **base_entry(state), "action": action, "disk": disk, "volume": volume,
              "query": clean({k: v for k, v in query.items() if k != "ticket"}),
              "body": clean(body) if body is not None else NOT_RECORDED, "at": _now(), "status": status}
+    if start is not None and start[0] == state["dir"]:
+        entry["start_seq"] = start[1]
+    if job is not None:
+        entry["job"] = job
     if sent is not None:
         entry["sent"] = dict(sent)
     try:
         append(Path(state["dir"]), entry, stamp="at")
+    except (OSError, ValueError) as exc:
+        log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
+
+
+def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: str, status: str, message: str,
+                       started: float, finished: float, log) -> None:
+    """A GUI job's end (done, error or cancelled), naming the "gui started" line of the request that started it.
+    Written only while that case is open: a job still running when its case was closed has no end in the record,
+    and `case report` lists it as not ended."""
+    state = current(config)
+    if state is None or state["dir"] != start[0]:
+        return
+    from .blob import scrub
+
+    entry = {"event": "gui job ended", **base_entry(state), "start_seq": start[1], "job": job_id, "kind": kind,
+             "status": status, "message": scrub(message)[:500],
+             "started": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="milliseconds")
+             .replace("+00:00", "Z"), "ended": None}
+    try:
+        append(Path(state["dir"]), entry, stamp="ended")
     except (OSError, ValueError) as exc:
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 

@@ -1940,6 +1940,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _json(self, status, payload, extra=None):
+        if status == 202 and isinstance(payload, dict):
+            started = payload.get("job", payload)
+            if isinstance(started, dict) and isinstance(started.get("id"), str):
+                self._job = started["id"]
+                if getattr(self, "_start", None) is not None:
+                    try:
+                        self.app.jobs.get(self._job).attach_record(self._start, self._job_ended)
+                    except ApiError:
+                        pass
         body = json.dumps(_js_exact(payload)).encode()
         held = [key for _, key in self.app.storage_keys.values()]
         for secret in [*held_secrets(), *self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
@@ -2010,6 +2019,27 @@ class Handler(BaseHTTPRequestHandler):
         self._request_body = body           # for the examination record (_record)
         return body
 
+    def _record_begin(self, method: str, parts: list, query: dict) -> None:
+        """This request's "gui started" line, before it is handled, if it is one recorded: a session request's
+        here, a ticketed download's once its ticket is redeemed (_download, _raw_download_in, _result_download).
+        A GUI stopped during a long download, or during the job a request started, leaves this line with no end."""
+        found = recorded_action(method, parts)
+        if found is None or self._start is not None or not getattr(self, "_authenticated", False):
+            return
+        from .. import case
+
+        action, disk, volume, _ = found
+        self._start = case.record_gui_start(cli.CONFIG, action, disk, volume,
+                                            dict(self._redeemed if self._redeemed is not None else query),
+                                            lambda message: print(cli._printable(message), file=sys.stderr))
+
+    def _job_ended(self, job) -> None:
+        """A job's end line in the record (Job.attach_record calls it once, from the job's thread or this one)."""
+        from .. import case
+
+        case.record_gui_job_end(cli.CONFIG, job.record, job.id, job.kind, job.status, job.message, job.started,
+                                job.finished, lambda message: print(cli._printable(message), file=sys.stderr))
+
     def _record(self, method: str, parts: list, query: dict, status) -> None:
         """This request's line in the open case's examination record, if it is one recorded (recorded_action)."""
         found = recorded_action(method, parts)
@@ -2022,7 +2052,8 @@ class Handler(BaseHTTPRequestHandler):
         action, disk, volume, secret_body = found
         body = None if secret_body else getattr(self, "_request_body", {})
         case.record_gui(cli.CONFIG, action, disk, volume, dict(query), body, status,
-                        lambda message: print(cli._printable(message), file=sys.stderr), sent=self._sent)
+                        lambda message: print(cli._printable(message), file=sys.stderr), start=self._start,
+                        job=self._job, sent=self._sent)
 
     def do_GET(self):
         self._dispatch("GET")
@@ -2069,6 +2100,9 @@ class Handler(BaseHTTPRequestHandler):
         self._authenticated = not public
         self._redeemed = None
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
+        self._start = self._job = None      # this request's "gui started" line, and the job it started
+        self._parts = parts
+        self._record_begin(method, parts, query)
         status = "ok"
         try:
             self._api(method, parts, query)
@@ -2365,6 +2399,7 @@ class Handler(BaseHTTPRequestHandler):
             self._authenticated = True
             self._redeemed = {"path": path, "ref": ref, "stream": stream, "variant": variant, "deleted": deleted,
                               "by": "ticket"}
+            self._record_begin(self.command, self._parts, query)
         else:  # header-authenticated (scripts, tests)
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
             variant = query.get("variant", "")
@@ -2449,6 +2484,7 @@ class Handler(BaseHTTPRequestHandler):
             label, offset, length = self.app.redeem_raw_ticket(query["ticket"], name, consume=self.command != "HEAD")
             self._authenticated = True
             self._redeemed = {"volume": label, "offset": offset, "length": length, "by": "ticket"}
+            self._record_begin(self.command, self._parts, query)
         else:
             label, offset, length = self.app.raw_range(name, query)
         pieces, _ = self.app.raw_chunks(name, label, offset, length)
@@ -2502,6 +2538,7 @@ class Handler(BaseHTTPRequestHandler):
         stored, fmt, filename = self.app.analyses.redeem(job_id, query["ticket"], consume=self.command != "HEAD")
         self._authenticated = True
         self._redeemed = {"job": job_id, "format": fmt, "file": filename, "by": "ticket"}
+        self._record_begin(self.command, self._parts, query)
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         content_type = {"csv": "text/csv", "json": "application/json"}.get(fmt, "text/plain") + "; charset=utf-8"

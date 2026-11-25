@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The examination record: GUI requests and jobs that never ended (2026-11-25)
+- **A recorded GUI request writes a `gui started` line before it is handled** (a ticketed download once its ticket
+  is redeemed), and its line names it (`start_seq`). **A job a request started writes `gui job ended`** when it
+  ends (done, error or cancelled), naming the same start line, with the job's id, kind and status: only the
+  request that started a job was recorded, not whether the job finished. A job that ends before its request's
+  handler has attached the record is written then, once.
+- **`case report` lists the GUI requests and jobs with no end line**: the GUI stopped during a download or a job,
+  or the case was closed while a job ran.
+
 ### `case report` lists the GUI's downloads, each with the hash of what was sent (2026-11-25)
 - **Every download the GUI streams is hashed as it is sent**: a file's, a byte range's and a saved result's line in
   the examination record has `sent`, the `sha256` and `size` of the bytes sent and `complete` (false when the client

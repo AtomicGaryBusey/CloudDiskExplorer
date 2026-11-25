@@ -456,7 +456,7 @@ def test_the_case_report_lists_gui_downloads_with_what_was_sent(gui, images, env
     finally:
         case.close_case(cli.CONFIG)
     lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
-    file_line = next(e for e in lines if e.get("action") == "GET download")
+    file_line = next(e for e in lines if e.get("action") == "GET download" and e["event"] == "gui")
     assert file_line["sent"]["sha256"] == hashlib.sha256(raw).hexdigest() and file_line["sent"]["size"] == len(raw)
     data = casereport.draft(folder)
     by = {d["action"]: d for d in data["downloads"]}
@@ -501,3 +501,59 @@ def test_a_download_hash_is_the_servers_not_the_query(gui, env):
     assert "sent" not in line and line["query"]["sha256"] == "ab" * 32
     (download,) = casereport.draft(folder)["downloads"]
     assert download["sha256"] is None and download["size"] is None and download["complete"] is None
+
+
+def test_gui_requests_and_jobs_write_a_start_line_and_an_end_that_names_it(gui, env):
+    """Self-serve item 3: a recorded GUI request writes "gui started" before it is handled, and its line names it
+    (start_seq); a job it started writes "gui job ended", naming the same start line, when it ends. So a GUI stopped
+    during a download or a job leaves a start with no end, which `case report` lists."""
+    import json
+
+    from cdexp import case, casereport
+
+    folder = env / "case-started"
+    case.open_case(cli.CONFIG, folder, "s-1", None)
+    try:
+        label = quote(_label(gui, "ntfs-slack"), safe="")
+        ticket = gui.json("POST", f"/api/disks/ntfs-slack/volumes/{label}/download-ticket",
+                          {"path": "/other/new.txt"}, expect=201)["ticket"]
+        response, _ = gui.request("GET", f"/api/disks/ntfs-slack/volumes/{label}/download?ticket={ticket}",
+                                  token=False)
+        assert response.status == 200
+        job = _run(gui, "ntfs-slack", "nonzero-map", {})
+        assert job["status"] == "done"
+    finally:
+        case.close_case(cli.CONFIG)
+    found = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    starts = {e["seq"]: e for e in found if e["event"] == "gui started"}
+    download = next(e for e in found if e["event"] == "gui" and e["action"] == "GET download")
+    assert starts[download["start_seq"]]["action"] == "GET download"
+    assert starts[download["start_seq"]]["query"]["path"] == "/other/new.txt"      # the ticket's, not the query's
+    post = next(e for e in found if e["event"] == "gui" and e["action"].startswith("POST analysis"))
+    assert post["job"] == job["id"] and starts[post["start_seq"]]["action"] == post["action"]
+    (ended,) = [e for e in found if e["event"] == "gui job ended"]
+    assert ended["start_seq"] == post["start_seq"] and ended["job"] == job["id"] and ended["status"] == "done"
+    assert casereport.draft(folder)["gui_not_ended"] == []
+
+
+def test_a_job_end_is_written_once_whichever_comes_first():
+    """Job.attach_record: a job that ended before its request's handler attached the record is written then; one
+    still running is written when it ends; never twice."""
+    import threading
+
+    from cdexp.gui.jobs import JobManager
+
+    written = []
+    release = threading.Event()
+    fast = JobManager().start("analysis", "fast", lambda job: None)
+    while fast.finished is None:
+        threading.Event().wait(0.01)
+    fast.attach_record(("dir", 1), written.append)
+    slow = JobManager().start("analysis", "slow", lambda job: release.wait(10) and None)
+    slow.attach_record(("dir", 2), written.append)
+    assert written == [fast]
+    release.set()
+    while slow.finished is None:
+        threading.Event().wait(0.01)
+    threading.Event().wait(0.05)
+    assert written == [fast, slow]

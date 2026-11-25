@@ -27,6 +27,18 @@ class Job:
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
+        self.record = None                  # the "gui started" line of the request that started it (case.py)
+        self._ended_hook = None             # JobManager's on_end, once both the job and its record are known
+        self._end_lock = threading.Lock()
+
+    def attach_record(self, start, on_end) -> None:
+        """The examination record's start line of the request that started this job, and what writes its end line:
+        at once if the job has ended already (a fast job can end before its request's handler gets here)."""
+        with self._end_lock:
+            self.record, self._ended_hook = start, on_end
+            ended = self.finished is not None
+        if ended:
+            on_end(self)
 
     def update(self, message: str | None = None, progress: float | None = None) -> None:
         if message is not None:
@@ -91,7 +103,14 @@ class JobManager:
                 print(_printable(scrub(f"cdexp gui: job {job.id} ({job.kind}) failed at {frame.filename}:"
                                        f"{frame.lineno}: {type(exc).__name__}: {exc}")), file=sys.stderr)
             finally:
-                job.finished = time.time()
+                with job._end_lock:
+                    job.finished = time.time()
+                    hook = job._ended_hook if job.record is not None else None
+                if hook is not None:
+                    try:
+                        hook(job)
+                    except Exception as exc:        # the record's writer says its own failures; nothing else may stop here
+                        print(f"cdexp gui: job {job.id}: its end was not recorded: {type(exc).__name__}", file=sys.stderr)
 
         threading.Thread(target=run, name=f"cdexp-job-{job.id}", daemon=True).start()
         return job

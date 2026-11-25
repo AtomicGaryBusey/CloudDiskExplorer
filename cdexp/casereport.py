@@ -183,6 +183,7 @@ def draft(directory: Path) -> dict:
         "commands": Counter(e.get("command") or f"GUI {e.get('action')}" for e in work).most_common(),
         "failed": sum(1 for e in work if e.get("status") not in (0, "0", 200, "200", None)),
         "not_ended": _not_ended(entries),
+        "gui_not_ended": _gui_not_ended(entries),
         "builds": [{"version": v, "uses": n, "uncommitted": v.endswith(".dirty"),
                     "unknown_tree": v.endswith(".unknown-tree"), "is_this_build": v == running["version"],
                     "libraries": [{"digest": d, "uses": k, "versions": sets.get(d)}
@@ -225,6 +226,22 @@ def _not_ended(entries: list[dict]) -> list[dict]:
     ended = {e.get("start_seq") for e in entries if e.get("event") == "command"}
     return [{"seq": e.get("seq"), "command": e.get("command"), "started": e.get("started"), "pid": e.get("pid")}
             for e in entries if e.get("event") == "command started" and e.get("seq") not in ended]
+
+
+def _gui_not_ended(entries: list[dict]) -> list[dict]:
+    """The GUI's requests whose "gui started" line no request line names (the GUI stopped during them: a long
+    download), and the jobs a request started whose end no "gui job ended" line records (the GUI stopped during the
+    job, or the case was closed while it ran). Lines from before 2026-11-25 have no start line and are not listed."""
+    ended = {e.get("start_seq") for e in entries if e.get("event") == "gui"}
+    jobs_ended = {e.get("start_seq") for e in entries if e.get("event") == "gui job ended"}
+    out = [{"seq": e.get("seq"), "what": "request", "action": e.get("action"), "disk": e.get("disk"),
+            "volume": e.get("volume"), "at": e.get("at"), "pid": e.get("pid"), "job": None}
+           for e in entries if e.get("event") == "gui started" and e.get("seq") not in ended]
+    out += [{"seq": e.get("start_seq"), "what": "job", "action": e.get("action"), "disk": e.get("disk"),
+             "volume": e.get("volume"), "at": e.get("at"), "pid": e.get("pid"), "job": e.get("job")}
+            for e in entries if e.get("event") == "gui" and e.get("job") and isinstance(e.get("start_seq"), int)
+            and e.get("start_seq") not in jobs_ended]
+    return sorted(out, key=lambda e: e["seq"] if isinstance(e["seq"], int) else -1)
 
 
 _MD_SPECIAL = set("\\`*_[]#!|~")     # what forms markup mid-line (a value never starts a line)
@@ -280,6 +297,16 @@ def markdown(data: dict) -> str:
 
         lines.append("- Commands that started and have no line saying they ended (killed, or the machine stopped): "
                      + "; ".join(where(e) for e in data["not_ended"]) + ".")
+    if data["gui_not_ended"]:
+        def gui_where(e):
+            line = e["seq"] + 1 if isinstance(e["seq"], int) else e["seq"]
+            on = "/".join(_md(x) for x in (e["disk"], e["volume"]) if x)
+            kind = f"the job {_md(e['job'])} that {_md(e['action'])} started" if e["what"] == "job" else _md(e["action"])
+            return f"{kind}{' on ' + on if on else ''} (line {_md(line)}, process {_md(e['pid'])})"
+
+        lines.append("- GUI requests and jobs that started and have no line saying they ended (the GUI stopped, or "
+                     "the case was closed while a job ran): " + "; ".join(gui_where(e) for e in data["gui_not_ended"])
+                     + ".")
     lines.append("")
 
     lines += ["## Tools and their limits (ISO/IEC 27042 9.2)", "",
