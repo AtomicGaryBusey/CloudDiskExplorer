@@ -850,10 +850,15 @@ def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_im
     response, _ = server.request("GET", vol_url("t", label, "download", ticket=ticket, path="/planted"), token=False)
     assert response.status == 200
     deadline = time.time() + 10
-    while len((folder / case.RECORD).read_text(encoding="utf-8").splitlines()) < before + 2 and time.time() < deadline:
+    def requests_after():
+        # the export job's "gui job ended" line may land after `before` on a slow run: it is no request
+        lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+        return [line for line in lines[before:] if line["event"] != "gui job ended"]
+
+    while len(requests_after()) < 2 and time.time() < deadline:
         time.sleep(0.05)
     time.sleep(0.2)
-    after = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()][before:]
+    after = requests_after()
     assert [(line["event"], line["action"]) for line in after] == [("gui started", "GET download"),
                                                                    ("gui", "GET download")]
     assert after[1]["start_seq"] == after[0]["seq"]
