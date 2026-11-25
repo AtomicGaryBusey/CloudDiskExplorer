@@ -83,10 +83,13 @@ def close_opened(monkeypatch):
     index_init, disk_init = index.Index.__init__, blob.LocalDisk.__init__
     shared_init = state.SharedIndex.__init__
 
+    here = threading.get_ident()
+
     def tracked_init(init, held):
         def made(self, *args, **kwargs):
             init(self, *args, **kwargs)
-            opened.append(held(self))
+            if threading.get_ident() == here:   # a server thread's own (a GUI job's index) is closed there; SQLite
+                opened.append(held(self))       # refuses a close from another thread, even of a closed connection
         return made
 
     def tracked_open(*args, **kwargs):

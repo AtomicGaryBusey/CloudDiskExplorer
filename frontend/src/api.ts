@@ -616,6 +616,10 @@ export const api = {
     (await call<ResultPage>("GET", `/api/jobs/${enc(jobId)}/result?offset=${offset}&limit=${limit}`)).data,
   resultTicket: async (jobId: string, format: ResultFormat) =>
     (await call<{ ticket: string }>("POST", `/api/jobs/${enc(jobId)}/result-ticket`, { format })).data.ticket,
+  /** What NAME.provenance.json says of a result saved in `format`: its analysis, volumes, build, SHA-256 and size. */
+  resultProvenance: async (jobId: string, format: ResultFormat) =>
+    (await call<{ output: string } & Record<string, unknown>>(
+      "GET", `/api/jobs/${enc(jobId)}/result/provenance?format=${enc(format)}`)).data,
   collectTargets: async () => (await call<CollectTarget[]>("GET", "/api/collect-targets")).data,
   /** The registered hash sets (`cdexp hashsets add`): names and kinds, never their paths. */
   hashSets: async () => (await call<{ name: string; kind: "known-good" | "known-bad" }[]>("GET", "/api/hashsets")).data,
@@ -713,10 +717,19 @@ function clickLink(href: string, name: string) {
   a.remove();
 }
 
-/** Save an analysis's results in one of the CLI's formats, through a single-use ticket. */
+/** Save an analysis's results in one of the CLI's formats, through a single-use ticket, and NAME.provenance.json
+ * beside them, as the CLI writes beside an --output file: the analysis, the volumes it read, the build, and the
+ * results' SHA-256 and size (the same bytes the download gives). */
 export async function saveResult(jobId: string, format: ResultFormat) {
   const ticket = await api.resultTicket(jobId, format);
   clickLink(`/api/jobs/${enc(jobId)}/result/download?ticket=${enc(ticket)}`, "");
+  const provenance = await api.resultProvenance(jobId, format);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(provenance, null, 1) + "\n"], { type: "application/json" }));
+  try {
+    clickLink(url, `${provenance.output}.provenance.json`);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
 }
 
 /** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. */

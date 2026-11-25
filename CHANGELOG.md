@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Results saved from the GUI carry their provenance (2026-11-25)
+- **Save as** saves `NAME.provenance.json` beside the results, as the CLI writes `OUTPUT.provenance.json` beside an
+  `--output` file: the analysis, each volume it read, the job's times, the exact build, and the results' SHA-256
+  and size (`GET /api/jobs/{id}/result/provenance`, feature `result-provenance`). With a case open, the download's
+  record line has the SHA-256 and size of the bytes sent, and whether the download finished, so the record and
+  the saved file can be matched.
+
 ### The examination record: a line as each command starts; the GUI shows the case (2026-11-25)
 - **A command writes a line as it starts**, `command started`, with its command, options and start time; the line
   written as it ends names it (`start_seq`). A command that is killed (SIGKILL, a power cut, a crash) leaves the

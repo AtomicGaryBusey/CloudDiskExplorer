@@ -362,6 +362,32 @@ class Sweep:
         page.wait_for_timeout(6000)
         self.shot(page, "results")
         self.record("results", "the timeline's results open", page.get_by_text(re.compile(r"row\(s\)")).count() > 0)
+        # Save as: the results and NAME.provenance.json beside them, whose SHA-256 and size are the results' own
+        saved = []
+
+        def keep(download):                 # a function: Playwright cannot hold a builtin method as a listener
+            saved.append(download)
+
+        page.on("download", keep)
+        page.get_by_role("button", name=re.compile("^Save as ")).first.click()      # the timeline: bodyfile
+        deadline = time.time() + 20
+        while len(saved) < 2 and time.time() < deadline:
+            page.wait_for_timeout(200)
+        page.remove_listener("download", keep)
+        files = {}
+        for download in saved:
+            path = self.out / "downloads" / f"{self.tag}-results-{download.suggested_filename}"
+            path.parent.mkdir(exist_ok=True)
+            download.save_as(path)
+            files[download.suggested_filename] = path
+        names = sorted(files)
+        data = next((files[n] for n in names if not n.endswith(".provenance.json")), None)
+        side = next((files[n] for n in names if n.endswith(".provenance.json")), None)
+        found = json.loads(side.read_text(encoding="utf-8")) if side else {}
+        self.record("results", "Save as saves the results and their provenance file", data is not None and
+                    side is not None and side.name.endswith(data.name.split("-results-", 1)[1] + ".provenance.json")
+                    and found.get("sha256") == hashlib.sha256(data.read_bytes()).hexdigest()
+                    and found.get("size") == data.stat().st_size, f"{names}; {found.get('sha256')}")
 
     def step_unlocks(self, page):
         self.open_disk(page, "luks")

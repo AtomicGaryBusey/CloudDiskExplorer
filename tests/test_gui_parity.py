@@ -402,3 +402,33 @@ def test_preserve_takes_a_custody_folder(tmp_path):
         with pytest.raises(ApiError) as refused:
             _custody_dir({"custody_dir": bad})
         assert refused.value.code == "bad_output"
+
+
+def test_a_saved_result_has_its_provenance_and_the_record_its_hash(gui, images, env):
+    """Standards item 1's last part: a result saved from the GUI gets NAME.provenance.json, as the CLI's --output does
+    (GET .../result/provenance, feature result-provenance): its SHA-256 and size are the download's, it names both
+    volumes a diff read, and with a case open the download's record line carries the same SHA-256."""
+    import hashlib
+    import json
+
+    from cdexp import build, case
+
+    folder = env / "case-provenance"
+    case.open_case(cli.CONFIG, folder, "p-1", None)
+    try:
+        job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history")})
+        raw = _saved(gui, job, "txt")
+        found = gui.json("GET", f"/api/jobs/{job['id']}/result/provenance?format=txt")
+        assert found["sha256"] == hashlib.sha256(raw).hexdigest() and found["size"] == len(raw)
+        assert [(r["disk"], r["volume"]) for r in found["read_from"]] == [
+            ("ntfs-slack", _label(gui, "ntfs-slack")), ("history", _label(gui, "history"))]
+        assert found["analysis"] == "diff" and found["format"] == "txt" and found["output"].endswith(".txt")
+        assert found["build"]["version"] == build.stamp()["version"] and found["job"]["status"] == "done"
+        response, _ = gui.request("GET", f"/api/jobs/{job['id']}/result/provenance?format=xlsx")
+        assert response.status == 400
+        lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+        download = [e for e in lines if e.get("action") == "GET jobs result download"][-1]
+        assert download["query"]["sha256"] == found["sha256"] and download["query"]["size"] == len(raw)
+        assert download["query"]["complete"] is True
+    finally:
+        case.close_case(cli.CONFIG)

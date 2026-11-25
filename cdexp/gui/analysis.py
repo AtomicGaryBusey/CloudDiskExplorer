@@ -14,6 +14,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import blob, cli, ops, private
@@ -1056,10 +1057,45 @@ class Analyses:
         if grant is None or grant[0] < time.monotonic() or grant[1] != job_id:
             raise ApiError(401, "download ticket is missing, expired, already used, or for another result", "bad_ticket")
         stored = self.stored(job_id)
+        return stored, grant[2], self.filename(job_id, grant[2])
+
+    def filename(self, job_id: str, fmt: str) -> str:
         job = self.app.jobs.get(job_id)
         parts = [job.meta.get("analysis") or "result", job.meta.get("disk") or "", job.meta.get("volume") or ""]
-        filename = "-".join(p for p in parts if p) + "." + EXTENSIONS[grant[2]]
-        return stored, grant[2], filename
+        return "-".join(p for p in parts if p) + "." + EXTENSIONS[fmt]
+
+    def provenance(self, job_id: str, fmt: str) -> dict:
+        """What NAME.provenance.json says of a result downloaded in `fmt`, as the CLI's OUTPUT.provenance.json does of
+        an --output file (cli.provenance_of): the analysis, the volumes it read, the build, and the SHA-256 and size of
+        the download, from the stored result rendered again (the same bytes a download of it gives)."""
+        import hashlib
+
+        from .. import build
+        from ..case import text_of
+
+        stored = self.stored(job_id)
+        if fmt not in stored.result.formats:
+            raise ApiError(400, f"format must be one of {', '.join(stored.result.formats)}", "bad_request")
+        job = self.app.jobs.get(job_id)
+        digest, size = hashlib.sha256(), 0
+        for chunk in stored.result.render(fmt, stored.rows()):
+            data = chunk.encode("utf-8")
+            digest.update(data)
+            size += len(data)
+        sessions = getattr(job, "sessions", None) or []
+        read_from = [{"disk": text_of(str(s.disk_name)), "volume": s.volume.label, "fs_type": s.volume.fs_type}
+                     for s in sessions] or [{"disk": text_of(str(job.meta.get("disk"))), "volume": job.meta.get("volume"),
+                                             "fs_type": None}]
+
+        def utc(t):
+            return None if t is None else datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") \
+                .replace("+00:00", "Z")
+
+        return {"output": self.filename(job_id, fmt), "analysis": job.meta.get("analysis"), "format": fmt,
+                "read_from": read_from, "job": {"id": job.id, "started": utc(job.started), "finished": utc(job.finished),
+                                                "status": job.status, "rows": len(stored.offsets),
+                                                "partial": stored.partial},
+                "written_at": utc(time.time()), "size": size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
     def forget(self, job_ids) -> None:
         with self.lock:

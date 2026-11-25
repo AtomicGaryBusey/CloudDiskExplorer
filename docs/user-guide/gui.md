@@ -603,7 +603,9 @@ field, left empty, reads what the command reads with no PATH (the hint under it 
 When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
 and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and
 the file is the same, byte for byte, as the command line's output with the same options (the GUI
-runs the same code; `tests/test_gui_parity.py` checks every format). **Open results** in Activities
+runs the same code; `tests/test_gui_parity.py` checks every format). Beside it the browser saves
+`NAME.provenance.json`, as the CLI writes beside an `--output` file: the analysis, the volumes it read, the
+exact build, and the file's SHA-256 and size. **Open results** in Activities
 reopens the tab. Results stay until the Activities list is cleared or the GUI stops; they are kept
 in a private folder (`~/.config/clouddiskexplorer/gui/results`, mode 0700) meanwhile, since they
 hold names and paths from the evidence.

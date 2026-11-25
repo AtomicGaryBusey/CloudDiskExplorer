@@ -83,7 +83,12 @@ case), and the messages and docs on private files say what each platform does (p
     (close_opened for every test). Left: about 140 plain open() calls in tests, 24 SQLite connections opened by
     module fixtures, loopback client sockets (55; no file locked), and module-scoped tmp_path_factory folders in
     about 20 files that keep up to 5.5 GB per batch to the end of a run (test_vhdx, test_volcheck, test_xfs_*,
-    ...: fixturecopy.remove them as test_dedup does); the Windows rerun of this;
+    ...: fixturecopy.remove them as test_dedup does); the Windows rerun of this. Windows at 286b692d (2026-11-25):
+    test_zone_of_record, test_gui, test_dedup and test_refs_reader passed with no warning but loopback sockets,
+    yet test_dedup left 9.0 GB at exit (peak 40, was 44 left) and test_refs_reader 6.0 GB (peak 8): not the
+    module images (no "not deleted" warning), so something else under the basetemp; a listing of what stays is
+    asked for. test_refs_reader's test_gui_check_volume_matches_the_cli[2022] took 1162 s there alone (the whole
+    file 479 s at a18774b3), with 11 GB of RAM free: look at what it waits on;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - (Done 2026-11-25: `sparse.data_ranges`, for VHD, VHDX, volume windows and local sparse files; `mlog` and
@@ -128,9 +133,10 @@ label states an inference as fact (8.2); a tools-and-limits section for reports 
 Can be done alone, in this order (each needs the one before it only where said):
 1. (Done 2026-11-21: `cdexp/build.py`; the manifest's `tool_version`, `OUTPUT.provenance.json` beside each
    `--output` file, the index's metadata, `audit.jsonl` session lines, `preserve` records, `--version`, `about`,
-   `GET /api/info`'s `build`.) Left of it: the GUI's analysis downloads and exports through the browser carry no
-   provenance file (the server's `export` writes the manifest, so that one is stamped); the GUI's About box shows
-   the commit but not `.dirty`; output to stdout has no stamp (use `--output`).
+   `GET /api/info`'s `build`.) Done 2026-11-25: the GUI's saved results get `NAME.provenance.json`, and with a
+   case open the download's record line has its SHA-256. Left of it: `case report` does not yet list GUI result
+   downloads among the exports (their record lines have the hash now); the GUI's About box shows the commit but
+   not `.dirty`; output to stdout has no stamp (use `--output`).
 2. **Tamper-evident examination record**: per case, each command or GUI action with its options, image, volume,
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
    per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3. Done for the CLI 2026-11-21
@@ -146,8 +152,8 @@ Can be done alone, in this order (each needs the one before it only where said):
 4. (Done 2026-11-21.) **Every analysis row names its source** (27042 5.1): a survey of the analyses' columns
    found a file column on all but the disk-structure ones (free-search, nonzero-map, ext-journal, xfs-log,
    xfs-deleted: offsets, blocks and inodes, which are their source) and the cross-file ones (burns, mail-diff);
-   the disk and volume are now `read_from` in `OUTPUT.provenance.json`. Left: the GUI's result downloads carry
-   no provenance file (as item 1 says).
+   the disk and volume are now `read_from` in `OUTPUT.provenance.json`. The GUI's saved results name
+   theirs too (`read_from` in `NAME.provenance.json`, 2026-11-25).
 5. (Done 2026-11-21.) **Fact versus inference** (C-118 15.2, 27042 8.2): an audit of the column lists and the notes
    of usb, burns, clock-changes, pcap, browser-history, mail, journal, recycle-bin, owner, xfs-deleted, tasks,
    explorer, shellbags and check-disk; the wording fixed, and the derived columns listed in evidence-handling.md
@@ -210,7 +216,8 @@ Can be done alone, in this order (each needs the one before it only where said):
     - Legal review of the wording, which the owner's list already holds. The rules are paraphrased from their text:
       902(11)'s notice, 902(13) and 902(14).
     - (Done 2026-11-22.) The record names each line's libraries, and the report lists the ones each build used.
-    - GUI downloads have no manifest (item 1), so they are not among the exports a certification lists.
+    - GUI downloads have no manifest (item 1), so they are not among the exports a certification lists; their
+      record lines now carry the SHA-256 (2026-11-25), so `case report` could list them.
     - The plan's D3 to D8: contraband handling, CJIS deployment notes, SOPs, a guide to the wording of findings,
       and what a lab must still do.
 

@@ -202,7 +202,7 @@ rewrite of the whole chain. The record supports disclosure of the facts or data 
 - Every output names the exact build that made it: `cdexp --version` (for example
   `0.1.0.dev0+g9c8f1be0`, `.dirty` when the code had changes on top of that commit), the manifest's
   `tool_version`, `OUTPUT.provenance.json` beside each file written with `--output` (with that file's SHA-256 and
-  the parser libraries' versions), the index's metadata and the audit log's session lines. To reproduce a
+  the parser libraries' versions) and beside each result the GUI saves (`NAME.provenance.json`), the index's metadata and the audit log's session lines. To reproduce a
   result, run the same build, with the same library versions, on the same image. See
   [Version](../user-guide/cli.md#version).
 
