@@ -51,17 +51,24 @@ to CHANGELOG, and its line here says so.
     `dedup-in-delete-log`). For the MCP session on 2026-11-26 (it is offline: it reads this when it comes back):
     match `in delete log` where it matched `deleted` (feature `dedup-in-delete-log` tells the server's version), and
     the question in item 15 for its `cdexp_read_file`.
-15. **Ask before downloading a file a hash-set job matched to a known-bad set** (owner, 2026-11-25: yes, as a
-    setting, on by default in a fresh install). The GUI asks, and marks such files in the folder view; the
-    setting turns it off. The MCP server's `cdexp_read_file` question goes to the MCP session with item 14.
-16. **Release pages on GitHub and Forgejo** (owner, 2026-11-25: yes). `tools/release.py` publishes a signed tag's
-    notes as its release page on both; v0.1.0's page published.
-17. **A local CI process** (owner, 2026-11-25: local yes, GitHub CI no). One command that runs the suite in parts
-    with the disk watcher, the validation reports, `--compare` with the last run and the GUI sweep, and keeps a
-    dated record of each run.
-18. **Carving validation** (owner approved the download 2026-11-25). CFReDS' graphic file carving set first:
-    graphic-images.tbz2 (1,546,527,449 bytes) and graphic-src.tbz2 (232,981,536 bytes); the video set
-    (images.tar.bz2, 12,060,980,782 bytes) only if the first is not enough.
+15. (Done 2026-11-25.) **Ask before downloading a file a hash-set job matched to a known-bad set**, a setting on
+    by default (CHANGELOG). Left: the marks are by path and last while the server runs (a restarted GUI asks again
+    once the analysis has run again); the MCP server meets `409 known_bad` in `cdexp_read_file` (queued for it in
+    item 14).
+16. (Part done 2026-11-25.) **Release pages**: `tools/release.py publish`; v0.1.0's page is on GitHub
+    (https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.0). Needs the owner: a Forgejo API token
+    (write:repository) in the Agents vault, then `publish 0.1.0 --forgejo-token op://...` for Forgejo's page.
+17. (Done 2026-11-25.) **A local CI process**: `tools/ci.py run` (docs/testing.md, "Local CI"). Its first full run
+    is the check of it.
+18. **Carving validation** (owner approved the download 2026-11-25). Downloaded and checked against NIST's
+    published MD5 and SHA-1: CFReDS' graphic file carving set, graphic-images.tbz2 (1,546,527,449 bytes: 8 dd
+    images of 237-333 MB, each with a log of where its files were placed: basic, nofill, simple-frag, partials,
+    disorder, braid, shifted, notshifted) and graphic-src.tbz2 (the 50 source pictures), in
+    ~/.local/share/cdexp-research/cfreds-carving (not unpacked). Found then: the set tests carving pictures (JPEG,
+    PNG, TIFF, GIF, BMP) from raw space, which cdexp does not do (header/footer carving was backlogged by the owner
+    on 2026-10-21, "Feature candidates"); cdexp's carving is ZIP records (zipscan), SQLite and PST, which these
+    images do not hold. Needs the owner: build a picture carver to validate against this set (or the "export free
+    space, run PhotoRec or scalpel, map back" route), or keep carving out of the validation reports.
 
 Owner decisions of 2026-11-25 on the rest: the Windows reruns wait for a more substantive batch; the Windows VM's
 Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests, the unfiled upstream reports and the
@@ -215,9 +222,9 @@ Can be done alone, in this order (each needs the one before it only where said):
    write a start line too, and the jobs they start an end line, so a GUI stopped mid-way leaves a trace.
 3. (Done 2026-11-21, by finding it already so: the GUI has no preview, thumbnail or content view; opening a file
    downloads it, the Hash sets results have no open action, and with a case open each download is recorded.
-   Written up in evidence-handling.md.) Possible later, if the owner wants it: ask before downloading a file a
-   finished `hashset` job matched against a known-bad set, and mark such files in the folder view; and the same
-   question for the cdexp MCP server, whose `cdexp_read_file` gives an agent a file's contents.
+   Written up in evidence-handling.md.) Done 2026-11-25 (the owner's decision): the GUI asks before downloading
+   a file a finished `hashset` job matched to a known-bad set, and marks it; a setting, on by default. The MCP
+   server's `cdexp_read_file` meets the same refusal (queued for it, self-serve item 14).
 4. (Done 2026-11-21.) **Every analysis row names its source** (27042 5.1): a survey of the analyses' columns
    found a file column on all but the disk-structure ones (free-search, nonzero-map, ext-journal, xfs-log,
    xfs-deleted: offsets, blocks and inodes, which are their source) and the cross-file ones (burns, mail-diff);
@@ -302,8 +309,7 @@ line (CHANGELOG 0.1.1.dev0). An unsigned end-to-end build of a throwaway 0.1.1 a
 (validation, pinned backend, installed wheel, promotion); its reach comparison marked no function, so the traces
 were stable between the two runs. Done 2026-11-25: `build` checks that the sdist rebuilds the same wheel (an
 offline build of the tree did, and one with the pinned build lock); a constants-only change is attributed to the functions whose tests import its file
-at module level (static, from the commit). A module imported inside a function that ran is attributed too (2026-11-25). Left: the rebuild is not repeated by `verify` or on another machine; release pages when the owner wants
-them; the reports in CI per release.)
+at module level (static, from the commit). A module imported inside a function that ran is attributed too (2026-11-25). Left: the rebuild is not repeated by `verify` or on another machine; release pages (2026-11-25: `publish`, v0.1.0 on GitHub); the reports in CI per release.)
 Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
 practitioner material.

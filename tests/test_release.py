@@ -3,6 +3,7 @@ and their SSH signature."""
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import release as R, validation
+from cdexp import release as R
+from cdexp import validation
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -830,3 +832,21 @@ def test_a_constant_imported_inside_a_function_that_ran_is_attributed_to_it(tmp_
     found, outside = R.functions_changed(code_map, changes, {}, {"b": "B"}, baseline=False, imported=imported)
     assert {c.id: c.modules for c in found} == {"b": ["pkg/deeper.py"]}
     assert outside["modules"] == ["pkg/unused.py"]               # idle() did not run: its import is not followed
+
+
+def test_a_release_page_is_the_notes_up_to_their_changes_with_where_the_rest_is(tmp_path):
+    """tools/release.py publish: the whole notes run past a GitHub release body's 125,000 characters, so the page is
+    their release line and validated functions, then the release files (the archive by its SHA-256)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("release_tool", Path(__file__).parents[1] / "tools" / "release.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    (tmp_path / "RELEASE-NOTES.md").write_text("# CloudDiskExplorer 9.9.9\n\nReleased.\n\n## Validated functions "
+                                               "changed\n\n| f | met |\n\n## Changes\n\n" + "x" * 200_000,
+                                               encoding="utf-8")
+    archive = tmp_path / "release.tar.gz"
+    archive.write_bytes(b"archive")
+    body = tool.page_body(tmp_path, "9.9.9", archive)
+    assert body.startswith("# CloudDiskExplorer 9.9.9") and "| f | met |" in body and "x" * 100 not in body
+    assert hashlib.sha256(b"archive").hexdigest() in body and len(body) < 125_000

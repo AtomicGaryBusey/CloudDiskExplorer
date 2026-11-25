@@ -1268,6 +1268,64 @@ class Sweep:
         self.record("about", "the About dialog names the exact build", bool(want) and f"Cloud Disk Explorer {want}" in text,
                     f"wanted {want!r}")
 
+    def step_known_bad(self, page):
+        """Self-serve item 15: a file a hash-set job matched to a known-bad set is marked in the folder view, and its
+        download asks first (Cancel: no download; Download: it downloads); with the setting off it downloads with no
+        question. Its file is one no other step downloads (the match stays for the server's run), and its set is
+        removed again, since the steps before it run again at the next window size."""
+        import hashlib
+
+        for _ in range(3):
+            page.keyboard.press("Escape")       # the About dialog the step before left open
+            page.wait_for_timeout(150)
+        bad = self.out / "sweep-bad.sha256"
+        bad.write_text(hashlib.sha256(self.cli("cat", "meta", "/objid.txt")).hexdigest() + "  objid.txt\n")
+        self.cli("hashsets", "add", "sweep-bad", str(bad), "--known-bad")
+        label = self.api("GET", "/api/disks/meta")[1]["volumes"][0]["label"]
+        status, started = self.api("POST", f"/api/disks/meta/volumes/{label}/analysis/hashset", {"sets": ["sweep-bad"]})
+        self.wait_jobs("analysis")
+        self.open_volume(page, "meta")
+        flag = page.locator(".known-bad-flag")
+        self.shot(page, "known-bad-marked")
+        self.record("known_bad", "the matched file is marked known-bad in the folder view",
+                    status == 202 and flag.count() == 1, f"HTTP {status}, {flag.count()} marked")
+        page.get_by_text("objid.txt", exact=True).first.click()
+        page.wait_for_timeout(600)
+        downloads = []
+        page.on("download", lambda d: downloads.append(d))
+        page.get_by_role("button", name="Download", exact=True).first.click()
+        page.wait_for_timeout(800)
+        asked = page.get_by_role("alertdialog").filter(has_text="known-bad hash set")
+        self.shot(page, "known-bad-question")
+        self.record("known_bad", "its download asks first, naming the set", asked.count() == 1
+                    and "sweep-bad" in (asked.inner_text() if asked.count() else ""))
+        if asked.count():
+            asked.get_by_role("button", name="Cancel").click()
+            page.wait_for_timeout(1200)
+        self.record("known_bad", "Cancel downloads nothing", not downloads and not page.get_by_role("alertdialog").count())
+        with page.expect_download(timeout=20000) as info:
+            page.get_by_role("button", name="Download", exact=True).first.click()
+            page.wait_for_timeout(600)
+            page.get_by_role("alertdialog").get_by_role("button", name="Download").click()
+        self.record("known_bad", "Download after the question downloads the file",
+                    info.value.suggested_filename == "objid.txt")
+        page.get_by_role("button", name="Settings").click()
+        page.wait_for_timeout(600)
+        switch = page.get_by_role("switch")
+        on_by_default = switch.is_checked()
+        switch.click()
+        page.wait_for_timeout(600)
+        self.shot(page, "settings")
+        page.get_by_role("dialog").get_by_role("button", name="Close").click()
+        page.wait_for_timeout(400)
+        with page.expect_download(timeout=20000) as info:
+            page.get_by_role("button", name="Download", exact=True).first.click()
+        self.record("known_bad", "the setting is on by default, and off the file downloads with no question",
+                    on_by_default and info.value.suggested_filename == "objid.txt"
+                    and not page.get_by_role("alertdialog").count())
+        self.api("POST", "/api/settings", {"confirm_known_bad": True})
+        self.cli("hashsets", "remove", "sweep-bad")
+
     def step_clouds(self, page):
         if page.get_by_role("treeitem", name=re.compile("^Azure")).count():
             tenants = [t for t in page.get_by_role("treeitem").all() if t.get_attribute("aria-level") == "2"
@@ -1294,7 +1352,7 @@ class Sweep:
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
     STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
-             "add_forms", "menus", "case", "about"]
+             "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
         from playwright.sync_api import sync_playwright

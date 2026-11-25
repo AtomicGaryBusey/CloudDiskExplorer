@@ -928,6 +928,8 @@ class Analyses:
                     with self.lock:
                         self.results[job.id] = stored
                     stored.fill(job)
+                    if kind == "hashset" and label is not None:     # asked about before a download (server.py)
+                        self.app.note_known_bad(name, label, stored.rows())
             except Cancelled:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)

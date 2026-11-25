@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Local continuous integration: every check a change should pass, run on this machine, with a dated record of
+each run (the owner's decision, 2026-11-25: a local CI process, not GitHub's).
+
+    .venv/bin/python tools/ci.py run [--skip suite,validation,sweep] [--runs DIR] [--keep N]
+    .venv/bin/python tools/ci.py last [--runs DIR]
+
+`run` does, in order, stopping no step for another's failure:
+
+1. the suite, in four parts (test files dealt round-robin, the heavy ones apart), each with its own temporary
+   folder deleted after it, and -W default so unclosed files are counted; a part is stopped when the disk's free
+   space falls under 30 GiB (docs/testing.md, "Disk and memory");
+2. every validation report (`cdexp validation --run`), compared with the last run's (`--compare`): repeatability
+   when the build is the same, a list of what changed otherwise;
+3. the GUI sweep (tests/gui/sweep.py) at both window sizes, its screenshots kept with the run.
+
+Each run is a folder RUNS/YYYYMMDD-HHMMSS-COMMIT[-dirty] holding the logs, the validation reports, the sweep's
+sheets and summary.json (the commit, whether the tree had changes, each step's outcome and counts, the free disk
+at its lowest). The last N runs are kept (default 20). Exit status 0 only when every step ran and passed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PYTHON = ROOT / ".venv" / "bin" / "python"
+RUNS = Path.home() / ".local" / "share" / "cdexp-ci"
+MIN_FREE = 30 << 30                 # bytes kept free; a suite part is stopped under it
+PARTS = 4
+# files that unpack the most: each in a part of its own place in the deal, so no part gets two
+HEAVY = ("test_dedup.py", "test_refs_reader.py", "test_vhdx.py", "test_history.py", "test_spaces.py",
+         "test_spaces_cache.py", "test_spaces_parity.py", "test_refs_efs.py")
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def deal(files: list[str], parts: int = PARTS) -> list[list[str]]:
+    """The test files in `parts` groups: the heavy ones first, one to a part in turn, then the rest round-robin,
+    so each part's peak disk use is about one heavy file's."""
+    heavy = [f for f in files if Path(f).name in HEAVY]
+    rest = [f for f in files if Path(f).name not in HEAVY]
+    groups: list[list[str]] = [[] for _ in range(parts)]
+    for i, name in enumerate(heavy + rest):
+        groups[i % parts].append(name)
+    return [g for g in groups if g]
+
+
+def counts(log: str) -> dict:
+    """pytest's last summary line as numbers: {"passed": N, "failed": N, ...}, and the ResourceWarnings."""
+    found = {}
+    lines = [line for line in log.splitlines() if re.search(r"\b(passed|failed|error)\b.* in [\d.]+s", line)]
+    if lines:
+        for number, word in re.findall(r"(\d+) (passed|failed|skipped|errors?|warnings?|deselected)", lines[-1]):
+            found[word.rstrip("s") if word in ("errors", "warnings") else word] = int(number)
+    found["resource_warnings"] = log.count("ResourceWarning")
+    return found
+
+
+class FreeWatch:
+    """The disk's lowest free space while a process runs, and a stop when it falls under MIN_FREE."""
+
+    def __init__(self, proc: subprocess.Popen, where: Path):
+        self.proc, self.where, self.lowest, self.stopped = proc, where, shutil.disk_usage(where).free, False
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.thread.start()
+
+    def _watch(self):
+        while self.proc.poll() is None:
+            free = shutil.disk_usage(self.where).free
+            self.lowest = min(self.lowest, free)
+            if free < MIN_FREE:
+                self.stopped = True
+                self.proc.terminate()
+                return
+            time.sleep(10)
+
+
+def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False) -> dict:
+    started = time.time()
+    with open(log, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=out, stderr=subprocess.STDOUT)
+        watcher = FreeWatch(proc, cwd) if watch else None
+        code = proc.wait()
+    result = {"exit": code, "seconds": round(time.time() - started, 1), "log": log.name}
+    if watcher is not None:
+        result["lowest_free_gib"] = round(watcher.lowest / (1 << 30), 1)
+        if watcher.stopped:
+            result["stopped"] = f"free disk under {MIN_FREE >> 30} GiB"
+    return result
+
+
+def run_suite(run: Path) -> dict:
+    files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("test_*.py"))
+    parts = []
+    for n, group in enumerate(deal(files) + [["tests/blackbox"]], 1):
+        temp = run / f"suite-temp-{n}"
+        result = step([PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "default",
+                       f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
+        shutil.rmtree(temp, ignore_errors=True)
+        result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
+        parts.append(result)
+        print(f"  suite part {n}: exit {result['exit']}, {result.get('passed', 0)} passed, "
+              f"{result.get('failed', 0)} failed", flush=True)
+    total = {k: sum(p.get(k, 0) for p in parts) for k in ("passed", "failed", "skipped", "error", "resource_warnings")}
+    return {"ok": all(p["exit"] == 0 for p in parts), "parts": parts, **total}
+
+
+def previous_run(runs: Path, this: Path) -> Path | None:
+    earlier = sorted(p for p in runs.iterdir() if p.is_dir() and p.name < this.name and (p / "validation").is_dir())
+    return earlier[-1] if earlier else None
+
+
+def run_validation(run: Path, runs: Path) -> dict:
+    out, temp = run / "validation", run / "validation-temp"
+    result = step([PYTHON, "-m", "cdexp", "validation", "--run", "--output-dir", out, "--temp", temp],
+                  run / "validation.log")
+    shutil.rmtree(temp, ignore_errors=True)
+    verdicts = {}
+    for report in sorted(out.glob("validation-*.json")):
+        data = json.loads(report.read_text(encoding="utf-8"))
+        verdicts[data.get("function", report.stem)] = data.get("verdict", "")
+    result.update(verdicts=verdicts, ok=result["exit"] == 0 and all(v.startswith(("met", "partly met"))
+                                                                     for v in verdicts.values()))
+    before = previous_run(runs, run)
+    if before is not None:
+        compared = step([PYTHON, "-m", "cdexp", "validation", "--compare", before / "validation", out],
+                        run / "validation-compare.log")
+        result["compared_with"] = before.name
+        result["same_as_before"] = compared["exit"] == 0
+    return result
+
+
+def run_sweep(run: Path) -> dict:
+    result = step([PYTHON, "tests/gui/sweep.py", "--out", run / "sweep"], run / "sweep.log")
+    text = (run / "sweep.log").read_text(encoding="utf-8", errors="replace")
+    found = re.findall(r"(\d+) of (\d+) checks passed", text)
+    if found:
+        result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])
+    shutil.rmtree(run / "sweep" / "shots", ignore_errors=True)     # the sheets show every shot, smaller
+    result["ok"] = result["exit"] == 0 and bool(found) and found[-1][0] == found[-1][1]
+    return result
+
+
+def run(runs: Path, skip: set[str], keep: int) -> int:
+    commit = git("rev-parse", "--short=8", "HEAD")
+    dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+    if shutil.disk_usage(ROOT).free < MIN_FREE:
+        raise SystemExit(f"under {MIN_FREE >> 30} GiB free: not started (docs/testing.md)")
+    runs.mkdir(parents=True, exist_ok=True)
+    folder = runs / (dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{commit}" + ("-dirty" if dirty else ""))
+    folder.mkdir()
+    summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),
+               "platform": sys.platform, "steps": {}}
+    for name, function in (("suite", lambda: run_suite(folder)), ("validation", lambda: run_validation(folder, runs)),
+                           ("sweep", lambda: run_sweep(folder))):
+        if name in skip:
+            summary["steps"][name] = {"skipped": True}
+            continue
+        print(f"{name}...", flush=True)
+        summary["steps"][name] = function()
+        (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
+    summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("skipped"))
+    (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    for old in sorted(p for p in runs.iterdir() if p.is_dir())[:-keep]:
+        shutil.rmtree(old, ignore_errors=True)
+    print(describe(folder))
+    return 0 if summary["ok"] else 1
+
+
+def describe(folder: Path) -> str:
+    s = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    lines = [f"{folder}: {'passed' if s.get('ok') else 'NOT passed'} (commit {s['commit'][:8]}"
+             + (", uncommitted changes" if s["dirty"] else "") + ")"]
+    for name, r in s["steps"].items():
+        if r.get("skipped"):
+            lines.append(f"  {name}: skipped")
+        elif name == "suite":
+            lines.append(f"  suite: {r.get('passed', 0)} passed, {r.get('failed', 0)} failed, {r.get('error', 0)} "
+                         f"errors, {r.get('resource_warnings', 0)} ResourceWarnings; lowest free "
+                         f"{min(p.get('lowest_free_gib', 0) for p in r['parts'])} GiB")
+        elif name == "validation":
+            bad = {f: v for f, v in r.get("verdicts", {}).items() if not v.startswith(("met", "partly met"))}
+            lines.append(f"  validation: {len(r.get('verdicts', {}))} reports" + (f", not met: {', '.join(bad)}" if bad
+                                                                                     else ", all met or partly met")
+                         + (f"; the same as {r['compared_with']}" if r.get("same_as_before") else
+                            f"; differs from {r['compared_with']} (validation-compare.log)" if r.get("compared_with")
+                            else "; nothing earlier to compare with"))
+        elif name == "sweep":
+            lines.append(f"  sweep: {r.get('passed', '?')} of {r.get('checks', '?')} checks passed")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep (comma-separated)")
+    r.add_argument("--runs", type=Path, default=RUNS)
+    r.add_argument("--keep", type=int, default=20, help="how many runs to keep (default 20)")
+    last = sub.add_parser("last")
+    last.add_argument("--runs", type=Path, default=RUNS)
+    args = parser.parse_args()
+    if args.command == "run":
+        unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep"}
+        if unknown:
+            raise SystemExit(f"no step {', '.join(sorted(unknown))}")
+        return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep))
+    done = sorted(p for p in args.runs.iterdir() if (p / "summary.json").is_file()) if args.runs.is_dir() else []
+    if not done:
+        raise SystemExit(f"no run in {args.runs}")
+    print(describe(done[-1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

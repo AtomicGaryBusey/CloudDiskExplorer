@@ -5,6 +5,8 @@
 export type Kind = "file" | "dir" | "symlink" | "other";
 
 export interface Entry {
+  /** The known-bad hash sets a finished hash-set job matched this file to (server feature known-bad-confirm). */
+  known_bad?: string;
   path: string;
   parent_path: string | null;
   name: string;
@@ -485,6 +487,8 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     public job: string | null = null,
+    /** The error answer's other fields (a known_bad refusal's `sets`). */
+    public detail: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -512,8 +516,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
     data = { error: text };
   }
   if (!response.ok) {
-    const err = (data ?? {}) as { error?: string; code?: string; job?: string | null };
-    throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", err.job ?? null);
+    const err = (data ?? {}) as { error?: string; code?: string; job?: string | null } & Record<string, unknown>;
+    throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", err.job ?? null, err);
   }
   return { data: data as T, response };
 }
@@ -593,13 +597,15 @@ export const api = {
   jobs: async () => (await call<Job[]>("GET", "/api/jobs")).data,
   clearJobs: async () => (await call<Job[]>("DELETE", "/api/jobs")).data,
   cancelJob: async (id: string) => (await call<Job>("POST", `/api/jobs/${enc(id)}/cancel`)).data,
-  downloadTicket: async (disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = "") =>
+  downloadTicket: async (disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = "",
+                         confirmKnownBad = false) =>
     (
       await call<{ ticket: string }>("POST", `${volBase(disk, volume)}/download-ticket`, {
         path: entry.path,
         ref: entry.ref,
         stream,
         ...(variant ? { variant } : {}),
+        ...(confirmKnownBad ? { confirm_known_bad: true } : {}),
         ...(entry.deleted && entry.ref === null ? { deleted: true } : {}),   // not the live file at its path
       })
     ).data.ticket,
@@ -732,9 +738,35 @@ export async function saveResult(jobId: string, format: ResultFormat) {
   }
 }
 
-/** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. */
-export async function startDownload(disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = "") {
-  const ticket = await api.downloadTicket(disk, volume, entry, stream, variant);
+export interface Settings {
+  /** Ask before downloading a file a hash-set job matched to a known-bad set (on in a fresh install). */
+  confirm_known_bad: boolean;
+}
+
+export const settingsApi = {
+  get: async () => (await call<Settings>("GET", "/api/settings")).data,
+  save: async (changes: Partial<Settings>) => (await call<Settings>("POST", "/api/settings", changes)).data,
+};
+
+/** What asks the examiner whether to download a file matched to a known-bad set (the app's dialog). */
+let askKnownBad: ((entry: Entry, message: string) => Promise<boolean>) | null = null;
+export function setKnownBadAsk(ask: ((entry: Entry, message: string) => Promise<boolean>) | null) {
+  askKnownBad = ask;
+}
+
+/** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. False when the
+ * examiner declined to download a file matched to a known-bad hash set. */
+export async function startDownload(disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = ""):
+    Promise<boolean> {
+  let ticket: string;
+  try {
+    ticket = await api.downloadTicket(disk, volume, entry, stream, variant);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "known_bad" || !askKnownBad) throw e;
+    if (!(await askKnownBad(entry, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return false;
+    ticket = await api.downloadTicket(disk, volume, entry, stream, variant, true);
+  }
   const suffix = variant === "slack" ? ".slack" : variant === "record-slack" ? ".record-slack" : variant === "raw" ? ".raw" : "";
   clickLink(`${volBase(disk, volume)}/download?ticket=${enc(ticket)}`, (stream ? `${entry.name}_${stream}` : entry.name) + suffix);
+  return true;
 }

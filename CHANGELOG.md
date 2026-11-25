@@ -2,6 +2,26 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Local CI (2026-11-25)
+- **`tools/ci.py run`**: the suite in four parts with the disk guard and unclosed files counted, every validation
+  report compared with the last run's, and the GUI sweep, with a dated record of each run in
+  `~/.local/share/cdexp-ci` (the owner's decision: local CI, not GitHub's). docs/testing.md, "Local CI".
+
+### Release pages (2026-11-25)
+- **`tools/release.py publish`** makes a built, verified and pushed tag's release page on GitHub and Forgejo (the
+  owner's decision): the notes up to their Changes section as its text, and the wheel, the sdist, `SHA256SUMS`,
+  its signature, the whole notes and the release folder as an archive as its files. v0.1.0's page is published on
+  GitHub; Forgejo's needs an API token in 1Password.
+
+### The GUI asks before downloading a file matched to a known-bad hash set (2026-11-25)
+- **Once a Hash sets analysis matched a file to a known-bad set, the folder view marks it known-bad and downloading
+  it asks first**, naming the set: Cancel downloads nothing (the owner's decision). **Settings** in the title bar
+  turns the question off; it is on in a fresh install, kept in the configuration folder (`gui/settings.json`; a
+  missing or damaged file gives the default), and a change is recorded with a case open. The API refuses such a
+  download with `409 known_bad` until the request confirms (`confirm_known_bad`), ticketed or not; `ls` and `find`
+  rows carry `known_bad` (feature `known-bad-confirm`). Tested through the API and in the GUI sweep; either check
+  removed fails its test.
+
 ### dedup: `in delete log`, not `deleted` (2026-11-25)
 - **`dedup`'s `status` value `deleted` is now `in delete log`**: what the chunk store records, not an inference.
   Windows' delete log lists a stream whose file was deleted or rewritten (its new data in another stream), so

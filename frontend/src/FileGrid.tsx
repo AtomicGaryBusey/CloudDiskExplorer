@@ -9,6 +9,7 @@ import {
   Folder20Filled,
   FolderProhibited20Regular,
   Link20Regular,
+  Warning16Filled,
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
 import { isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
@@ -116,11 +117,18 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
                 displayName(e.name) + (e.stream ? `:${printable(e.stream)} (${streamNoun(fsType, false)})` : ""),
                 e.deleted ? "deleted; recovered from filesystem metadata" : "",
                 ambiguousName(e.name) ? "the name ends with a dot or space, which Windows tools strip" : "",
+                e.known_bad ? `matched a known-bad hash set: ${printable(e.known_bad)}` : "",
               ].filter(Boolean).join("\n")}
             >
               {displayName(e.name)}
               {e.stream && <span className="stream-suffix">:{printable(e.stream)}</span>}
             </span>
+            {e.known_bad && (
+              <span className="known-bad-flag" role="img" aria-label="matched a known-bad hash set"
+                    title={`matched a known-bad hash set: ${printable(e.known_bad)}`}>
+                <Warning16Filled /> known-bad
+              </span>
+            )}
           </>
         ),
       },

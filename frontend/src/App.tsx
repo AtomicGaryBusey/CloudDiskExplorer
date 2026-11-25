@@ -25,11 +25,13 @@ import {
   HardDrive16Regular,
   Info16Regular,
   HardDriveRegular,
+  Settings16Regular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
-import { api, ApiError, token, type AnalysisKind, type CaseStatus, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
+import { api, ApiError, setKnownBadAsk, token, type AnalysisKind, type CaseStatus, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
 import { AboutDialog } from "./AboutDialog";
+import { KnownBadDialog, SettingsDialog } from "./SettingsDialogs";
 import { AzurePanel } from "./AzurePanel";
 import { AwsPanel } from "./AwsPanel";
 import { GcpPanel } from "./GcpPanel";
@@ -136,6 +138,13 @@ function Explorer() {
   // Whether a case is open: opened or closed in a terminal while the GUI runs, so asked again now and then.
   const [caseStatus, setCaseStatus] = useState<CaseStatus | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // A download of a file a hash-set job matched to a known-bad set waits for this question's answer (api.startDownload)
+  const [knownBad, setKnownBad] = useState<{ entry: Entry; message: string; answer: (yes: boolean) => void } | null>(null);
+  useEffect(() => {
+    setKnownBadAsk((entry, message) => new Promise<boolean>((answer) => setKnownBad({ entry, message, answer })));
+    return () => setKnownBadAsk(null);
+  }, []);
   const [disks, setDisks] = useState<DiskSummary[] | null>(null);
   const [diskInfo, setDiskInfo] = useState<Record<string, DiskState>>({});
   const [tabs, setTabs] = useState<TabState[]>([]);
@@ -421,6 +430,15 @@ function Explorer() {
           size="small"
           appearance="transparent"
           className="titlebar-button"
+          icon={<Settings16Regular />}
+          onClick={() => setSettingsOpen(true)}
+        >
+          Settings
+        </Button>
+        <Button
+          size="small"
+          appearance="transparent"
+          className="titlebar-button"
           icon={<Info16Regular />}
           onClick={() => setAboutOpen(true)}
         >
@@ -428,6 +446,17 @@ function Explorer() {
         </Button>
       </header>
       {aboutOpen && <AboutDialog info={info} onClose={() => setAboutOpen(false)} />}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} notify={notify} />}
+      {knownBad && (
+        <KnownBadDialog
+          entry={knownBad.entry}
+          message={knownBad.message}
+          onAnswer={(yes) => {
+            knownBad.answer(yes);
+            setKnownBad(null);
+          }}
+        />
+      )}
       <div className="body">
         <div className="activitybar" role="toolbar" aria-orientation="vertical" aria-label="Views">
           <Tooltip content="Explorer" relationship="label" positioning="after">

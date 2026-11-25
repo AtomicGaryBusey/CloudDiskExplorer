@@ -180,3 +180,46 @@ def test_nist_rds_v3_is_looked_up_through_its_sha256_index(tmp_path):
     loose = hashset.load("loose", "known-good", str(_rds(tmp_path, not_null=False)))    # hashes may be missing
     assert not loose.every_sha256
     assert loose.lookup({"sha256": {"ab" * 32}, "md5": {"cc" * 16}}) == {("md5", "cc" * 16): "other"}
+
+
+def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp_path, server, capsysbinary):  # noqa: F811
+    """Self-serve item 15 (the owner's decision, 2026-11-25): once a hash-set job matched a file to a known-bad set,
+    a download of it is refused with 409 known_bad (naming the sets) unless confirmed, and ls and find mark it. A
+    setting turns the question off; it is on in a fresh configuration, kept in CONFIG/gui/settings.json."""
+    from cdexp.gui import settings
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    capsysbinary.readouterr()
+    assert not settings.path().exists() and server.json("GET", "/api/settings") == {"confirm_known_bad": True}
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    ticket_url = vol_url("kb", "0", "download-ticket")
+    assert server.json("POST", ticket_url, {"path": "/owned.txt"}, expect=201)["ticket"]   # before any hash-set job
+    job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    listing = {e["path"]: e for e in server.json("GET", vol_url("kb", "0", "ls", path="/"))}
+    assert listing["/owned.txt"]["known_bad"] == "bad (known-bad, by sha256: owned.txt)"
+    assert not any("known_bad" in e for p, e in listing.items() if p != "/owned.txt")
+    response, raw = server.request("POST", ticket_url, {"path": "/owned.txt"})
+    refused = json.loads(raw)
+    assert response.status == 409 and refused["code"] == "known_bad" and refused["sets"].startswith("bad (")
+    response, _ = server.request("GET", vol_url("kb", "0", "download", path="/owned.txt"))     # scripts too
+    assert response.status == 409
+    assert server.json("POST", ticket_url, {"path": "/owned.txt", "confirm_known_bad": True}, expect=201)["ticket"]
+    response, raw = server.request("GET", vol_url("kb", "0", "download", path="/owned.txt", confirm_known_bad="1"))
+    assert response.status == 200 and raw == contents["owned.txt"]
+    assert server.json("POST", ticket_url, {"path": "/ea.txt"}, expect=201)["ticket"]          # others as before
+    assert server.json("POST", "/api/settings", {"confirm_known_bad": False}) == {"confirm_known_bad": False}
+    assert json.loads(settings.path().read_text(encoding="utf-8")) == {"confirm_known_bad": False}
+    assert server.json("POST", ticket_url, {"path": "/owned.txt"}, expect=201)["ticket"]
+    assert server.json("GET", vol_url("kb", "0", "ls", path="/"))[0] is not None                   # still marked
+    for bad in ({"confirm_known_bad": "no"}, {"other": True}):
+        response, _ = server.request("POST", "/api/settings", bad)
+        assert response.status == 400
+    settings.path().write_text("not json", encoding="utf-8")             # a damaged file: the safe default
+    assert settings.load() == {"confirm_known_bad": True}
+    assert "known-bad-confirm" in server.json("GET", "/api/info")["features"]

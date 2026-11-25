@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import platform
@@ -398,6 +399,83 @@ def verify(folder: Path, signers: Path) -> int:
     return 1 if checked.problems else 0
 
 
+def page_body(folder: Path, version: str, archive: Path) -> str:
+    """A release page's text: the notes up to their Changes section (the release line and the validated functions),
+    then where the rest is. The whole notes run past a GitHub release body's 125,000 characters."""
+    notes = (folder / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+    head = notes.split("\n## Changes", 1)[0].rstrip()
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    return (head + "\n\n## The release files\n\n"
+            f"- `RELEASE-NOTES.md`: the whole notes, every change in words.\n"
+            f"- `{archive.name}` (SHA-256 `{digest}`): the release folder as built, every file `SHA256SUMS` lists "
+            f"with the validation reports. Check it with `python tools/release.py verify FOLDER --signers FILE` from a "
+            f"checkout (docs/releasing.md, \"Checking a release yourself\").\n"
+            f"- The wheel, the sdist, `SHA256SUMS` and `SHA256SUMS.sig` (signed with the release key).\n")
+
+
+def publish(version: str, folder: Path, signers: Path, forgejo_token: str | None) -> int:
+    """The release page of a built, verified and pushed tag, on GitHub (gh) and on Forgejo (its API, with a token
+    from 1Password). Refuses a folder that does not verify, a tag not on the remote, and a page that exists."""
+    import tarfile
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    folder = folder.resolve()
+    if verify(folder, signers) != 0:
+        raise SystemExit(f"{folder} does not verify: not published")
+    tag = R.TAG_PREFIX + version
+    for remote in ("origin", "hobby"):
+        if not run("git", "ls-remote", remote, f"refs/tags/{tag}", capture=True).strip():
+            raise SystemExit(f"{tag} is not on {remote}: push the tag first")
+    with tempfile.TemporaryDirectory() as work:
+        archive = Path(work) / f"clouddiskexplorer-{version}-release.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(folder, arcname=f"clouddiskexplorer-{version}-release")
+        body = Path(work) / "body.md"
+        body.write_text(page_body(folder, version, archive), encoding="utf-8")
+        assets = [*(folder / "dist").glob("*"), folder / "SHA256SUMS", folder / "SHA256SUMS.sig",
+                  folder / "RELEASE-NOTES.md", archive]
+        title = f"CloudDiskExplorer {version}"
+        if subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0:
+            print(f"GitHub: {tag} already has a page; left as it is")
+        else:
+            run("gh", "release", "create", tag, "--verify-tag", "--title", title, "--notes-file", str(body),
+                *map(str, assets))
+            print(f"GitHub: {tag} published")
+        if forgejo_token is None:
+            print("Forgejo: not published (no --forgejo-token)")
+            return 0
+        token = run("op-agents", "read", forgejo_token, capture=True).strip()
+        base = run("git", "remote", "get-url", "hobby", capture=True).strip().removesuffix(".git")
+        host, _, repo = base.partition("://")[2].partition("/")
+        api = f"https://{host}/api/v1/repos/{repo}/releases"
+
+        def call(url, data=None, kind="application/json", method="GET"):
+            request = urllib.request.Request(url, data=data, method=method,
+                                             headers={"Authorization": f"token {token}", "Content-Type": kind,
+                                                      "Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=300) as response:
+                return json.loads(response.read() or b"null")
+
+        try:
+            existing = call(f"{api}/tags/{tag}")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            existing = None
+        if existing:
+            print(f"Forgejo: {tag} already has a page; left as it is")
+            return 0
+        made = call(api, json.dumps({"tag_name": tag, "name": title, "body": body.read_text(encoding="utf-8"),
+                                     "draft": False, "prerelease": False}).encode(), method="POST")
+        for asset in assets:
+            call(f"{api}/{made['id']}/assets?name={urllib.parse.quote(asset.name)}", asset.read_bytes(),
+                 "application/octet-stream", "POST")
+        print(f"Forgejo: {tag} published ({len(assets)} files)")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -415,6 +493,11 @@ def main() -> int:
     v.add_argument("--signers", type=Path, default=SIGNERS,
                    help="an allowed_signers file you trust (default: this checkout's release/allowed_signers)")
     sub.add_parser("next").add_argument("version")
+    pub = sub.add_parser("publish", help="the release page of a built, verified and pushed tag, on GitHub and Forgejo")
+    pub.add_argument("version")
+    pub.add_argument("--dir", type=Path, required=True, help="the release's folder (as build wrote it)")
+    pub.add_argument("--signers", type=Path, default=SIGNERS)
+    pub.add_argument("--forgejo-token", help="a Forgejo API token's 1Password reference, op://VAULT/ITEM/FIELD")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.version)
@@ -422,6 +505,8 @@ def main() -> int:
         build(args.version, args.out, args.key, args.previous, args.without_previous)
     elif args.command == "verify":
         return verify(args.folder, args.signers.resolve())
+    elif args.command == "publish":
+        return publish(args.version, args.dir, args.signers.resolve(), args.forgejo_token)
     else:
         next_version(args.version)
     return 0

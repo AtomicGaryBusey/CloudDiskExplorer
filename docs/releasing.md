@@ -142,11 +142,17 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
    `--previous`, it stops, unless `--without-previous` is given, which marks every function unknown.
 5. Check the release folder: `python tools/release.py verify ~/.local/share/cdexp-releases/0.1.1`.
 6. Push the tag: `git push origin v0.1.1` and `git push hobby v0.1.1`.
-7. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
+7. Publish the release pages: `python tools/release.py publish 0.1.1 --dir ~/.local/share/cdexp-releases/0.1.1
+   --forgejo-token op://Agents/ITEM/FIELD`. It checks the folder as `verify` does and that the tag is on both
+   remotes, then makes the tag's page on GitHub (`gh`) and on Forgejo (its API, the token read from 1Password and
+   never printed). A page's text is the notes up to their Changes section (the whole notes run past GitHub's
+   125,000 characters); its files are the wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig`, the whole notes, and
+   the release folder as a `.tar.gz`, whose SHA-256 the text gives. A page that exists is left as it is.
+8. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
    `## Unreleased` section. Commit and push it.
 
-Releases are tags only for now. The release folders are kept outside git, in `~/.local/share/cdexp-releases`.
-Nothing goes on a GitHub or Forgejo release page until the owner says so.
+The release folders are kept outside git, in `~/.local/share/cdexp-releases`. Release pages since 2026-11-25 (the
+owner's decision): v0.1.0's is on GitHub; Forgejo's waits for an API token.
 
 ## Checking a release yourself
 

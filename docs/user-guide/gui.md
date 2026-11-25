@@ -386,6 +386,13 @@ optimized, the byte ranges written (**Recalled**), as `cdexp stat` does.
 
 Downloads are not hashed or logged in a manifest. For evidence, use Export.
 
+**Files matched to a known-bad hash set.** After a **Hash sets** analysis matched a file to a known-bad set, the
+folder view marks it **known-bad** (its tooltip names the set), and downloading it first asks **Download a file
+matched to a known-bad hash set?**, naming the set: **Cancel** downloads nothing. **Settings** (title bar) turns
+the question off: *Ask before downloading a file a hash-set job matched to a known-bad set*. It is on in a fresh
+install and kept in the configuration folder (`gui/settings.json`); the files stay marked either way. The marks last
+while the GUI runs; a new run asks once the analysis has run again.
+
 ## Exporting files
 
 <!-- screenshot: the Export dialog -->

@@ -59,7 +59,7 @@ FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "regist
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "nonzero-not-stored", "case-status", "result-provenance", "download-hashes", "dedup-in-delete-log"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "nonzero-not-stored", "case-status", "result-provenance", "download-hashes", "dedup-in-delete-log", "known-bad-confirm"]   # GET /api/info: what this server offers beyond the original API
 
 # "parse-thread-safe" is true of this process only when the fix is in place (cstructfix.py): analyses that run at the
 # same time no longer lose records to dissect.cstruct's shared expression state. A server without the feature can
@@ -166,6 +166,43 @@ class App:
         self._tickets: dict[str, tuple] = {}
         self._raw_tickets: dict[str, tuple] = {}   # ticket -> (expiry, disk, volume or None, offset, length)
         self._hives: dict[tuple, tuple] = {}   # (disk, volume, hive path, ref) -> (dissect hive, Replay)
+        # {(disk, volume): {path: the sets that matched}}: files a finished hash-set job matched to a known-bad set
+        # (note_known_bad), asked about before they are downloaded and marked in the folder view
+        self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
+
+    # -- known-bad files ------------------------------------------------------------------------
+
+    def note_known_bad(self, name: str, label: str, rows) -> None:
+        """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
+        live one at the same path are both asked about: the cautious reading)."""
+        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows
+                 if r.get("verdict") == "known-bad" and r.get("path")}
+        if found:
+            with self.lock:
+                self._known_bad.setdefault((name, label), {}).update(found)
+
+    def known_bad(self, name: str, label: str, path: str) -> str | None:
+        with self.lock:
+            return self._known_bad.get((name, label), {}).get(str(path))
+
+    def mark_known_bad(self, name: str, label: str, rows: list) -> list:
+        """ls and find rows with `known_bad` (the sets that matched) where a hash-set job matched the file."""
+        with self.lock:
+            held = self._known_bad.get((name, label))
+        if held:
+            for row in rows:
+                if isinstance(row, dict) and row.get("path") in held:
+                    row["known_bad"] = held[row["path"]]
+        return rows
+
+    def refuse_known_bad(self, name: str, label: str, path: str, confirmed: bool) -> None:
+        """409 known_bad for a file matched to a known-bad set, unless confirmed or the setting is off."""
+        from . import settings
+
+        sets = self.known_bad(name, label, path)
+        if sets and not confirmed and settings.load()["confirm_known_bad"]:
+            raise ApiError(409, f"{path} matched a known-bad hash set ({sets}); confirm to download it "
+                                f"(confirm_known_bad)", "known_bad", sets=sets)
 
     # -- download tickets --------------------------------------------------------------------
 
@@ -231,6 +268,7 @@ class App:
                                 "the name in stream)", "bad_request")
         _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"),
                                              variant, body.get("deleted") is True)
+        self.refuse_known_bad(name, label, entry["path"], body.get("confirm_known_bad") is True)
         ticket = secrets.token_urlsafe(24)
         now = time.monotonic()
         with self.lock:
@@ -2179,7 +2217,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):
                 rows, truncated, note, told = app.ls(name, label, query)
-                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0", **told,
+                return self._json(200, app.mark_known_bad(name, label, rows), {"X-Cdexp-Truncated": "1" if truncated else "0", **told,
                                               **_note_header(note)})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
@@ -2202,7 +2240,7 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "disks", name, "volumes", label, "find"):
                 rows, truncated = app.find(name, label, query)
                 note = app.unread_under(name, label, query.get("under"))
-                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0",
+                return self._json(200, app.mark_known_bad(name, label, rows), {"X-Cdexp-Truncated": "1" if truncated else "0",
                                               "X-Cdexp-Unread": "1" if note else "0",
                                               **_note_header(note)})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
@@ -2377,6 +2415,17 @@ class Handler(BaseHTTPRequestHandler):
                 _aws_call(lambda: cli.aws_close(name, bool(body.get("delete_snapshot")), lambda *_: None))
                 app.library.forget(name)
                 return self._json(200, {"closed": name})
+            case ("GET", "settings"):
+                from . import settings
+
+                return self._json(200, settings.load())
+            case ("POST", "settings"):
+                from . import settings
+
+                try:
+                    return self._json(200, settings.save(self._body()))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc), "bad_request") from None
             case ("GET", "jobs"):
                 return self._json(200, app.jobs.list())
             case ("DELETE", "jobs"):
@@ -2404,8 +2453,11 @@ class Handler(BaseHTTPRequestHandler):
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
             variant = query.get("variant", "")
             deleted = query.get("deleted") == "1"
+            confirm = query.get("confirm_known_bad") == "1"
         # a ticket holds the resolved entry's path, ref and deleted flag; a direct request may say its row was deleted
         state, entry, stream = self.app.downloadable(name, label, path, ref, stream, variant, deleted)
+        if "ticket" not in query:       # a ticket's file was asked about when it was issued
+            self.app.refuse_known_bad(name, label, entry["path"], confirm)
         start, length = self._range(query, entry, stream, variant)
         filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)

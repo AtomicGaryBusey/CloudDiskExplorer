@@ -95,7 +95,9 @@ open (`cdexp case open`), each such download is a line of the examination record
 flagged file was first opened and under which authority. *United States v. Wilson* (9th Cir. 2021) held that a
 hash match alone did not authorize opening the file. Whether you have that authority is your decision and your
 counsel's, not the tool's. To examine a hit without opening it, use its row and its metadata (`stat`, the
-Properties pane), which do not read its contents for you to see.
+Properties pane), which do not read its contents for you to see. Once a hash-set job in the GUI has matched a file
+to a known-bad set, the folder view marks it **known-bad**, and downloading it asks first, naming the set (a setting,
+on in a fresh install; the API refuses with `409 known_bad` until the request confirms).
 
 ## Hostile evidence
 

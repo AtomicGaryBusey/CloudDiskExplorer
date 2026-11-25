@@ -89,6 +89,28 @@ also skipped when neither bsdtar nor 7-Zip is installed.
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
 
+## Local CI
+
+`tools/ci.py run` is the project's continuous integration, run on this machine (the owner's decision, 2026-11-25:
+no GitHub CI). One command runs every check a change should pass, and keeps a record of each run:
+
+```
+.venv/bin/python tools/ci.py run            # about an hour on the Mac
+.venv/bin/python tools/ci.py run --skip sweep
+.venv/bin/python tools/ci.py last           # the last run's summary
+```
+
+1. **The suite**, in four parts and the black-box tests: the test files dealt round-robin, the ones that unpack the
+   most one to a part, each part with its own temporary folder deleted after it, with `-W default` so the summary
+   counts unclosed files. A part is stopped when free disk falls under 30 GiB.
+2. **Every validation report** (`cdexp validation --run`), compared with the last run's (`--compare`).
+3. **The GUI sweep** at both window sizes; its contact sheets are kept with the run.
+
+Each run is a folder in `~/.local/share/cdexp-ci` named by its time and commit (`-dirty` when the tree had
+uncommitted changes), with the logs, the reports, the sheets and `summary.json`; the last 20 are kept. The exit
+status is 0 only when every step ran and passed. A release runs the validation reports again on its own commit
+(docs/releasing.md); this is the check between releases.
+
 ## Fixtures
 
 Defined in `tests/conftest.py`, plus a few per-file fixtures.

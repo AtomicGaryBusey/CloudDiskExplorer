@@ -1,0 +1,84 @@
+// The GUI's settings (kept by the server in its configuration folder, so they stay set across runs), and the
+// question asked before downloading a file a hash-set job matched to a known-bad set.
+import { useEffect, useState } from "react";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Switch,
+} from "@fluentui/react-components";
+import { settingsApi, type Entry, type Settings } from "./api";
+import { printable } from "./format";
+
+export function KnownBadDialog({ entry, message, onAnswer }: { entry: Entry; message: string; onAnswer: (yes: boolean) => void }) {
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onAnswer(false)} modalType="alert">
+      <DialogSurface style={{ maxWidth: 560 }}>
+        <DialogBody>
+          <DialogTitle>Download a file matched to a known-bad hash set?</DialogTitle>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span>
+              <b>{printable(entry.name)}</b> has the hash of a file in a known-bad hash set: {printable(message)}.
+            </span>
+            <span>
+              Its contents may be contraband or malicious. Downloading saves a copy on this computer, and with a
+              case open the download is recorded.
+            </span>
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="secondary" onClick={() => onAnswer(false)}>
+              Cancel
+            </Button>
+            <Button appearance="primary" onClick={() => onAnswer(true)}>
+              Download
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export function SettingsDialog({ onClose, notify }: { onClose: () => void; notify: (text: string, kind: "error" | "info") => void }) {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  useEffect(() => {
+    settingsApi.get().then(setSettings, (e) => notify(`Settings not read: ${e instanceof Error ? e.message : e}`, "error"));
+  }, [notify]);
+  const change = async (changes: Partial<Settings>) => {
+    try {
+      setSettings(await settingsApi.save(changes));
+    } catch (e) {
+      notify(`Setting not saved: ${e instanceof Error ? e.message : e}`, "error");
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 560 }}>
+        <DialogBody>
+          <DialogTitle>Settings</DialogTitle>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <Switch
+              checked={settings?.confirm_known_bad ?? true}
+              disabled={!settings}
+              onChange={(_, d) => change({ confirm_known_bad: d.checked })}
+              label="Ask before downloading a file a hash-set job matched to a known-bad set"
+            />
+            <span style={{ color: "var(--colorNeutralForeground3)" }}>
+              On in a fresh install. Such files are marked known-bad in the folder view either way. Kept in Cloud
+              Disk Explorer&apos;s configuration folder (gui/settings.json); with a case open, a change is recorded.
+            </span>
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="primary" onClick={onClose}>
+              Close
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
