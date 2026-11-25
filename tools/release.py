@@ -275,6 +275,16 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
         problems = R.dist_problems(stage, version, head, ROOT)
         if problems:
             raise SystemExit("the built files are not the release commit's:\n  " + "\n  ".join(problems))
+        # the sdist builds the same wheel, with the same pinned backend (the build stamp apart)
+
+        def from_sdist(source: Path, into: Path) -> None:
+            run("uv", "build", "--quiet", "--wheel", "--out-dir", into, "--build-constraints", tree / BUILD_LOCK,
+                "--require-hashes", cwd=source)
+
+        problems = R.rebuild_problems(next((stage / "dist").glob("*.tar.gz")), next((stage / "dist").glob("*.whl")),
+                                      from_sdist)
+        if problems:
+            raise SystemExit("the sdist does not build the release's wheel:\n  " + "\n  ".join(problems))
         test_wheel(work, tree, stage, version, head)
         # what changed since the last release
         if previous:
@@ -289,10 +299,17 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
             paths = R.changed_files(ROOT, previous_commit, head)
             new_names = R.identities(ROOT, head, code_map_files(code_map))
             old_names = R.identities(ROOT, previous_commit, code_map_files(old_map)) if old_map else {}
+            # what each function's tests import at module level: constants that ran at import, before the tracer
+            tests_now = {t for e in code_map["functions"].values() for t in e.get("test_files", [])}
+            imported = R.imported_by_function(code_map, R.module_imports(ROOT, head, tests_now))
+            old_imported = None
+            if old_map:
+                tests_then = {t for e in old_map["functions"].values() for t in e.get("test_files", [])}
+                old_imported = R.imported_by_function(old_map, R.module_imports(ROOT, previous_commit, tests_then))
             found, outside = R.functions_changed(
                 code_map, new_changes, libraries, names, old_map=old_map, old_changes=old_changes,
                 old_names=old_names, new_names=new_names, changed_tests={p for p in paths if p.startswith("tests/")},
-                baseline=old_map is not None)
+                baseline=old_map is not None, imported=imported, old_imported=old_imported)
             unattributed = other_files(paths)
         else:
             found, outside, unattributed = [], {}, []

@@ -720,3 +720,86 @@ def test_the_package_reports_the_version_pyproject_gives():
 
     said = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
     assert cdexp.__version__ == said
+
+
+def test_a_constant_a_functions_tests_only_import_is_attributed_to_it(tmp_path):
+    """TODO's standards item 10 left: module-level code runs as the tests are collected, before the code map's
+    tracer, so a constants-only change to a file whose functions no test ran was listed, not attributed. Now a
+    function's tests' module-level imports (module_imports, transitively, tests' own helpers included) carry it;
+    an import inside a def does not (cli.py imports nearly everything that way)."""
+    repo = _repo(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/limits.py": "MAX = 10\n",
+        "pkg/reader.py": "from .limits import MAX\n\ndef read():\n    return MAX\n",
+        "pkg/lazy.py": "def go():\n    from . import other\n    return other.X\n",
+        "pkg/other.py": "X = 1\n",
+        "tests/helper.py": "from pkg import reader\n",
+        "tests/test_a.py": "import helper\n\ndef test_a():\n    pass\n",
+        "tests/test_b.py": "from pkg import lazy\n\ndef test_b():\n    pass\n",
+    })
+    before = _git(repo, "rev-parse", "HEAD").strip()
+    head = _commit(repo, {"pkg/limits.py": "MAX = 20\n", "pkg/other.py": "X = 2\n"}, "constants")
+    found = R.module_imports(repo, head, ["tests/test_a.py", "tests/test_b.py"])
+    assert found["tests/test_a.py"] == {"tests/helper.py", "pkg/__init__.py", "pkg/reader.py", "pkg/limits.py"}
+    assert found["tests/test_b.py"] == {"pkg/__init__.py", "pkg/lazy.py"}          # not other.py: imported in a def
+    code_map = {"functions": {"a": {"code": {}, "libraries": {}, "test_files": ["tests/test_a.py"]},
+                              "b": {"code": {}, "libraries": {}, "test_files": ["tests/test_b.py"]}}}
+    changes = R.changed_definitions(repo, head, R.side(R.changed_ranges(repo, before, head, ("pkg",)), "new"))
+    assert changes["pkg/limits.py"]["module"] and not changes["pkg/limits.py"]["definitions"]
+    plain, outside = R.functions_changed(code_map, changes, {}, {"a": "A", "b": "B"}, baseline=False)
+    assert not any(c.modules for c in plain) and set(outside["modules"]) == {"pkg/limits.py", "pkg/other.py"}
+    imported = R.imported_by_function(code_map, found)
+    traced, outside = R.functions_changed(code_map, changes, {}, {"a": "A", "b": "B"}, baseline=False,
+                                          imported=imported)
+    assert {c.id: c.modules for c in traced} == {"a": ["pkg/limits.py"], "b": []}
+    assert outside["modules"] == ["pkg/other.py"]
+
+
+def _wheel(path: Path, members: dict[str, bytes]) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return path
+
+
+def test_the_sdist_must_build_the_wheel_the_release_ships(tmp_path):
+    """TODO's standards item 10 left: whether an sdist rebuilds to the same wheel. Only the build stamp (and its
+    RECORD line) may differ: a build from the sdist has no .git to stamp from (hatch_build.py)."""
+    import tarfile
+
+    base = {"cdexp/__init__.py": b"x = 1\n", "d.dist-info/METADATA": b"Name: clouddiskexplorer\n"}
+    record = b"cdexp/__init__.py,sha256=a,6\n"
+    release = _wheel(tmp_path / "r.whl", {**base, R.STAMP: b"{}", "d.dist-info/RECORD":
+                                          record + R.STAMP.encode() + b",sha256=b,2\n"})
+    same = _wheel(tmp_path / "s.whl", {**base, "d.dist-info/RECORD": record})
+    assert R.wheel_differences(release, same) == []
+    other = _wheel(tmp_path / "o.whl", {**base, "cdexp/__init__.py": b"x = 2\n", "cdexp/extra.py": b"",
+                                        "d.dist-info/RECORD": record})
+    assert R.wheel_differences(release, other) == ["cdexp/extra.py: only in the wheel built from the sdist",
+                                                   "cdexp/__init__.py: differs"]
+
+    sdist = tmp_path / "pkg-1.0.tar.gz"
+    src = tmp_path / "pkg-1.0"
+    src.mkdir()
+    (src / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    with tarfile.open(sdist, "w:gz") as tar:
+        tar.add(src, arcname="pkg-1.0")
+    seen = []
+
+    def build_as(wheel):
+        def build(source, out):
+            seen.append((source / "pyproject.toml").is_file())
+            shutil.copy(wheel, out / release.name)
+        return build
+
+    assert R.rebuild_problems(sdist, release, build_as(same)) == [] and seen == [True]
+    assert R.rebuild_problems(sdist, release, build_as(other)) == [
+        "pkg-1.0.tar.gz rebuilt: cdexp/extra.py: only in the wheel built from the sdist",
+        "pkg-1.0.tar.gz rebuilt: cdexp/__init__.py: differs"]
+
+    def broken(source, out):
+        raise RuntimeError("no backend")
+
+    assert R.rebuild_problems(sdist, release, broken) == ["pkg-1.0.tar.gz: building a wheel from it failed: no backend"]

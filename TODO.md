@@ -232,9 +232,11 @@ findings fixed: the folder is bound to its tag, validation and inventory checks 
 signing happens before tagging, locks are compared whole, both sides of the diff are attributed, and matching is by
 line (CHANGELOG 0.1.1.dev0). An unsigned end-to-end build of a throwaway 0.1.1 against the 0.1.0 folder passed
 (validation, pinned backend, installed wheel, promotion); its reach comparison marked no function, so the traces
-were stable between the two runs. Left: whether an sdist rebuilds to the same wheel (not checked); module-level
-code is traced only at import, before the tests (a constants-only change is listed, not attributed: attribute
-it to every function whose tests import the file, by tracing imports during collection); release pages when the owner wants them; the reports in CI per release.)
+were stable between the two runs. Done 2026-11-25: `build` checks that the sdist rebuilds the same wheel (an
+offline build of the tree did); a constants-only change is attributed to the functions whose tests import its file
+at module level (static, from the commit). Left: a file imported only inside a function, whose code no test ran,
+is still listed; the rebuild is not repeated by `verify` or on another machine; release pages when the owner wants
+them; the reports in CI per release.)
 Need the owner: encryption at rest of the cache
 and index; CFReDS, NIST Federated Testing and NSRL downloads; outreach to NIST CFTT or a lab; legal review of the
 practitioner material.

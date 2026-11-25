@@ -192,6 +192,85 @@ def identities(root: Path, rev: str, files) -> dict[str, dict[int, str]]:
     return out
 
 
+def _module_level_imports(source: str, file: str) -> set[str]:
+    """The modules a file imports at module level (run when it is imported: not inside a def), as dotted names."""
+    package = file[:-3].replace("/", ".")
+    if package.endswith(".__init__"):
+        package = package[:-len(".__init__")]
+    else:
+        package = package.rpartition(".")[0]
+    found = set()
+
+    def walk(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue                        # runs when called, not when the module is imported
+            if isinstance(child, ast.Import):
+                found.update(alias.name for alias in child.names)
+            elif isinstance(child, ast.ImportFrom):
+                base = child.module or ""
+                if child.level:
+                    parts = package.split(".") if package else []
+                    parts = parts[:len(parts) - (child.level - 1)] if child.level > 1 else parts
+                    base = ".".join(parts + ([base] if base else []))
+                found.add(base)
+                found.update(f"{base}.{alias.name}" for alias in child.names)   # `from pkg import module`
+            walk(child)
+
+    walk(ast.parse(source))
+    return found
+
+
+def module_imports(root: Path, rev: str, starts) -> dict[str, set[str]]:
+    """{start file: the repository's .py files it imports at module level, directly or through them} at rev: the
+    files whose module-level code a test file runs as it is imported, before any test (so before the code map's
+    tracer). A name is a file when rev has NAME.py or NAME/__init__.py, at the root or under tests/ (the tests'
+    own helpers, imported as top-level modules); a package's __init__.py comes with each of its modules."""
+    tracked = {line for line in git(root, "ls-tree", "-r", "--name-only", "--full-tree", rev).splitlines()
+               if line.endswith(".py")}
+    direct: dict[str, set[str]] = {}
+
+    def files_of(name: str) -> set[str]:
+        out = set()
+        for prefix in ("", "tests/"):
+            path = prefix + name.replace(".", "/")
+            for candidate in (path + ".py", path + "/__init__.py"):
+                if candidate in tracked:
+                    out.add(candidate)
+        parts = name.split(".")
+        for i in range(1, len(parts)):          # the packages above it run their __init__ first
+            init = "/".join(parts[:i]) + "/__init__.py"
+            if init in tracked:
+                out.add(init)
+        return out
+
+    def imports_of(file: str) -> set[str]:
+        if file not in direct:
+            try:
+                names = _module_level_imports(git(root, "show", f"{rev}:{file}"), file)
+            except (subprocess.CalledProcessError, SyntaxError, ValueError):
+                names = set()
+            direct[file] = {f for name in names for f in files_of(name)} - {file}
+        return direct[file]
+
+    out = {}
+    for start in starts:
+        seen, todo = set(), [start]
+        while todo:
+            for found in imports_of(todo.pop()):
+                if found not in seen:
+                    seen.add(found)
+                    todo.append(found)
+        out[start] = seen
+    return out
+
+
+def imported_by_function(code_map: dict | None, imports: dict[str, set[str]]) -> dict[str, set[str]]:
+    """{function id: the files its test files import at module level} (module_imports of its test_files)."""
+    return {fid: set().union(*(imports.get(t, set()) for t in entry.get("test_files", [])))
+            for fid, entry in (code_map or {}).get("functions", {}).items()}
+
+
 # -- the locks ---------------------------------------------------------------------------------------------------
 
 REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)\s*(?:;\s*(.*?))?\s*\\?$")
@@ -300,10 +379,16 @@ def _ran(code_map: dict | None, fid: str) -> dict[str, set[int]]:
     return {} if entry is None else {f: {line for line, _ in items} for f, items in entry["code"].items()}
 
 
-def _touch(change: FunctionChange, ran: dict[str, set[int]], changes: dict[str, dict], attributed: set) -> None:
+def _touch(change: FunctionChange, ran: dict[str, set[int]], changes: dict[str, dict], attributed: set,
+           imported: set[str] | frozenset = frozenset()) -> None:
     for file, what in sorted(changes.items()):
         lines = ran.get(file)
         if not lines:
+            # a file none of its code ran in the tests, but that they import: its module-level code (constants)
+            # ran as they were imported, before the tracer (module_imports)
+            if what["module"] and file in imported and file not in change.modules:
+                change.modules.append(file)
+                attributed.add(file)
             continue
         for first, name in sorted(what["definitions"]):
             if first in lines:
@@ -319,7 +404,8 @@ def _touch(change: FunctionChange, ran: dict[str, set[int]], changes: dict[str, 
 def functions_changed(code_map: dict, changes: dict[str, dict], libraries: dict[str, str] | None,
                       names: dict[str, str], *, old_map: dict | None = None, old_changes: dict | None = None,
                       old_names: dict | None = None, new_names: dict | None = None,
-                      changed_tests: set[str] | frozenset = frozenset(), baseline: bool = True
+                      changed_tests: set[str] | frozenset = frozenset(), baseline: bool = True,
+                      imported: dict[str, set[str]] | None = None, old_imported: dict[str, set[str]] | None = None
                       ) -> tuple[list[FunctionChange], dict]:
     """(each validated function's changes, what no function's tests ran: {"definitions", "modules", "libraries",
     "removed functions"}).
@@ -329,7 +415,9 @@ def functions_changed(code_map: dict, changes: dict[str, dict], libraries: dict[
     the functions that ran them. Definitions are matched by file and first line (a code object's co_firstlineno),
     not by name. old_names and new_names ({file: {first line: name}}, identities()) name what a function reached on
     each side, to find code reached before and not now. baseline False (no previous code map to compare with)
-    makes every function "unknown"."""
+    makes every function "unknown". imported and old_imported ({function id: files}, imported_by_function) give
+    the files each function's tests import at module level, on each side: a module-level change there counts
+    against the function, though none of the file's code ran under the tracer."""
     result = []
     attributed: set[str] = set()
     ran_libraries: set[str] = set()
@@ -338,11 +426,11 @@ def functions_changed(code_map: dict, changes: dict[str, dict], libraries: dict[
     for fid, entry in code_map["functions"].items():
         change = FunctionChange(fid, names.get(fid, fid))
         new_ran = _ran(code_map, fid)
-        _touch(change, new_ran, changes, attributed)
+        _touch(change, new_ran, changes, attributed, (imported or {}).get(fid, frozenset()))
         own = {normalize(d) for d in entry["libraries"]}
         if old_map is not None and fid in old_ids:
             old_ran = _ran(old_map, fid)
-            _touch(change, old_ran, old_changes or {}, attributed)
+            _touch(change, old_ran, old_changes or {}, attributed, (old_imported or {}).get(fid, frozenset()))
             own |= {normalize(d) for d in old_map["functions"][fid]["libraries"]}
             before = _reached(old_map["functions"][fid], old_names or {})
             now = _reached(entry, new_names or {})
@@ -824,6 +912,71 @@ def dist_problems(folder: Path, version: str, commit: str, repo: Path) -> list[s
     problems += [f"dist/{wheel.name}: {p}" for p in _wheel_problems(wheel, version, commit, blobs, repo)]
     problems += [f"dist/{sdist.name}: {p}" for p in _sdist_problems(sdist, version, blobs)]
     return problems
+
+
+STAMP = "cdexp/_build.json"       # the wheel build hook's record of the commit (hatch_build.py): not in an sdist
+
+
+def _wheel_members(path: Path) -> dict[str, bytes]:
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        return {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
+
+
+def wheel_differences(release: Path, rebuilt: Path) -> list[str]:
+    """What differs between the release's wheel (built from the tree) and one built again from its sdist: every
+    member byte for byte, except the build stamp only the tree's build can write (STAMP), and its line in RECORD."""
+    ours, theirs = _wheel_members(release), _wheel_members(rebuilt)
+
+    def without_stamp(members):
+        out = {}
+        for name, data in members.items():
+            if name == STAMP:
+                continue
+            if name.endswith(".dist-info/RECORD"):
+                data = b"".join(line for line in data.splitlines(keepends=True)
+                                if not line.startswith(STAMP.encode() + b","))
+            out[name] = data
+        return out
+
+    ours, theirs = without_stamp(ours), without_stamp(theirs)
+    problems = [f"{n}: only in the release's wheel" for n in sorted(set(ours) - set(theirs))]
+    problems += [f"{n}: only in the wheel built from the sdist" for n in sorted(set(theirs) - set(ours))]
+    problems += [f"{n}: differs" for n in sorted(set(ours) & set(theirs)) if ours[n] != theirs[n]]
+    return problems
+
+
+def rebuild_problems(sdist: Path, wheel: Path, build) -> list[str]:
+    """Whether the sdist builds the wheel the release ships: unpack it into a new folder, build a wheel there with
+    `build(source folder, out folder)` (the release's pinned backend), and compare (wheel_differences). A user who
+    installs from the sdist gets the same files, the build stamp apart."""
+    import tarfile
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="cdexp-sdist-") as work:
+        work = Path(work)
+        with tarfile.open(sdist) as tar:
+            members = [m for m in tar.getmembers() if m.isfile() or m.isdir()]   # _sdist_problems refused the rest
+            if hasattr(tarfile, "data_filter"):     # 3.10.12 and later: refuse links and paths out of the folder
+                tar.extractall(work / "src", members=members, filter="data")
+            else:
+                tar.extractall(work / "src", members=members)
+        roots = [p for p in (work / "src").iterdir() if p.is_dir()]
+        if len(roots) != 1:
+            return [f"{sdist.name}: {len(roots)} top-level folders, not one"]
+        out = work / "out"
+        out.mkdir()
+        try:
+            build(roots[0], out)
+        except Exception as exc:                # said, not passed over: the release stops on it
+            return [f"{sdist.name}: building a wheel from it failed: {exc}"]
+        built = sorted(out.glob("*.whl"))
+        if len(built) != 1:
+            return [f"{sdist.name}: building it gave {len(built)} wheels, not one"]
+        if built[0].name != wheel.name:
+            return [f"{sdist.name}: it builds {built[0].name}, not {wheel.name}"]
+        return [f"{sdist.name} rebuilt: {p}" for p in wheel_differences(wheel, built[0])]
 
 
 def _blobs_at(repo: Path, commit: str) -> dict[str, str]:

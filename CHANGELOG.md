@@ -2,6 +2,16 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Releases: the sdist rebuilds the wheel; constants are attributed (2026-11-25)
+- **`tools/release.py build` checks that the sdist builds the wheel it ships**: it unpacks the sdist, builds a wheel
+  there with the same pinned backend, and stops unless every member matches, the build stamp apart (a build from
+  the sdist has no `.git` to stamp from). An offline build of this tree's sdist gave the same wheel.
+- **A change to a file's constants counts against the functions whose tests import it.** Module-level code runs as
+  the tests are imported, before the tracer, so a constants-only change to a file none of whose code a test ran
+  was listed as no function's. The release now works out, from the commit, which files each test file imports at
+  module level (through the files it imports, the tests' own helpers included; not imports inside a function),
+  and attributes such a change to those functions.
+
 ### Fact and inference: the rest of the analyses and the GUI (2026-11-25)
 - **A second audit** (ISO/IEC 27042 8.2, FSR-C-118 15.2) of the analyses the first left out, and of the GUI's own
   text, found inferences worded as facts. Now hedged as the evidence allows: `packages`' installs "typed by hand"

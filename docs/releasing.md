@@ -39,8 +39,10 @@ function is **changed** when one of these holds:
 - A definition its tests ran differs, on either side. A definition is a function, method or class, and every
   definition around a changed line counts. Definitions are matched by file and first line, not by name, because
   Python 3.10's traces have no qualified names (`read`, not `Reader.read`).
-- Module-level code differs in a file its tests ran code from. Module-level code is what lies outside every
-  definition, such as constants and imports.
+- Module-level code differs in a file its tests ran code from, or in a file its test files import at module level
+  (directly, or through the files they import, the tests' own helpers included). Module-level code is what lies
+  outside every definition, such as constants and imports. An import inside a function does not count: `cli.py`
+  imports nearly everything that way, and would tie every change to every function.
 - Its tests reach different code: a definition or library they ran before and not now, or now and not before.
 - A library its tests ran, on either release, is locked differently in `requirements.lock`. Every entry is compared
   whole: version, environment marker and hashes. A universal lock can name a package once per marker (in 0.1.0,
@@ -64,9 +66,10 @@ release can mark a function changed that a closer look would clear, but it does 
 
 - code that a test runs in a subprocess;
 - module-level code (constants, tables, imports) as such: it runs at import, before the tracer starts. A change
-  there counts against every function whose tests ran other code of that file. Otherwise it is listed as code no
-  function's tests ran. The first real build (a test 0.1.1) listed `cdexp/__init__.py` that way, though every
-  function imports it;
+  there counts against every function whose tests ran other code of that file, or whose test files import it at
+  module level (since 2026-11-25; the first real build, a test 0.1.1, listed `cdexp/__init__.py` as code no
+  function's tests ran, though every function imports it). A file imported only inside a function, whose code no
+  test ran, is still listed, not attributed;
 - changes outside cdexp's Python code, such as test fixtures and the GUI's JavaScript (listed, not attributed);
 - functions with no validation report yet (`NOT_COVERED` in `cdexp/validation.py`).
 
@@ -121,8 +124,10 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
       has exactly one report, each verdict is "met" or "partly met", and the tracer recorded each function's code;
    4. builds the wheel and the sdist with the backend `requirements-build.lock` pins, by hash; checks that both
       hold the release commit's own `cdexp/` files, byte for byte, and that the wheel is stamped with that commit,
-      clean; then installs the wheel (not the tree) in a new environment from `requirements.lock` and checks the
-      version it reports;
+      clean; unpacks the sdist and builds a wheel from it with the same pinned backend, and stops unless that wheel
+      is the release's byte for byte, member by member, the build stamp apart (`cdexp/_build.json` and its `RECORD`
+      line: a build from the sdist has no `.git` to stamp from); then installs the wheel (not the tree) in a new
+      environment from `requirements.lock` and checks the version it reports;
    5. writes the notes, `release.json` and `SHA256SUMS`;
    6. signs `SHA256SUMS` and checks the signature, then makes the signed tag and checks it, then checks the whole
       folder as `verify` does.
@@ -192,7 +197,8 @@ Its package also reports `0.1.0.dev0+gda696402`, not `0.1.0+gda696402`: `prepare
 
 ## What these checks do not establish
 
-- That the sdist rebuilds to the same wheel: not checked.
+- That the sdist rebuilds to the same wheel on another machine: `build` checks it on the machine that builds the
+  release (since 2026-11-25), and `verify` does not rebuild it.
 - That a function marked "no" behaves the same: its tests ran no changed code, which is evidence, not proof.
 - That a release is correct: the reports support a laboratory's own validation, they do not replace it.
 
