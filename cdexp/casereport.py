@@ -204,18 +204,19 @@ DOWNLOADS = {"GET download", "GET raw", "GET jobs result download"}
 
 def _downloads(work: list[dict]) -> list[dict]:
     """The GUI's downloads (a file, a byte range, a saved result), with the SHA-256 and size of the bytes the server
-    sent (recorded since 2026-11-25; None before) and whether the response ended. They have no manifest: what the
+    sent (its `sent`, recorded since 2026-11-25; None before) and whether the response ended. They have no manifest: what the
     browser saved, and where, is not known to the program."""
     out = []
     for e in work:
         if e.get("event") != "gui" or e.get("action") not in DOWNLOADS:
             continue
         q = e.get("query") if isinstance(e.get("query"), dict) else {}
+        sent = e.get("sent") if isinstance(e.get("sent"), dict) else {}    # the server's; never the client's query
         what = q.get("file") or q.get("path") or (f"bytes {q.get('offset')}+{q.get('length')}" if "offset" in q else None)
         out.append({"action": e["action"], "at": e.get("at"), "build": e.get("build"), "disk": e.get("disk"),
                     "volume": e.get("volume") or q.get("volume"), "what": what, "stream": q.get("stream") or None,
-                    "status": e.get("status"), "sha256": q.get("sha256"), "size": q.get("size"),
-                    "complete": q.get("complete")})
+                    "status": e.get("status"), "sha256": sent.get("sha256"), "size": sent.get("size"),
+                    "complete": sent.get("complete")})
     return out
 
 

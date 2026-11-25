@@ -2017,14 +2017,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self._redeemed is not None:          # a ticketed download: what the ticket names, not the query's fields
             query = self._redeemed
-        if self._sent is not None:              # a download: the SHA-256 and size of the bytes sent (_stream)
-            query = {**query, **self._sent}
         from .. import case
 
         action, disk, volume, secret_body = found
         body = None if secret_body else getattr(self, "_request_body", {})
         case.record_gui(cli.CONFIG, action, disk, volume, dict(query), body, status,
-                        lambda message: print(cli._printable(message), file=sys.stderr))
+                        lambda message: print(cli._printable(message), file=sys.stderr), sent=self._sent)
 
     def do_GET(self):
         self._dispatch("GET")

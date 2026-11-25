@@ -428,8 +428,8 @@ def test_a_saved_result_has_its_provenance_and_the_record_its_hash(gui, images, 
         assert response.status == 400
         lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
         download = [e for e in lines if e.get("action") == "GET jobs result download"][-1]
-        assert download["query"]["sha256"] == found["sha256"] and download["query"]["size"] == len(raw)
-        assert download["query"]["complete"] is True
+        assert download["sent"]["sha256"] == found["sha256"] and download["sent"]["size"] == len(raw)
+        assert download["sent"]["complete"] is True
     finally:
         case.close_case(cli.CONFIG)
 
@@ -457,7 +457,7 @@ def test_the_case_report_lists_gui_downloads_with_what_was_sent(gui, images, env
         case.close_case(cli.CONFIG)
     lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
     file_line = next(e for e in lines if e.get("action") == "GET download")
-    assert file_line["query"]["sha256"] == hashlib.sha256(raw).hexdigest() and file_line["query"]["size"] == len(raw)
+    assert file_line["sent"]["sha256"] == hashlib.sha256(raw).hexdigest() and file_line["sent"]["size"] == len(raw)
     data = casereport.draft(folder)
     by = {d["action"]: d for d in data["downloads"]}
     assert set(by) == {"GET download", "GET jobs result download"}
@@ -472,9 +472,32 @@ def test_the_case_report_marks_a_partial_or_unhashed_download():
     from cdexp import casereport
 
     work = [{"event": "gui", "action": "GET download", "at": "t1", "disk": "d", "volume": "0", "status": "ok",
-             "query": {"path": "/a", "sha256": "ab" * 32, "size": 5, "complete": False}},
+             "query": {"path": "/a"}, "sent": {"sha256": "ab" * 32, "size": 5, "complete": False}},
             {"event": "gui", "action": "GET download", "at": "t2", "disk": "d", "volume": "0", "status": "ok",
-             "query": {"path": "/b"}},
+             "query": {"path": "/b", "sha256": "cd" * 32, "size": 9, "complete": True}},   # the client's, not taken
             {"event": "gui", "action": "GET registry", "at": "t3", "status": "ok", "query": {}}]
     found = casereport._downloads(work)
     assert [(d["what"], d["complete"], d["sha256"]) for d in found] == [("/a", False, "ab" * 32), ("/b", None, None)]
+
+
+def test_a_download_hash_is_the_servers_not_the_query(gui, env):
+    """Commit review of 3b3ace33: the record's download hash is what the server sent, under `sent`; a client's
+    `sha256`, `size` or `complete` in the query is kept as the query it wrote and never read as the hash."""
+    import json
+
+    from cdexp import case, casereport
+
+    folder = env / "case-forged"
+    case.open_case(cli.CONFIG, folder, "f-1", None)
+    try:
+        label = quote(_label(gui, "ntfs-slack"), safe="")
+        response, _ = gui.request("GET", f"/api/disks/ntfs-slack/volumes/{label}/download?path=/no-such-file"
+                                         f"&sha256={'ab' * 32}&size=5&complete=true")
+        assert response.status == 404
+    finally:
+        case.close_case(cli.CONFIG)
+    lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    line = next(e for e in lines if e.get("action") == "GET download" and e.get("event") == "gui")
+    assert "sent" not in line and line["query"]["sha256"] == "ab" * 32
+    (download,) = casereport.draft(folder)["downloads"]
+    assert download["sha256"] is None and download["size"] is None and download["complete"] is None

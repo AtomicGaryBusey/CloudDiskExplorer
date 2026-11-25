@@ -380,15 +380,19 @@ def record_command(config: Path, args, started: str, status: int | str, exports:
 
 
 def record_gui(config: Path, action: str, disk: str | None, volume: str | None, query: dict, body: dict | None,
-               status: int | str, log) -> None:
+               status: int | str, log, sent: dict | None = None) -> None:
     """One GUI request in the open case's record (gui/server.py picks which: what reads or exports evidence and
-    what changes state, not browsing). `body` None means its fields are not recorded (a key or password in it)."""
+    what changes state, not browsing). `body` None means its fields are not recorded (a key or password in it).
+    `sent` is a download's SHA-256, size and whether it ended, as the server sent it: kept apart from `query`, which
+    the client wrote and could fill with any values (commit review of 3b3ace33)."""
     state = current(config)
     if state is None:
         return
     entry = {"event": "gui", **base_entry(state), "action": action, "disk": disk, "volume": volume,
              "query": clean({k: v for k, v in query.items() if k != "ticket"}),
              "body": clean(body) if body is not None else NOT_RECORDED, "at": _now(), "status": status}
+    if sent is not None:
+        entry["sent"] = dict(sent)
     try:
         append(Path(state["dir"]), entry, stamp="at")
     except (OSError, ValueError) as exc:
