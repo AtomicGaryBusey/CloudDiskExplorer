@@ -166,13 +166,13 @@ def run(runs: Path, skip: set[str], keep: int) -> int:
     for name, function in (("suite", lambda: run_suite(folder)), ("validation", lambda: run_validation(folder, runs)),
                            ("sweep", lambda: run_sweep(folder))):
         if name in skip:
-            summary["steps"][name] = {"skipped": True}
+            summary["steps"][name] = {"left_out": True}
             continue
         print(f"{name}...", flush=True)
         summary["steps"][name] = function()
         (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
-    summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("skipped"))
+    summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("left_out"))
     (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     for old in sorted(p for p in runs.iterdir() if p.is_dir())[:-keep]:
         shutil.rmtree(old, ignore_errors=True)
@@ -185,8 +185,8 @@ def describe(folder: Path) -> str:
     lines = [f"{folder}: {'passed' if s.get('ok') else 'NOT passed'} (commit {s['commit'][:8]}"
              + (", uncommitted changes" if s["dirty"] else "") + ")"]
     for name, r in s["steps"].items():
-        if r.get("skipped"):
-            lines.append(f"  {name}: skipped")
+        if r.get("left_out"):
+            lines.append(f"  {name}: left out (--skip)")
         elif name == "suite":
             lines.append(f"  suite: {r.get('passed', 0)} passed, {r.get('failed', 0)} failed, {r.get('error', 0)} "
                          f"errors, {r.get('resource_warnings', 0)} ResourceWarnings; lowest free "

@@ -21,3 +21,21 @@ def test_counts_are_read_from_the_last_summary_line():
            "=== 2 failed, 3859 passed, 27 skipped, 22 warnings in 1415.53s (0:23:35) ===\n")
     assert ci.counts(log) == {"failed": 2, "passed": 3859, "skipped": 27, "warning": 22, "resource_warnings": 1}
     assert ci.counts("no summary here") == {"resource_warnings": 0}
+
+
+def test_a_suite_with_skipped_tests_is_judged_not_left_out(tmp_path):
+    """The first CI run said "suite: skipped" (its skipped tests' count used the key a step left out by --skip
+    had), and the overall verdict passed over the suite: a failing suite would not have failed the run."""
+    import json
+
+    run = tmp_path / "20261125-000000-abcdef12"
+    run.mkdir()
+    summary = {"commit": "abcdef12" * 5, "dirty": False, "steps": {
+        "suite": {"ok": False, "skipped": 27, "passed": 10, "failed": 1, "error": 0, "resource_warnings": 0,
+                  "parts": [{"lowest_free_gib": 50}]},
+        "sweep": {"left_out": True}}}
+    (run / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    text = ci.describe(run)
+    assert "suite: 10 passed, 1 failed" in text and "sweep: left out" in text
+    steps = summary["steps"]
+    assert not all(s.get("ok", False) for s in steps.values() if not s.get("left_out"))

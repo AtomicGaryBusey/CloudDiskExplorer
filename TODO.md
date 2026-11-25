@@ -58,8 +58,10 @@ to CHANGELOG, and its line here says so.
 16. (Part done 2026-11-25.) **Release pages**: `tools/release.py publish`; v0.1.0's page is on GitHub
     (https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.0). Needs the owner: a Forgejo API token
     (write:repository) in the Agents vault, then `publish 0.1.0 --forgejo-token op://...` for Forgejo's page.
-17. (Done 2026-11-25.) **A local CI process**: `tools/ci.py run` (docs/testing.md, "Local CI"). Its first full run
-    is the check of it.
+17. (Done 2026-11-25.) **A local CI process**: `tools/ci.py run` (docs/testing.md, "Local CI"). First full run, at
+    bc2f5270: the suite 3,863 passed, 0 failed (18 ResourceWarnings, 55 GiB free at the lowest); 14 validation
+    reports met or partly met; the GUI sweep 437 of 437. It found its own bug (a suite with skipped tests read as a
+    step left out, and passed over in the verdict), fixed with a test.
 18. **Carving validation** (owner approved the download 2026-11-25). Downloaded and checked against NIST's
     published MD5 and SHA-1: CFReDS' graphic file carving set, graphic-images.tbz2 (1,546,527,449 bytes: 8 dd
     images of 237-333 MB, each with a log of where its files were placed: basic, nofill, simple-frag, partials,
