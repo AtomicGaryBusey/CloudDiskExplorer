@@ -73,8 +73,8 @@ case), and the messages and docs on private files say what each platform does (p
     servers' (their library never closed) and test helpers' indexes; two product paths left files open on failure
     (open_space, build_index), now closed. Left: CLI commands' Session is never closed (fine for a process that
     exits; tests calling cmd_* in-process leak an index each: test_before_recall, test_refs_reader), and other test
-    files still drop disks (test_dedup 23, test_refs_reader 27 ResourceWarnings on the Mac). A Windows run of
-    test_spaces -W default should show no ResourceWarning;
+    files still drop disks (test_dedup 23, test_refs_reader 27 ResourceWarnings on the Mac). Windows at c1978cc6:
+    test_spaces 70 of 70 and test_index_build passed with no warning at all (231 ResourceWarnings at 7bdb6e12);
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
