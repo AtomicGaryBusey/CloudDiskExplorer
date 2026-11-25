@@ -29,6 +29,21 @@ import fixturecopy
 VOLUMES = {"2019": ("3.4", 2040, 4096), "2022": ("3.7", 2041, 4096), "2025": ("3.14", 2040, 4096)}
 PARTITION = 16 << 20   # the ReFS partition's offset in each VHD (GPT, after the Microsoft reserved partition)
 
+pytestmark = pytest.mark.usefixtures("close_opened")   # the disks and sessions tests open, closed (conftest)
+_FILES: list = []           # image files the tests open themselves (_open): closed when each test ends
+
+
+@pytest.fixture(autouse=True)
+def _close_files():
+    yield
+    while _FILES:
+        _FILES.pop().close()
+
+
+def _open(path):
+    _FILES.append(open(path, "rb"))
+    return _FILES[-1]
+
 
 def _unpack(name: str, out):
     """Decompress a fixture VHD into a sparse file (2 GiB, nearly all zeros)."""
@@ -121,7 +136,7 @@ class _OneByteFlipped:
     """A read-only file with one byte inverted: damage without copying a 2 GiB image."""
 
     def __init__(self, path, at: int):
-        self.f, self.at, self.pos = open(path, "rb"), at, 0
+        self.f, self.at, self.pos = _open(path), at, 0
 
     def seek(self, offset, whence=0):
         self.pos = self.f.seek(offset, whence)
@@ -138,7 +153,7 @@ class _OneByteFlipped:
 
 def test_damaged_metadata_page_is_reported_not_trusted(volume):
     name, path, _ = volume
-    m = Minstore(open(path, "rb"), PARTITION)
+    m = Minstore(_open(path), PARTITION)
     ref = m.objects()[0x702].root                     # /docs' directory table
     at = PARTITION + m.translate(ref.lcns[0]) * m.cluster + 0x200
     fs = refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION)
@@ -258,7 +273,7 @@ def test_check_volume_passes_clean_volumes_and_catches_damage(volume):
     assert "0 bad" in coverage["metadata pages"] and "0 bad" in coverage["integrity streams"]
     assert "0 allocated, unreferenced and holding data" in coverage["allocation"] or name == "2019"
     assert coverage["allocation"].endswith("0 referenced but marked free"), coverage["allocation"]
-    m = Minstore(open(path, "rb"), PARTITION)
+    m = Minstore(_open(path), PARTITION)
     at = PARTITION + m.translate(m.objects()[0x702].root.lcns[0]) * m.cluster + 0x200
     coverage, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION))
     assert any(f["check"] == "pages" and "fails its checksum" in f["detail"] for f in findings)

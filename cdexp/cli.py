@@ -1347,9 +1347,13 @@ class Session:
 
                     def opener(vol=vol, path=path):
                         index = open_index(path)
-                        if not index.complete:
-                            raise ValueError("an index being built")
-                        return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
+                        try:
+                            if not index.complete:
+                                raise ValueError("an index being built")
+                            return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
+                        except BaseException:   # resolve closes the index it is given; this one it never got
+                            index.db.close()
+                            raise
                     yield opener
             self._zone = zoneofrecord.resolve(CONFIG, self.disk_name, self.volume.label, self.volume, self.disk,
                                               self.index, others())

@@ -77,7 +77,7 @@ def test_examiner_zones_are_kept_and_cleared(tmp_path):
         z.set_examiner_zone(tmp_path, "usb", None, "Nowhere/Land")
 
 
-def test_a_windows_volume_gives_its_own_zone(tmp_path, monkeypatch):
+def test_a_windows_volume_gives_its_own_zone(tmp_path, monkeypatch, request):
     from cdexp.index import Index, open_index
 
     hive = hw.hive(_system({**XP_CENTRAL, "TimeZoneKeyName": (hw.REG_SZ, "Central Standard Time")}))
@@ -88,7 +88,9 @@ def test_a_windows_volume_gives_its_own_zone(tmp_path, monkeypatch):
                     *blank),
                    ("/evidence.doc", "/", "evidence.doc", "file", 1, 41, 0, None, _ns(2004, 8, 19, 22, 0), None, None)])
     index._finish({"fs_type": "ntfs"})
+    index.db.close()
     index = open_index(tmp_path / "i.sqlite")
+    request.addfinalizer(index.db.close)
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([hive]))
     volume = SimpleNamespace(fs_type="ntfs", label="0")
     zone = z.resolve(tmp_path / "config", "case", "0", volume, None, index)
@@ -290,7 +292,7 @@ def _tzi(standard: tuple, daylight: tuple) -> bytes:
     return struct.pack("<iii", 300, 0, -60) + _systemtime(*standard) + _systemtime(*daylight)
 
 
-def test_dynamic_dst_applies_each_years_own_rules(tmp_path, monkeypatch):
+def test_dynamic_dst_applies_each_years_own_rules(tmp_path, monkeypatch, request):
     """Windows' per-year rules (SOFTWARE ...\\Time Zones\\<zone>\\Dynamic DST): US Eastern's daylight time ran from
     the first Sunday of April to the last of October until 2006, and from the second Sunday of March to the first
     of November since 2007. With only the zone's current rules, March 20 and October 30, 2006 came out an hour off."""
@@ -321,7 +323,9 @@ def test_dynamic_dst_applies_each_years_own_rules(tmp_path, monkeypatch):
                    ("/Windows/System32/config/SOFTWARE", "/Windows/System32/config", "SOFTWARE", "file",
                     len(software), 41, 0, *blank)])
     index._finish({"fs_type": "ntfs"})
+    index.db.close()
     index = open_index(tmp_path / "i.sqlite")
+    request.addfinalizer(index.db.close)
     hives = {"/Windows/System32/config/SYSTEM": system, "/Windows/System32/config/SOFTWARE": software}
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([hives[row["path"]]]))
     zone = z.resolve(tmp_path / "config", "case", "0", SimpleNamespace(fs_type="ntfs", label="0"), None, index)
@@ -375,7 +379,7 @@ def test_tzdata_is_a_dependency():
     assert any(d.split(">")[0].split(";")[0].strip() == "tzdata" for d in deps)
 
 
-def test_check_times_lists_the_entries_accessed_before_created(tmp_path):
+def test_check_times_lists_the_entries_accessed_before_created(tmp_path, request):
     """The cdexp MCP server's carried-over ask (exFAT atime-before-btime flags): the flag `times` gives each entry,
     listed for the whole volume by check-times on FAT and exFAT, deleted entries too."""
     import json
@@ -386,6 +390,7 @@ def test_check_times_lists_the_entries_accessed_before_created(tmp_path):
 
     sec = 1_000_000_000
     ix = Index(tmp_path / "i")
+    request.addfinalizer(ix.db.close)
     ix._reset()
     ix._insert([("/", None, "", "dir", 0, 1, 0), ("/copied.txt", "/", "copied.txt", "file", 1, 2, 0),
                 ("/same.txt", "/", "same.txt", "file", 1, 3, 0), ("/mixed.txt", "/", "mixed.txt", "file", 1, 4, 0),
@@ -407,3 +412,22 @@ def test_check_times_lists_the_entries_accessed_before_created(tmp_path):
     assert result.summary["coverage"]["exfat"] == {"entries checked": 4, "accessed before created": 2}
     with pytest.raises(SystemExit, match="are NTFS checks"):
         ops.run_check_times(session, SimpleNamespace(path="/", only=["usn"], history=False, also=[]), lambda m: None)
+
+
+def test_resolve_closes_the_other_indexes_it_opened(monkeypatch, tmp_path):
+    """An index resolve opens through a callable (cli.Session.zone's others) is closed once read; one given as a tuple
+    is its caller's. Left open, each kept an index file locked on Windows (the GUI's analyses, 2026-11-24)."""
+    from types import SimpleNamespace
+
+    from cdexp import zoneofrecord
+
+    closed = []
+
+    def fake(name):
+        return SimpleNamespace(db=SimpleNamespace(close=lambda: closed.append(name)))
+
+    monkeypatch.setattr(zoneofrecord, "examiner_zone", lambda *a: None)
+    monkeypatch.setattr(zoneofrecord, "system_finding", lambda volume, disk, index: None)
+    others = [lambda: ("1", None, None, fake("opened")), ("2", None, None, fake("given"))]
+    assert zoneofrecord.resolve(tmp_path, "d", "0", None, None, None, others) is None
+    assert closed == ["opened"]

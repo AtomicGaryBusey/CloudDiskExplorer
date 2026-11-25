@@ -22,8 +22,13 @@
   a member missing, an unknown space, a copy not there) left the member disks it had opened open, and an index
   build that failed or was cancelled (in the GUI, a job inside the long-lived server) left its SQLite connection
   open. On Windows both kept the files locked until garbage collection. Both are now closed on the way out.
+- **Finding the zone of record left other volumes' indexes open.** To read another volume's system time zone, a
+  CLI session (and each GUI analysis, which uses one) opened that volume's index and never closed it, and an index
+  still being built was opened and dropped. Each is now closed once read.
 - The tests close what they open: the GUI test servers close their disk library as `cdexp gui` does, and
-  test_spaces closes the disks and member files each test opened. test_spaces now ends with no ResourceWarning
+  test_spaces closes the disks and member files each test opened (a `close_opened` fixture in conftest.py, for
+  the disks, CLI sessions and indexes a test makes; test_dedup and test_refs_reader use it too). These files now
+  end with no unclosed disk or index file. test_spaces ends with no ResourceWarning
   (Windows counted 42 unclosed disks, 7 member files and 182 SQLite connections).
 
 ### Fixes from the first Windows run of 0.1.0 (2026-11-24)

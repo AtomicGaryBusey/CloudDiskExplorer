@@ -61,7 +61,7 @@ def _metadata(guid: bytes, disk_guids: dict, space_name: str, size: int, slab: i
 
 
 _UNPACKED: dict = {}        # (the pool fixture that made a folder, its param) -> the folder, deleted when done
-_OPENED: list = []          # disks and member files a test opened: closed when it ends, before pools are deleted
+_OPENED: list = []          # member files a test opened (_members): closed when it ends, before pools are deleted
 
 
 @pytest.fixture(scope="module")
@@ -276,7 +276,7 @@ def _uses(item, fixture):
 
 
 @pytest.fixture(autouse=True)
-def _free_pools_no_later_test_uses(request, monkeypatch):
+def _free_pools_no_later_test_uses(request, close_opened):
     """Delete an unpacked pool once no later test of this file asks for its fixture (with that param). The pools are
     module fixtures, kept to the end of the file, and five of them unpack to 4 to 5 GB of data that is not zeros:
     together they left 28 GB on disk at once (the full run of 2026-11-12, stopped by its disk watcher).
@@ -285,30 +285,23 @@ def _free_pools_no_later_test_uses(request, monkeypatch):
     folder went and dual9's and dual10's stayed. A folder that cannot be deleted is a warning, not passed over: on
     Windows an open file cannot be removed, and 35 GB stayed behind there unseen (the Windows run of fa88220d).
 
-    Every disk a test opens with cli.open_any, and every member file _members opens, is closed when the test ends:
-    the tests drop them unclosed, and before this only garbage collection closed them (42 disks and 7 member files
-    in the Windows run of 7bdb6e12)."""
+    Every disk a test opens with cli.open_any (close_opened, in conftest.py), and every member file _members opens,
+    is closed when the test ends, before the pools are deleted: the tests drop them unclosed, and before this only
+    garbage collection closed them (42 disks and 7 member files in the Windows run of 7bdb6e12)."""
     import gc
     import shutil
     import sys
     import warnings
 
-    from cdexp import cli
-
-    opened = cli.open_any
-
-    def tracked(*args, **kwargs):
-        disk = opened(*args, **kwargs)
-        _OPENED.append(disk)
-        return disk
-
-    monkeypatch.setattr(cli, "open_any", tracked)
     yield
-    while _OPENED:
-        try:
-            _OPENED.pop().close()
-        except Exception as exc:        # a disk that will not close is said, not passed over
-            warnings.warn(f"a disk the test opened did not close: {exc!r}", stacklevel=1)
+    # Closed here, before the deletes: close_opened's own teardown comes after this fixture's (it is a dependency).
+    for things in (close_opened, _OPENED):
+        while things:
+            thing = things.pop()
+            try:
+                thing.close()
+            except Exception as exc:    # said, not passed over
+                warnings.warn(f"{type(thing).__name__} the test opened did not close: {exc!r}", stacklevel=1)
 
     items = request.session.items
     later = set()

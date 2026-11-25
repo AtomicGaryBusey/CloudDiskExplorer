@@ -510,7 +510,8 @@ def system_finding(volume, disk, index) -> dict | None:
 
 def resolve(config, disk_name: str, label: str, volume, disk, index, others=()) -> Zone | None:
     """A volume's zone of record: the examiner's, its own system's, or (others: (label, volume, disk, index) of the
-    same disk's other indexed volumes, opened lazily by a callable) another volume's system's."""
+    same disk's other indexed volumes, opened lazily by a callable) another volume's system's. An index a callable
+    opened is closed here once read; a tuple's belongs to its caller."""
     found = examiner_zone(config, disk_name, label)
     if found is not None:
         return found
@@ -523,7 +524,11 @@ def resolve(config, disk_name: str, label: str, volume, disk, index, others=()) 
             other_label, other_volume, other_disk, other_index = other() if callable(other) else other
         except Exception:
             continue
-        finding = system_finding(other_volume, other_disk, other_index)
+        try:
+            finding = system_finding(other_volume, other_disk, other_index)
+        finally:
+            if callable(other):     # opened for this: left open, it kept the index file locked on Windows
+                other_index.db.close()
         if finding:
             return from_finding(finding, f"the system on volume {other_label} of this disk: {finding.get('artifact')}")
     return None

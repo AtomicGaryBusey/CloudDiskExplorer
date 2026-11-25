@@ -63,3 +63,48 @@ def fat_image(tmp_path_factory):
     import fixturecopy
 
     return fixturecopy.gunzip("fat32-test.img.gz", tmp_path_factory.mktemp("fat") / "t.cdr")
+
+
+@pytest.fixture
+def close_opened(monkeypatch):
+    """Close, when the test ends, every disk it opened with cli.open_any, every CLI Session it made (`cli.main`
+    makes one per command and leaves it to the process's exit) and every index it built or opened with
+    index.build_index or index.open_index. Tests drop them unclosed, and on Windows an open disk or index file cannot
+    be deleted: only garbage collection closed them (ResourceWarnings, Windows run of 7bdb6e12).
+    A file opts in with `pytestmark = pytest.mark.usefixtures("close_opened")`. Returns the list, for a test that
+    opens something itself and wants it closed too."""
+    import warnings
+
+    from cdexp import cli, index
+
+    opened: list = []
+    open_any, session_init = cli.open_any, cli.Session.__init__
+    build_index, open_index = index.build_index, index.open_index
+
+    def tracked_index(make):
+        def made(*args, **kwargs):
+            built = make(*args, **kwargs)
+            opened.append(built.db)
+            return built
+        return made
+
+    def tracked_open(*args, **kwargs):
+        disk = open_any(*args, **kwargs)
+        opened.append(disk)
+        return disk
+
+    def tracked_session(self, *args, **kwargs):
+        session_init(self, *args, **kwargs)
+        opened.append(self)                 # its index; its disk is in the list already, and a second close is a no-op
+
+    monkeypatch.setattr(cli, "open_any", tracked_open)
+    monkeypatch.setattr(cli.Session, "__init__", tracked_session)
+    monkeypatch.setattr(index, "build_index", tracked_index(build_index))
+    monkeypatch.setattr(index, "open_index", tracked_index(open_index))
+    yield opened
+    while opened:
+        thing = opened.pop()
+        try:
+            thing.close()
+        except Exception as exc:            # said, not passed over
+            warnings.warn(f"{type(thing).__name__} the test opened did not close: {exc!r}", stacklevel=1)

@@ -376,6 +376,7 @@ def test_shared_paths_resolve_by_ref(tmp_path):
     assert resolve_entry(shared, "/a.txt", "41")["size"] == 50
     assert resolve_entry(shared, "@41")["deleted"] == 1
     assert resolve_entry(shared, "/a.txt", 99) is None
+    shared.db.close()
 
 
 def test_cp_manifest_header_matches_gui(env, capsys, fat_image):

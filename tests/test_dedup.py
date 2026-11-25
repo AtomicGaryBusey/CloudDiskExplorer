@@ -29,6 +29,8 @@ import fixturecopy
 VERSIONS = ("2012r2", "2016", "2019", "2022", "2025")
 MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
 
+pytestmark = pytest.mark.usefixtures("close_opened")   # the disks and sessions tests open, closed (conftest)
+
 
 def _unpack(name: str, out):
     with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:

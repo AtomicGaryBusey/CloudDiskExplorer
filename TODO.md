@@ -69,12 +69,12 @@ case), and the messages and docs on private files say what each platform does (p
     pool those tests were using, where 30.8-35.8 GB had been before. Then 69 of 69 passed on Windows, one pytest
     process per test (the whole file in one process was stopped twice for system memory, WSL at 8+ GB): no "not
     deleted" warning, nothing left. With that, every test file of 0.1.0 has passed on Windows (2026-11-24);
-  - unclosed handles (Windows run of 7bdb6e12): found and fixed 2026-11-24. The SQLite connections were the GUI test
-    servers' (their library never closed) and test helpers' indexes; two product paths left files open on failure
-    (open_space, build_index), now closed. Left: CLI commands' Session is never closed (fine for a process that
-    exits; tests calling cmd_* in-process leak an index each: test_before_recall, test_refs_reader), and other test
-    files still drop disks (test_dedup 23, test_refs_reader 27 ResourceWarnings on the Mac). Windows at c1978cc6:
-    test_spaces 70 of 70 and test_index_build passed with no warning at all (231 ResourceWarnings at 7bdb6e12);
+  - unclosed handles (Windows run of 7bdb6e12): fixed 2026-11-24. The cause was the GUI test servers' libraries and
+    the tests' own indexes and disks; in the product, open_space, build_index and the zone of record's other-volume
+    indexes now close on failure or once read. Windows at c1978cc6: test_spaces 70 of 70 with no warning at all.
+    test_dedup, test_refs_reader, test_gui and test_zone_of_record end with no unclosed disk or index file on the Mac
+    (close_opened in conftest.py). Left: HTTP client sockets and a subprocess pipe in test_gui (no file locked); the
+    other test files not yet run with -W default;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev
