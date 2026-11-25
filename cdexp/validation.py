@@ -356,7 +356,7 @@ FUNCTIONS: list[Function] = [
         "the bytes of the disk each format holds, against an independent reader or the hashes the image stores",
         "AFF4 Canonical Reference Images (their tests need the images' folder: CDEXP_AFF4_REFERENCE); encrypted "
         "AFF and Ex01; DMG's encrypted forms; images over the fixtures' size",
-        "AFF: Digital Corpora's ntfs1-gen0.aff (aimage, afflib 3.2.4) and its stored MD5, SHA-1 and SHA-256; AFF4: "
+        "AFF: an image aimage (afflib 3.2.4) made of a USB drive, and its stored MD5, SHA-1 and SHA-256; AFF4: "
         "containers pyaff4 0.34 wrote; VMDK and qcow2: images qemu-img made, against qemu-img's reading; DMG: "
         "images hdiutil made from known files; Ex01: sets libewf's ewfacquire wrote, against the SHA-256 of what "
         "was acquired",
