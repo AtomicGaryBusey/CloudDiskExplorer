@@ -1,6 +1,5 @@
 """What Cloud Disk Explorer is, and is not: shown by `cdexp about` and the GUI's About box (one text for both)."""
 
-from . import __version__
 
 NAME = "Cloud Disk Explorer"
 LICENSE = "AGPL-3.0-or-later"
@@ -70,5 +69,10 @@ COMMIT = commit()       # once, when the code is loaded: what is running, not wh
 
 
 def as_json() -> dict:
-    return {"name": NAME, "version": __version__, "license": LICENSE, "independence": INDEPENDENCE,
+    """What the GUI's About box shows (GET /api/info's `about`): the exact build, as `cdexp about` prints it, with
+    its commit, and `.dirty` when the code had changes on top of that commit (the bare package version had
+    neither)."""
+    from .build import version
+
+    return {"name": NAME, "version": version(), "license": LICENSE, "independence": INDEPENDENCE,
             "also_independent": ALSO_INDEPENDENT, "trademarks": TRADEMARKS}

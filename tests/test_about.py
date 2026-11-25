@@ -21,6 +21,20 @@ def test_cli_and_gui_say_the_same(server):
     assert "not affiliated with" in sent["independence"]
 
 
+def test_the_about_box_names_the_exact_build(server, monkeypatch):
+    """Self-serve item 10: the GUI's About box gave the bare package version; it gives the build `cdexp about` and
+    `--version` give, its commit and `.dirty` included."""
+    from cdexp import build
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cli.main(["about"])
+    sent = server.json("GET", "/api/info")["about"]
+    assert sent["version"] == build.version() and f"Cloud Disk Explorer {sent['version']}:" in out.getvalue()
+    monkeypatch.setattr(build, "version", lambda: "0.1.1.dev0+gabc12345.dirty")
+    assert about.as_json()["version"] == "0.1.1.dev0+gabc12345.dirty"
+
+
 def test_readme_carries_the_statement():
     readme = " ".join((Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").split())
     plain = readme.replace("**", "")

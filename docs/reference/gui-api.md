@@ -355,7 +355,7 @@ Response `200`:
 | `optional_readers` | The packages a plain install leaves out (pyproject's extras), so a client can warn before it runs an analysis whose evidence one of them reads: each with `module`, `package`, `extra` (`pip install "CloudDiskExplorer[EXTRA]"`), `reads`, `installed`, and, when not installed, `without` (what cdexp does without it). `pypff` missing means `mail` lists no message of an Outlook `.pst` or `.ost` |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
-| `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
+| `about` | The About box's text (`cdexp/about.py`): `name`, `version` (the exact build, as `build.version` gives it: its commit, and `.dirty` with changes on top; until 2026-11-25 the bare package version), `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
 
 ### GET /api/case
 

@@ -1261,6 +1261,12 @@ class Sweep:
         page.wait_for_timeout(500)
         self.shot(page, "about")
         self.record("about", "the About dialog opens", page.get_by_role("dialog").count() > 0)
+        # the exact build, commit and .dirty included, as `cdexp about` prints it (self-serve item 10)
+        _, info = self.api("GET", "/api/info")
+        want = (info or {}).get("build", {}).get("version", "")
+        text = page.get_by_role("dialog").inner_text() if page.get_by_role("dialog").count() else ""
+        self.record("about", "the About dialog names the exact build", bool(want) and f"Cloud Disk Explorer {want}" in text,
+                    f"wanted {want!r}")
 
     def step_clouds(self, page):
         if page.get_by_role("treeitem", name=re.compile("^Azure")).count():

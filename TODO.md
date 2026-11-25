@@ -15,8 +15,10 @@ to CHANGELOG, and its line here says so.
 
 1. (Done 2026-11-25.) **Temp left by module fixtures.** What test_dedup and test_refs_reader left on Windows was
    each test's tmp_path, removed while its files were still open (conftest.py's closer ended after it); the nine
-   files keeping 0.3 to 5.5 GB of module images remove them. Left: the Windows rerun of this; files under 300 MB
-   apparent still keep their module images to the end of the run (59 files measured, CHANGELOG).
+   files keeping 0.3 to 5.5 GB of module images remove them. Windows at a20fac09: test_dedup, test_refs_reader
+   and test_refs_efs pass and each leaves 0 GB (were 9.0, 6.0 and 4.56), no "not deleted" warning. Left: files under
+   300 MB apparent still keep their module images to the end of the run (59 files measured, CHANGELOG); one
+   loopback socket left unclosed in test_refs_reader's check_volume[2019] on Windows.
 2. (Done 2026-11-25.) **`case report` lists GUI downloads**, files and byte ranges too: every streamed download is
    hashed as it is sent (CHANGELOG). Left: the browser's saved copy is not known to the program (hash it).
 3. (Done 2026-11-25.) **A GUI request or job killed mid-way leaves a line**: `gui started` and `gui job ended`
