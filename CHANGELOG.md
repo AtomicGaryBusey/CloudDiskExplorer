@@ -2,6 +2,21 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Tests: what each test opened is closed before its folder is removed (2026-11-25)
+- **A passed test's temporary folder was removed while its disks were still open.** Fixtures end in the reverse of
+  their setup, and the fixture that closes what a test opened (conftest.py) is autouse, so it was set up first and
+  ended last, after pytest had removed the test's tmp_path. macOS deletes an open file; Windows refuses, and pytest
+  ignores the error, so the Windows run of 554de98a kept 9.0 GB of test_dedup's `damaged.vhd` copies and 6.0 GB of
+  test_refs_reader's cache files. It is now set up after tmp_path, so it closes first. Counted on the Mac, the files
+  still open in a folder as pytest removes it: 5 folders in test_dedup and 3 in test_refs_reader before, none after.
+- **Module images are removed when their module ends** in the nine files that kept the most to the end of a run
+  (test_vmfs, test_vhdx, test_refs_efs, test_refs1x, test_secreview_refs, test_xfs_btree_dirs, test_xfs_log,
+  test_refs_truncated_delete, test_ext_metabg: 0.3 to 5.5 GB each, apparent size), and test_vmfs and
+  test_refs_truncated_delete write theirs sparsely (test_vmfs wrote 4.1 GB of zeros). Each now leaves nothing. A
+  whole-suite run on the Mac left 5.0 GB under its `--basetemp`, the smaller session and module images.
+- `RangeHandler` moved from conftest.py to tests/rangehttp.py: test_vhdx imported it from `conftest` by name, which
+  in a whole-suite run is tests/blackbox's conftest.py, and failed there.
+
 ### Releases: the sdist rebuilds the wheel; constants are attributed (2026-11-25)
 - **`tools/release.py build` checks that the sdist builds the wheel it ships**: it unpacks the sdist, builds a wheel
   there with the same pinned backend, and stops unless every member matches, the build stamp apart (a build from

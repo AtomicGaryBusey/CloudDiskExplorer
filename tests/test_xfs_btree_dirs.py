@@ -29,7 +29,8 @@ def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("xfs-btree") / "xfs-btree-dirs.img"
     with lzma.open(FIX / "xfs-btree-dirs.img.xz") as src, open(path, "wb") as dst:
         fixturecopy.copyfileobj(src, dst)
-    return path
+    yield path
+    fixturecopy.remove(path.parent, "xfs-btree")   # tmp_path_factory's folders stay otherwise
 
 
 def _open(range_server, image, tmp_path):

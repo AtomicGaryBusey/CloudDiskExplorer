@@ -7,6 +7,52 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
+
+Work that needs nobody else, in the order it is being done. Each item says where it came from, what is done when
+it is done, and the check that shows the change did something (measured with and without it). An item done moves
+to CHANGELOG, and its line here says so.
+
+1. (Done 2026-11-25.) **Temp left by module fixtures.** What test_dedup and test_refs_reader left on Windows was
+   each test's tmp_path, removed while its files were still open (conftest.py's closer ended after it); the nine
+   files keeping 0.3 to 5.5 GB of module images remove them. Left: the Windows rerun of this; files under 300 MB
+   apparent still keep their module images to the end of the run (59 files measured, CHANGELOG).
+2. **`case report` lists GUI result downloads.** From standards item 1 and 10: their record lines carry `sha256`,
+   `size` and `complete` since 2026-11-25. Done when the report lists them beside the exports, says they have no
+   manifest, and marks an incomplete one. Check: a test with a download line; the list empty with the change
+   reverted.
+3. **A GUI request killed mid-way leaves a line.** From standards item 2. Done when the GUI's evidence-reading and
+   exporting requests write a start line as the CLI's commands do, and `case report` lists those that never ended.
+   Check: a server killed during a request, then the report.
+4. **Free-search skips unwritten blocks.** From the sparse work. A piece with nothing stored is all zeros, so it
+   is skipped unless a pattern can match within zeros alone; the windows on each side are searched with the zeros
+   they would have read, up to the longest match. Done when results are the same with and without the skip on
+   images with unwritten blocks, UTF-16 patterns at odd offsets across a boundary included. Check: the result
+   compared, and the bytes read counted.
+5. **Stored-range maps for qcow2 and VMDK.** From the sparse work: their L2 and grain tables say which clusters
+   are stored, and today they give the whole range. Done when `data_ranges` reads them (bounded per piece, as the
+   VHDX fix), with backing files followed as VHD's parent is. Check: a mostly empty image scanned with and without.
+6. **Files the tests open and leave to the garbage collector.** About 140 plain `open()` calls. Done when
+   `-W error::ResourceWarning` passes for the suite on the Mac, loopback sockets aside. Check: the warning count
+   before and after.
+7. **Release: functions that import inside their body.** From the release checks: a file imported only inside a
+   function, whose code no test ran, is still listed as changed for every function. Done when the static import
+   closure follows function-level imports of the traced functions. Check: a constants change in such a file.
+8. **Limits with no test.** From standards item 6: cloud-placeholder, rpm-berkeleydb, qcow-external-data and
+   reiser-f2fs-live-overlap. Done when each has a test that meets the limit and sees the report. Check: the test
+   fails with the report removed.
+9. **The black-box agent's A5 and A6.** cli.md gains `grep`'s `note` column; `cp` of a missing path: say what it
+   does (stops before copying anything) where cli.md describes errors. Check: the docs against the code.
+10. **The GUI's About box shows a dirty build.** From standards item 1. Done when `.dirty` shows there as in
+    `--version`. Check: sweep.py.
+11. **Validation reports for NTFS and ext deleted files, and carving.** From standards item 7, from the tests that
+    exist, with their ground-truth counts. Check: `cdexp validation --run` met, and `--compare` of two runs.
+12. (Closed 2026-11-25, not reproduced.) `test_gui_check_volume_matches_the_cli[2022]` took 1162 s on Windows at
+    286b692d and 8.9 s at 554de98a, with more memory free; not looked at further unless it recurs.
+
+Needs the owner or another machine: dedup's `deleted` status value; the Windows reruns; the rebuild check with the
+pinned lock (downloads hatchling); CFReDS and NIST downloads; the rest under "Need the owner" below.
+
 ## Storage Spaces: what is left (both caches, extent runs and moved columns read 2026-10-30)
 
 Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022, `WriteCache`) and `SPCACHE`
@@ -88,7 +134,10 @@ case), and the messages and docs on private files say what each platform does (p
     yet test_dedup left 9.0 GB at exit (peak 40, was 44 left) and test_refs_reader 6.0 GB (peak 8): not the
     module images (no "not deleted" warning), so something else under the basetemp; a listing of what stays is
     asked for. test_refs_reader's test_gui_check_volume_matches_the_cli[2022] took 1162 s there alone (the whole
-    file 479 s at a18774b3), with 11 GB of RAM free: look at what it waits on;
+    file 479 s at a18774b3), with 11 GB of RAM free: look at what it waits on. Windows at 554de98a: test_dedup,
+    test_refs_reader and test_refs_efs passed with no ResourceWarning at all; test_refs_efs 25 s (363 s at fa88220d);
+    check_volume[2022] 8.9 s, so the 1162 s did not recur. What stayed was each listed test's tmp_path (damaged.vhd,
+    the cache's chunks.bin), removed while still open: fixed 2026-11-25 (self-serve queue item 1);
   - (Done 2026-11-25: sweep.py checks the export dialog's and Check volume's suggested folders: the home folder with
     its own separators, cdexp-export, the disk (and kind), and a UTC stamp with its Z within two minutes of now;
     passed on macOS. On Windows the same check expects `\` separators.)

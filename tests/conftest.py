@@ -1,41 +1,9 @@
 import http.server
-import re
 import threading
 from pathlib import Path
 
 import pytest
-
-
-class RangeHandler(http.server.BaseHTTPRequestHandler):
-    """Minimal HTTP server with Range support, standing in for a blob SAS URL."""
-
-    path_on_disk: Path = None
-    requests_seen: list = []
-
-    def log_message(self, *args):
-        pass
-
-    def do_HEAD(self):
-        self.send_response(200)
-        self.send_header("Content-Length", str(self.path_on_disk.stat().st_size))
-        self.send_header("ETag", '"test-etag"')
-        self.end_headers()
-
-    def do_GET(self):
-        match = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
-        if not match:
-            self.send_response(400)
-            self.end_headers()
-            return
-        start, end = int(match[1]), int(match[2])
-        type(self).requests_seen.append((start, end))
-        with open(self.path_on_disk, "rb") as f:
-            f.seek(start)
-            data = f.read(end - start + 1)
-        self.send_response(206)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+from rangehttp import RangeHandler
 
 
 @pytest.fixture
@@ -116,6 +84,11 @@ def close_opened(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _close_what_each_test_opened(close_opened):
-    """close_opened for every test."""
-    yield
+def _close_what_each_test_opened(request):
+    """close_opened for every test, set up after the test's tmp_path so that it closes first: fixtures end in the
+    reverse of their setup, and an autouse fixture is set up first, so the tmp_path of a passed test was removed
+    while its disks were still open. On Windows that removal fails without a word (pytest ignores the errors): the
+    Windows run of 554de98a kept 9.0 GB of test_dedup's damaged.vhd copies, each still open when it was removed."""
+    if "tmp_path" in request.fixturenames:
+        request.getfixturevalue("tmp_path")
+    yield request.getfixturevalue("close_opened")

@@ -6,12 +6,12 @@ record) written, flushed and deleted."""
 
 import hashlib
 import json
-import lzma
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -22,10 +22,9 @@ SMALL = hashlib.sha256((b"SMALLFILE-REFS3-" * 7)[:100]).hexdigest()
 @pytest.fixture(scope="module")
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("refs314") / "truncated.vhdx"
-    with lzma.open(FIXTURES / "refs-3.14-truncated-delete.vhdx.xz") as src, open(path, "wb") as out:
-        while chunk := src.read(1 << 20):
-            out.write(chunk)
-    return path
+    fixturecopy.unpack(FIXTURES / "refs-3.14-truncated-delete.vhdx.xz", path)
+    yield path
+    fixturecopy.remove(path.parent, "refs314")   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.fixture(autouse=True)

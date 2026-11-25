@@ -2,13 +2,13 @@
 dissect.extfs read them all from the table after the superblock, so the files past the first metadata group (16
 block groups here) read as another group's inodes (cdexp/extfix.py, group_desc_offset)."""
 
-import gzip
 import io
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, extdeleted, extfix
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -16,8 +16,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.fixture(scope="module")
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("metabg") / "metabg.img"
-    path.write_bytes(gzip.decompress((FIXTURES / "ext4-metabg.img.gz").read_bytes()))
-    return path
+    fixturecopy.gunzip("ext4-metabg.img.gz", path)
+    yield path
+    fixturecopy.remove(path.parent, "metabg")   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.fixture

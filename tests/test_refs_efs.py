@@ -34,8 +34,9 @@ def _unpack(name: str, out):
 @pytest.fixture(scope="module")
 def images(tmp_path_factory):
     d = tmp_path_factory.mktemp("refs-efs")
-    return {"efs": _unpack("refs-efs.vhd.xz", d / "refs-efs.vhd"),
-            "devdrive": _unpack("refs-devdrive.vhdx.xz", d / "devdrive.vhdx")}
+    yield {"efs": _unpack("refs-efs.vhd.xz", d / "refs-efs.vhd"),
+           "devdrive": _unpack("refs-devdrive.vhdx.xz", d / "devdrive.vhdx")}
+    fixturecopy.remove(d, "refs-efs")   # tmp_path_factory's folders stay otherwise
 
 
 def test_files_match_windows_and_efs_files_are_flagged(images, capsys):

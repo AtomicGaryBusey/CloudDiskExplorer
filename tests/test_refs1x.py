@@ -29,7 +29,8 @@ def image(tmp_path_factory):
     out = tmp_path_factory.mktemp("refs1x") / "refs-2012r2.vhd"
     with lzma.open(FIXTURES / "refs-2012r2.vhd.xz") as src, open(out, "wb") as dst:
         fixturecopy.copyfileobj(src, dst)
-    return out
+    yield out
+    fixturecopy.remove(out.parent, "refs1x")   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.fixture(scope="module")
@@ -39,8 +40,8 @@ def manifest():
 
 @pytest.fixture(scope="module")
 def fs(image):
-    f = open(image, "rb")
-    return Refs1FS(SubFile(f, PARTITION, image.stat().st_size - PARTITION - 512))
+    with open(image, "rb") as f:
+        yield Refs1FS(SubFile(f, PARTITION, image.stat().st_size - PARTITION - 512))
 
 
 def test_metadata(fs, manifest):

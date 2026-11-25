@@ -8,7 +8,6 @@ file handle — dissect.vmfs reads only the metadata, not the whole volume."""
 import functools
 import gzip
 import hashlib
-import shutil
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ import pytest
 from cdexp import cli
 from cdexp.disk import volumes
 from cdexp.vmfs import Entry, VmfsError, VmfsFS, is_vmfs
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BIG = b"Kusjes van SRT<3" * (1024 * 64) + b"\n"
@@ -25,7 +25,7 @@ BIG = b"Kusjes van SRT<3" * (1024 * 64) + b"\n"
 def _image_path(comp: str, _dir: str) -> str:
     out = Path(_dir) / f"{comp}.img"
     with gzip.open(FIXTURES / f"{comp}.bin.gz", "rb") as src, open(out, "wb") as dst:
-        shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+        fixturecopy.copyfileobj(src, dst)   # sparse: the images are mostly zeros
     return str(out)
 
 
@@ -34,6 +34,7 @@ def images(tmp_path_factory):
     d = tmp_path_factory.mktemp("vmfs")
     paths = {c: _image_path(c, str(d)) for c in ("vmfs5", "vmfs6")}
     yield paths
+    fixturecopy.remove(d, "vmfs")   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.fixture

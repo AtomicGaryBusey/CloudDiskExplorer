@@ -285,7 +285,8 @@ def v1_image(tmp_path_factory):
     out = tmp_path_factory.mktemp("secreview-refs1x") / "refs-2012r2.vhd"
     with lzma.open(FIXTURES / "refs-2012r2.vhd.xz") as src, open(out, "wb") as dst:
         fixturecopy.copyfileobj(src, dst)
-    return out
+    yield out
+    fixturecopy.remove(out.parent, "secreview-refs1x")   # tmp_path_factory's folders stay otherwise
 
 
 PARTITION_1X = 33619968

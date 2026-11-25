@@ -39,7 +39,12 @@ test file (the heavy ones — `test_dedup.py`, `test_refs_*.py`, `test_vhdx.py`,
 — alone). The fixtures are mostly zeros and are written with holes; on Windows that needs the destination marked
 sparse (`cdexp/sparse.py`, used by the unpackers since 2026-10-30) — before that, NTFS allocated every hole and a run
 reached 93 GB at 65%. A Windows 11 run on a 31 GB machine was also stopped at 79% for low memory (2026-10-30, cause
-not yet pinned to a test); run file by file there and watch memory.
+not yet pinned to a test); run file by file there and watch memory. A passed test's `tmp_path` is removed when
+the test ends (`tmp_path_retention_policy = "failed"`), after conftest.py has closed the disks and indexes it opened:
+Windows cannot delete an open file, and pytest ignores the failure, so closing them after the removal (as before
+2026-11-25) left the folder on disk there. Module-scoped images are removed by their fixture
+(`fixturecopy.remove`, which warns for each folder that stays); session-scoped ones stay to the end of the run, and
+with your own `--basetemp` after it (5.0 GB on the Mac, 2026-11-25).
 
 **Black-box tests.** `tests/blackbox` (161 tests, about 90 s and 5 GB of temporary space) was written from the
 published requirements and the user documentation only, by an AI agent told not to read the code or the developers'

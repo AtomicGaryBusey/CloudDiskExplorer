@@ -32,7 +32,9 @@ def images(tmp_path_factory):
         with lzma.open(FIX / f"xfs-log-{name}.img.xz") as src, open(path, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
         out[name] = path
-    return out
+    yield out
+    for path in out.values():
+        fixturecopy.remove(path.parent, "xfs-log")   # tmp_path_factory's folders stay otherwise
 
 
 EXTLOG_DATA, EXTLOG_LOG = 2048 * 512, 657408 * 512      # xfs-log-extlog: its two partitions (make-xfs-log-older.sh)

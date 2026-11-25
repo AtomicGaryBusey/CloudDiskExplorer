@@ -42,7 +42,8 @@ def images(tmp_path_factory):
     for name in ("dynamic", "fixed", "dirty"):
         out[name] = _unpack(f"vhdx-{name}.vhdx.xz", d / f"{name}.vhdx")
     out["vhd"] = _unpack("vhd-dynamic.vhd.xz", d / "dynamic.vhd")
-    return out
+    yield out
+    fixturecopy.remove(d, "vhdx")   # tmp_path_factory's folders stay otherwise
 
 
 def _differences(disk, raw_path) -> list[int]:
@@ -204,7 +205,8 @@ def windows(tmp_path_factory):
             with open(d / member.name, "wb") as dst:   # sparse: the images are mostly zeros
                 fixturecopy.copyfileobj(src, dst)
     manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8-sig"))
-    return d, manifest
+    yield d, manifest
+    fixturecopy.remove(d, "vhdx-windows")   # tmp_path_factory's folders stay otherwise
 
 
 def _ntfs_files(disk) -> dict[str, str]:
@@ -340,7 +342,7 @@ def test_parent_found_next_to_a_url_keeps_the_query(windows, env):  # noqa: F811
     import threading
     from urllib.parse import urlsplit
 
-    from conftest import RangeHandler
+    from rangehttp import RangeHandler
 
     d, manifest = windows
     seen = []
@@ -397,7 +399,8 @@ def checkpoints(tmp_path_factory):
     out = tmp_path_factory.mktemp("avhdx")
     with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(out, filter="data")
-    return out
+    yield out
+    fixturecopy.remove(out, out.name)   # tmp_path_factory's folders stay otherwise
 
 
 @pytest.mark.parametrize("step", ["base", "first", "second"])
@@ -461,7 +464,8 @@ def vhd_set(tmp_path_factory):
     out = tmp_path_factory.mktemp("vhds")
     with lzma.open(FIXTURES / "vhds-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(out, filter="data")
-    return out
+    yield out
+    fixturecopy.remove(out, out.name)   # tmp_path_factory's folders stay otherwise
 
 
 def _files_with_sizes(disk) -> dict:
@@ -548,7 +552,8 @@ def server_sets(tmp_path_factory):
     for tag in SERVER_SETS:
         with lzma.open(FIXTURES / f"vhds-{tag}.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(out, filter="data")
-    return out
+    yield out
+    fixturecopy.remove(out, out.name)   # tmp_path_factory's folders stay otherwise
 
 
 def _steps_files(tag, step):
