@@ -440,6 +440,7 @@ def test_sparse_bundle_over_https_reads_missing_bands_as_zeros(sparse_dir, env):
         assert disk.stats.requests > 0
     finally:
         server.shutdown()
+        server.server_close()
 
 
 # -- Encrypted images --------------------------------------------------------------------------------------------

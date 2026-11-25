@@ -365,6 +365,7 @@ def test_parent_found_next_to_a_url_keeps_the_query(windows, env):  # noqa: F811
         assert all(q == "sv=test&sig=SECRET" for _, q in seen)
     finally:
         server.shutdown()
+        server.server_close()
     assert cli._describe(f"chain:{url}+x") == f"chain:http://127.0.0.1:{server.server_port}/disks/vhd-child.vhd+x"
 
 

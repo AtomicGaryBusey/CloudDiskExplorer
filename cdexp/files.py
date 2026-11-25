@@ -708,6 +708,17 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
     """A file's contents (or a stream's), read in pieces with the disk ranges they need prefetched ahead; with
     `start` and `length`, only that range of it, read from there (a seek, not a read from the beginning)."""
     fh, runs, unit = open_entry(volume, entry, ads, attr_type, raw=raw, before_recall=before_recall)
+    try:
+        yield from _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, length)
+    finally:
+        # An archive member's handle is its own (a fresh view, or a temporary file a RAR member or an external
+        # tool's output was decompressed into): closed when read, not left to the garbage collector, which on
+        # Windows keeps a temporary file on disk until then. Other file systems' handles may share the volume's.
+        if getattr(volume, "fs_type", None) == "archive":
+            fh.close()
+
+
+def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, length) -> Iterator[bytes]:
     if size is None:
         size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
     size = size or 0

@@ -22,6 +22,7 @@ def range_server(tmp_path):
     yield serve
     for server in servers:
         server.shutdown()
+        server.server_close()
 
 
 @pytest.fixture(scope="session")

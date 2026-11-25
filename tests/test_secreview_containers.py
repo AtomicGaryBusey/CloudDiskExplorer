@@ -773,6 +773,7 @@ def test_split_set_discovery_over_http_is_audited(tmp_path):
         found = parts.discover(f"http://127.0.0.1:{server.server_port}/d/img.001?sig=SECRET", cache_dir=cache)
     finally:
         server.shutdown()
+        server.server_close()
     assert [f.rsplit("/", 1)[-1].split("?")[0] for f in found] == ["img.001", "img.002"]
     audits = list(cache.glob("*/audit.jsonl"))      # the sibling found (the first part is opened later, as usual)
     lines = [json.loads(line) for line in audits[0].read_text().splitlines()] if len(audits) == 1 else []

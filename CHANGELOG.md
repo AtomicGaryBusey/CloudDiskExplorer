@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archive members' temporary files are closed when read (2026-11-25)
+- **A RAR member is decompressed into a temporary file, and so is an external tool's output (bsdtar, 7-Zip,
+  unrar); `cat`, `cp` and the GUI's downloads left it open until the garbage collector closed it**, and on
+  Windows an open temporary file stays on disk until then. Reading a member through `files.stream` now closes its
+  handle (an archive member's handle is its own), and the RAR decoder closes the file on every error, not only a
+  decoder's own (a read that failed part way, a size that differs, a cancel); an external tool that does not start
+  closes its two. Found by tracing where each unclosed file was allocated (tracemalloc): 33 such files in the
+  archive tests, now 0 that cdexp leaves. Two tests fail with either close removed.
+- The tests close their HTTP servers' sockets (`server_close`, 29 places) and the archive files they open: the
+  ResourceWarnings of the 40 test files that had them fell from 216 to 82.
+
 ### Validation: deleted files on NTFS and ext; free-search's skip (2026-11-25)
 - **A `deleted-ntfs-ext` report** (`cdexp validation`): deleted, renamed and moved names from NTFS directory index
   slack, a deleted NTFS file indexed as deleted, deleted ext inodes with their times, a deleted ext file's name and

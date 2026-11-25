@@ -676,6 +676,7 @@ def test_gui_opens_a_url_signed_for_get_only(server):
         assert "trash" in names
     finally:
         remote.shutdown()
+        remote.server_close()
     assert handler.seen[0] == ("HEAD", None)
     assert all(b"SECRET" not in body and b"AKIDEXAMPLE" not in body for body in server.bodies)
 

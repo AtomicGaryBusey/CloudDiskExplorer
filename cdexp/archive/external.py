@@ -252,8 +252,13 @@ def _run(tool: str, command: list, fs, member, feed=None):
     `feed(sink)` writes the tool's standard input; without it the tool gets none. The tool runs in a session of
     its own, without the terminal: one that wants a password cannot ask the examiner for it, or wait for it."""
     out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
-    proc = subprocess.Popen(command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=errors, start_new_session=True)
+    try:
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+    except BaseException:                       # the tool would not start: its temporary files are not left open
+        out.close()
+        errors.close()
+        raise
     too_much, failed = [], []
 
     def drain():

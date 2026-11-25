@@ -85,6 +85,7 @@ def test_page_ranges_follow_next_marker(tmp_path):
         assert disk.read(512) == data[2 << 20:(2 << 20) + 512]   # was zeros: the second range was never listed
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 def test_page_ranges_that_never_end_mean_read_everything(tmp_path):
@@ -102,6 +103,7 @@ def test_page_ranges_that_never_end_mean_read_everything(tmp_path):
         assert RemoteDisk(f"http://127.0.0.1:{httpd.server_port}/b.vhd").allocated is None
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 # -- cloud-02: prefetch ranges from the evidence --------------------------------------------------------------
@@ -180,6 +182,7 @@ def test_cache_identity_keeps_non_credential_query(tmp_path):
         assert renewed.identity == a.identity    # a renewed SAS keeps the cache
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 # -- cloud-06: reads bound to the ETag seen at open ---------------------------------------------------------------
@@ -218,6 +221,7 @@ def test_a_blob_that_changes_after_open_is_refused(tmp_path, honor, monkeypatch)
             assert state["if_match"][0] == '"v1"'
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 # -- cloud-07/08/09: the IAP tunnel's local port held by someone else ------------------------------------------------
@@ -263,6 +267,7 @@ def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, mo
         assert seen and all(token not in path and token not in json.dumps(headers) for path, headers in seen)
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 @pytest.fixture

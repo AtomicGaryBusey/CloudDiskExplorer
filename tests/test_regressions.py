@@ -40,6 +40,7 @@ def test_forbidden_sas_fails_fast_without_leaking_token(tmp_path):
     with pytest.raises(RemoteError) as info:
         RemoteDisk(url, cache_dir=tmp_path / "cache")
     server.shutdown()
+    server.server_close()
     assert "TOPSECRET" not in str(info.value) and "403" in str(info.value)
     assert len(calls) == 1  # 4xx is not retried
     audit = (tmp_path / "cache" / "unopened-requests.jsonl").read_text(encoding="utf-8")
@@ -222,6 +223,7 @@ def test_head_without_size_is_a_clean_error(tmp_path):
     with pytest.raises(RemoteError, match="did not report a size"):
         RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.vhd?sig=X")
     server.shutdown()
+    server.server_close()
 
 
 class SignedForGet(http.server.BaseHTTPRequestHandler):
@@ -284,6 +286,7 @@ def test_url_signed_for_get_only_opens_with_a_ranged_get(env, capsys):
         out = capsys.readouterr()
     finally:
         server.shutdown()
+        server.server_close()
     data = out.out.encode("utf-8", "surrogateescape") if isinstance(out.out, str) else out.out
     assert hashlib.sha256(data).hexdigest() == want["sha256"]
     assert "SECRET" not in out.err and "AKIDEXAMPLE" not in out.err
@@ -308,6 +311,7 @@ def test_get_only_fallback_reports_a_missing_total(tmp_path):
             RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.img?X-Amz-Signature=SECRET")
     finally:
         server.shutdown()
+        server.server_close()
 
 
 @pytest.mark.parametrize("name, expected", [

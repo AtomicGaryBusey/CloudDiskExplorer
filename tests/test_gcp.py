@@ -97,7 +97,9 @@ def fake_cloud(env, image, monkeypatch):
 
     def stop_reader(vm, disk, zone, project, log):
         stopped.append((vm, disk))
-        servers.pop(vm).shutdown()
+        server = servers.pop(vm)
+        server.shutdown()
+        server.server_close()
 
     monkeypatch.setattr(gcp, "default_project", lambda: PROJECT)
     monkeypatch.setattr(gcp, "find", find)
@@ -114,6 +116,7 @@ def fake_cloud(env, image, monkeypatch):
     yield made, stopped, deleted
     for server in servers.values():
         server.shutdown()
+        server.server_close()
 
 
 def test_source_names():

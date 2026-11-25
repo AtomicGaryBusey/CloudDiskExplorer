@@ -570,6 +570,7 @@ def test_a_remote_segment_s_probe_that_gets_no_answer_is_not_a_missing_segment(a
             assert "SECRET" not in message and unreachable(caught.value)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_a_segment_with_no_guid_is_not_taken_into_a_set_that_records_one(tmp_path):

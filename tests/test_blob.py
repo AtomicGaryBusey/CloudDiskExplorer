@@ -177,6 +177,7 @@ def test_transient_failures_are_retried_and_a_cut_body_is_not_data(tmp_path, mon
         disk.close()
     finally:
         server.shutdown()
+        server.server_close()
     assert list(faulted.values()) == plan and len(gets) >= len(faulted) * 2
     assert 1 in waits   # 429's Retry-After: 1, in place of the 0.5 s back-off
 
@@ -198,6 +199,7 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
             disk.read(4096)
     finally:
         server.shutdown()
+        server.server_close()
     assert len(gets) == blob.RETRIES
     # a server answering with errors is given about 40 s (archive.org's 500s outlasted the 7.5 s of before), and
     # the failure is counted, so a job that read past it says so
@@ -229,6 +231,7 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
             cli.main(["cp", url, "/Windows/System32/hello.txt", "/big.bin", "-o", str(out)])
     finally:
         server.shutdown()
+        server.server_close()
     assert exited.value.code == 1
     err = capsys.readouterr().err
     assert "! /big.bin: HTTP 500" in err and "the partial copy was removed" in err
@@ -351,6 +354,7 @@ def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsy
             disk.read(100)
     finally:
         server.shutdown()
+        server.server_close()
     assert str(raised.value).startswith("HTTP 500") and "from the disk's source" in str(raised.value)
     assert "127.0.0.1" not in str(raised.value) and "disk.img" not in str(raised.value)
     assert raised.value.source.endswith("/disk.img") and "SECRET" not in raised.value.source
@@ -362,6 +366,7 @@ def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsy
             cli.main(["info", url + "?sig=SECRET"])
     finally:
         server.shutdown()
+        server.server_close()
     err = capsys.readouterr().err
     assert "from the disk's source" in err and "/disk.img)" in err and "SECRET" not in err
 
@@ -407,6 +412,7 @@ def test_a_probe_for_a_part_that_is_not_there_is_no_failed_read(monkeypatch):
         assert blob.FAILED_REQUESTS.count > refused
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_the_user_agent_is_cdexps_or_the_one_configured(tmp_path, range_server, monkeypatch):
@@ -573,6 +579,7 @@ def test_a_patient_job_waits_out_an_outage(tmp_path, monkeypatch):
             assert disk.read(4096) == data[:4096]
     finally:
         server.shutdown()
+        server.server_close()
     assert len(gets) == 2 * blob.RETRIES + 1
     assert mine["count"] == 0 and mine["requests"] == [] and mine["recovered"] == 1
     assert blob.PATIENT_WAITS[0] in waits and blob.PATIENT_WAITS[1] in waits
@@ -626,6 +633,7 @@ def test_a_patient_job_gives_up_after_the_waits_and_a_cancel_ends_them(tmp_path,
         assert len(gets) == blob.RETRIES and mine["count"] == 1
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_a_patience_budget_begins_no_wait_that_would_end_past_it(tmp_path, monkeypatch):
@@ -661,6 +669,7 @@ def test_a_patience_budget_begins_no_wait_that_would_end_past_it(tmp_path, monke
                 disk.read(4096)
     finally:
         server.shutdown()
+        server.server_close()
     # 50 s after the start, a 15 s wait ends at 65 (begun); 115 s in, a 30 s wait would end at 145: given up
     assert [w for w in waits if w] == [15] and len(gets) == 2 * blob.RETRIES and mine["count"] == 1
 
@@ -703,6 +712,7 @@ def test_a_raw_download_waits_out_an_outage(tmp_path, monkeypatch):
         app.analyses.close()
         app.library.close()
         server.shutdown()
+        server.server_close()
 
 
 def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_path):
@@ -808,6 +818,7 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
         assert ends == [blob.PATIENT_WAITS[0]] and waits.text() is None and waits.left() is None
     finally:
         server.shutdown()
+        server.server_close()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot remove a folder holding an open file, so a "
@@ -859,3 +870,4 @@ def test_a_budget_also_bounds_a_round_of_attempts(tmp_path, monkeypatch):
         assert waits == [40, 40, 40, 40] and len(gets) == blob.RETRIES
     finally:
         server.shutdown()
+        server.server_close()

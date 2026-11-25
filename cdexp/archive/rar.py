@@ -770,20 +770,24 @@ class RarFS(ArchiveFS):
                     size += len(chunk)
                     if sink is not None:
                         sink.write(chunk)
-            except RarDataError as exc:
+                if size != m.size or self._check_fails(m, password, crc):
+                    raise _Mismatch()
+            except _Mismatch:
                 if sink is not None:
                     sink.close()
+                if size != m.size:
+                    raise ArchiveError(f"decompressed to {size} bytes, not {m.size}") from None
+                where = "" if target else f" ({m.stored}, before it in the solid archive)"
+                raise ArchiveError(f"the decompressed data fails its CRC-32{where}") from None
+            except BaseException as exc:
+                if sink is not None:            # whatever stopped it (a damaged member, a cancel): not left open
+                    sink.close()
+                if not isinstance(exc, RarDataError):
+                    raise
                 if "not supported" in str(exc):
                     raise _Unsupported(str(exc)) from None
                 where = "" if target else f" (in {m.stored}, which comes before it in the solid archive)"
                 raise ArchiveError(f"cannot decompress{where}: {exc}") from None
-            if size != m.size:
-                raise ArchiveError(f"decompressed to {size} bytes, not {m.size}")
-            if self._check_fails(m, password, crc):
-                if sink is not None:
-                    sink.close()
-                where = "" if target else f" ({m.stored}, before it in the solid archive)"
-                raise ArchiveError(f"the decompressed data fails its CRC-32{where}")
             if target:
                 sink.seek(0)
                 out = sink
@@ -1054,6 +1058,10 @@ def _vint_bytes(value: int) -> bytes:
             return bytes(out)
 
 
+class _Mismatch(Exception):
+    """A member that decompressed to another size, or fails its CRC: its temporary file is closed first."""
+
+
 class _Unsupported(Exception):
     """What rardec.py does not decode (the member then goes to bsdtar or 7-Zip, when installed)."""
 
@@ -1065,14 +1073,18 @@ def _spool(read, size: int):
 
     out = tempfile.TemporaryFile()
     crc = 0
-    while size > 0:
-        chunk = read(min(size, DECRYPT_CHUNK))
-        if not chunk:
-            break
-        crc = zlib.crc32(chunk, crc)
-        out.write(chunk)
-        size -= len(chunk)
-    out.seek(0)
+    try:
+        while size > 0:
+            chunk = read(min(size, DECRYPT_CHUNK))
+            if not chunk:
+                break
+            crc = zlib.crc32(chunk, crc)
+            out.write(chunk)
+            size -= len(chunk)
+        out.seek(0)
+    except BaseException:                       # a read that failed part way: the file is not left open
+        out.close()
+        raise
     return out, crc
 
 

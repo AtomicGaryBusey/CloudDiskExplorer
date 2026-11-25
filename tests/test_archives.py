@@ -39,6 +39,23 @@ EXTERNAL = bool(external.bsdtar() or shutil.which("7zz") or shutil.which("7z"))
 WHEN = 1714979289
 
 
+_OPENED: list = []
+
+
+def _open(path, mode="rb"):
+    """An archive's file for open_archive (which has no close of its own), closed when the test ends."""
+    fh = open(path, mode)
+    _OPENED.append(fh)
+    return fh
+
+
+@pytest.fixture(autouse=True)
+def _close_archive_files():
+    yield
+    while _OPENED:
+        _OPENED.pop().close()
+
+
 def _indexed(path: Path, tmp_path: Path):
     disk = cli.open_any(str(path))   # as the CLI opens it: split sets are found from their first part
     volume = get_volume(disk, "0")
@@ -103,7 +120,8 @@ def test_libarchive_corpus(name):
             if through_tool and not EXTERNAL:
                 continue
             try:
-                data = fs.open(fs.entry(member.ref)).read()
+                with fs.open(fs.entry(member.ref)) as member_fh:
+                    data = member_fh.read()
             except ArchiveError as exc:
                 assert expect.get("error") and str(exc).startswith(expect["error"]), path
                 continue
@@ -127,7 +145,7 @@ def test_zip_details(tmp_path, capsys):
     assert got["link"] == "readme.txt" and got["mode"].startswith("lrwxrwxrwx")
     cli.main(["info", str(basic)])
     assert "archive" in capsys.readouterr().out
-    tricky = open_archive(open(HERE / "tricky.zip", "rb"))
+    tricky = open_archive(_open(HERE / "tricky.zip", "rb"))
     assert "1024 bytes before it" in tricky.summary()
     by_path = {m.path: m for m in tricky.entries()}
     assert dict(tricky.details(by_path["/abs.txt"]))["note"] == "stored with an absolute path"
@@ -135,7 +153,7 @@ def test_zip_details(tmp_path, capsys):
     assert dict(tricky.details(by_path["/dup.txt;1"]))["copies"] == "copy 1 of 2 stored with this path"
     assert dict(tricky.details(by_path["/secret.txt"]))["encrypted"] == "ZipCrypto (traditional PKWARE)"
     assert "implied by the paths below it" in dict(tricky.details(by_path["/deep/a"]))["note"]
-    names = open_archive(open(HERE / "names.zip", "rb"))
+    names = open_archive(_open(HERE / "names.zip", "rb"))
     assert dict(names.details(names.lookup("/utf8-é.txt")))["note"] == "name in UTF-8 without the UTF-8 flag"
 
 
@@ -150,18 +168,18 @@ def test_tar_details_and_one_member_without_the_list(capsys):
     cli.main(["stat", str(HERE / "gnu.tar"), "/dev/null"])
     assert _fields(capsys.readouterr().out)["note"] == "character device 0,0"
     # A member by its ref (its header offset) in a fresh reader: no listing of the others needed.
-    fs = open_archive(open(HERE / "pax.tar.gz", "rb"))
-    ref = next(m.ref for m in open_archive(open(HERE / "pax.tar.gz", "rb")).members() if m.stored == "docs/notes.txt")
+    fs = open_archive(_open(HERE / "pax.tar.gz", "rb"))
+    ref = next(m.ref for m in open_archive(_open(HERE / "pax.tar.gz", "rb")).members() if m.stored == "docs/notes.txt")
     member = fs.entry(ref)
     assert fs._members is None and member.stored == "docs/notes.txt"
     assert hashlib.sha256(fs.open(member).read()).hexdigest() == MANIFEST["pax.tar.gz"]["/docs/notes.txt"]["sha256"]
-    concat = open_archive(open(HERE / "concat.tar.gz", "rb"))
+    concat = open_archive(_open(HERE / "concat.tar.gz", "rb"))
     concat.entries()
     assert concat.fh.members == 2 and "2 concatenated gzip streams" in concat.describe()
 
 
 def test_sparse_tar_reads_holes_as_zeros(tmp_path):
-    fs = open_archive(open(HERE / "sparse.tar", "rb"))
+    fs = open_archive(_open(HERE / "sparse.tar", "rb"))
     member = fs.entries()[0]
     assert member.info["method"].startswith("sparse")
     data = fs.open(member).read()
@@ -171,14 +189,14 @@ def test_sparse_tar_reads_holes_as_zeros(tmp_path):
 def test_7z_crcs_and_methods():
     seen = set()
     for name in ("solid.7z", "nonsolid.7z", "deflate.7z", "copy.7z", "bcj-lzma.7z"):
-        fs = open_archive(open(HERE / name, "rb"))
+        fs = open_archive(_open(HERE / name, "rb"))
         seen.add(fs.summary())
         for m in fs.entries():
             if m.kind == "file" and m.info.get("crc32") is not None:
                 assert zlib.crc32(fs.open(m).read()) == m.info["crc32"], (name, m.path)
     assert any("solid" in s for s in seen) and any("LZMA" in s and "BCJ" in s for s in seen)
     with pytest.raises(ArchiveError, match="file list is encrypted"):
-        open_archive(open(HERE / "encrypted-names.7z", "rb"))
+        open_archive(_open(HERE / "encrypted-names.7z", "rb"))
 
 
 def test_recognize_leaves_disks_alone():
@@ -209,7 +227,7 @@ def test_decompressed_keeps_zlib_states(tmp_path):
     data = bytes(rnd.getrandbits(8) for _ in range(1 << 16)) * ((3 * CHECKPOINT) // (1 << 16) + 1)
     packed = tmp_path / "big.gz"
     packed.write_bytes(gzip.compress(data, compresslevel=1, mtime=0))
-    stream = Decompressed(open(packed, "rb"), 0, None, gzip_member, multi="gzip")
+    stream = Decompressed(_open(packed, "rb"), 0, None, gzip_member, multi="gzip")
     assert stream.size == len(data)
     assert len(stream._points) >= 3   # states kept on the way through
     for offset in (len(data) - 100, 5, 2 * CHECKPOINT + 17, CHECKPOINT - 3):
@@ -324,7 +342,7 @@ def test_member_names_never_become_options(monkeypatch):
     calls = []
     monkeypatch.setattr(external.subprocess, "run", lambda argv, **kw: calls.append(argv) or SystemExit)
     member = Member(stored="--options=x", kind="file", size=1, ref=1, info={"method": "test"})
-    fs = open_archive(open(HERE / "basic.zip", "rb"))
+    fs = open_archive(_open(HERE / "basic.zip", "rb"))
     with pytest.raises(ArchiveError):
         external.extract(fs, member)
     assert not any("--options=x" in argv for argv in calls)
@@ -393,7 +411,7 @@ def test_self_extracting_archives(tmp_path, capsys):
     seven = (HERE / "solid.7z").read_bytes()
     decoy = tmp_path / "setup.exe"
     decoy.write_bytes(b"MZ" + bytes(100) + b"Rar!\x1a\x07\x00" + bytes(300) + seven)
-    fs = open_archive(open(decoy, "rb"))
+    fs = open_archive(_open(decoy, "rb"))
     assert fs.kind == "7z" and {m.path for m in fs.entries()} == set(MANIFEST["solid.7z"])
     # a program with no archive in it is not an archive
     plain = tmp_path / "plain.exe"
@@ -402,7 +420,7 @@ def test_self_extracting_archives(tmp_path, capsys):
 
 
 def test_zstandard(capsys, monkeypatch):
-    concat = open_archive(open(HERE / "concat.tar.zst", "rb"))
+    concat = open_archive(_open(HERE / "concat.tar.zst", "rb"))
     concat.entries()
     assert concat.summary() == "tar archive (zstd-compressed)" and concat.fh.members == 2
     cli.main(["check-archive", str(HERE / "pax.tar.zst")])
@@ -419,7 +437,7 @@ def test_zstandard(capsys, monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", no_zstd)
     with pytest.raises(ArchiveError, match="zstandard package"):
-        open_archive(open(HERE / "notes.txt.zst", "rb")).entries()
+        open_archive(_open(HERE / "notes.txt.zst", "rb")).entries()
 
 
 class _Folder(http.server.BaseHTTPRequestHandler):
@@ -475,7 +493,7 @@ def test_split_sets(tmp_path, capsys, monkeypatch):
     alone = tmp_path / "alone"
     alone.mkdir()
     shutil.copy(split / "set.zip", alone / "set.zip")
-    fs = open_archive(open(alone / "set.zip", "rb"))
+    fs = open_archive(_open(alone / "set.zip", "rb"))
     by_path = {m.path: m for m in fs.entries()}
     assert "only the members stored in it" in fs.problems[0]
     assert "which is not here" in by_path["/big.bin"].info["split"]
@@ -529,6 +547,7 @@ def test_split_set_over_http(tmp_path, monkeypatch):
         assert hashlib.sha256(data).hexdigest() == MANIFEST["split/set.7z.001"]["/big.bin"]["sha256"]
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_gui_split_sets(env, server):  # noqa: F811
@@ -577,22 +596,22 @@ def test_decryption(tmp_path):
     notes = b"".join(b"line %04d\n" % i for i in range(3000))
     for name, path in _encrypted_zips(tmp_path).items():
         with pytest.raises(ArchiveError, match="unlock the volume with its password"):
-            fs = open_archive(open(path, "rb"))
+            fs = open_archive(_open(path, "rb"))
             fs.open(fs.lookup("/notes.txt"))
         with pytest.raises(ArchiveError, match="wrong password"):
-            fs = open_archive(open(path, "rb"), password="wrong")
+            fs = open_archive(_open(path, "rb"), password="wrong")
             fs.open(fs.lookup("/notes.txt")).read()
-        fs = open_archive(open(path, "rb"), password="infected")
+        fs = open_archive(_open(path, "rb"), password="infected")
         assert fs.open(fs.lookup("/notes.txt")).read() == notes, name
         rows = {r["path"]: r for r in check(fs)}
         assert rows["/notes.txt"]["status"] == "ok", (name, rows)
         if name == "ae2.zip":
             assert "authentication code matches" in rows["/notes.txt"]["detail"]
     for name in ("encrypted.7z", "encrypted-names.7z"):
-        fs = open_archive(open(HERE / name, "rb"), password="infected")
+        fs = open_archive(_open(HERE / name, "rb"), password="infected")
         assert fs.open(fs.lookup("/readme.txt")).read() == b"hello archive\n"
     with pytest.raises(ArchiveError, match="wrong password"):
-        open_archive(open(HERE / "encrypted-names.7z", "rb"), password="wrong")
+        open_archive(_open(HERE / "encrypted-names.7z", "rb"), password="wrong")
 
 
 def test_unlock_archive_cli_and_gui(tmp_path, monkeypatch, capsys, env, server):  # noqa: F811
@@ -635,7 +654,7 @@ def test_rar_decryption(name):
                 open_archive(fh)
             with pytest.raises(ArchiveError, match="wrong password"):
                 open_archive(fh, password="nope")
-    fs = open_archive(open(path, "rb"), password=["password", "password2"])
+    fs = open_archive(_open(path, "rb"), password=["password", "password2"])
     got = {m.path: m for m in fs.entries()}
     assert set(got) == {"/a.txt", "/b.txt", "/c.txt", "/d.txt"}
     # in any order: a solid archive's later members are decoded through the earlier ones
@@ -691,7 +710,7 @@ def test_cabinet_sets(tmp_path, monkeypatch):
         assert member.path == "/ones" and fs.open(member).read() == b"\x01" * 512
         assert fs.verify(member) == (True, "1 data block checksum(s) match")
     # the first cabinet alone: listed, the reason given
-    fs = open_archive(open(lib / "cab_multi.p1.cab", "rb"))
+    fs = open_archive(_open(lib / "cab_multi.p1.cab", "rb"))
     assert fs.entries()[0].info["split"] == "continues into a cabinet that is not here"
 
 
@@ -743,7 +762,7 @@ def test_rar_without_external_tools(monkeypatch):
     the RAR 5 ARM filter and solid archives read in any order all come out matching their CRC-32s."""
     monkeypatch.setenv("PATH", "/nonexistent")
     for name in ("rar_compress_best.rar", "rar_filter.rar", "rar5_arm.rar", "rar5_solid.rar", "rar4_solid_encrypted.rar"):
-        fs = open_archive(open(HERE / "libarchive" / name, "rb"), password="password")
+        fs = open_archive(_open(HERE / "libarchive" / name, "rb"), password="password")
         files = [m for m in fs.entries() if m.kind == "file"]
         for member in reversed(files):   # the last member of a solid archive first: decoded through the others
             data = fs.open(member).read()
@@ -788,7 +807,7 @@ SECUREZIP = HERE / "securezip"
                                           ("lorem-secure-full.zip", "AES-256"), ("lorem-secure-full-small.zip", "AES-256")])
 def test_pkware_strong_encryption(name, cipher):
     """SecureZIP's AES strong encryption, member data and (-full) the central directory, with the password."""
-    fs = open_archive(open(SECUREZIP / name, "rb"), password=["wrong", "lorem.txt"])
+    fs = open_archive(_open(SECUREZIP / name, "rb"), password=["wrong", "lorem.txt"])
     (member,) = [m for m in fs.entries() if m.kind == "file"]
     data = fs.open(member).read()
     assert data.startswith(b"Lorem ipsum") and zlib.crc32(data) == member.info["crc32"]
@@ -797,23 +816,23 @@ def test_pkware_strong_encryption(name, cipher):
     if "full" in name:
         assert "file list encrypted (PKWARE strong encryption, AES-256; decrypted" in fs.summary()
         with pytest.raises(ArchiveError, match="file list is encrypted"):
-            open_archive(open(SECUREZIP / name, "rb")).entries()
+            open_archive(_open(SECUREZIP / name, "rb")).entries()
         with pytest.raises(ArchiveError, match="wrong password"):
-            open_archive(open(SECUREZIP / name, "rb"), password="nope").entries()
+            open_archive(_open(SECUREZIP / name, "rb"), password="nope").entries()
     else:
-        fs = open_archive(open(SECUREZIP / name, "rb"), password="nope")
+        fs = open_archive(_open(SECUREZIP / name, "rb"), password="nope")
         with pytest.raises(ArchiveError, match="wrong password"):
             fs.open([m for m in fs.entries() if m.kind == "file"][0]).read()
 
 
 def test_pkware_strong_encryption_mixed_and_deflate64():
-    fs = open_archive(open(SECUREZIP / "lorem-secure-mixed.zip", "rb"), password="lorem.txt")
+    fs = open_archive(_open(SECUREZIP / "lorem-secure-mixed.zip", "rb"), password="lorem.txt")
     got = {m.path: m for m in fs.entries()}
     assert got["/strong.txt"].info["encrypted"] == "PKWARE strong encryption (AES-256)"
     for path in ("/plain.txt", "/strong.txt", "/traditional.txt"):
         data = fs.open(got[path]).read()
         assert data.startswith(path[1:].encode() + b" - Lorem") and zlib.crc32(data) == got[path].info["crc32"]
-    fs = open_archive(open(SECUREZIP / "lorem-secure-deflate64.zip", "rb"), password="lorem.txt")
+    fs = open_archive(_open(SECUREZIP / "lorem-secure-deflate64.zip", "rb"), password="lorem.txt")
     with pytest.raises(ArchiveError, match="Deflate64 under encryption"):
         fs.open(fs.lookup("/lorem.txt")).read()
 
@@ -829,7 +848,7 @@ def test_gui_unlocks_an_encrypted_zip_file_list(env, server):  # noqa: F811
 def test_quantum_cabinets():
     """Quantum: libmspack's test cabinet decodes to the text (and MD5) its tests expect; crafted ones fail cleanly."""
     lib = HERE / "libmspack"
-    fs = open_archive(open(lib / "mszip_lzx_qtm.cab", "rb"))
+    fs = open_archive(_open(lib / "mszip_lzx_qtm.cab", "rb"))
     assert fs.summary() == "cabinet (version 1.3; LZX:18, MSZIP, Quantum)"
     member = fs.lookup("/qtm.txt")
     assert member.info["method"] == "Quantum (window 2^18)" and "checked on one small sample" in member.info["caution"]
@@ -837,7 +856,7 @@ def test_quantum_cabinets():
     assert data == b"If you can read this, the Quantum decompressor is working!\n"
     assert hashlib.md5(data).hexdigest() == "98fcfa4962a0f169a3c7fdbcb445cf17"
     for name in ("qtm-max-size-block.cab", "cve-2010-2801-qtm-flush.cab", "cve-2014-9556-qtm-infinite-loop.cab"):
-        fs = open_archive(open(lib / name, "rb"))
+        fs = open_archive(_open(lib / name, "rb"))
         for m in fs.entries():
             if m.kind == "file":
                 try:
@@ -863,13 +882,13 @@ def test_gzip_index_is_saved_and_reused(small_gzip_index, tmp_path):
     path = tmp_path / "copy.tar.gz"
     path.write_bytes((HERE / "pax.tar.gz").read_bytes())
     want = {}
-    fs = open_archive(open(path, "rb"))
+    fs = open_archive(_open(path, "rb"))
     assert isinstance(fs.fh, IndexedGzip) and not fs.fh.reused
     for m in fs.entries():
         if m.kind == "file":
             want[m.path] = fs.open(m).read()
     assert list(small_gzip_index.rglob("gzip-index-*.idx")), "no index saved after the listing"
-    again = open_archive(open(path, "rb"))
+    again = open_archive(_open(path, "rb"))
     assert again.fh.reused
     assert {m.path: again.open(m).read() for m in again.entries() if m.kind == "file"} == want
     # the same contents as the ordinary decompressor gives
@@ -878,14 +897,14 @@ def test_gzip_index_is_saved_and_reused(small_gzip_index, tmp_path):
 
 
 def test_gzip_index_concatenated_and_damaged(small_gzip_index, tmp_path):
-    fs = open_archive(open(HERE / "concat.tar.gz", "rb"))
+    fs = open_archive(_open(HERE / "concat.tar.gz", "rb"))
     assert fs.fh.members == 2
     bad = bytearray((HERE / "pax.tar.gz").read_bytes())
     bad[len(bad) // 2] ^= 0xFF
     path = tmp_path / "bad.tar.gz"
     path.write_bytes(bytes(bad))
     with pytest.raises(ArchiveError):
-        damaged = open_archive(open(path, "rb"))
+        damaged = open_archive(_open(path, "rb"))
         for m in damaged.entries():
             damaged.open(m).read()
 
@@ -999,7 +1018,7 @@ def test_learning_a_compressed_files_size_reports_progress_and_can_be_cancelled(
             out.write(bytes(1 << 20))
     seen = []
     with stream.progress_hook(seen.append):
-        assert stream.Decompressed(open(bomb, "rb"), 0, None, stream.FACTORIES["gzip"], multi="gzip").size == 16 << 20
+        assert stream.Decompressed(_open(bomb, "rb"), 0, None, stream.FACTORIES["gzip"], multi="gzip").size == 16 << 20
     assert seen and seen[0] >= 1 << 20 and all(b > a for a, b in zip(seen, seen[1:]))
     original = jobs.Job.__init__
 
@@ -1246,7 +1265,7 @@ def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path)
     from cdexp.archive import external
     from cdexp.archive import rar as rarmod
 
-    fs = open_archive(open(HERE / "rar7" / "far-md8g.rar", "rb"))
+    fs = open_archive(_open(HERE / "rar7" / "far-md8g.rar", "rb"))
     (member,) = list(fs.entries())
     assert member.size == 4_400_537_645 and member.info["method"] == "normal (RAR 7 compression, a 4224 MiB dictionary)"
     assert rarmod._dict_size(5, member) == 4224 << 20
@@ -1257,7 +1276,7 @@ def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path)
         monkeypatch.setattr(external, "physical_memory", lambda memory=memory: memory)
         with pytest.raises(ArchiveError, match="more than half of this machine's"):
             external._memory_switch(fs, member)
-    small = open_archive(open(HERE / "libarchive" / "rar5_solid.rar", "rb"))
+    small = open_archive(_open(HERE / "libarchive" / "rar5_solid.rar", "rb"))
     assert external._memory_switch(small, next(iter(small.entries()))) == []
     monkeypatch.undo()
     unrar = shutil.which("unrar")
@@ -1269,7 +1288,7 @@ def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path)
     monkeypatch.setenv("PATH", str(Path(unrar).parent))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     digest = hashlib.sha256()
-    with open_archive(open(HERE / "rar7" / "far-md8g.rar", "rb")).open(member) as out:
+    with open_archive(_open(HERE / "rar7" / "far-md8g.rar", "rb")).open(member) as out:
         for block in iter(lambda: out.read(1 << 22), b""):
             digest.update(block)
     assert digest.hexdigest() == "196a8422faf7c62115ab4f2dcb4d496ca9462f731d0c7a2562fd68996b989e06"
@@ -1288,3 +1307,54 @@ def test_a_damaged_gzip_stream_is_a_bad_row_not_an_error(tmp_path, capsys):
     out = capsys.readouterr().out
     assert any(line.startswith("bad,") and ",(archive)," in line for line in out.splitlines()), out
     assert "cannot be listed: corrupt compressed data" in out
+
+
+def test_a_decompressed_members_temporary_file_is_closed_once_read(tmp_path, monkeypatch):
+    """Self-serve item 6: a RAR member is decompressed into a temporary file, which files.stream closes once read
+    (it was left to the garbage collector, and on Windows an open temporary file stays on disk until then)."""
+    import tempfile
+
+    made = []
+    real = tempfile.TemporaryFile
+
+    def tracked(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", tracked)
+    disk, volume, idx = _indexed(HERE / "libarchive" / "rar_compress_best.rar", tmp_path)
+    rows = [r for r in idx.db.execute("SELECT * FROM entries WHERE kind = 'file'")]
+    assert rows
+    for row in rows:
+        data = b"".join(files.stream(volume, disk, row))
+        assert len(data) == row["size"]
+    assert made and all(f.closed for f in made)
+
+
+def test_a_member_whose_read_fails_closes_its_temporary_file(tmp_path, monkeypatch):
+    """And on the error paths: a RAR member whose compressed bytes cannot be read part way (here made to fail)
+    raises, its temporary file closed rather than left open until collected (it was, for every error but a
+    decoder's own)."""
+    import tempfile
+
+    from cdexp.archive import rar
+
+    made = []
+    real = tempfile.TemporaryFile
+
+    def tracked(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    def failing(self, member, password):
+        def read(n):
+            raise OSError("the image could not be read here")
+        return read
+
+    disk, volume, idx = _indexed(HERE / "libarchive" / "rar_compress_best.rar", tmp_path)
+    row = next(r for r in idx.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0"))
+    monkeypatch.setattr(tempfile, "TemporaryFile", tracked)
+    monkeypatch.setattr(rar.RarFS, "_reader", failing)
+    with pytest.raises(OSError, match="could not be read"):
+        b"".join(files.stream(volume, disk, row))
+    assert made and all(f.closed for f in made)
