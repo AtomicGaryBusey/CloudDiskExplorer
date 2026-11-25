@@ -327,7 +327,7 @@ def test_deleted_and_rewritten_files_are_rebuilt_from_the_chunk_store(orphan_ima
     before = {f["path"]: f["sha256"] for f in ORPHANS[version]["phases"]["optimized"]["files"]}
     rows = _dedup_rows(orphan_images[version], capsys, "--extract", str(env / "recovered"))
     assert sorted(r["files"] for r in rows if r["status"] == "in use") == ["/keep.bin", "/rewritten.bin"]
-    deleted = [r for r in rows if r["status"] == "deleted"]
+    deleted = [r for r in rows if r["status"] == "in delete log"]
     assert len(deleted) == 4 and all(r["recovered"] == "yes" for r in deleted)
     assert sorted(r["sha256"] for r in deleted) == sorted(before[path] for path in GONE)
     with open(env / "recovered" / "cdexp-recovered.csv", newline="", encoding="utf-8") as fh:
@@ -350,7 +350,7 @@ def test_a_stream_the_delete_log_does_not_vouch_for_is_unused(orphan_images, env
         assert at > 0 and mapped.find(data, at + 1) == -1
         mapped[at + 16 + 40 + 30] ^= 0xEE   # the second entry's zeros
     rows = _dedup_rows(image, capsys)
-    assert sorted(r["status"] for r in rows) == ["deleted"] * 3 + ["in use"] * 2 + ["unused"]
+    assert sorted(r["status"] for r in rows) == ["in delete log"] * 3 + ["in use"] * 2 + ["unused"]
     assert [r["recovered"] for r in rows if r["status"] == "unused"] == ["yes"]
 
 
@@ -394,7 +394,7 @@ def test_dedup_rebuilds_only_up_to_max_size(orphan_images, env, capsys):
     """A stream map can name one chunk many times (a few MB of evidence describing terabytes): streams over
     --max-size are listed, not rebuilt or written."""
     rows = _dedup_rows(orphan_images["2022"], capsys, "--max-size", "400000", "--extract", str(env / "x"))
-    deleted = [r for r in rows if r["status"] == "deleted"]
+    deleted = [r for r in rows if r["status"] == "in delete log"]
     assert sorted(r["recovered"] == "yes" for r in deleted) == [False, False, False, True]   # gone.bin is 384 KiB
     assert all("--max-size" in r["recovered"] for r in deleted if r["recovered"] != "yes")
     assert len(list((env / "x").glob("*.bin"))) == 1

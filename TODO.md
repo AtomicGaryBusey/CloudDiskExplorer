@@ -44,8 +44,33 @@ to CHANGELOG, and its line here says so.
 12. (Closed 2026-11-25, not reproduced.) `test_gui_check_volume_matches_the_cli[2022]` took 1162 s on Windows at
     286b692d and 8.9 s at 554de98a, with more memory free; not looked at further unless it recurs.
 
-Needs the owner or another machine: dedup's `deleted` status value; the Windows reruns; the rebuild check with the
-pinned lock (downloads hatchling); CFReDS and NIST downloads; the rest under "Need the owner" below.
+13. (Done 2026-11-25.) **The rebuild check with the pinned build lock**: on a clean export of 3b981d63, a build lock
+    compiled as `prepare` compiles it (hatchling 1.33.0 and its five dependencies, by hash), the sdist and wheel
+    built with it, and the sdist rebuilt the same wheel, the build stamp apart (`release.rebuild_problems`).
+14. (Done 2026-11-25.) **Rename dedup's `deleted` status value**: `in delete log` (CHANGELOG; feature
+    `dedup-in-delete-log`). For the MCP session on 2026-11-26 (it is offline: it reads this when it comes back):
+    match `in delete log` where it matched `deleted` (feature `dedup-in-delete-log` tells the server's version), and
+    the question in item 15 for its `cdexp_read_file`.
+15. **Ask before downloading a file a hash-set job matched to a known-bad set** (owner, 2026-11-25: yes, as a
+    setting, on by default in a fresh install). The GUI asks, and marks such files in the folder view; the
+    setting turns it off. The MCP server's `cdexp_read_file` question goes to the MCP session with item 14.
+16. **Release pages on GitHub and Forgejo** (owner, 2026-11-25: yes). `tools/release.py` publishes a signed tag's
+    notes as its release page on both; v0.1.0's page published.
+17. **A local CI process** (owner, 2026-11-25: local yes, GitHub CI no). One command that runs the suite in parts
+    with the disk watcher, the validation reports, `--compare` with the last run and the GUI sweep, and keeps a
+    dated record of each run.
+18. **Carving validation** (owner approved the download 2026-11-25). CFReDS' graphic file carving set first:
+    graphic-images.tbz2 (1,546,527,449 bytes) and graphic-src.tbz2 (232,981,536 bytes); the video set
+    (images.tar.bz2, 12,060,980,782 bytes) only if the first is not enough.
+
+Owner decisions of 2026-11-25 on the rest: the Windows reruns wait for a more substantive batch; the Windows VM's
+Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests, the unfiled upstream reports and the
+vendor reports stay held; the Extreme SSD offload stays. Backlogged, for after a more polished product and input
+from industry peers the owner trusts: encryption at rest of the cache and index (the owner leans no), outreach to
+NIST CFTT or a validating lab, and legal review of the practitioner material. CFReDS, NIST Federated Testing and
+NSRL: the owner asked their sizes first (measured 2026-11-25 by HEAD requests: NSRL RDSv3 2026.03.1 Modern PC
+132.8 GB, minimal 18.8 GB; Legacy PC 45.8 GB, minimal 12.3 GB; Android 15.5 GB, minimal 6.2 GB; iOS 17.3 GB,
+minimal 5.9 GB, all zipped; the Federated Testing ISO v6-1-2 3.3 GB).
 
 ## Storage Spaces: what is left (both caches, extent runs and moved columns read 2026-10-30)
 
@@ -202,8 +227,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    of usb, burns, clock-changes, pcap, browser-history, mail, journal, recycle-bin, owner, xfs-deleted, tasks,
    explorer, shellbags and check-disk; the wording fixed, and the derived columns listed in evidence-handling.md
    ("Recorded and derived"). Done 2026-11-25: the rest of the analyses and the GUI's own strings audited, 18
-   wordings hedged (CHANGELOG). Left of it: dedup's `deleted` status value (its note hedges it; a new value would
-   change what clients match); whether a receipt's .bom carries install-time dates (the wording no longer says);
+   wordings hedged (CHANGELOG). Left of it: (dedup's `deleted` status value renamed `in delete log`, 2026-11-25, the
+   owner's decision); whether a receipt's .bom carries install-time dates (the wording no longer says);
    the help modules (mp4meta's comments) read only for their output strings; a per-column recorded/derived flag in
    the output itself belongs with item 6's register. Unverified: whether Linux sets an XFS inode's ctime when it
    frees it, or only at the last unlink (the wording now says which is not checked); whether Windows before 11
@@ -276,7 +301,7 @@ signing happens before tagging, locks are compared whole, both sides of the diff
 line (CHANGELOG 0.1.1.dev0). An unsigned end-to-end build of a throwaway 0.1.1 against the 0.1.0 folder passed
 (validation, pinned backend, installed wheel, promotion); its reach comparison marked no function, so the traces
 were stable between the two runs. Done 2026-11-25: `build` checks that the sdist rebuilds the same wheel (an
-offline build of the tree did); a constants-only change is attributed to the functions whose tests import its file
+offline build of the tree did, and one with the pinned build lock); a constants-only change is attributed to the functions whose tests import its file
 at module level (static, from the commit). A module imported inside a function that ran is attributed too (2026-11-25). Left: the rebuild is not repeated by `verify` or on another machine; release pages when the owner wants
 them; the reports in CI per release.)
 Need the owner: encryption at rest of the cache

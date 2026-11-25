@@ -8858,8 +8858,10 @@ def run_dedup(session, opts, log) -> Result:
                 live = [path for path, deleted in files if not deleted]
                 row = {"store": store.guid, "container": stored.container, "sequence": stored.sequence,
                        "size": stored.size, "chunks": stored.chunks,
-                       "status": "in use" if live else "deleted" if (stored.stream_id, stored.sequence,
-                                                                      stored.digest) in logged else "unused",
+                       # what is recorded, not what happened: Windows' delete log lists a stream whose file was
+                       # deleted, or rewritten (its new data in another stream); "deleted" until 2026-11-25
+                       "status": "in use" if live else "in delete log" if (stored.stream_id, stored.sequence,
+                                                                           stored.digest) in logged else "unused",
                        "files": "; ".join(path + (" (deleted)" if deleted else "") for path, deleted in files),
                        "recovered": None, "sha256": None}
                 if row["status"] != "in use":
@@ -8876,8 +8878,8 @@ def run_dedup(session, opts, log) -> Result:
                 counts[row["status"]] += 1
                 yield row
         result.summary["counts"] = dict(counts)
-        result.notes.append(f"{counts['in use']} stream(s) in use, {counts['deleted']} deleted (in Windows' delete log: "
-                            f"files deleted or rewritten since, kept until garbage collection runs), "
+        result.notes.append(f"{counts['in use']} stream(s) in use, {counts['in delete log']} in Windows' delete log "
+                            f"(files deleted or rewritten since, kept until garbage collection runs), "
                             f"{counts['unused']} that no file names and the log does not list")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:

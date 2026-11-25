@@ -4450,7 +4450,7 @@ default weekly). Until then `dedup` rebuilds them, every chunk checked against i
 |---|---|
 | `store`, `container`, `sequence` | the chunk store's GUID, the stream container file, the stream's sequence number in it |
 | `size`, `chunks` | the file's size as the stream describes it, and its number of chunks |
-| `status` | `in use` (a file's reparse point names it); `deleted` (no file names it, and Windows' delete log lists it); `unused` (no file names it and the log does not list it) |
+| `status` | `in use` (a file's reparse point names it); `in delete log` (no file names it, and Windows' delete log lists it: its file was deleted, or rewritten with its new data in another stream; this value was `deleted` before 2026-11-25); `unused` (no file names it and the log does not list it) |
 | `files` | the files that name it; a deleted file whose MFT record still holds its reparse point is named with ` (deleted)` |
 | `recovered`, `sha256` | for a stream no file names: `yes` and the SHA-256 of the rebuilt contents, or `no:` and why |
 

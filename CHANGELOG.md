@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### dedup: `in delete log`, not `deleted` (2026-11-25)
+- **`dedup`'s `status` value `deleted` is now `in delete log`**: what the chunk store records, not an inference.
+  Windows' delete log lists a stream whose file was deleted or rewritten (its new data in another stream), so
+  `deleted` said more than is known (the fact-versus-inference audit, C-118 15.2). The summary's count key and the
+  note follow. A client matching on `deleted` must match `in delete log` (feature `dedup-in-delete-log`).
+
 ### Archive members' temporary files are closed when read (2026-11-25)
 - **A RAR member is decompressed into a temporary file, and so is an external tool's output (bsdtar, 7-Zip,
   unrar); `cat`, `cp` and the GUI's downloads left it open until the garbage collector closed it**, and on
