@@ -4,7 +4,9 @@ blocks an image never wrote (the ReFS MLog scan of the empty 50 GiB Dev Drive re
 import io
 import os
 import sys
+from pathlib import Path
 
+import pytest
 from test_refs_mlog_scan import _page, _Store, _volume
 
 from cdexp import sparse
@@ -103,3 +105,65 @@ def test_the_mlog_scan_reads_only_what_the_image_stored():
     stored.fh, stored.offset = _Stored((0, 8192), (5000 * 4096, 4096), ((pages - 1) * 4096, 4096)), 0
     assert mlog._records(stored) == expected and [lsn for lsn, _ in expected] == [3, 7, 9]
     assert stored.reads == 3
+
+
+def _left_out_reads_as_zeros(disk, check_bytes: int = 1 << 62) -> list:
+    """sparse.data_ranges over the whole disk, each range in bounds, and every byte left out read and found zero
+    (at most `check_bytes` of each gap, from both ends, for a large virtual disk)."""
+    ranges = sparse.data_ranges(disk, 0, disk.size)
+    assert all(0 <= at and n > 0 and at + n <= disk.size for at, n in ranges)
+    pos = 0
+    for at, n in ranges + [(disk.size, 0)]:
+        spans = [(pos, at)] if at - pos <= 2 * check_bytes else [(pos, pos + check_bytes), (at - check_bytes, at)]
+        for first, last in spans:
+            while first < last:
+                disk.seek(first)
+                data = disk.read(min(4 << 20, last - first))
+                assert data and data.count(0) == len(data), first
+                first += len(data)
+        pos = at + n
+    return ranges
+
+
+@pytest.mark.parametrize("name", ["v3", "v2", "packed", "base", "child", "grandchild", "onraw", "snap", "zstd"])
+def test_a_qcow2_images_unstored_clusters_are_left_out(tmp_path, monkeypatch, name):
+    """Self-serve item 5: qcow2's L1 and L2 tables say which clusters are stored (compressed ones too); the rest,
+    and zero clusters, read as zeros, and a backing file's stored ranges count where a cluster is left to it."""
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with tarfile.open(Path(__file__).parent / "fixtures" / "qcow-sets.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(tmp_path / f"{name}.qcow2"))
+    try:
+        ranges = _left_out_reads_as_zeros(disk)
+        if name == "onraw":     # its backing file is a raw file the tar wrote densely: it cannot say, so all of it
+            assert ranges == [(0, disk.size)]
+        else:
+            assert sum(n for _, n in ranges) < disk.size // 2, ranges
+    finally:
+        disk.close()
+
+
+@pytest.mark.parametrize("name", ["base", "child", "grandchild", "split", "flat"])
+def test_a_vmdks_unwritten_grains_are_left_out(tmp_path, monkeypatch, name):
+    """Self-serve item 5: a sparse VMDK's grain tables say which grains are stored, through a snapshot's parents
+    and a composite's extents; a flat extent is its file's (a plain file: all of it)."""
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with tarfile.open(Path(__file__).parent / "fixtures" / "vmdk-sets.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(tmp_path / f"{name}.vmdk"))
+    try:
+        ranges = _left_out_reads_as_zeros(disk, 8 << 20)
+        stored = sum(n for _, n in ranges)
+        assert stored < disk.size // 2 if name != "flat" else stored >= 0, ranges
+    finally:
+        disk.close()

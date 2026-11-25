@@ -450,6 +450,27 @@ class QcowDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges), from the L1 and L2 tables: stored and
+        compressed clusters, and what the backing file holds where this image leaves a cluster to it. An unallocated
+        cluster with no backing file, and a zero cluster (version 3), read as zeros. Asked a piece at a time, so the
+        answer is bounded by the piece; tables that cannot be read give the whole piece (the read then says why)."""
+        from .sparse import data_ranges, joined
+
+        out: list[tuple[int, int]] = []
+        try:
+            for voff, n, what in self.runs(offset, length):
+                if what == "below":
+                    for run in data_ranges(self.parent, voff, n):
+                        joined(out, *run)
+                elif what != "zero":
+                    joined(out, voff, n)
+        except (QcowError, OSError, struct.error):
+            return [(offset, length)]
+        if offset + length > self.size:                 # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """The virtual ranges this image or its backing files hold data for (stored or compressed clusters; not
         zero clusters), from the L1 and L2 tables; None when a backing file cannot tell (a raw one)."""

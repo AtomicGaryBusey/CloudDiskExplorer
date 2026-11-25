@@ -341,6 +341,29 @@ class VmdkDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def data_ranges(self, offset: int, length: int, below=None) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges), from the grain tables: grains stored
+        here, and what lies below where a snapshot leaves a grain to it (`below(offset, length)`, a composite's for
+        its extents; else the parent's). A grain never written with nothing below, or written as zeros, reads as
+        zeros. Tables that cannot be read give the whole piece (the read then says why)."""
+        from .sparse import data_ranges, joined
+
+        out: list[tuple[int, int]] = []
+        try:
+            for voff, n, where in self.grain_runs(offset, length):
+                if where == "below":
+                    found = below(voff, n) if below is not None else (
+                        data_ranges(self.parent, voff, n) if self.parent is not None else [(voff, n)])
+                    for run in found:
+                        joined(out, *run)
+                elif where is not None:
+                    joined(out, voff, n)
+        except (VmdkError, OSError, struct.error):
+            return [(offset, length)]
+        if offset + length > self.size:
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """The virtual ranges this extent (or, for a snapshot, its parent) holds grains for; not grains written as
         zeros. None when what lies below cannot tell."""
@@ -516,6 +539,33 @@ class VmdkComposite(io.RawIOBase):
             done += n
         self.pos += done
         return done
+
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges), extent by extent: a ZERO extent
+        none, a flat one what its file stores, a sparse one its grains (and the parent's where it leaves them)."""
+        from .sparse import data_ranges, joined
+
+        out: list[tuple[int, int]] = []
+        end = offset + length
+        for start, size, kind, target, at in self.extents:
+            first, last = max(offset, start), min(end, start + size)
+            if first >= last:
+                continue
+            if kind == "FLAT":
+                found = [(a - at + start, n) for a, n in data_ranges(target, at + first - start, last - first)]
+            elif kind == "SPARSE":
+                below = None
+                if self.parent is not None:
+                    def below(o, n, start=start):
+                        return [(a - start, m) for a, m in data_ranges(self.parent, start + o, n)]
+                found = [(a + start, n) for a, n in target.data_ranges(first - start, last - first, below)]
+            else:
+                found = []
+            for run in found:
+                joined(out, *run)
+        if end > self.size:
+            joined(out, max(offset, self.size), end - max(offset, self.size))
+        return out
 
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """Written ranges: flat extents whole, sparse extents' grains, with the parent's where a snapshot leaves

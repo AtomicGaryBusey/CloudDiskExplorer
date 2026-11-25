@@ -23,9 +23,8 @@ to CHANGELOG, and its line here says so.
    (CHANGELOG). Left: a job still running when its case is closed gets no end line in that case's record.
 4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
    whose stored part is mostly zeros is still read whole where it is stored.
-5. **Stored-range maps for qcow2 and VMDK.** From the sparse work: their L2 and grain tables say which clusters
-   are stored, and today they give the whole range. Done when `data_ranges` reads them (bounded per piece, as the
-   VHDX fix), with backing files followed as VHD's parent is. Check: a mostly empty image scanned with and without.
+5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG). Left: VDI, UDIF, EWF, sparse
+   bundles and Parallels still give the whole range; a composite VMDK snapshot has no fixture.
 6. **Files the tests open and leave to the garbage collector.** About 140 plain `open()` calls. Done when
    `-W error::ResourceWarning` passes for the suite on the Mac, loopback sockets aside. Check: the warning count
    before and after.
@@ -140,7 +139,8 @@ case), and the messages and docs on private files say what each platform does (p
   scans read the zeros of a sparse image's unwritten blocks. Windows at fa88220d: test_refs_efs 363 s, its two
   MLog-reading tests 147 s and 129 s. Left:
   - (Done 2026-11-25.) free-search, reading the zeros beside a skipped range as far as a match and its context;
-  - the other image formats' maps: VMDK, qcow2, VDI, UDIF, EWF, sparse bundles and Parallels give the whole range;
+  - the other image formats' maps: (qcow2 and VMDK done 2026-11-25) VDI, UDIF, EWF, sparse bundles and Parallels
+    give the whole range;
   - a VHD's or VHDX's own file, when it is a sparse local file itself, is not asked in turn;
   - the Windows timing of test_refs_efs with this (the next Windows run).
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at

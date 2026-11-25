@@ -4760,7 +4760,7 @@ ext2, ext3 and ext4: a block group whose bitmap
 was never written (BLOCK_UNINIT) is free but for its own bitmaps and inode table.
 
 The free space is read in 64 MiB windows, each fetched in parallel, and its size is logged before the search
-starts. Blocks the image never stored (a VHD or VHDX block never written, a hole of a sparse local file where the
+starts. Blocks the image never stored (a VHD, VHDX, qcow2 or VMDK block never written, a hole of a sparse local file where the
 platform says which: not on Windows) are zeros, and are not read unless a `--hex` pattern can match zeros alone;
 the bytes on each side of them are, as far as a match and its context reach, so the hits are the same. A note says
 how much was left out (a 300 MB sparse ext image: 8.5 s to 0.25 s). Over the network what costs is what is stored: in an E01, a never-written chunk is stored in a few bytes. A

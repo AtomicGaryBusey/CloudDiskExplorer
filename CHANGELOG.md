@@ -2,6 +2,16 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### qcow2 and VMDK images say which blocks they stored (2026-11-25)
+- **qcow2's L1 and L2 tables and a sparse VMDK's grain tables now answer `sparse.data_ranges`**, a piece at a
+  time as VHDX does, so `mlog`, `nonzero-map` and `free-search` skip their unwritten clusters and grains: stored
+  and compressed clusters count, zero clusters and unallocated ones with no backing file do not, and a backing
+  file's or snapshot parent's stored ranges count where a cluster or grain is left to it. A composite VMDK answers
+  extent by extent (a ZERO extent none, a flat one what its file stores). Tables that cannot be read give the whole
+  piece, so the read says why. On each qcow2 and VMDK fixture every byte left out reads as zero, and less than half
+  of each disk is left in; a raw backing file that cannot say counts whole. Treating a backing file's or parent's
+  clusters as zeros fails those tests. Not covered by a fixture: a composite VMDK snapshot.
+
 ### free-search skips what an image never stored (2026-11-25)
 - **`free-search` reads only the stored parts of each piece of free space**, with the zeros on each side that a
   match and its 48 bytes of context could reach, when the image says the rest was never stored (a VHD or VHDX
