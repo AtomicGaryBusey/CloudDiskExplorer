@@ -27,7 +27,7 @@ import {
   HardDriveRegular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
-import { api, ApiError, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
+import { api, ApiError, token, type AnalysisKind, type CaseStatus, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
 import { AboutDialog } from "./AboutDialog";
 import { AzurePanel } from "./AzurePanel";
@@ -133,6 +133,8 @@ function Explorer() {
   );
 
   const [info, setInfo] = useState<ServerInfo | null>(null);
+  // Whether a case is open: opened or closed in a terminal while the GUI runs, so asked again now and then.
+  const [caseStatus, setCaseStatus] = useState<CaseStatus | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [disks, setDisks] = useState<DiskSummary[] | null>(null);
   const [diskInfo, setDiskInfo] = useState<Record<string, DiskState>>({});
@@ -181,6 +183,17 @@ function Explorer() {
     loadDisks();
     api.info().then(setInfo, () => undefined);
   }, [loadDisks]);
+
+  useEffect(() => {
+    const ask = () => api.caseStatus().then(setCaseStatus, () => setCaseStatus(null));
+    ask();
+    const timer = window.setInterval(ask, 30_000);
+    window.addEventListener("focus", ask);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", ask);
+    };
+  }, []);
 
   const openResults = useCallback((job: Job) => {
     setTabs((ts) => {
@@ -389,6 +402,21 @@ function Explorer() {
         <span className="title">Cloud Disk Explorer</span>
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.version}` : ""}</span>
         <span className="spacer" />
+        {caseStatus && (
+          <Tooltip
+            relationship="description"
+            content={
+              caseStatus.open
+                ? `What this GUI reads or exports is recorded in ${printable(caseStatus.record)}` +
+                  (caseStatus.authority ? `; authority: ${printable(caseStatus.authority)}` : "; no authority recorded")
+                : "Nothing is recorded: open a case with `cdexp case open DIR` in a terminal"
+            }
+          >
+            <span className={caseStatus.open ? "case-status case-open" : "case-status"} role="status" tabIndex={0}>
+              {caseStatus.open ? `Case: ${printable(caseStatus.name ?? "")} · recording` : "No case open"}
+            </span>
+          </Tooltip>
+        )}
         <Button
           size="small"
           appearance="transparent"

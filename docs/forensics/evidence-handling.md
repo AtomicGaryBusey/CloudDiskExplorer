@@ -189,6 +189,9 @@ for casework is the laboratory's decision. `cdexp validation` also lists the fun
 authority set with `cdexp case authority`, and what was exported (the manifest, its rows added, its SHA-256).
 A `cdexp gui` running meanwhile records each download (the file views among them), raw read, registry or
 system view, export, analysis and change of state, so the record is also a viewing log.
+A command writes one line as it starts and one as it ends, so a command that was killed, or a machine that
+stopped, still leaves the first; `cdexp case report` lists those. The GUI shows in its title bar whether a case is
+open: with none open, nothing it does is recorded.
 Each line carries the SHA-256 of the one before it. `cdexp case verify` finds a line that was changed, removed or
 added. Record the last line's hash, which `case close` prints, in your notes: it anchors the record against a
 rewrite of the whole chain. The record supports disclosure of the facts or data considered (FRE 705, Rules 16 and

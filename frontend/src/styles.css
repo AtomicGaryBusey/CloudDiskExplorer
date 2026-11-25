@@ -51,6 +51,16 @@ body {
 .titlebar .titlebar-button {
   color: var(--colorNeutralForegroundOnBrand);
 }
+.titlebar .case-status {
+  padding: 1px 8px;
+  border-radius: var(--borderRadiusMedium);
+  border: 1px solid var(--colorNeutralForegroundOnBrand);
+  opacity: 0.85;
+}
+.titlebar .case-status.case-open {
+  opacity: 1;
+  font-weight: var(--fontWeightSemibold);
+}
 
 /* -- main body ---------------------------------------------------------------------------------- */
 .body {

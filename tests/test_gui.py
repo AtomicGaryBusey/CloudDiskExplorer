@@ -788,6 +788,21 @@ def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, r
     assert server.app.library.keys("mem") == {}
 
 
+def test_the_gui_says_whether_a_case_is_open(server, env):
+    """GET /api/case (feature case-status): the title bar's badge. A case opened or closed in a terminal while the
+    GUI runs is seen on the next request."""
+    from cdexp import case
+
+    assert "case-status" in server.json("GET", "/api/info")["features"]
+    assert server.json("GET", "/api/case") == {"open": False}
+    folder = env / "case-badge"
+    case.open_case(cli.CONFIG, folder, "26-0100", "Warrant 26-SW-0113")
+    assert server.json("GET", "/api/case") == {"open": True, "name": "26-0100", "authority": "Warrant 26-SW-0113",
+                                               "record": str(folder.resolve() / case.RECORD)}
+    case.close_case(cli.CONFIG)
+    assert server.json("GET", "/api/case") == {"open": False}
+
+
 def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_image):
     """The examination record (cdexp/case.py) of a GUI session: downloads, exports and state changes are lines of
     the case's record; browsing is not; an unlock's password is never written."""

@@ -461,6 +461,11 @@ export interface ServerInfo {
   };
 }
 
+/** GET /api/case: whether a case is open (`cdexp case open`); the GUI's actions are recorded only then. */
+export type CaseStatus =
+  | { open: false }
+  | { open: true; name: string | null; authority: string | null; record: string };
+
 const TOKEN_KEY = "cdexp-token";
 
 function readToken(): string {
@@ -518,6 +523,7 @@ const volBase = (disk: string, volume: string) => `/api/disks/${enc(disk)}/volum
 
 export const api = {
   info: async () => (await call<ServerInfo>("GET", "/api/info")).data,
+  caseStatus: async () => (await call<CaseStatus>("GET", "/api/case")).data,
   disks: async () => (await call<DiskSummary[]>("GET", "/api/disks")).data,
   addDisk: async (name: string, url: string) => (await call<DiskSummary>("POST", "/api/disks", { name, url })).data,
   removeDisk: async (name: string) => (await call<unknown>("DELETE", `/api/disks/${enc(name)}`)).data,

@@ -342,14 +342,35 @@ def base_entry(state: dict) -> dict:
             "libraries": libraries_digest(build.libraries())}
 
 
-def record_command(config: Path, args, started: str, status: int | str, exports: list[dict], log) -> None:
-    """After a command: its line in the open case's record, if a case is open. A record that cannot be written is
-    said on stderr; the command's own result stands."""
+def record_start(config: Path, args, log) -> tuple[str, int | None]:
+    """Before a command: a "command started" line in the open case's record, so a command killed before it ends
+    (SIGKILL, a power cut, a crash) still leaves a trace. Returns (the time it started, the line's seq); seq None
+    when no case is open or the line could not be written (said on stderr; the command runs all the same)."""
+    started = _now()
+    state = current(config)
+    if state is None:
+        return started, None
+    entry = {"event": "command started", **base_entry(state), "command": command_name(args),
+             "options": options_of(args), "started": None}
+    try:
+        written = append(Path(state["dir"]), entry, stamp="started")
+    except (OSError, ValueError) as exc:
+        log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
+        return started, None
+    return written["started"], written["seq"]
+
+
+def record_command(config: Path, args, started: str, status: int | str, exports: list[dict], log,
+                   start_seq: int | None = None) -> None:
+    """After a command: its line in the open case's record, if a case is open, naming its "command started" line
+    (start_seq). A record that cannot be written is said on stderr; the command's own result stands."""
     state = current(config)
     if state is None:
         return
     entry = {"event": "command", **base_entry(state), "command": command_name(args), "options": options_of(args),
              "started": started, "ended": _now(), "status": status}
+    if start_seq is not None:
+        entry["start_seq"] = start_seq
     if exports:
         entry["exports"] = exports
     try:

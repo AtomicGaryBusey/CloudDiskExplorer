@@ -7565,7 +7565,11 @@ def main(argv=None, prog: str = "cdexp"):
     files.EXPORTED.clear()
     OPENED.clear()
     open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
-    started, status = case._now(), 2       # the examination record's (case.py): changed below as it ends
+    status, start_seq = 2, None            # the examination record's (case.py): changed below as it ends
+    if args.command != "case":            # `case` commands write their own lines
+        started, start_seq = case.record_start(CONFIG, args, log)
+    else:
+        started = case._now()
     try:
         args.func(args)
         status = 0
@@ -7607,7 +7611,7 @@ def main(argv=None, prog: str = "cdexp"):
         _warn_failed_reads(prog, failed_before)
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]
-            case.record_command(CONFIG, args, started, status, exports, log)
+            case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)
 
 
 def launcher():

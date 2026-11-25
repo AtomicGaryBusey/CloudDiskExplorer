@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The examination record: a line as each command starts; the GUI shows the case (2026-11-25)
+- **A command writes a line as it starts**, `command started`, with its command, options and start time; the line
+  written as it ends names it (`start_seq`). A command that is killed (SIGKILL, a power cut, a crash) leaves the
+  first line, where before it left nothing. `case report` lists each command that started and has no line saying it
+  ended, with its process.
+- **The GUI shows whether a case is open**: `Case: NAME · recording` in its title bar, with the record's file and
+  the authority in its tooltip, or `No case open` (nothing is recorded then). A case opened or closed in a terminal
+  shows within 30 seconds, or when the window gets the focus. `GET /api/case` (feature `case-status`).
+
 ### Whole-volume scans skip what an image never stored (2026-11-25)
 - **`mlog` and `nonzero-map` no longer read the zeros of blocks an image never wrote.** A new `data_ranges` query
   (cdexp/sparse.py) asks each layer what of a range it stored: a VHD's or VHDX's block map (a differencing disk's

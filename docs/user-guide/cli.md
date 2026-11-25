@@ -6182,8 +6182,10 @@ cdexp case report [DIR] [--format markdown|json] [-o FILE]
 ```
 
 The examination record: a log Cloud Disk Explorer writes as you work. `case open` opens a case in the folder
-`DIR` (made if needed). Until `case close`, every `cdexp` command you run, in any terminal, adds one line to
-`DIR/examination-record.jsonl`. With no case open, nothing is recorded; `case show` says which case is open.
+`DIR` (made if needed). Until `case close`, every `cdexp` command you run, in any terminal, adds two lines to
+`DIR/examination-record.jsonl`: one as it starts and one as it ends, so a command that is killed, or a machine
+that stops, still leaves the line it started with. With no case open, nothing is recorded; `case show` says which
+case is open, and the GUI's title bar shows it (`Case: NAME · recording`, or `No case open`).
 
 Each line is one JSON object:
 
@@ -6191,12 +6193,13 @@ Each line is one JSON object:
 |---|---|
 | `seq` | The line's number, from 0 |
 | `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
-| `event` | `case opened`, `case reopened`, `command`, `gui` (a GUI request, below), `authority`, `case closed`, or `libraries` (below) |
+| `event` | `case opened`, `case reopened`, `command started` (written as a command starts: its `command`, `options` and `started`), `command` (written as it ends), `gui` (a GUI request, below), `authority`, `case closed`, or `libraries` (below) |
 | `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
 | `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
 | `libraries` | The versions of the libraries the build reads data with, as a digest: the first 16 hex digits of the SHA-256 of their sorted JSON. The first line naming a digest comes after a `libraries` line that lists the versions themselves (`digest`, `libraries`), so a library upgraded in the middle of a case shows |
 | `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme and host, with its last path segment only when that is a file name (`https://host/…/disk.vhd`; otherwise `https://host/(path not recorded)`), a query can hold a SAS token, and a share link's token can be in its path. A URL with a user name or password in it is not written at all, and a source with an `@` anywhere after its first `://` is written as `(a source with credentials in it; not recorded)`. A `chain:`, `parents:`, `inner:` or other source with a URL in it is written as its kind and its URLs only, `(its other parts not recorded)`: a `+` or `#` inside a URL splits it into pieces that cannot be told from the source's other parts |
 | `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
+| `start_seq` | On a `command` line: the `seq` of its `command started` line |
 | `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
 
 `case authority TEXT` sets the authority recorded from then on, for example a warrant and its scope, or
@@ -6212,7 +6215,8 @@ not signed.
 **Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
 a draft for you and counsel: it paraphrases the rules and is not legal advice.
 - **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
-  had none), the sources, and the actions with how many ended in an error.
+  had none), the sources, the actions with how many ended in an error, and each command that started and has no
+  line saying it ended (killed, or the machine stopped), with its process.
 - **Tools and their limits** (ISO/IEC 27042 9.2): each build the record names (flagged when it had uncommitted
   changes, or is not the build drafting the report), the libraries each one read data with, as the record names
   them (an action recorded before cdexp named them gets the drafting build's, said so), the validation report that covers each action

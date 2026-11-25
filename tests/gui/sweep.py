@@ -1174,6 +1174,25 @@ class Sweep:
         self.record("menus", "a job's right-click menu", "Copy message" in self.menu_items(page))
         page.keyboard.press("Escape")
 
+    def step_case(self, page):
+        """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
+        badge = page.locator(".titlebar .case-status")
+        self.record("case", "the title bar says no case is open", badge.count() == 1 and
+                    badge.inner_text() == "No case open", badge.inner_text() if badge.count() else "no badge")
+        folder = self.work / "sweep-case"
+        self.cli("case", "open", str(folder), "--name", "sweep-case", "--authority", "test authority")
+        try:
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+            page.wait_for_timeout(800)
+            self.shot(page, "case-open")
+            text = badge.inner_text()
+            self.record("case", "a case opened in a terminal shows on focus", text == "Case: sweep-case · recording", text)
+        finally:
+            self.cli("case", "close")
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.wait_for_timeout(800)
+        self.record("case", "and its close", badge.inner_text() == "No case open", badge.inner_text())
+
     def step_about(self, page):
         page.get_by_role("button", name="About").click()
         page.wait_for_timeout(500)
@@ -1206,7 +1225,7 @@ class Sweep:
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
     STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
-             "add_forms", "menus", "about"]
+             "add_forms", "menus", "case", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
         from playwright.sync_api import sync_playwright

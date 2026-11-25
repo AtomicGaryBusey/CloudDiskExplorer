@@ -48,17 +48,23 @@ def test_a_case_records_each_command(env, capsys, fat_image):
 
     found = lines(folder)
     assert [e["seq"] for e in found] == list(range(len(found)))
-    assert [e["event"] for e in found] == ["libraries", "case opened", "command", "command", "command", "authority",
-                                           "command", "command", "case closed"]
-    assert [e.get("command") for e in found if e["event"] == "command"] == ["add", "ls", "cat", "ls", "cp"]
+    assert [e["event"] for e in found] == ["libraries", "case opened"] + ["command started", "command"] * 3 + \
+        ["authority"] + ["command started", "command"] * 2 + ["case closed"]
+    commands = [e for e in found if e["event"] == "command"]
+    assert [e["command"] for e in commands] == ["add", "ls", "cat", "ls", "cp"]
+    # each command's line names the line written as it started: same command, options and start time
+    for e in commands:
+        start = found[e["start_seq"]]
+        assert start["event"] == "command started" and start["seq"] == e["seq"] - 1
+        assert (start["command"], start["options"], start["started"]) == (e["command"], e["options"], e["started"])
     # the library versions, once, before the first line that names them; every line after names them by digest
     assert found[0]["libraries"] == dict(sorted(build.libraries().items())) and found[0]["libraries"]
     assert {e["libraries"] for e in found[1:]} == {found[0]["digest"]} == {case.libraries_digest(build.libraries())}
-    ls = found[3]
+    ls = commands[1]
     assert ls["case"] == "26-0042" and ls["authority"] == "Warrant 26-SW-0112" and ls["status"] == 0
     assert ls["build"] == build.version() and ls["options"]["disk"] == "t" and ls["started"] <= ls["ended"]
-    assert found[4]["status"] == 1 and found[4]["options"]["path"] == "/no-such-file"
-    cp = found[7]
+    assert commands[2]["status"] == 1 and commands[2]["options"]["path"] == "/no-such-file"
+    cp = commands[4]
     assert cp["authority"] == "Consent of the owner, 2026-11-21"
     assert cp["exports"][0]["rows_added"] == 1 and cp["exports"][0]["manifest"].endswith("cdexp-manifest.csv")
     assert len(cp["exports"][0]["manifest_sha256"]) == 64
@@ -66,6 +72,37 @@ def test_a_case_records_each_command(env, capsys, fat_image):
     run(capsys, "ls", "t", "/")                              # closed: no longer recorded
     assert len(lines(folder)) == len(found)
     assert run(capsys, "case", "verify", str(folder)).out.startswith(str(folder / case.RECORD))
+
+
+def test_a_command_killed_before_it_ends_leaves_its_start_line(env, fat_image):
+    """A command stopped by SIGKILL (here the GUI, which runs until stopped) writes no end line: the line written as
+    it started stays, and `case report` names it as not ended."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    from cdexp import casereport
+
+    folder = env / "case-k"
+    case.open_case(cli.CONFIG, folder, "26-0099", None)
+    child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+                              "gui", "--no-browser"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             env={**os.environ, "CDEXP_CONFIG": str(cli.CONFIG), "CDEXP_CACHE": str(cli.CACHE)})
+    try:
+        assert b"#token=" in child.stdout.readline()           # running: its start line is written by now
+    finally:
+        child.kill() if sys.platform == "win32" else os.kill(child.pid, signal.SIGKILL)
+        child.wait(timeout=20)
+        child.stdout.close()
+    found = lines(folder)
+    assert [e["event"] for e in found][-1] == "command started" and found[-1]["command"] == "gui"
+    assert found[-1]["pid"] == child.pid
+    data = casereport.draft(folder)
+    assert [(e["command"], e["pid"]) for e in data["not_ended"]] == [("gui", child.pid)]
+    assert "Commands that started and have no line saying they ended" in casereport.markdown(data)
+    case.close_case(cli.CONFIG)
 
 
 @pytest.mark.parametrize("damage", ["change", "remove", "insert", "reorder"])

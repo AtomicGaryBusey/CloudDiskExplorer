@@ -182,6 +182,7 @@ def draft(directory: Path) -> dict:
         "sources": sorted({s for e in work if (s := _source(e))}),
         "commands": Counter(e.get("command") or f"GUI {e.get('action')}" for e in work).most_common(),
         "failed": sum(1 for e in work if e.get("status") not in (0, "0", 200, "200", None)),
+        "not_ended": _not_ended(entries),
         "builds": [{"version": v, "uses": n, "uncommitted": v.endswith(".dirty"),
                     "unknown_tree": v.endswith(".unknown-tree"), "is_this_build": v == running["version"],
                     "libraries": [{"digest": d, "uses": k, "versions": sets.get(d)}
@@ -195,6 +196,13 @@ def draft(directory: Path) -> dict:
         "limits": {"known": register["known"], "not_reported": register["not_reported"]},
         "exports": exports,
     }
+
+
+def _not_ended(entries: list[dict]) -> list[dict]:
+    """The "command started" lines no command line names by its start_seq: commands killed before they ended."""
+    ended = {e.get("start_seq") for e in entries if e.get("event") == "command"}
+    return [{"seq": e.get("seq"), "command": e.get("command"), "started": e.get("started"), "pid": e.get("pid")}
+            for e in entries if e.get("event") == "command started" and e.get("seq") not in ended]
 
 
 _MD_SPECIAL = set("\\`*_[]#!|~")     # what forms markup mid-line (a value never starts a line)
@@ -242,7 +250,15 @@ def markdown(data: dict) -> str:
              f"- Sources examined: {', '.join(_md(s) for s in data['sources']) or '-'}.",
              f"- Actions recorded: {sum(n for _, n in data['commands'])} ("
              + ", ".join(f"{_md(c)} {n}" for c, n in data["commands"]) + ")"
-             + (f"; {data['failed']} ended with an error status." if data["failed"] else "."), ""]
+             + (f"; {data['failed']} ended with an error status." if data["failed"] else ".")]
+    if data["not_ended"]:
+        def where(e):
+            line = e["seq"] + 1 if isinstance(e["seq"], int) else e["seq"]
+            return f"{_md(e['command'])} at {_md(e['started'])} (line {_md(line)}, process {_md(e['pid'])})"
+
+        lines.append("- Commands that started and have no line saying they ended (killed, or the machine stopped): "
+                     + "; ".join(where(e) for e in data["not_ended"]) + ".")
+    lines.append("")
 
     lines += ["## Tools and their limits (ISO/IEC 27042 9.2)", "",
               "The examination used Cloud Disk Explorer, an open-source program that reads disk images and cloud "

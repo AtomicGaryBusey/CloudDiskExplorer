@@ -135,8 +135,9 @@ Can be done alone, in this order (each needs the one before it only where said):
    build, times and exports, each entry carrying the hash of the one before (G19 3.5); a scope and authority field
    per search (*Ganias*); a viewing log of what was opened (*Wilson*). Plan A5, D3. Done for the CLI 2026-11-21
    (`cdexp case`; `cat` is a command, so what it showed is recorded). The GUI's requests that read or export evidence
-   or change state are recorded too (same day). Left: a line written at a command's start too, so a killed
-   process leaves a trace; whether the GUI shows that a case is open (it does not yet).
+   or change state are recorded too (same day). Done 2026-11-25: a `command started` line as each command starts
+   (`case report` lists those with no end), and the GUI's title bar shows the open case (`GET /api/case`). Left: a
+   GUI request killed mid-way leaves no line (its line is written when it ends).
 3. (Done 2026-11-21, by finding it already so: the GUI has no preview, thumbnail or content view; opening a file
    downloads it, the Hash sets results have no open action, and with a case open each download is recorded.
    Written up in evidence-handling.md.) Possible later, if the owner wants it: ask before downloading a file a
