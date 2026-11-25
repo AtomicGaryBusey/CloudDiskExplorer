@@ -156,7 +156,11 @@ class Index:
     def __init__(self, path: Path):
         self.path = path
         self.db = sqlite3.connect(path)
-        self.db.executescript(SCHEMA)
+        try:
+            self.db.executescript(SCHEMA)
+        except BaseException:
+            self.db.close()                 # not a usable index (a file that is not one): nothing for a caller to close
+            raise
 
     @property
     def complete(self) -> bool:

@@ -77,3 +77,18 @@ def test_member_is_recognised_and_described(env):
 def test_unknown_array_name_is_an_error(env):
     with pytest.raises(SystemExit, match="no MD array named"):
         cli.open_any(_members(env, "md-raid5-1", "md-raid5-2", "md-raid5-3") + "#nosuch")
+
+
+def test_an_array_that_does_not_open_closes_its_members(env):
+    """Two of a RAID0's three members: the two opened are closed again (on Windows an open file stays locked)."""
+    from cdexp import mdraid
+
+    opened = []
+
+    def open_disk(source, cache_dir=None):
+        opened.append(cli._open_unwrapped(source, cache_dir=cache_dir))
+        return opened[-1]
+
+    with pytest.raises(mdraid.MdError, match="Missing disks"):
+        mdraid.open_array(_members(env, "md-raid0-1", "md-raid0-2"), lambda name: name, open_disk)
+    assert len(opened) == 2 and all(disk.closed for disk in opened)

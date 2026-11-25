@@ -67,3 +67,20 @@ def test_a_pv_is_recognised(env):
         shutil.copyfileobj(src, dst)
     with open(out, "rb") as fh:
         assert is_pv(fh)
+
+
+def test_a_volume_group_that_does_not_open_closes_its_disks(env):
+    """No PV in the disk given: the disk opened is closed again (on Windows an open file stays locked)."""
+    from cdexp import lvmvg
+
+    blank = env / "blank.img"
+    blank.write_bytes(b"\x00" * (1 << 20))
+    opened = []
+
+    def open_disk(source, cache_dir=None):
+        opened.append(cli._open_unwrapped(source, cache_dir=cache_dir))
+        return opened[-1]
+
+    with pytest.raises(lvmvg.LvmError, match="no LVM physical volume"):
+        lvmvg.open_vg(f"vg:{blank}", lambda name: name, open_disk)
+    assert len(opened) == 1 and opened[0].closed

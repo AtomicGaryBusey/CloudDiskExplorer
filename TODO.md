@@ -76,8 +76,14 @@ case), and the messages and docs on private files say what each platform does (p
     (close_opened in conftest.py), and on Windows at a18774b3 (all passed; test_spaces 70 of 70, no warning). That
     run found 3 in-memory SQLite databases in test_zone_of_record, the GUI child's pipes in test_gui (read as
     cp1252), and 44 GB (test_dedup) and 12 GB (test_refs_reader) of unpacked images left in temp: all fixed the same
-    day; on the Mac the five files leave 4.8 MB and only loopback sockets. Left: those HTTP client sockets (test_gui
-    5, test_refs_reader 1, no file locked); the other test files not yet run with -W default;
+    day; on the Mac the five files leave 4.8 MB and only loopback sockets. The rest of the suite with -W default
+    (2026-11-25): every test passed; 401 disks and 559 SQLite connections left to garbage collection, traced to
+    their opener. Fixed in cdexp (a command stopping on an error, a Session whose volume does not open, md and LVM
+    that do not assemble, a file that is not an index, an empty Android settings.db) and in the tests
+    (close_opened for every test). Left: about 140 plain open() calls in tests, 24 SQLite connections opened by
+    module fixtures, loopback client sockets (55; no file locked), and module-scoped tmp_path_factory folders in
+    about 20 files that keep up to 5.5 GB per batch to the end of a run (test_vhdx, test_volcheck, test_xfs_*,
+    ...: fixturecopy.remove them as test_dedup does); the Windows rerun of this;
   - sweep.py: assert the export dialog's suggested folder (seen on Windows as the home folder, `\` separators, UTC
     with a Z), so stampedFolder is tested, not only exercised; the analysis dialog's was not looked at.
 - Whole-volume scans read the zeros of a sparse image's unwritten blocks: the ReFS MLog scan of the empty 50 GiB Dev

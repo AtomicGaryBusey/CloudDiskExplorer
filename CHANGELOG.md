@@ -2,6 +2,22 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Closing what is opened, across the whole suite (2026-11-25)
+- **A command that stops on an error closes what it opened.** Commands closed their Session when they finished, but
+  one that stopped on an error (a path not on the volume, a bad option) left its disk and index open until the
+  process ended. Run in-process (the tests, a script), they stayed open, and on Windows an open file cannot be
+  deleted. `cli.main` now closes, when it ends, the disks and Sessions its command opened; a disk its caller opened
+  before is left to the caller.
+- **What does not open is closed again** in four more places: a `Session` whose volume does not open (missing,
+  locked or encrypted), an `md:` array or `vg:` volume group that does not assemble (the member disks it had
+  opened), and an index file that is not a database (`index.Index`, and the GUI's `SharedIndex`).
+- **An empty Android settings.db no longer stops the time zone finding.** SQLite raises MemoryError for an empty
+  database, which the reader did not catch, and its connection was left open: now it is a note ("could not be
+  read") and the zone from the property files is kept.
+- **Every test closes what it opens** (`close_opened`, conftest.py, now for every test), and the black-box tests
+  close the files they read. Over the rest of the suite the tests left 401 disks and 559 SQLite connections to
+  garbage collection on the Mac; 48 are left, opened by fixtures shared across a file.
+
 ### Fixes from the Windows rerun at 5b5ea5f7 (2026-11-24)
 - **GUI lines in the examination record could be out of order on Windows.** The GUI writes each request's line from
   its own thread. When two contended for the record's lock, msvcrt's `LK_LOCK` made the loser wait a whole second,

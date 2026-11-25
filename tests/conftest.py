@@ -67,25 +67,26 @@ def fat_image(tmp_path_factory):
 
 @pytest.fixture
 def close_opened(monkeypatch):
-    """Close, when the test ends, every disk it opened with cli.open_any, every CLI Session it made (`cli.main`
-    makes one per command and leaves it to the process's exit) and every index it built or opened with
-    index.build_index or index.open_index. Tests drop them unclosed, and on Windows an open disk or index file cannot
-    be deleted: only garbage collection closed them (ResourceWarnings, Windows run of 7bdb6e12).
-    A file opts in with `pytestmark = pytest.mark.usefixtures("close_opened")`. Returns the list, for a test that
-    opens something itself and wants it closed too."""
+    """Close, when the test ends, every disk it opened with cli.open_any or as a blob.LocalDisk, every CLI Session it
+    made and every index it built or opened (index.Index, the GUI's SharedIndex). Tests drop them unclosed, and on
+    Windows an open disk or index file cannot be deleted: only garbage collection closed them (ResourceWarnings,
+    Windows run of 7bdb6e12; on the Mac, 2026-11-25, 401 disks and 559 SQLite connections over the other test
+    files). Every test uses it (_close_what_each_test_opened, below). Returns the list, for a test that opens
+    something itself and wants it closed too."""
     import warnings
 
-    from cdexp import cli, index
+    from cdexp import blob, cli, index
+    from cdexp.gui import state
 
     opened: list = []
     open_any, session_init = cli.open_any, cli.Session.__init__
-    build_index, open_index = index.build_index, index.open_index
+    index_init, disk_init = index.Index.__init__, blob.LocalDisk.__init__
+    shared_init = state.SharedIndex.__init__
 
-    def tracked_index(make):
-        def made(*args, **kwargs):
-            built = make(*args, **kwargs)
-            opened.append(built.db)
-            return built
+    def tracked_init(init, held):
+        def made(self, *args, **kwargs):
+            init(self, *args, **kwargs)
+            opened.append(held(self))
         return made
 
     def tracked_open(*args, **kwargs):
@@ -99,8 +100,9 @@ def close_opened(monkeypatch):
 
     monkeypatch.setattr(cli, "open_any", tracked_open)
     monkeypatch.setattr(cli.Session, "__init__", tracked_session)
-    monkeypatch.setattr(index, "build_index", tracked_index(build_index))
-    monkeypatch.setattr(index, "open_index", tracked_index(open_index))
+    monkeypatch.setattr(index.Index, "__init__", tracked_init(index_init, lambda made: made.db))
+    monkeypatch.setattr(state.SharedIndex, "__init__", tracked_init(shared_init, lambda made: made.db))
+    monkeypatch.setattr(blob.LocalDisk, "__init__", tracked_init(disk_init, lambda made: made))
     yield opened
     while opened:
         thing = opened.pop()
@@ -108,3 +110,9 @@ def close_opened(monkeypatch):
             thing.close()
         except Exception as exc:            # said, not passed over
             warnings.warn(f"{type(thing).__name__} the test opened did not close: {exc!r}", stacklevel=1)
+
+
+@pytest.fixture(autouse=True)
+def _close_what_each_test_opened(close_opened):
+    """close_opened for every test."""
+    yield

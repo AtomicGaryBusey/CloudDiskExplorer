@@ -29,7 +29,6 @@ import fixturecopy
 VOLUMES = {"2019": ("3.4", 2040, 4096), "2022": ("3.7", 2041, 4096), "2025": ("3.14", 2040, 4096)}
 PARTITION = 16 << 20   # the ReFS partition's offset in each VHD (GPT, after the Microsoft reserved partition)
 
-pytestmark = pytest.mark.usefixtures("close_opened")   # the disks and sessions tests open, closed (conftest)
 _FILES: list = []           # image files the tests open themselves (_open): closed when each test ends
 
 

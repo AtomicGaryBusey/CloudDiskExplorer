@@ -124,6 +124,13 @@ def open_bytes(database: bytes, wal: bytes = b""):
 
     data, report = apply_wal(database, wal)
     connection = sqlite3.connect(":memory:")
-    connection.deserialize(data)
-    connection.execute("PRAGMA query_only = 1")
+    try:
+        try:
+            connection.deserialize(data)
+        except MemoryError:         # what SQLite raises for no bytes at all (an empty file)
+            raise sqlite3.DatabaseError(f"{len(data)} bytes: not a database SQLite can load") from None
+        connection.execute("PRAGMA query_only = 1")
+    except BaseException:
+        connection.close()          # the caller gets no connection to close
+        raise
     return connection, report

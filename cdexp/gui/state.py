@@ -466,7 +466,11 @@ class SharedIndex(Index):
     def __init__(self, path: Path):
         self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.executescript(SCHEMA)
+        try:
+            self.db.executescript(SCHEMA)
+        except BaseException:
+            self.db.close()                 # as Index: not a usable index, nothing for a caller to close
+            raise
         self.db.row_factory = sqlite3.Row
 
 

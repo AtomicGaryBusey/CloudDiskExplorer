@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+import weakref
 import warnings
 from stat import S_ISREG
 from types import SimpleNamespace
@@ -284,6 +285,16 @@ def _say_encrypted(inner, disk):
 
 
 def open_any(source: str, keys: dict | None = None):
+    """Open a disk source (see _open_any); `main` closes it when the command ends, if the command did not."""
+    disk = _open_any(source, keys)
+    try:
+        LEFT_OPEN.add(disk)
+    except TypeError:                       # a disk class that takes no weak reference: left to the caller
+        pass
+    return disk
+
+
+def _open_any(source: str, keys: dict | None = None):
     """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk),
     "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor) or "chain:CHILD+PARENT[+...]" (a
     differencing VHD or VHDX chain, child first) or "inner:SOURCE#[VOLUME:]PATH" (a file inside another source,
@@ -1152,6 +1163,7 @@ def index_file_name(label: str) -> str:
 
 
 OPENED: list[dict] = []     # the disks and volumes this command's Sessions opened (main clears it), for provenance
+LEFT_OPEN: weakref.WeakSet = weakref.WeakSet()   # disks and Sessions opened, not yet collected: main closes them
 
 
 class Session:
@@ -1169,12 +1181,16 @@ class Session:
         self.volume = None
         if need_volume:
             try:
-                self.volume = get_volume(self.disk, args.volume, keys=self.keys)
-            except (UnlockError, KeyError) as exc:
-                raise SystemExit(str(exc).strip("'\""))
-            if self.volume.encryption and not self.volume.unlocked:
-                raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
-                                 f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
+                try:
+                    self.volume = get_volume(self.disk, args.volume, keys=self.keys)
+                except (UnlockError, KeyError) as exc:
+                    raise SystemExit(str(exc).strip("'\""))
+                if self.volume.encryption and not self.volume.unlocked:
+                    raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
+                                     f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
+            except BaseException:
+                self.disk.close()           # no Session to close it: on Windows an open file stays locked
+                raise
         self._index = None
         self.rebuild = getattr(args, "rebuild", False)
         self.disk_name = args.disk
@@ -1185,6 +1201,7 @@ class Session:
         # as its host and file name)
         OPENED.append({"disk": text_of(str(args.disk)), "volume": self.volume.label if self.volume else None,
                        "fs_type": self.volume.fs_type if self.volume else None})
+        LEFT_OPEN.add(self)                 # closed when `main` ends, if the command left it open
 
     @property
     def index_path(self) -> Path:
@@ -7547,6 +7564,7 @@ def main(argv=None, prog: str = "cdexp"):
 
     files.EXPORTED.clear()
     OPENED.clear()
+    open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
     started, status = case._now(), 2       # the examination record's (case.py): changed below as it ends
     try:
         args.func(args)
@@ -7577,6 +7595,15 @@ def main(argv=None, prog: str = "cdexp"):
         print("(set CDEXP_DEBUG=1 for details)", file=sys.stderr)
         sys.exit(2)
     finally:
+        # A command that stops on an error (SystemExit) leaves its Session and disks to the process's exit; called
+        # in-process (the tests, a script), the disk and index files stayed open until garbage collection, and on
+        # Windows an open file cannot be deleted.
+        for thing in [t for t in LEFT_OPEN if id(t) not in open_before]:
+            LEFT_OPEN.discard(thing)
+            try:
+                thing.close()
+            except Exception as exc:        # said, not passed over
+                log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_failed_reads(prog, failed_before)
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]

@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -43,7 +44,7 @@ def test_manifest_hashes_are_those_of_the_bytes_written(cdexp, multi_fs, tmp_pat
     for row in rs:
         p = row["output"]
         assert os.path.isabs(p), p
-        data = open(p, "rb").read()
+        data = Path(p).read_bytes()
         assert int(row["size"]) == len(data), row
         assert row["md5"] == hashlib.md5(data).hexdigest(), row
         assert row["sha1"] == hashlib.sha1(data).hexdigest(), row
@@ -110,7 +111,7 @@ def test_no_overwriting_and_manifest_appended(cdexp, multi_fs, tmp_path):
     assert len(rs) == 2
     assert rs[0]["output"] != rs[1]["output"]
     assert os.path.basename(rs[1]["output"]).startswith("known (ref ")
-    assert open(rs[1]["output"], "rb").read() == original
+    assert Path(rs[1]["output"]).read_bytes() == original
     text = (out / "cdexp-manifest.csv").read_text(encoding="utf-8")
     assert text.count("source,volume,path") == 1
 
@@ -194,10 +195,10 @@ def test_unsafe_member_names_are_made_safe(cdexp, tmp_path):
     ctl = [p for p in rs if "ctl" in p]
     assert ctl == ["/ctl\x01name.txt"], list(rs)
     assert os.path.basename(rs[ctl[0]]["output"]) == "ctl_name.txt"
-    assert open(rs[ctl[0]]["output"], "rb").read() == b"control\n"
-    assert open(rs["/ok/plain.txt"]["output"], "rb").read() == b"plain\n"
+    assert Path(rs[ctl[0]]["output"]).read_bytes() == b"control\n"
+    assert Path(rs["/ok/plain.txt"]["output"]).read_bytes() == b"plain\n"
     esc = [r_ for p, r_ in rs.items() if "escape" in p]
-    assert len(esc) == 1 and open(esc[0]["output"], "rb").read() == b"escape\n"
+    assert len(esc) == 1 and Path(esc[0]["output"]).read_bytes() == b"escape\n"
 
 
 def test_collect_dry_run_selects_by_pattern(cdexp, tmp_path):

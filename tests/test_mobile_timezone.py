@@ -51,6 +51,8 @@ def test_a_wal_is_applied_as_sqlite_applies_it(tmp_path):
     assert report.applied == report.frames > 0 and not report.notes
     alone, _ = sqlitewal.open_bytes(database)
     assert dict(alone.execute("SELECT name, value FROM global"))["auto_time_zone"] == "0"   # the database alone is older
+    connection.close()
+    alone.close()
 
 
 def test_a_damaged_or_foreign_wal_is_not_trusted(tmp_path):
@@ -138,6 +140,17 @@ def test_android_settings_db_with_its_wal(tmp_path, monkeypatch):
     assert found["auto_time_zone"] is True                         # only the WAL says so
     assert found["settings_wal"]["applied"] > 0 and found["daylight_offset"] is None
     assert found["standard_offset"] == 330
+
+
+def test_an_empty_android_settings_db_is_said_not_raised(tmp_path, monkeypatch):
+    """An empty settings.db: SQLite's MemoryError stopped the finding (2026-11-25); now a note, the zone kept."""
+    base = "/data/com.android.providers.settings/databases/settings.db"
+    index, stream = _index(tmp_path, {"/property/persist.sys.timezone": ("file", b"Asia/Kolkata", APRIL_2018, None),
+                                      base: ("file", b"", APRIL_2018, None)})
+    monkeypatch.setattr(timezone.files, "stream", stream)
+    found = timezone.android(SimpleNamespace(fs_type="ext"), None, index)
+    assert found["name"] == "Asia/Kolkata" and "auto_time_zone" not in found
+    assert any(base in n and "could not be read" in n for n in found["notes"])
 
 
 def test_android_12_binary_xml_is_named_not_guessed(tmp_path, monkeypatch):

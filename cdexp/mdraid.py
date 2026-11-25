@@ -99,12 +99,21 @@ class MdDisk(io.RawIOBase):
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
     """Open ``md:NAME1+NAME2[+...][#set]``: member disks by saved name, URL or path; ``#set`` picks one array when
     the members hold more than one."""
+    kept: list = []         # closed again if it does not open: on Windows an open file stays locked
+    try:
+        return _open_array(spec, resolve, open_disk, cache_dir, kept)
+    except BaseException:
+        for disk in kept:
+            disk.close()
+        raise
+
+
+def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     from .disk import volumes
 
     body = spec[len("md:"):]
     body, _, want = body.partition("#")
     member_fhs = []
-    kept = []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
         disk = open_disk(resolve(name), cache_dir=cache_dir)

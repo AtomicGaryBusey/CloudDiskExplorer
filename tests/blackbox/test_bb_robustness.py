@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -171,10 +172,12 @@ def test_a_truncated_image_is_not_read_as_other_data(cdexp, multi_fs, copy_of, t
         if not man.exists():
             continue
         import csv
-        for row in csv.DictReader(open(man, newline="", encoding="utf-8")):
+        with open(man, newline="", encoding="utf-8") as f:
+            found = list(csv.DictReader(f))
+        for row in found:
             if row["path"] in MANIFEST["files"]:
                 assert row["sha256"] == MANIFEST["files"][row["path"]], row
-                assert hashlib.sha256(open(row["output"], "rb").read()).hexdigest() == row["sha256"]
+                assert hashlib.sha256(Path(row["output"]).read_bytes()).hexdigest() == row["sha256"]
 
 
 def test_a_crafted_name_cannot_reach_the_terminal(cdexp, tmp_path):

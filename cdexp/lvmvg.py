@@ -81,6 +81,16 @@ class LvmDisk(io.RawIOBase):
 def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
     """Open ``vg:NAME1+NAME2[+...][#vg/lv]``: the disks/partitions holding a volume group's PVs, by saved name, URL
     or path. ``#vg/lv`` names the logical volume (``#lv`` when only one VG is present)."""
+    kept: list = []         # closed again if it does not open: on Windows an open file stays locked
+    try:
+        return _open_vg(spec, resolve, open_disk, cache_dir, kept)
+    except BaseException:
+        for disk in kept:
+            disk.close()
+        raise
+
+
+def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
     from dissect.volume.lvm import LVM2
 
     from .disk import volumes
@@ -91,7 +101,6 @@ def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
         want_vg, want_lv = "", selector
 
     groups: dict[str | None, list] = {}
-    kept = []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
