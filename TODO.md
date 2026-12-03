@@ -66,6 +66,11 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   each must decode to the size the index gives, so a wrong index is an error, never misplaced data. Not built: the
   carving test reads 1.9 of the archive's 2.4 GB anyway, so it helps single reads only.
   (Done 2026-12-03.) A stream's combined CRC is checked when the index is built, as bzip2 checks it.
+- **Remote reads: one thread pool per disk** (the Windows x86 session's second suggestion, 2026-12-03): a new
+  ThreadPoolExecutor per prefetch call gives new threads, so new thread-local sessions and new connections. With the
+  CA bundle loaded once (ed03563b) what is left is a TCP and TLS handshake per thread per call. To be timed on a real
+  remote read before it is built: a pool that outlives the call changes how a cancelled prefetch waits for the runs
+  already started (the `with` block waited for them before the claims were released).
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
   CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
   them are public at a stable URL is to be checked first.
@@ -493,8 +498,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
 - **The MCP server's eval round r1113 (2026-11-12, 18 runs, cdexp 754258e; scores/r1113/score-r1113.md section 5
   in its private eval data).** Done 2026-11-12: 2 (editing time), 3 (words beside an empty main text), 4 (an IE
-  row's local time with its UTC), 5 (`unread_bytes` on udf-history rows; fat-orphans, ext-deleted, f2fs-deleted and
-  reiserfs-deleted rows do not have it yet, and no test image has a UDF volume with recorded unread sectors), 6
+  row's local time with its UTC), 5 (`unread_bytes` on udf-history rows, and on every recovery analysis's rows from 5032cd39
+  the same day; no test image has a UDF volume with recorded unread sectors), 6
   (Dhcp 1007), 7 (`commit` in /api/info), 8 (an earlier file's cleared size). 1 (the notes master and the handout master are masters: checked on the real winter_storm.amr, read
   from the MCP session's cached pages with no network). None open.
 - **The MCP server's eval round r1112 (2026-11-12, 18 runs, cdexp cadfccb; details in the server's private eval
