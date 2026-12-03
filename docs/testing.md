@@ -137,6 +137,13 @@ holding them, or with `CDEXP_NETWORK_TESTS=1` fetched from the repository at a p
 against `tests/fixtures/aff4-reference.json` and kept in `CDEXP_AFF4_CACHE` (default: `cdexp-aff4-reference` in
 the temporary folder), 25 MB.
 
+Digital Corpora's two L01s of an iPhone (2012 National Gallery DC scenario) are taken the same way by
+`tests/test_l01.py::test_the_published_l01s_read_as_libewf_exports_them`: fetched with `CDEXP_NETWORK_TESTS=1`
+(37 MB, `CDEXP_L01_CACHE`), each checked by SHA-256, then every file's bytes and every folder compared with what
+libewf's `ewfexport -f files` wrote for them, through a digest of the sorted (path, SHA-256) lines kept in
+`tests/fixtures/l01-ngdc.json` (9,219 and 13,867 files). The fuller check against libewf's export itself, file by
+file, still runs where `tests/fixtures/get-l01-ngdc.sh` has made it.
+
 First run over HTTPS, on Windows 11 ARM64 from a home connection (1abbf1b9, 2026-12-03): the whole fetch (both
 archives' index, 14 image members and 40 pictures, each checked) 538 s, then each case 3 to 9 s; all seven passed
 with PhotoRec 7.3-WIP. By hand there, `cdexp carve "inner:https://cfreds-archive.nist.gov/FileCarvingTestReport/

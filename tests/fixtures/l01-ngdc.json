@@ -1,0 +1,23 @@
+{
+ "note": "Digital Corpora's 2012 National Gallery DC scenario, extra/tracy-phone-encase: two L01s EnCase 7.2.4.2 wrote of an iPhone (public). files_sha256 and folders_sha256 are the SHA-256 of the sorted lines 'path<TAB>SHA-256 of its bytes' and 'path' (one per line, '\\n' after each) of what libewf's ewfexport -f files wrote for each (Homebrew libewf 20140817 on macOS, 2026-12-03, its '\\x24' read back as '$'), paths from the export's top folder. tests/test_l01.py reads the L01s with cdexp and makes the same lines from its own reading.",
+ "l01s": {
+  "tracy-phone-2012-07-05-1640.L01": {
+   "url": "https://digitalcorpora.s3.amazonaws.com/corpora/scenarios/2012-ngdc/extra/tracy-phone-encase/tracy-phone-2012-07-05-1640.L01",
+   "size": 6807582,
+   "sha256": "38a8f72561a236f155ee8a395d421310949a1b3e2cc938a0f3ded448e78088a4",
+   "files": 9219,
+   "folders": 733,
+   "files_sha256": "fa3f92d286bd21ad25f3b034e51d8b3af8aa6cfa5d00d3ed92260f0d1628bbf9",
+   "folders_sha256": "b6b035e2e807c59d0ed835a8f606698ca6c99111f8cbcc49110bbcb6c1c1e047"
+  },
+  "Tracy-phone-2012-07-15-1316.L01": {
+   "url": "https://digitalcorpora.s3.amazonaws.com/corpora/scenarios/2012-ngdc/extra/tracy-phone-encase/Tracy-phone-2012-07-15-1316.L01",
+   "size": 30026769,
+   "sha256": "a14525b7ece67131d5943e1db5847cbb51513e384b49b7fa9921480530223f52",
+   "files": 13867,
+   "folders": 937,
+   "files_sha256": "cf66bd3c8609d9a0a20417f379ede7f45e12ca8da4d89305dd68c52f2f25b911",
+   "folders_sha256": "d4cf0847513aa470f4d3a7774d8e0d5e720303dcb1ddf110fce837bb80e6ced1"
+  }
+ }
+}

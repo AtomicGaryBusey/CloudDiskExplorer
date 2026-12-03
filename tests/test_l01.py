@@ -202,8 +202,61 @@ def test_segment_names_and_an_lx01_is_still_refused(env, tmp_path):
         cli.main(["info", str(path)])
 
 
+PUBLISHED = __import__("json").loads((Path(__file__).parent / "fixtures" / "l01-ngdc.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="session")
+def published_l01s():
+    """The two L01s fetched from Digital Corpora once per machine (37 MB, kept in CDEXP_L01_CACHE or cdexp-l01-ngdc
+    in the temporary folder), each checked by its SHA-256. The owner's choice, 2026-12-03: the real-L01 check ran
+    only where someone had fetched them and run libewf by hand."""
+    if os.environ.get("CDEXP_NETWORK_TESTS") != "1":
+        pytest.skip("Digital Corpora's two L01s: set CDEXP_NETWORK_TESTS=1 to fetch them (37 MB)")
+    import tempfile
+    import urllib.request
+
+    folder = Path(os.environ.get("CDEXP_L01_CACHE") or Path(tempfile.gettempdir()) / "cdexp-l01-ngdc")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, published in PUBLISHED["l01s"].items():
+        path = folder / name
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == published["sha256"]:
+            continue
+        with urllib.request.urlopen(published["url"], timeout=300) as response:
+            data = response.read()
+        assert hashlib.sha256(data).hexdigest() == published["sha256"], f"{name} is not the file published"
+        path.write_bytes(data)
+    return folder
+
+
+@pytest.mark.parametrize("name", sorted(PUBLISHED["l01s"]))
+def test_the_published_l01s_read_as_libewf_exports_them(name, published_l01s):
+    """Every file's bytes and every folder as libewf's ewfexport -f files wrote them, compared by a digest of the
+    sorted (path, SHA-256) lines (tests/fixtures/l01-ngdc.json), and every recorded MD5 matching."""
+    expected = PUBLISHED["l01s"][name]
+    with open(published_l01s / name, "rb") as fh:
+        disk = ewf.EwfDisk([fh], [name])
+        root, items, _ = disk.l01
+        paths, files, folders, hashed = [], [], [root], 0
+        for e in items:
+            paths.append(e.name if e.parent is None else f"{paths[e.parent]}/{e.name}")
+            if e.folder:
+                folders.append(f"{root}/{paths[-1]}")
+                continue
+            files.append(f"{root}/{paths[-1]}\t{hashlib.sha256(l01.EntryReader(disk, e).read()).hexdigest()}")
+            ok, _ = l01.verify(disk, e)
+            assert ok is not False, paths[-1]
+            hashed += ok is True
+        disk.close()
+    assert (len(files), len(folders)) == (expected["files"], expected["folders"])
+    assert hashlib.sha256("".join(f"{f}\n" for f in sorted(files)).encode()).hexdigest() == expected["files_sha256"]
+    assert hashlib.sha256("".join(f"{f}\n" for f in sorted(folders)).encode()).hexdigest() == \
+        expected["folders_sha256"]
+    assert (len(files), hashed) in ((9219, 108), (13867, 148))
+
+
 @pytest.mark.skipif(not (REAL / "oracle").is_dir(), reason="the Digital Corpora L01s and their ewfexport output "
-                    "are not in .cache/l01-ngdc: tests/fixtures/get-l01-ngdc.sh fetches them")
+                    "are not in .cache/l01-ngdc: tests/fixtures/get-l01-ngdc.sh fetches them (with CDEXP_NETWORK_TESTS=1 "
+                    "test_the_published_l01s_read_as_libewf_exports_them checks them without)")
 @pytest.mark.parametrize("name", ["tracy-phone-2012-07-05-1640.L01", "Tracy-phone-2012-07-15-1316.L01"])
 def test_the_real_l01s(name):
     disk = ewf.EwfDisk([open(REAL / name, "rb")], [name])

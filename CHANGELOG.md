@@ -6,6 +6,8 @@
 - With `CDEXP_NETWORK_TESTS=1`, `tests/test_aff4.py` fetches the AFF4 Canonical Reference Images from their GitHub
   repository at a pinned commit, each checked by its SHA-256, so its 9 reference tests run without a hand-made
   copy (owner's choice). One of them left two files open, unseen while it skipped; it closes them now.
+- The same for Digital Corpora's two L01s: fetched and checked by SHA-256, then every file and folder compared with
+  libewf's export of them through a digest kept in `tests/fixtures/l01-ngdc.json` (9,219 and 13,867 files).
 
 ### HTTPS: the CA bundle is loaded once per process (2026-12-03)
 - Every new HTTPS connection had urllib3 read requests' CA bundle again: about 0.3 s of CPU a connection with

@@ -73,7 +73,8 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   already started (the `with` block waited for them before the claims were released).
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set; the
   owner chose AFF4 and the L01s the same day): CDEXP_AFF4_REFERENCE's 9 tests done 2026-12-03 (fetched at a pinned
-  commit of github.com/aff4/ReferenceImages, each file's SHA-256 checked); the Digital Corpora L01s (2) next.
+  commit of github.com/aff4/ReferenceImages, each file's SHA-256 checked); the Digital Corpora L01s (2) done the same day
+  (fetched, then compared with libewf's export through a digest of its files' SHA-256s).
   CDEXP_AD1_LOCAL (2) and CDEXP_FTK_LOCAL (2) are sets made here, with no public URL.
 - (Done 2026-12-03, 20786464: feature `xfs-log-volume`.) The MCP server asked for a feature of its own for
   `xfs-log`'s `log_volume` (caf9494b declared none).
