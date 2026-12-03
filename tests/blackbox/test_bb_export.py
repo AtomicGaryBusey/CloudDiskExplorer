@@ -125,8 +125,10 @@ def test_a_missing_path_is_an_error(cdexp, multi_fs, tmp_path):
 def test_a_short_read_is_an_error_and_leaves_no_partial_file(cdexp, multi_fs, copy_of, tmp_path):
     """cli.md "cp" (Errors): a read that ends before the file's size (the image is cut short) is an error,
     `short read: only N of SIZE bytes could be read`; a copy that fails part way is deleted ("the partial copy was
-    removed"), so no file is left at the name without a manifest row; with any failure, `warning: N file(s)
-    failed` and status 1. The image copy is cut 100,000 bytes into /random-1M.bin's data on the ext4 volume,
+    removed"), so no file is left at the name; the failed file has a manifest row whose notes begin NOT EXPORTED,
+    with no size, hashes or output (the documented behaviour from 2026-12-02: before, it had no row, and this test
+    asserted that; amended by the developers when the requirement changed, see README "Amendments"); with any
+    failure, `warning: N file(s) failed` and status 1. The image copy is cut 100,000 bytes into /random-1M.bin's data on the ext4 volume,
     found here by searching for the file's first bytes (regenerated from make-images.sh's seed)."""
     from test_bb_listing import random_1m
     img = copy_of(multi_fs, "cut.img")
@@ -144,10 +146,13 @@ def test_a_short_read_is_an_error_and_leaves_no_partial_file(cdexp, multi_fs, co
     assert "short read" in r.err and "random-1M.bin" in r.err, r
     assert "failed" in r.err
     assert not (out / "random-1M.bin").exists()
-    got = rows(out) if (out / "cdexp-manifest.csv").exists() else []
-    assert "/random-1M.bin" not in {r_["path"] for r_ in got}
+    got = rows(out)
+    (failed,) = [r_ for r_ in got if r_["path"] == "/random-1M.bin"]
+    assert failed["notes"].startswith("NOT EXPORTED:") and "short read" in failed["notes"]
+    assert failed["sha256"] == failed["size"] == failed["output"] == ""
     for r_ in got:
-        assert r_["sha256"] == MANIFEST["files"][r_["path"]]
+        if r_ is not failed:
+            assert r_["sha256"] == MANIFEST["files"][r_["path"]]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="modes are POSIX")

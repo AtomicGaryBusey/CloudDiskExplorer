@@ -4016,7 +4016,9 @@ Behavior:
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
   point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
-  left at the name without a manifest row. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
+  left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
+  and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
+  [The manifest](#the-manifest)). The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
   file failed, Cloud Disk Explorer also prints `warning: N file(s) failed; see the messages above` and exits
   with status 1.
 - **Sparse output.** Runs of zeros of 64 KiB or more are left as holes in the output file instead of

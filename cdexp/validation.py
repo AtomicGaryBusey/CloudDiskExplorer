@@ -248,6 +248,10 @@ FUNCTIONS: list[Function] = [
                          "tests/test_regressions.py::test_a_renamed_export_says_why_in_the_manifest")),
             Requirement("export-5", "Stop before the destination disk fills",
                         "the export stops and says so", ("tests/test_archives.py::test_an_export_stops_before_it_fills_the_disk",)),
+            Requirement("export-6", "A file that could not be copied has a manifest row saying so",
+                        "its notes begin NOT EXPORTED with the reason; no size, hashes or output; the others' rows "
+                        "are whole",
+                        ("tests/test_cli.py::test_a_file_that_fails_to_export_has_a_manifest_row_saying_so",)),
         ),
         {"accuracy": "export-1 (the hash is recomputed by the test from the bytes written)"},
         ("efs-ciphertext", "cloud-placeholder"),

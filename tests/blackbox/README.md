@@ -32,6 +32,15 @@ written from the code or from the developers' own tests.
   edits (MS-VHDX).
 - Damaged inputs are made from copies; nothing in `tests/fixtures/` is changed.
 
+## Amendments
+
+Changes the developers made to this set after it was written, each because a published requirement or the
+documentation changed. They weaken its independence for the tests named, and are listed so a reviewer can see them.
+
+- 2026-12-03, `test_bb_export.py::test_a_short_read_is_an_error_and_leaves_no_partial_file`: a file that could not be
+  copied now has a manifest row noting `NOT EXPORTED` (cli.md, "The manifest", from 2026-12-02; requirement
+  export-6). The test asserted the earlier behaviour, that such a file has no row; it now asserts the row.
+
 ## Running
 
 ```sh

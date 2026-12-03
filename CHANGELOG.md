@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Validation: export-6, and the black-box export test follows the manifest's new rows (2026-12-03)
+- The full local CI at 314e1140 (3,896 passed, 1 failed; validation all met or partly met; the GUI sweep 437 of
+  437) found one test behind the change of 2026-12-02: the black-box set asserted that a file which failed to
+  copy has no manifest row. It now asserts the `NOT EXPORTED` row, listed under "Amendments" in
+  tests/blackbox/README.md (a developers' change to the independent set). Requirement export-6 says it, and
+  cli.md's `cp` errors paragraph.
+
 ### Local CI runs on Windows; README additions from the Windows proofread (2026-12-03)
 - `tools/ci.py` runs every step under the interpreter that runs it, instead of `ROOT/.venv/bin/python`, which a
   Windows venv does not have: its first Windows run died in its first step and left an empty run folder. A step
