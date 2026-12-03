@@ -224,6 +224,7 @@ def hfs_metadata(fh) -> int:
 _UFS_MAX_BYTES = 256 << 20    # of metadata fetched: past that, the walk reads the rest itself
 _UFS_MAX_GROUPS = 1 << 20     # cylinder groups considered; a crafted superblock could claim billions
 _UFS_MAX_INODES = 1 << 22    # inodes in use looked at; past that, the walk reads the rest itself
+_UFS_MAX_PER_GROUP = 1 << 22 # inodes a group may claim (`fs_ipg`): its bitmap is read whole
 _UFS_MAX_DIRECTORY = 64 << 20 # a directory larger than this (a crafted size) is left to the walk
 _UFS_DEV_BSIZE = 512
 
@@ -245,7 +246,7 @@ def ufs_metadata(fs) -> int:
 
     sb, fh = fs.sb, fs.fh
     ncg, ipg, inopb, fsize = sb.fs_ncg, sb.fs_ipg, sb.fs_inopb, sb.fs_fsize
-    if not (0 < ncg <= _UFS_MAX_GROUPS and 0 < ipg and 0 < inopb and 512 <= fsize <= 65536):
+    if not (0 < ncg <= _UFS_MAX_GROUPS and 0 < ipg <= _UFS_MAX_PER_GROUP and 0 < inopb and 512 <= fsize <= 65536):
         return 0
     budget = _UFS_MAX_BYTES
     asked = 0
@@ -280,6 +281,8 @@ def ufs_metadata(fs) -> int:
     if not 0 < first.cg_iusedoff <= sb.fs_cgsize:
         return asked
     header = first.cg_iusedoff + bitmap
+    if header > sb.fs_cgsize:   # the bitmap lies inside the group's header block
+        return asked
     fetched = fetch([(frag(_ffs.cgtod(fs, c)), header) for c in groups])
     # 3. the inode blocks holding inodes in use, from the bitmaps just fetched (one not fetched is not read here)
     block_bytes = inopb * fs.inode_size
@@ -295,6 +298,8 @@ def ufs_metadata(fs) -> int:
         for byte_at, byte in enumerate(bits):
             if not byte:
                 continue
+            if count >= _UFS_MAX_INODES:
+                break
             for bit in range(8):
                 index = byte_at * 8 + bit
                 if byte & (1 << bit) and index < ipg:

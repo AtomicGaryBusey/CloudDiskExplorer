@@ -308,3 +308,43 @@ def test_planner_bounds_a_crafted_superblock():
     disk.watching = True
     assert ufs_metadata(fs.fs) == 0
     assert disk.prefetched == [] and disk.reads == []
+
+
+class _Batches(_RemoteLike):
+    """Each prefetch call's ranges kept apart: the planner's batches."""
+
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.batches: list[list[tuple[int, int]]] = []
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        self.batches.append(list(ranges))
+        return super().prefetch_ranges(ranges, progress)
+
+
+def test_planner_bounds_inodes_within_a_group(monkeypatch):
+    """The cap on inodes in use is checked as a group's bitmap is read, not only between groups: one group can
+    claim millions. With the cap at 100, group 0's 704 inodes in use give at most 8 inode blocks of 16, not 44."""
+    from cdexp import planners
+
+    disk = _Batches(_image("ufs2-groups"))
+    fs = UfsFS(disk)
+    monkeypatch.setattr(planners, "_UFS_MAX_INODES", 100)
+    disk.batches.clear()
+    planners.ufs_metadata(fs.fs)
+    summary, bitmaps, inodes, *rest = disk.batches
+    assert len(bitmaps) == 2 and 1 <= len(inodes) <= 8
+
+
+def test_planner_leaves_an_implausible_group_to_the_walk():
+    """A superblock claiming more inodes per group than the planner reads a bitmap for: nothing fetched, nothing
+    read."""
+    from cdexp import planners
+
+    disk = _RemoteLike(_image("ufs2-groups"))
+    fs = UfsFS(disk)
+    disk.prefetched.clear()
+    fs.fs.sb.fs_ipg = planners._UFS_MAX_PER_GROUP + 1
+    disk.watching = True
+    assert planners.ufs_metadata(fs.fs) == 0
+    assert disk.prefetched == [] and disk.reads == []
