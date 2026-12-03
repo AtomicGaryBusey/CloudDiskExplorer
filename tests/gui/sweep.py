@@ -1247,7 +1247,7 @@ class Sweep:
         badge = page.locator(".titlebar .case-status")
         self.record("case", "the title bar says no case is open", badge.count() == 1 and
                     badge.inner_text() == "No case open", badge.inner_text() if badge.count() else "no badge")
-        folder = self.work / "sweep-case"
+        folder = self.work / f"sweep-case-{self.tag}"     # one per window size: each size's checks start empty
         self.cli("case", "open", str(folder), "--name", "sweep-case", "--authority", "test authority")
         try:
             page.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -1255,11 +1255,66 @@ class Sweep:
             self.shot(page, "case-open")
             text = badge.inner_text()
             self.record("case", "a case opened in a terminal shows on focus", text == "Case: sweep-case · recording", text)
+            self.case_notes(page, folder)
         finally:
             self.cli("case", "close")
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         page.wait_for_timeout(800)
         self.record("case", "and its close", badge.inner_text() == "No case open", badge.inner_text())
+        self.record("case", "and Notes leaves the title bar with it",
+                    page.locator(".titlebar").get_by_role("button", name="Notes").count() == 0)
+
+    def case_notes(self, page, folder: Path):
+        """Feature case-notes, with the case open: a note added in the Notes dialog, and a file bookmarked from its
+        right-click menu with its SHA-256, both lines in the record (`cdexp case notes --json`)."""
+        notes = page.locator(".titlebar").get_by_role("button", name="Notes")
+        self.record("case", "the title bar offers Notes while a case is open", notes.count() == 1)
+        if notes.count():
+            notes.click()
+            page.wait_for_timeout(600)
+            dialog = page.get_by_role("dialog", name="Case notes")
+            empty = "No notes or bookmarks" in dialog.inner_text() if dialog.count() else False
+            page.get_by_label("New note").fill("Sweep note: first look.\nSecond line.")
+            dialog.get_by_role("button", name="Add note").click()
+            page.wait_for_timeout(800)
+            items = dialog.get_by_role("listitem")
+            listed = items.count() == 1 and "Second line." in items.first.inner_text()
+            self.shot(page, "case-notes")
+            self.record("case", "a note added in the Notes dialog is listed", empty and listed,
+                        dialog.inner_text()[:300] if dialog.count() else "no dialog")
+            dialog.get_by_role("button", name="Close").click()
+            page.wait_for_timeout(300)
+        self.open_volume(page, "meta")
+        page.get_by_text("slack.bin", exact=True).first.click(button="right")
+        page.wait_for_timeout(400)
+        offered = "Bookmark…" in self.menu_items(page)
+        if offered:
+            page.get_by_role("menuitem", name="Bookmark…").click()
+            page.wait_for_timeout(500)
+            page.get_by_label("Bookmark note").fill("Sweep bookmark")
+            self.shot(page, "bookmark")
+            button = page.get_by_role("button", name="Bookmark", exact=True)
+            button.click()
+            page.wait_for_timeout(1500)
+        else:
+            page.keyboard.press("Escape")
+        lines = json.loads(self.cli("case", "notes", str(folder), "--json"))
+        marks = [line for line in lines if line["event"] == "bookmark"]
+        self.record("case", "a file's menu bookmarks it, with its SHA-256, in the record",
+                    offered and len(marks) == 1 and marks[0]["item"]["path"].endswith("/slack.bin")
+                    and len(marks[0]["item"].get("sha256", "")) == 64 and marks[0]["text"] == "Sweep bookmark",
+                    f"offered: {offered}; lines: {[(line['event'], line.get('text')) for line in lines]}")
+        # A dialog opened from a right-click menu is one assistive technology can see: Fluent's menu hides all
+        # else (aria-hidden) while it is open, and a dialog mounted then kept it (found with Bookmark…).
+        page.get_by_text("slack.bin", exact=True).first.click(button="right")
+        page.wait_for_timeout(400)
+        page.get_by_role("menuitem", name="Export…").click()
+        page.wait_for_timeout(800)
+        hidden = page.evaluate("[...document.querySelectorAll('[role=dialog]')].map(d => d.getAttribute('aria-hidden'))")
+        self.record("menus", "Export… from a file's menu opens a dialog not hidden from assistive technology",
+                    page.get_by_role("dialog").count() == 1, f"dialogs' aria-hidden: {hidden}")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
 
     def step_about(self, page):
         page.get_by_role("button", name="About").click()

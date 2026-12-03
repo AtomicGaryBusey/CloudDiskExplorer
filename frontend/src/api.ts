@@ -468,6 +468,26 @@ export type CaseStatus =
   | { open: false }
   | { open: true; name: string | null; authority: string | null; record: string };
 
+/** A note or bookmark line of the open case's record (feature case-notes): `cdexp case note` / `case bookmark`. */
+export interface CaseNoteLine {
+  seq: number;
+  event: "note" | "bookmark";
+  at: string;
+  examiner: string;
+  text?: string;
+  item?: {
+    disk: string;
+    volume: string;
+    fs: string | null;
+    path: string;
+    ref: number | string | null;
+    kind: string;
+    size: number;
+    deleted: boolean;
+    sha256?: string;
+  };
+}
+
 const TOKEN_KEY = "cdexp-token";
 
 function readToken(): string {
@@ -528,6 +548,18 @@ const volBase = (disk: string, volume: string) => `/api/disks/${enc(disk)}/volum
 export const api = {
   info: async () => (await call<ServerInfo>("GET", "/api/info")).data,
   caseStatus: async () => (await call<CaseStatus>("GET", "/api/case")).data,
+  caseNotes: async () => (await call<CaseNoteLine[]>("GET", "/api/case/notes")).data,
+  caseNote: async (text: string) => (await call<CaseNoteLine>("POST", "/api/case/note", { text })).data,
+  bookmark: async (disk: string, volume: string, entry: Entry, note: string, hash: boolean) =>
+    (
+      await call<CaseNoteLine>("POST", `${volBase(disk, volume)}/bookmark`, {
+        path: entry.path,
+        ref: entry.ref ?? null,
+        deleted: !!entry.deleted,
+        note: note || null,
+        hash,
+      })
+    ).data,
   disks: async () => (await call<DiskSummary[]>("GET", "/api/disks")).data,
   addDisk: async (name: string, url: string) => (await call<DiskSummary>("POST", "/api/disks", { name, url })).data,
   removeDisk: async (name: string) => (await call<unknown>("DELETE", `/api/disks/${enc(name)}`)).data,

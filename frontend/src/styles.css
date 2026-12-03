@@ -797,3 +797,17 @@ body {
     padding-right: 4px;
   }
 }
+
+/* The case's notes and bookmarks (CaseDialogs.tsx) */
+.case-note {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.case-note-head {
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
+}
+.case-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

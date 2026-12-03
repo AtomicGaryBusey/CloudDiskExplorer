@@ -35,6 +35,7 @@ import {
   ArrowRight20Regular,
   ArrowUp20Regular,
   Beaker20Regular,
+  Bookmark16Regular,
   Copy16Regular,
   Copy20Regular,
   DatabaseSearchRegular,
@@ -75,6 +76,8 @@ interface Props {
   onForward: () => void;
   onSelect: (entry: Entry | null) => void;
   onExport: (entries: Entry[]) => void;
+  /** Set while a case is open (GET /api/case): bookmarks go in its record, and there is nowhere else. */
+  onBookmark?: (entry: Entry) => void;
   onBuildIndex: () => void;
   onAnalyze: (kind: AnalysisKind) => void;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
@@ -253,6 +256,17 @@ export function FolderView(props: Props) {
         <MenuItem icon={<Copy16Regular />} onClick={() => copyPath(chosen)}>
           {chosen.length > 1 ? "Copy paths" : "Copy path"}
         </MenuItem>
+        {one && !one.stream && (
+          <MenuItem
+            icon={<Bookmark16Regular />}
+            disabled={!props.onBookmark}
+            title={props.onBookmark ? undefined : "Open a case first (cdexp case open DIR, in a terminal)"}
+            // after the menu has closed: a dialog mounted while it is open is left aria-hidden by its modalizer
+            onClick={() => window.setTimeout(() => props.onBookmark?.(one), 0)}
+          >
+            Bookmark…
+          </MenuItem>
+        )}
         {search && one && (
           <MenuItem
             icon={<FolderOpen16Regular />}

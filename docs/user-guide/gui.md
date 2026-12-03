@@ -712,6 +712,16 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
   rule when no reader is left. The snapshots stay.
 
+## Case notes and bookmarks
+
+While a case is open (`cdexp case open DIR`, in a terminal; the title bar says **Case: NAME · recording**), the
+title bar has **Notes**: it lists the case's notes and bookmarks, in the record's order, and **Add note** adds
+yours. In a folder, right-click one file or folder and choose **Bookmark…** to record it in the case: where it is
+and what it was (size, times), with your note, and for a file its SHA-256 if **Read the file and record its
+SHA-256** is ticked (the default). Each goes in the case's examination record as a line of its own, chained like
+every other, so a later change to it shows in `cdexp case verify`; `cdexp case notes` lists them in a terminal. With no
+case open, **Bookmark…** is greyed out and **Notes** is not shown: there is nowhere to record them.
+
 ## About Cloud Disk Explorer
 
 ![The About box](../screenshots/37-about.png)

@@ -25,6 +25,7 @@ import {
   HardDrive16Regular,
   Info16Regular,
   HardDriveRegular,
+  Notepad16Regular,
   Settings16Regular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
@@ -37,6 +38,7 @@ import { AwsPanel } from "./AwsPanel";
 import { GcpPanel } from "./GcpPanel";
 import { ResultsView, type ResultsTabState } from "./ResultsView";
 import { ActivitiesPane } from "./ActivitiesPane";
+import { BookmarkDialog, NotesDialog, type BookmarkRequest } from "./CaseDialogs";
 import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
 import { DiskOverview } from "./DiskOverview";
 import { ExplorerTree, type DiskState } from "./ExplorerTree";
@@ -137,6 +139,8 @@ function Explorer() {
   const [info, setInfo] = useState<ServerInfo | null>(null);
   // Whether a case is open: opened or closed in a terminal while the GUI runs, so asked again now and then.
   const [caseStatus, setCaseStatus] = useState<CaseStatus | null>(null);
+  const [bookmark, setBookmark] = useState<BookmarkRequest | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // A download of a file a hash-set job matched to a known-bad set waits for this question's answer (api.startDownload)
@@ -426,6 +430,17 @@ function Explorer() {
             </span>
           </Tooltip>
         )}
+        {caseStatus?.open && (
+          <Button
+            size="small"
+            appearance="transparent"
+            className="titlebar-button"
+            icon={<Notepad16Regular />}
+            onClick={() => setNotesOpen(true)}
+          >
+            Notes
+          </Button>
+        )}
         <Button
           size="small"
           appearance="transparent"
@@ -447,6 +462,13 @@ function Explorer() {
       </header>
       {aboutOpen && <AboutDialog info={info} onClose={() => setAboutOpen(false)} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} notify={notify} />}
+      <BookmarkDialog request={bookmark} onClose={() => setBookmark(null)} notify={notify} />
+      <NotesDialog
+        open={notesOpen}
+        caseName={caseStatus?.open ? caseStatus.name : null}
+        onClose={() => setNotesOpen(false)}
+        notify={notify}
+      />
       {knownBad && (
         <KnownBadDialog
           entry={knownBad.entry}
@@ -638,6 +660,7 @@ function Explorer() {
                       onForward={() => goForward(t.id)}
                       onSelect={(entry) => setSelection((s) => ({ ...s, [t.id]: entry }))}
                       onExport={(entries) => requestExport(t, entries)}
+                      onBookmark={caseStatus?.open ? (entry) => setBookmark({ disk: t.disk, volume: t.volume, entry }) : undefined}
                       onBuildIndex={() => buildIndex(t.disk, t.volume)}
                       onAnalyze={(kind) => requestAnalysis(t.disk, t.volume, kind)}
                       notify={notify}
