@@ -122,6 +122,9 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   GUI sweep 437 of 437 in headless Chromium. Its skips: Postgres (no server), the AFF4 and L01 network checks (they
   pass with CDEXP_NETWORK_TESTS=1), bsdtar (not installed), Windows-only, the zstandard package's 4 KiB boundary
   (3.14 decodes with compression.zstd), an AWS snapshot.
+- Again at 8e5943f5 (the UFS planner, case notes and bookmarks, Btrfs compression and subvolumes): suite 4,004
+  passed, 0 failed, the same 42 skips; validation the same; sweep 447 of 447, the case-notes checks included.
+  `tests/test_btrfs.py` 35 passed with Btrfs Zstandard decoded through 3.14's compression.zstd.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
   images read over HTTPS and graded as on macOS and Windows, with Ubuntu 24.04's PhotoRec 7.1 (`apt install
   testdisk`), older than macOS's 7.2 and Windows' 7.3-WIP.
