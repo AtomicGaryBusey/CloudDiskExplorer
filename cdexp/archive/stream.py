@@ -1143,6 +1143,15 @@ class IndexedXz(io.RawIOBase):
             if plain:
                 table.append((start, padded, unpadded, plain, total, header))
                 total += plain
+            else:
+                # taken at its word, a block the index calls empty would hide what it holds (a commit security
+                # review, 2026-12-03): decoded once; liblzma holds it to the index's sizes at its end
+                one = _Spliced(header, self.fh, start, padded, _xz_tail(header, unpadded, 0))
+                try:
+                    if Decompressed(one, 0, None, FACTORIES["xz"]).read(1):
+                        raise ValueError("an xz block the index calls empty holds data")
+                except ArchiveError as exc:
+                    raise ValueError(str(exc)) from None
         self.blocks, self._streams, self._size = table, streams, total
         self._offsets = [b[4] for b in table]
 
@@ -1244,9 +1253,9 @@ class IndexedXz(io.RawIOBase):
 #
 # A Zstandard file may hold many frames (pzstd writes one per job, the seekable format one per few MiB, and
 # `cat a.zst b.zst` two); a frame is decoded by itself. Frames are found by walking their block headers without
-# decompressing, and each frame's size is the one its header gives, or found once by decoding it. A header that
-# lies is an error, never misplaced data: libzstd refuses a frame that decodes past it, and one that ends short of
-# it gives a read too short. A file of one frame (what
+# decompressing, and each frame's size is the one its header gives, or found once by decoding it. A frame read to
+# that size is read on to its end, so its checksum is checked and a header that lies is an error, never misplaced
+# data. A frame whose header gives no data is decoded once to show that it holds none. A file of one frame (what
 # `zstd` writes, -T included) gains nothing and is read in one pass, as before. Skippable frames are passed over,
 # as zstd passes over them.
 
@@ -1349,6 +1358,14 @@ class IndexedZstd(io.RawIOBase):
             if size:
                 table.append((start, length, size, total))
                 total += size
+            else:
+                # taken at its word, a frame declared empty would hide what it holds (a commit security review,
+                # 2026-12-03): decoded once
+                try:
+                    if Decompressed(_Spliced(b"", self.fh, start, length, b""), 0, None, FACTORIES["zstd"]).read(1):
+                        raise ValueError("a Zstandard frame declared empty holds data")
+                except ArchiveError as exc:
+                    raise ValueError(str(exc)) from None
         self.frames, self._size = table, total
         self._starts_at = {start for start, _, _ in frames}
         self._offsets = [f[3] for f in table]
@@ -1436,8 +1453,10 @@ class IndexedZstd(io.RawIOBase):
             out.append(piece)
             self.pos += len(piece)
             want -= len(piece)
-            # (no check that the frame ends at that size, as IndexedXz makes: libzstd itself refuses a frame that
-            # decodes past the size its header gives, measured with such a check and without it, 2026-12-03)
+            if self.pos == offset + size and dec.read(1):
+                # read on to the frame's end, so its content checksum is checked too (stopping at the size the header
+                # gives left the checksum unread: a commit security review, 2026-12-03)
+                raise ArchiveError("corrupt compressed data: a Zstandard frame holds more than its header says")
         return b"".join(out)
 
     def readinto(self, buffer):

@@ -145,3 +145,46 @@ def test_a_tar_zst_over_the_threshold_lists_and_reads_its_members_through_the_in
         for name in reversed(list(files)):
             with fs.open(members[name]) as member:
                 assert member.read() == files[name]
+
+
+def test_a_frame_declared_empty_is_decoded_and_its_checksum_checked():
+    """A commit security review, 2026-12-03. A frame whose header says it holds nothing was left out unread, so
+    what it held was hidden without a word; and a read that stopped at a frame's size left its content checksum
+    unread. Both are errors now, as the one-pass reader's are."""
+    data = _data(41)
+    pieces = [data[i:i + 200_000] for i in range(0, len(data), 200_000)]
+    framed = [zstandard.ZstdCompressor(write_checksum=True).compress(p) for p in pieces]
+    hiding = bytearray(framed[1])
+    at = 5 if hiding[4] & 0x20 else 6
+    struct.pack_into("<I", hiding, at, 0)                 # "this frame holds nothing"
+    packed = b"".join([framed[0], bytes(hiding), *framed[2:]])
+    indexed = IndexedZstd(io.BytesIO(packed))
+    with pytest.raises(ArchiveError):
+        indexed.seek(0)
+        indexed.read()
+    bad_sum = bytearray(framed[0])
+    bad_sum[-1] ^= 0x01                                   # the first frame's content checksum
+    packed = b"".join([bytes(bad_sum), *framed[1:]])
+    indexed = IndexedZstd(io.BytesIO(packed))
+    indexed.seek(0)
+    with pytest.raises(ArchiveError, match="corrupt compressed data"):
+        indexed.read(len(pieces[0]))                      # exactly the first frame
+
+
+def test_a_read_that_ends_at_a_frames_size_still_checks_its_checksum():
+    """Where a frame's checksum starts on a boundary of the input fed to the decoder, a read that stopped at the
+    frame's size never fed it: the checksum went unchecked (a commit security review, 2026-12-03). Made here with
+    raw blocks, so the boundary is exact: header 9 bytes, two blocks, checksum from byte 8192, and a wrong one."""
+    if streams._Zstd().std is not None:
+        pytest.skip("the boundary is that of the zstandard package's 4 KiB feeding")
+    first, second = bytes(range(256)) * 15 + b"x" * 160, b"y" * 4177           # 4000 and 4177 bytes
+    header = b"\x28\xb5\x2f\xfd" + bytes([0xA4]) + struct.pack("<I", len(first) + len(second))
+    block = lambda body, last: (len(body) << 3 | last).to_bytes(3, "little") + body     # noqa: E731 (raw block)
+    frame = header + block(first, 0) + block(second, 1)
+    assert len(frame) == 8192
+    frame += b"\xde\xad\xbe\xef"                          # not the checksum of the data
+    rest = zstandard.ZstdCompressor(write_checksum=True).compress(b"z" * 1000)
+    indexed = IndexedZstd(io.BytesIO(frame + rest))
+    indexed.seek(0)
+    with pytest.raises(ArchiveError, match="corrupt compressed data"):
+        indexed.read(len(first) + len(second))

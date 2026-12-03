@@ -7,6 +7,10 @@
   frames: each is found by walking its block headers, and a read decodes only its own. Skippable frames are passed
   over, as zstd passes over them (the one-pass reader stopped at the first one and called the rest trailing data,
   so a frame after one was not read). A file of one frame, what `zstd` writes, is read in one pass as before.
+- A commit security review of both: a block or frame whose index or header gives no data was left out unread, so
+  what it held was hidden; and a read that stopped at a frame's size could leave its checksum unread (where the
+  checksum started on a 4 KiB boundary of the input). Such a block or frame is decoded once and must hold nothing,
+  and a read reaching a frame's end reads on to it, so the checksum is checked.
 
 ### xz read by its blocks (2026-12-03)
 - A member late in a large `.tar.xz` (8 MiB and more) was reached by decompressing everything before it, every

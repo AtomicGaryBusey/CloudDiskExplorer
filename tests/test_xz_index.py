@@ -241,3 +241,37 @@ def test_the_archive_check_reads_every_block_and_names_a_stream_without_checks(t
         rows = {r["path"]: r for r in check(fs)}
     assert rows["(xz stream)"]["status"] == status and rows["(xz stream)"]["size"] == len(tarred)
     assert [r["status"] for p, r in rows.items() if p.endswith("a.bin")] == ["unchecked"]   # tar keeps no sum
+
+
+def test_a_block_the_index_calls_empty_is_decoded_not_left_out():
+    """A commit security review, 2026-12-03: a block whose index record gives 0 bytes was left out unread, so
+    what it held was hidden without a word. It is decoded once; one that holds data is an error."""
+    data = _data(43)
+    pieces = [data[i:i + 200_000] for i in range(0, len(data), 200_000)]
+    packed = multi_block(pieces)
+
+    def edit(index):                                      # the second record's decompressed size, to 0
+        at = 2
+        for _ in range(3):                                # past the first record's two numbers and the second's first
+            while index[at] & 0x80:
+                at += 1
+            at += 1
+        end = at
+        while index[end] & 0x80:
+            end += 1
+        index[at:end + 1] = b"\x00"
+
+    size = (struct.unpack("<I", packed[-8:-4])[0] + 1) * 4
+    index = bytearray(packed[-12 - size:-12])
+    edit(index)
+    body = bytes(index[:-4]).rstrip(b"\x00")           # the old padding (the last record's size is not 0)
+    body += b"\x00" * (-len(body) % 4)
+    new_index = body + struct.pack("<I", zlib.crc32(body))
+    backward = struct.pack("<I", len(new_index) // 4 - 1)
+    flags = packed[6:8]
+    footer = struct.pack("<I", zlib.crc32(backward + flags)) + backward + flags + b"YZ"
+    hiding = packed[:-12 - size] + new_index + footer
+    indexed = IndexedXz(io.BytesIO(hiding))
+    with pytest.raises(ArchiveError):
+        indexed.seek(0)
+        indexed.read()
