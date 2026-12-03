@@ -12,6 +12,8 @@
   rebuilt from parity, and `info` says so. Before, it stopped on a KeyError, or listed folders as unreadable.
 - A RAID6 with two members missing is read too: their data is rebuilt from P and Q as Linux does (GF(2^8)),
   checked with every pair of a 4-member array missing.
+- SNIA DDF arrays (the on-disk format of hardware RAID controllers) are assembled from their members named in
+  `md:`; checked on a RAID5 mdadm made with `--metadata=ddf`, a member missing too.
 
 ### Btrfs: files inside subvolumes listed (2026-12-03)
 - The listing stopped at every subvolume: each numbers its own inodes from 256, and cdexp took a subvolume's root

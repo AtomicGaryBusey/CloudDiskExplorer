@@ -35,6 +35,22 @@ def is_md(fh: BinaryIO) -> bool:
         return False
 
 
+DDF_MAGIC = b"\xde\x11\xde\x11"
+
+
+def is_ddf(fh: BinaryIO) -> bool:
+    """True if the volume's last sector holds a SNIA DDF anchor header (the on-disk RAID format of hardware
+    controllers, and of mdadm --metadata=ddf)."""
+    try:
+        size = fh.seek(0, io.SEEK_END)
+        if size < 512:
+            return False
+        fh.seek(size - 512)
+        return fh.read(4) == DDF_MAGIC
+    except (OSError, ValueError):
+        return False
+
+
 def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
     """(set name, RAID level, member count) for an MD member, for the listing, or None if it cannot be read."""
     from dissect.volume.md.md import MDPhysicalDisk
@@ -135,7 +151,8 @@ class MdDisk(io.RawIOBase):
         rebuilt = "" if not short or self.level not in (4, 5, 6) else \
             "; a missing member's data rebuilt from parity" if short == 1 else \
             "; the missing members' data rebuilt from P and Q parity" if self.level == 6 and short == 2 else ""
-        return f"Linux MD RAID array {self.name!r} ({kind}, {self.present} of {self.total} members present{rebuilt})"
+        return f"{getattr(self, 'format', 'Linux MD RAID')} array {self.name!r} ({kind}, {self.present} of " \
+               f"{self.total} members present{rebuilt})"
 
 
 # dissect.volume's RAID4/5/6 and RAID10 streams read `length` (all that is still wanted) from each member where
@@ -333,18 +350,30 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         found = None
         for vol in volumes(disk, detect=False):
             if is_md(vol.fh):
-                found = vol.fh
+                found = ("md", vol.fh)
+                break
+            if is_ddf(vol.fh):
+                found = ("ddf", vol.fh)
                 break
         if found is None:
-            raise MdError(f"{name} has no MD RAID member")
+            raise MdError(f"{name} has no MD RAID or DDF member")
         member_fhs.append(found)
     if not member_fhs:
         raise MdError("no member disks given")
-
-    from dissect.volume.md.md import MD
+    kinds = {kind for kind, _ in member_fhs}
+    if len(kinds) > 1:
+        raise MdError("the members mix MD RAID and DDF: name the members of one array")
+    ddf = kinds == {"ddf"}
 
     try:
-        md = MD(member_fhs)
+        if ddf:
+            from dissect.volume.ddf.ddf import DDF
+
+            md = DDF([fh for _, fh in member_fhs])
+        else:
+            from dissect.volume.md.md import MD
+
+            md = MD([fh for _, fh in member_fhs])
     except Exception as exc:
         raise MdError(str(exc)) from exc
     arrays = [(cfg, vd) for cfg in md.configurations for vd in cfg.virtual_disks]
@@ -356,7 +385,8 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         names = ", ".join(v.name for _, v in arrays) or "none"
         raise MdError(f"the members hold {len(arrays)} arrays ({names}); choose one with md:...#NAME")
     cfg, vd = arrays[0]
-    vd.size = array_size(vd)
+    if not ddf:                 # DDF's size is its virtual disk record's own
+        vd.size = array_size(vd)
     try:
         stream = vd.open()
     except Exception as exc:
@@ -364,6 +394,7 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     if stream is None:
         raise MdError(f"{vd.name}: {_LEVEL_NAMES.get(vd.level, f'level {vd.level}')} is not supported for reading")
     disk = MdDisk(md, stream, vd.name, vd.level, len(cfg.physical_disks), vd.num_disks)
+    disk.format = "SNIA DDF" if ddf else "Linux MD RAID"
     disk._kept = kept
     disk._stats_source = first_disk
     return disk

@@ -244,3 +244,41 @@ def test_the_raid6_field_is_linuxs():
 
     assert mdraid._GF_EXP[8] == 0x1D and mdraid._GF_EXP[255] == 1
     assert all(mdraid._gf_mul(a, mdraid._gf_inv(a)) == 1 for a in range(1, 256))
+
+
+@pytest.mark.parametrize("missing", [None, 0, 2])
+def test_a_ddf_array_reads_as_linux_reads_it(env, capsys, missing):
+    """SNIA DDF, the on-disk format of hardware RAID controllers (made by mdadm --metadata=ddf under Linux,
+    make-ddf.sh): `md:` takes its members too, assembled by dissect.volume's DDF reader. Every file of the RAID5's
+    ext4 reads as Linux read it, also with a member missing (rebuilt from parity)."""
+    import hashlib
+
+    members = [n for n in range(3) if n != missing]
+    paths = []
+    for n in members:
+        out = env / f"ddf-{n}.img"
+        with gzip.open(FIXTURES / f"ddf-raid5-{n}.img.gz", "rb") as src, open(out, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        paths.append(str(out))
+    spec = "md:" + "+".join(paths)
+    cli.main(["info", spec])
+    said = capsys.readouterr().out
+    assert "SNIA DDF array 'vol5' (RAID5, " in said
+    assert "size:     67108864 " in said         # the virtual disk record's size, not MD's member-based one
+    assert ("2 of 3 members present; a missing member's data rebuilt from parity" in said) == (missing is not None)
+    out = env / "out"
+    cli.main(["cp", spec, "/", "-r", "-o", str(out)])
+    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
+    linux = {path[2:]: digest for digest, path in
+             (line.split(" ", 1) for line in (FIXTURES / "ddf-fs-files.txt").read_text().splitlines())}
+    assert got == linux
+
+
+def test_members_of_md_and_ddf_together_are_refused(env):
+    spec = _fs_spec(env, "raid1").split("+")[0]
+    ddf = env / "ddf-0.img"
+    with gzip.open(FIXTURES / "ddf-raid5-0.img.gz", "rb") as src, open(ddf, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with pytest.raises(SystemExit, match="mix MD RAID and DDF"):
+        cli.open_any(f"{spec}+{ddf}")

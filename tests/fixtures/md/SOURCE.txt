@@ -22,3 +22,9 @@ these files): RAID5 of 3 members, RAID1 of 2, RAID0 of 2, RAID6 of 4 and RAID10 
 64 KiB chunks), each holding
 the same ext4 file system copied block for block onto the array. md-fs-files.txt is what Linux's ext4 read back
 from each array: every file's SHA-256. First-party (the project's own), under the project's licence.
+
+A SNIA DDF array (ddf-raid5-{0,1,2}.img.gz, ddf-fs-files.txt), 2026-12-03
+--------------------------------------------------------------------------
+
+Made the same way by make-ddf.sh: mdadm --metadata=ddf (with mdmon) under Linux 6.1 in QEMU, a container over 3
+members of 64 MiB holding one RAID5 virtual disk, which holds the same ext4. ddf-fs-files.txt is what Linux read.

@@ -1096,6 +1096,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     lib/raid6/recov.c does: every pair of the 4 checked.) Prefetch planner for arrays (MdDisk.prefetch_ranges is a no-op):
     measured 2026-12-03, not built: indexing the 14 MiB RAID5 fixture over HTTP at 50 ms a request took 14 requests
     in 1.2 s, the remote disks' 1 MiB read-ahead already holding the metadata. Look again with a large array.
+    (Done 2026-12-03, the owner's pick: SNIA DDF arrays assembled from `md:` members, dissect.volume.ddf; a RAID5
+    mdadm made with --metadata=ddf under QEMU reads every file as Linux does, a member missing too.)
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
     parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
