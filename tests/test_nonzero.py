@@ -686,3 +686,50 @@ def test_a_volume_past_the_end_of_its_image_file_still_says_the_read_ended_early
         assert found[-1]["read_ended_early"] and found[-1]["scanned_to"] == 8 << 20
     finally:
         disk.close()
+
+
+@pytest.mark.parametrize("fixture", ["ntfs-meta.img.gz", "linux-ext4.img.gz"])
+def test_live_gives_no_live_files_data_as_in_no_file_on_ntfs_and_ext(env, tmp_path, capsys, fixture):
+    """--live was checked on FAT only (the MCP server's note, 2026-11-12: try NTFS, ext). Checked by content, not by
+    the extent table it is built from: every live file is exported, and none of its 512-byte blocks (but ones of a
+    single repeated byte, which anything may hold) is found in what the map says is in no live file."""
+    import gzip
+    import hashlib
+    from pathlib import Path
+
+    image = tmp_path / fixture[:-3]
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / fixture).read_bytes()))
+    cli.main(["nonzero-map", "--live", "--min-run", "512", "--granularity", "512", "--format", "json", str(image)])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows and all(r["live_bytes"] is not None for r in rows)
+    holes = [tuple(map(int, part.split("+"))) for r in rows for part in (r["not_live"] or "").split(";") if part]
+    out = tmp_path / "live"
+    cli.main(["cp", "-r", "-o", str(out), str(image), "/"])
+    capsys.readouterr()
+    blocks = set()
+    for path in out.rglob("*"):
+        if path.is_file() and path.name != "cdexp-manifest.csv":
+            data = path.read_bytes()
+            for at in range(0, len(data), 512):
+                block = data[at:at + 512].ljust(512, b"\0")    # a last part as ext stores it: zeros after
+                if block.count(block[:1]) != 512:
+                    blocks.add(hashlib.sha256(block).digest())
+    assert blocks
+    disk = cli.open_any(str(image))
+    try:
+        volume = cli.get_volume(disk, "0")
+        found = []
+        for offset, length in holes:
+            volume.fh.seek(offset)
+            data = volume.fh.read(length)
+            first = -offset % 512
+            for at in range(first, len(data) - 511, 512):
+                if hashlib.sha256(data[at:at + 512]).digest() in blocks:
+                    found.append(offset + at)
+        if fixture.startswith("ntfs"):
+            # NTFS's backup boot sector, the volume's last, repeats $Boot's first sector and is in no file
+            assert volume.size - 512 in found
+            found.remove(volume.size - 512)
+        assert not found, f"live files' blocks given as in no live file, at {found[:5]}"
+    finally:
+        disk.close()

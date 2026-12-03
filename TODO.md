@@ -511,7 +511,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   (13cc012: the pairing was right, the fragment held the search; said in `state`), 4 (042e5a5: summary `kinds`), 5
   (45a14df: `inode_names`, and a cleared size is null). Also its three later asks: used bytes (diff-root with
   root=/ already gives them), `X-Cdexp-Kind` and `X-Cdexp-Link` on download (3570b56), `nonzero-map --live`
-  (167368b; checked on FAT only: try NTFS, ext and APFS). All done (TODO caught up 2026-11-20): 6. XP prefetch
+  (167368b; FAT, and NTFS and ext4 checked by content 2026-12-03; APFS gives no file's place, so
+  --live says so there). All done (TODO caught up 2026-11-20): 6. XP prefetch
   executable_path null for programs run from the CD (680fa33: no CD path is recorded, so the note says the program
   was likely started from another volume; checked 2026-11-20 on the Hacking Case, CAIN25B45.EXE and CUTE3032.EXE).
   7. .ppt previews start with the slide master's placeholder text (2ff1dda, 38da9a0, b184dd8); a 35 MB .docx gives
