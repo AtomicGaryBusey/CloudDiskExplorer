@@ -68,17 +68,29 @@ def test_ntfs_deleted_entry_and_stream(multi_fs_image, range_server, tmp_path):
 
 
 @pytest.mark.parametrize("fs_type", ["ext", "xfs", "ntfs"])
-def test_planner_index_matches_plain_walk(fs_type, multi_fs_image, range_server, tmp_path):
-    """A prefetch planner may only change speed, never the result."""
+def test_planner_index_matches_plain_walk(fs_type, multi_fs_image, range_server, tmp_path, monkeypatch):
+    """A prefetch planner may only change speed, never the result. On ext and XFS the index is compared with a plain
+    directory walk; NTFS has no walk (its index comes from the MFT), so there it is compared with the index built
+    with its planner, the MFT prefetch, turned off (until 2026-12-03 this case only skipped, which left
+    validation's listing-2 partly met on every platform: found by the Linux ARM64 session)."""
     disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES[fs_type])
     index.build_index(volume, disk, tmp_path / "planned.sqlite", log=lambda *_: None)
     planned = {(r["path"], r["kind"], r["size"]) for r in index.open_index(tmp_path / "planned.sqlite").walk("/")
                if not r["deleted"] and not r["path"].startswith("/$")}
 
-    walked_index = index.Index(tmp_path / "walked.sqlite")
-    root = volume.fs.get("/") if fs_type != "ntfs" else None
     if fs_type == "ntfs":
-        pytest.skip("NTFS has no directory-walk builder to compare against (the MFT is the source)")
+        asked = []
+        real = index._mft_prefetch_ranges
+        monkeypatch.setattr(index, "_mft_prefetch_ranges", lambda *a, **k: asked.append(real(*a, **k)) or [])
+        disk2, volume2 = _open(range_server, multi_fs_image, tmp_path / "again", VOLUMES[fs_type])
+        index.build_index(volume2, disk2, tmp_path / "unplanned.sqlite", log=lambda *_: None)
+        unplanned = {(r["path"], r["kind"], r["size"]) for r in index.open_index(tmp_path / "unplanned.sqlite").walk("/")
+                     if not r["deleted"] and not r["path"].startswith("/$")}
+        assert asked and any(asked[0])      # the planner had ranges to fetch, and this build fetched none of them
+        assert planned == unplanned and planned
+        return
+    walked_index = index.Index(tmp_path / "walked.sqlite")
+    root = volume.fs.get("/")
     index._walk(root, walked_index, lambda *_: None, kind_of=index._generic_kind if fs_type == "xfs" else index._ext_kind)
     walked_index._finish({})
     walked = {(r["path"], r["kind"], r["size"]) for r in index.open_index(tmp_path / "walked.sqlite").walk("/")
