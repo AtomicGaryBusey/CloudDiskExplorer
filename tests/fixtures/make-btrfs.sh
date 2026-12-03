@@ -43,6 +43,9 @@ mkdir -p "$sn/@/etc" "$sn/.snapshots/1/snapshot/etc"
 printf 'now\n' > "$sn/@/etc/hostname"
 printf 'before\n' > "$sn/.snapshots/1/snapshot/etc/hostname"
 printf 'top level\n' > "$sn/top.txt"
+# a folder of @ named as cdexp names a subvolume no folder leads to: it must not merge with the real one
+mkdir -p "$sn/@/(subvolume 5)"
+printf 'planted\n' > "$sn/@/(subvolume 5)/planted.txt"
 mkfs.btrfs -f --rootdir "$sn" --subvol default:@ --subvol ro:.snapshots/1/snapshot "$img" >/dev/null
 gzip -9 -n -c "$img" > /out/btrfs-snapper.img.gz
 echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz, btrfs-zstd.img.gz, btrfs-subvols.img.gz and btrfs-snapper.img.gz"

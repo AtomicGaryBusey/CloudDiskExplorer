@@ -259,6 +259,7 @@ class BtrfsFS:
             return out
         self.readonly: set[int] = set()
         self.deleted_subvolumes: set[int] = set()
+        taken = {e.path for e in out if e.path.count("/") == 1}
         for oid, readonly, refs in self.subvolume_items():
             if readonly:
                 self.readonly.add(oid)
@@ -267,6 +268,12 @@ class BtrfsFS:
             if oid in self.subvolume_paths:
                 continue
             name = f"({'deleted ' if refs == 0 else ''}subvolume {oid})"
+            if f"/{name}" in taken:                 # a real folder of that name (it can be planted): never merged
+                wanted, n = name, 2
+                while f"/{name}" in taken:
+                    name, n = f"{wanted} #{n}", n + 1
+                self.problems.append(f"/{wanted}: a folder of the volume has that name; subvolume {oid} is listed at "
+                                     f"/{name}")
             path = f"/{name}"
             try:
                 node = self.fs.open_subvolume(oid).root
@@ -279,6 +286,7 @@ class BtrfsFS:
                 self.problems.append(f"{path}: not listed ({exc})")
                 continue
             out.append(entry)
+            taken.add(path)
             self._by_ref[entry.ref] = entry
             self._inodes[entry.ref] = node
             self.subvolume_paths[oid] = path

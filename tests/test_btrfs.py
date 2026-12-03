@@ -373,16 +373,21 @@ def test_an_lzo_segment_longer_than_a_sector_compresses_to_is_refused_undecoded(
 def test_subvolumes_no_folder_leads_to_are_listed_as_their_own():
     """As openSUSE's snapper lays a disk out: the default subvolume is @, so the walk from it never reaches the top
     level (5), nor the read-only snapshot under the top level's .snapshots, which holds an earlier state. Each
-    subvolume no folder leads to is listed under /(subvolume ID); one met again inside another is listed once."""
+    subvolume no folder leads to is listed under /(subvolume ID); one met again inside another is listed once. A real
+    folder of @ named "(subvolume 5)" (it can be planted) keeps its own contents: the subvolume is listed beside it,
+    at "/(subvolume 5) #2", and the listing says why."""
     fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
     got = {e.path: e for e in fs.entries()}
-    assert not fs.problems
+    top = "/(subvolume 5) #2"
+    assert fs.problems == [f"/(subvolume 5): a folder of the volume has that name; subvolume 5 is listed at {top}"]
     assert fs.open(got["/etc/hostname"]).read() == b"now\n"
-    assert fs.open(got["/(subvolume 5)/top.txt"]).read() == b"top level\n"
-    assert fs.open(got["/(subvolume 5)/.snapshots/1/snapshot/etc/hostname"]).read() == b"before\n"
-    assert got["/(subvolume 5)/@"].kind == "dir" and not any(p.startswith("/(subvolume 5)/@/") for p in got)
+    assert fs.open(got["/(subvolume 5)/planted.txt"]).read() == b"planted\n"
+    assert not any(p.startswith("/(subvolume 5)/") and p != "/(subvolume 5)/planted.txt" for p in got)
+    assert fs.open(got[f"{top}/top.txt"]).read() == b"top level\n"
+    assert fs.open(got[f"{top}/.snapshots/1/snapshot/etc/hostname"]).read() == b"before\n"
+    assert got[f"{top}/@"].kind == "dir" and not any(p.startswith(f"{top}/@/") for p in got)
     assert not any(e.deleted for e in got.values())
-    assert fs.subvolume_paths == {256: "/", 5: "/(subvolume 5)", 257: "/(subvolume 5)/.snapshots/1/snapshot"}
+    assert fs.subvolume_paths == {256: "/", 5: top, 257: f"{top}/.snapshots/1/snapshot"}
     assert fs.readonly == {257}
     assert fs.describe() == "Btrfs file system (default subvolume 256; 2 other subvolumes, 1 read-only)"
 
