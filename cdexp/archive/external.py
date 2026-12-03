@@ -22,21 +22,38 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from . import ArchiveError
 
 COPY = 4 << 20
 
 
+MIN_SECONDS = 30.0              # the least an external tool is given
+INPUT_RATE = 2 << 20            # bytes of archive a second it is expected to get through, at the very least
+OUTPUT_RATE = 4 << 20           # bytes of the member a second it is expected to write, at the very least
+
+
 def _deadline(fs) -> float:
-    """Seconds an external tool may take: generous (2 MiB/s of archive, at least 30 seconds), but bounded, since a
-    crafted archive can send a decoder into a loop that never ends."""
+    """Seconds an external tool may go without writing anything: generous (2 MiB/s of archive, at least 30
+    seconds), but bounded, since a crafted archive can send a decoder into a loop that never ends."""
     try:
         fs.fh.seek(0, 2)
         size = fs.fh.tell()
     except Exception:
         size = 0
-    return max(30.0, size / (2 << 20))
+    return max(MIN_SECONDS, size / INPUT_RATE)
+
+
+def _limits(fs, member) -> tuple[float, float]:
+    """(seconds it may go without output, seconds it may take in all). The work of unpacking a member goes with the
+    member's size, not the archive's: a 594 kB RAR 7 archive holds a 4.4 GB member, which unrar writes in 47 s on
+    one machine and under 30 on another (Windows 11 x64 and ARM64, 2026-12-03), so the archive's size alone stopped
+    a correct tool. While output keeps coming the tool goes on, up to the time the member's size allows on top of
+    the archive's; one that stops writing for the archive's time is stopped. Its output is bounded by the member's
+    size already (_run stops it past that), so the work is bounded either way."""
+    quiet = _deadline(fs)
+    return quiet, quiet + max(0, getattr(member, "size", 0) or 0) / OUTPUT_RATE
 
 
 def _pattern(name: str) -> str:
@@ -281,12 +298,15 @@ def _run(tool: str, command: list, fs, member, feed=None):
         raise
     too_much, failed = [], []
 
+    progress = [time.monotonic()]               # when the tool last wrote something
+
     def drain():
         total = 0
         while True:
             block = proc.stdout.read1(COPY)
             if not block:
                 break
+            progress[0] = time.monotonic()
             total += len(block)
             if total > member.size:
                 too_much.append(total)
@@ -312,8 +332,17 @@ def _run(tool: str, command: list, fs, member, feed=None):
         threads.append(threading.Thread(target=pump, daemon=True))
     for thread in threads:
         thread.start()
+    quiet, in_all = _limits(fs, member)
+    started = time.monotonic()
     try:
-        code = proc.wait(timeout=_deadline(fs))
+        while True:
+            try:
+                code = proc.wait(timeout=min(1.0, quiet))
+                break
+            except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                if now - progress[0] > quiet or now - started > in_all:
+                    raise
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()

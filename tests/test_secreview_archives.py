@@ -807,3 +807,31 @@ def test_a_tar_cut_short_after_a_member_is_reported_not_raised():
         fs = open_archive(io.BytesIO(first + tail))
         assert [m.stored for m in _bounded(fs.members, 5)] == ["first.txt"], tail[:4]
         assert any("listing stopped" in p for p in fs.problems), (tail[:4], fs.problems)
+
+
+def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it_stalls(monkeypatch):
+    """The time an external tool got went with the archive's size alone: a 594 kB RAR 7 archive gave unrar 30 s
+    to write a 4.4 GB member, which takes 47 s on one machine (Windows 11 x64, 2026-12-03: a correct tool stopped).
+    A tool that keeps writing goes on, for as long as the member's size allows; one that writes nothing for the
+    archive's time is stopped; and one that trickles past the member's time is stopped too."""
+    import time
+
+    from cdexp.archive import Member
+
+    monkeypatch.setattr(external, "MIN_SECONDS", 1.5)
+    fs = type("FS", (), {"fh": io.BytesIO(b"x" * 10), "kind": "rar", "volumes": None})()
+    steady = "import sys,time\nfor _ in range(12):\n    sys.stdout.buffer.write(b'x'*1000); sys.stdout.flush(); time.sleep(0.25)\n"
+    big = Member(stored="a", kind="file", size=12_000, ref=1)
+    monkeypatch.setattr(external, "OUTPUT_RATE", 1000)      # 12,000 bytes: 12 s more than the archive's 1.5 s
+    code, out, message = external._run("tool", [sys.executable, "-c", steady], fs, big)
+    out.seek(0)
+    assert code == 0 and out.read() == b"x" * 12_000        # 3 s of steady output: past 1.5 s, and not stopped
+    out.close()
+    silent = "import time\ntime.sleep(30)\n"
+    began = time.monotonic()
+    with pytest.raises(ArchiveError, match="did not finish in time"):
+        external._run("tool", [sys.executable, "-c", silent], fs, big)
+    assert time.monotonic() - began < 8                     # stopped for writing nothing, not at the member's time
+    monkeypatch.setattr(external, "OUTPUT_RATE", 12_000)    # the member's time: 1 s on top of 1.5 s
+    with pytest.raises(ArchiveError, match="did not finish in time"):
+        external._run("tool", [sys.executable, "-c", steady], fs, big)

@@ -18,8 +18,11 @@ import pytest
 
 from cdexp import carve, cli, validation
 
-PHOTOREC = shutil.which("photorec") or os.environ.get("CDEXP_PHOTOREC")
-needs_photorec = pytest.mark.skipif(not PHOTOREC, reason="PhotoRec is not installed (brew install testdisk)")
+# as cdexp finds it (carve.photorec): CDEXP_PHOTOREC, `photorec`, or `photorec_win` (TestDisk's Windows build; with
+# only `photorec` looked for here, every PhotoRec test skipped on Windows with it installed, 2026-12-03)
+PHOTOREC = os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec") or shutil.which("photorec_win")
+needs_photorec = pytest.mark.skipif(not PHOTOREC, reason="PhotoRec is not installed (TestDisk: brew install testdisk, "
+                                                         "apt install testdisk, winget install CGSecurity.TestDisk)")
 SECTOR = 512
 
 

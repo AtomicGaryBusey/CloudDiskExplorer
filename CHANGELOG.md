@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archives: an external tool's time goes with the member's size (2026-12-03)
+- The time bsdtar, 7-Zip or unrar is given went with the archive's size alone, so a small archive holding a large
+  member stopped a correct tool: the 594 kB RAR 7 fixture's 4.4 GB member takes unrar 47 s on Windows 11 x64, and
+  it was stopped at 30 ("unrar did not finish in time"). A tool that keeps writing now goes on, for the time the
+  member's size allows on top of the archive's; one that writes nothing for the archive's time is stopped, as
+  before. Its output was already held to the member's size. Found by the first x64 run of the Windows x86 session.
+- tests/test_carve.py looks for `photorec_win` as cdexp does: with TestDisk installed on Windows every PhotoRec
+  test skipped.
+
 ### reproduce: ten probes of analyses and volume metadata (2026-12-03)
 - `cdexp reproduce` also runs `volinfo`, `check-volume`, `check-times`, `nonzero-map`, `ext-deleted`, `ext-journal`,
   `xfs-deleted` and `xfs-log` on the test images (29 probes, were 19: listings, exports and image checks only).
