@@ -281,8 +281,9 @@ hit included; see item 3 below.)
 ILAC G19:06/2022 read in full and mapped (validation done elsewhere lets a lab verify instead of validate; its list
 of validation characteristics goes into each report; the examination record should be hash-chained).
 UK and ENFSI guidance read in full and mapped: FSR-G-218, the FSR Code of Practice v2, FSR-C-118, ENFSI QCC-VAL-002,
-the ENFSI evaluative reporting guideline, ENFSI-BPM-FIT-01. To do from them: check cdexp's labels and messages for
-wording that states an inference as fact (C-118 15.2), and false positive and negative rates per function.
+the ENFSI evaluative reporting guideline, ENFSI-BPM-FIT-01. To do from them: (done 2026-12-03 for every analysis's column
+names and a search of the messages, docs/forensics/wording-audit.md: none states an inference as fact; not every
+sentence read) check cdexp's labels and messages for wording that states an inference as fact (C-118 15.2), and false positive and negative rates per function (open).
 ISO/IEC 27041 read in full (2026-11-22) and mapped: publish each function's requirements with its tests (5.8.3),
 state each reader's limits of operation (5.5.1), and say the tests are the developers' own (7.2).
 ISO/IEC 27042 read in full (2026-11-22) and mapped: check every analysis output names its source (5.1), and that no
