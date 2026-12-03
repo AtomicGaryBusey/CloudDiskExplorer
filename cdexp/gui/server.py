@@ -2749,12 +2749,31 @@ def launch_browser(app: App, opener=None, delete_after: float = LAUNCH_FILE_SECO
     return path
 
 
-def _stop_at_stdin_eof(server) -> None:
-    """--exit-on-stdin-eof: a parent that holds our stdin open as a pipe stops us by closing it, or by dying, even
-    by SIGKILL (macOS has no PR_SET_PDEATHSIG). Whatever is written to stdin is read and ignored."""
+def _detach_stdin() -> int:
+    """Take the parent's stdin pipe away from file descriptor 0 for the watcher alone, and put the null device there.
+
+    A child cdexp starts while the GUI runs (git for the build stamp, bsdtar, PhotoRec, az, ...) inherits fd 0
+    unless told otherwise. On Windows, a child probing an inherited pipe handle blocks while the watcher's read on
+    that same pipe is pending: `git status` hung GET /api/info until the pipe closed (found on Windows 11 ARM64,
+    2026-12-02). With the null device on fd 0 no child, library code's included, can inherit the pipe. The
+    watcher's copy is not inheritable (os.dup). Returns that copy's descriptor."""
+    watched = os.dup(0)
+    null = os.open(os.devnull, os.O_RDONLY)
     try:
-        while sys.stdin.buffer.read1(65536):
-            pass
+        os.dup2(null, 0)    # on Windows the C runtime also sets the process's standard input handle (SetStdHandle)
+    finally:
+        os.close(null)
+    return watched
+
+
+def _stop_at_stdin_eof(server, watched: int) -> None:
+    """--exit-on-stdin-eof: a parent that holds our stdin open as a pipe stops us by closing it, or by dying, even
+    by SIGKILL (macOS has no PR_SET_PDEATHSIG). Whatever is written to stdin is read and ignored. `watched` is the
+    pipe's descriptor from _detach_stdin."""
+    try:
+        with open(watched, "rb", buffering=0) as pipe:
+            while pipe.read(65536):
+                pass
     except (OSError, ValueError):
         pass
     print("cdexp gui: stdin closed; stopping", file=sys.stderr, flush=True)
@@ -2772,7 +2791,8 @@ def run(args) -> None:
         threading.Thread(target=launch_browser, args=(app,), daemon=True).start()
     print("Press Ctrl+C to stop.", file=sys.stderr, flush=True)
     if getattr(args, "exit_on_stdin_eof", False):
-        threading.Thread(target=_stop_at_stdin_eof, args=(server,), name="cdexp-stdin-watch", daemon=True).start()
+        threading.Thread(target=_stop_at_stdin_eof, args=(server, _detach_stdin()), name="cdexp-stdin-watch",
+                         daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

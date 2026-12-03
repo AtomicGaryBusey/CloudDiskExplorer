@@ -2,7 +2,7 @@ asn1crypto==1.5.1 \
     --hash=sha256:13ae38502be632115abf8a24cbe5f4da52e3b5231990aff31123c805306ccb9c \
     --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
     # via dissect-apfs
-awscrt==0.38.0 \
+awscrt==0.38.0 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:03a7ae10f93dbe54fe7af76507932538508dc3156e74576de826cfa80f40b862 \
     --hash=sha256:0ac76b3945278a92ee86482fe973e5cd353526f7e3be3ee50db67953f778a058 \
     --hash=sha256:10ae47af49a4972c6b8e4783d7fb47e288a1e36c26a960244ad6ee19438a3c35 \
@@ -606,7 +606,7 @@ idna==3.20 \
     --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44 \
     --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
     # via requests
-indexed-gzip==1.10.3 \
+indexed-gzip==1.10.3 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:03f268528af69774787467733014dc30bca12fbdad9cbeaf67cc9368db9ac102 \
     --hash=sha256:0668d4f54ae903771d8fbf7fcf64e4125cd42379255895642b5dfd594740bca7 \
     --hash=sha256:0c4115129309a3b57da18abd990739723f0ab8f15e4eb12bee726c95d236e91b \
@@ -813,7 +813,7 @@ libpff-python==20261030 \
     --hash=sha256:fe7ed18eee696eed1fb402505406995a6f73567c1572a88491e78b9be2c9e05f \
     --hash=sha256:fec0f9d21ce23d3514b54f879573a1165642d9a723efe99bc087c6c46682d09c
     # via clouddiskexplorer (pyproject.toml)
-lzfse==0.4.2.post1 \
+lzfse==0.4.2.post1 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:01c8c607196cf10671fe0d138d64866b6090c98e105c0c777444c30bc586ac0f \
     --hash=sha256:0237ac89bfad61e47e72dfbb1435cb2d22eb36fcb0259730adb9368eeb84e719 \
     --hash=sha256:06b70ec976affceee30a23d3aa5977a13de13d964e9c1cf2085835facc004740 \
@@ -910,7 +910,7 @@ psycopg==3.3.9 \
     --hash=sha256:87c1d85c3e0e88e811d3c0b3808f947bd967c6faf34af6cd86fd021f77793d6c \
     --hash=sha256:d2d7d04a1ce6dab4f5b27316bea3b52585cafa2f2d631e5b09dd69823f5c26f6
     # via clouddiskexplorer (pyproject.toml)
-psycopg-binary==3.3.9 ; implementation_name != 'pypy' \
+psycopg-binary==3.3.9 ; (implementation_name != 'pypy' and platform_machine != 'ARM64') or (implementation_name != 'pypy' and sys_platform != 'win32') \
     --hash=sha256:0793764fac48b5f0bf4d7154e38c60def4fa0cce16caa60b737f770bd29016ac \
     --hash=sha256:08689018e9169ca8e6769f5b3f2ce748442bda95b5f1ec260995a8ff63e6d6a4 \
     --hash=sha256:0953c1b94c73f97efce5b8fb1dad85cf5e4085b94902e439e27e6805ebc8be99 \

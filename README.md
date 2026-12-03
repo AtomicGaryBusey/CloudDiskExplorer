@@ -395,7 +395,9 @@ over automatically on first run.
 
 For casework, install a numbered release: its tag and checksum file are signed, its lock file pins every
 dependency by hash, and its notes say which validated functions changed since the last release
-([docs/releasing.md](docs/releasing.md) says how to check one).
+([docs/releasing.md](docs/releasing.md) says how to check one). On Windows on Arm the lock leaves out four optional packages that
+have no wheel there, and what they add: `aws login` credentials, LZFSE-compressed DMGs, saved gzip seek points
+and a bundled libpq ([docs/platforms.md](docs/platforms.md)).
 
 ```sh
 uv pip install -e .                       # or: pip install -e .

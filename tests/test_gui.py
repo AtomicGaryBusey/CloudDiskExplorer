@@ -716,6 +716,33 @@ def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
             pipe.close()                    # unclosed, two ResourceWarnings (Windows run of a18774b3)
 
 
+def test_exit_on_stdin_eof_children_do_not_inherit_the_pipe():
+    """With --exit-on-stdin-eof, a child cdexp starts gets the null device as stdin, not the parent's pipe: on Windows
+    a child probing the inherited pipe blocks while the watcher reads it (`git status` hung GET /api/info, Windows
+    11 ARM64, 2026-12-02). Checked in a process of its own, whose stdin is a pipe: the child reports what its fd 0
+    is, before and after the detach, and the watcher's copy still reads the pipe to its end."""
+    import subprocess
+    import sys
+
+    script = r"""
+import os, stat, subprocess, sys
+from cdexp.gui.server import _detach_stdin
+probe = [sys.executable, "-I", "-c", "import os, stat; print(stat.S_ISFIFO(os.fstat(0).st_mode))"]
+before = subprocess.run(probe, capture_output=True, text=True).stdout.strip()
+watched = _detach_stdin()
+after = subprocess.run(probe, capture_output=True, text=True).stdout.strip()
+with open(watched, "rb", buffering=0) as pipe:
+    got = b""
+    while chunk := pipe.read(65536):
+        got += chunk
+print(before, after, got.decode(), os.get_inheritable(0))
+"""
+    done = subprocess.run([sys.executable, "-I", "-c", script], input="the parent's line", capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["True", "False", "the", "parent's", "line", "True"]
+
+
 def _files_holding(root, *needles):
     """Files under `root` whose bytes contain any of `needles`."""
     from pathlib import Path

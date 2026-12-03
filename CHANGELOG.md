@@ -2,6 +2,22 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### `gui --exit-on-stdin-eof`: children no longer get the parent's pipe (2026-12-02)
+- With `--exit-on-stdin-eof`, the watcher keeps its own copy of the stdin pipe and file descriptor 0 becomes the
+  null device, so no process cdexp starts (git, bsdtar, PhotoRec, az, ...) inherits the pipe. On Windows a child
+  probing that pipe blocked while the watcher's read was pending: `git status`, run for the build stamp, kept
+  GET /api/info from answering until the pipe closed, so the MCP server, which passes the flag, could not start
+  cdexp. `checkout_dirty` also gives git the null device itself. A test checks a child's stdin before and after
+  (it fails without the change, on macOS too). Found on Windows 11 ARM64.
+
+### Windows on Arm: the locks install from wheels alone (2026-12-02)
+- `awscrt` (`[aws]`), `lzfse` (`[apple]`), `indexed-gzip` (`[gzip]`) and `psycopg-binary` (`[postgres]`) have no
+  Windows ARM64 wheel, and `pip install --require-hashes -r requirements.lock` failed there building them. Their
+  requirements now skip Windows on Arm, where `[aws]` installs plain `boto3` and `[postgres]` plain `psycopg`. Left
+  out there: `aws login` credentials, LZFSE-compressed DMGs, saved gzip seek points and a bundled libpq
+  (docs/platforms.md). A binary-only dry run of both locks for Windows ARM64 and x64 succeeds; the earlier lock
+  stopped at `awscrt`. No other pin changed.
+
 ### Installs on Windows on Arm: `cryptography` 51.0.0 (2026-12-02)
 - `requirements.lock` and `requirements-test.lock` pin `cryptography` 51.0.0, was 50.0.2. 50.0.2 has no Windows
   ARM64 wheel, so installing from the locks there built it from source and failed; 51.0.0 has one. Nothing else in

@@ -38,12 +38,18 @@ dependencies = [
 # checks no chunk checksum; docs/forensics/parser-sources.md, "EWF").
 # playwright, pillow: the GUI sweep in a headless browser (tests/gui/sweep.py); its Chromium once with
 # `python -m playwright install chromium`.
-dev = ["pytest>=8", "yara-x>=1.21", "boto3[crt]>=1.34", "lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1", "zstandard>=0.22", "indexed_gzip>=1.8",
-       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13", "psycopg[binary]>=3.2"]
+dev = ["pytest>=8", "yara-x>=1.21", "boto3>=1.34", "boto3[crt]>=1.34; sys_platform != 'win32' or platform_machine != 'ARM64'",
+       "lzfse>=0.4; sys_platform != 'win32' or platform_machine != 'ARM64'", "libfshfs-python>=20240501",
+       "dissect.apfs>=1.1", "zstandard>=0.22", "indexed_gzip>=1.8; sys_platform != 'win32' or platform_machine != 'ARM64'",
+       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13", "psycopg>=3.2",
+       "psycopg[binary]>=3.2; sys_platform != 'win32' or platform_machine != 'ARM64'"]
+# Windows on Arm (win32 and ARM64): awscrt, lzfse, indexed_gzip and psycopg-binary have no wheel for it, and would
+# be built from source (lzfse's build fails there). So `aws login` credentials, LZFSE-compressed DMGs, saved gzip
+# seek points and a bundled libpq are not installed there (docs/platforms.md).
 # AWS: EBS snapshots through the EBS direct APIs (`pip install "CloudDiskExplorer[aws]"`).
-aws = ["boto3[crt]>=1.34"]
+aws = ["boto3>=1.34", "boto3[crt]>=1.34; sys_platform != 'win32' or platform_machine != 'ARM64'"]
 # Apple disk images and file systems: LZFSE-compressed DMGs, HFS+ (libfshfs), APFS (dissect.apfs).
-apple = ["lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1"]
+apple = ["lzfse>=0.4; sys_platform != 'win32' or platform_machine != 'ARM64'", "libfshfs-python>=20240501", "dissect.apfs>=1.1"]
 # YARA scanning (`cdexp yara`): YARA-X, VirusTotal's YARA engine.
 yara = ["yara-x>=1.21"]
 # Outlook mail stores (`cdexp mail`): libpff, native code, run in a separate process.
@@ -51,9 +57,9 @@ mail = ["libpff-python>=20240000"]
 # Zstandard archives (.tar.zst, .zst, zstd members of zip and 7z) on Python before 3.14.
 zstd = ["zstandard>=0.22"]
 # Large .tar.gz and .gz: seek points saved in the cache, so a reopened archive is not decompressed again.
-gzip = ["indexed_gzip>=1.8"]
+gzip = ["indexed_gzip>=1.8; sys_platform != 'win32' or platform_machine != 'ARM64'"]
 # Hash sets in PostgreSQL, shared by several machines or agents (`cdexp hashsets import`).
-postgres = ["psycopg[binary]>=3.2"]
+postgres = ["psycopg>=3.2", "psycopg[binary]>=3.2; sys_platform != 'win32' or platform_machine != 'ARM64'"]
 
 [project.scripts]
 CloudDiskExplorer = "cdexp.cli:launcher"

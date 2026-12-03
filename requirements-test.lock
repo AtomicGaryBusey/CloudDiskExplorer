@@ -4,7 +4,7 @@ asn1crypto==1.5.1 \
     # via
     #   -c requirements.lock
     #   dissect-apfs
-awscrt==0.38.0 \
+awscrt==0.38.0 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:03a7ae10f93dbe54fe7af76507932538508dc3156e74576de826cfa80f40b862 \
     --hash=sha256:0ac76b3945278a92ee86482fe973e5cd353526f7e3be3ee50db67953f778a058 \
     --hash=sha256:10ae47af49a4972c6b8e4783d7fb47e288a1e36c26a960244ad6ee19438a3c35 \
@@ -761,7 +761,7 @@ idna==3.20 \
     # via
     #   -c requirements.lock
     #   requests
-indexed-gzip==1.10.3 \
+indexed-gzip==1.10.3 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:03f268528af69774787467733014dc30bca12fbdad9cbeaf67cc9368db9ac102 \
     --hash=sha256:0668d4f54ae903771d8fbf7fcf64e4125cd42379255895642b5dfd594740bca7 \
     --hash=sha256:0c4115129309a3b57da18abd990739723f0ab8f15e4eb12bee726c95d236e91b \
@@ -983,7 +983,7 @@ libpff-python==20261030 \
     # via
     #   -c requirements.lock
     #   clouddiskexplorer (pyproject.toml)
-lzfse==0.4.2.post1 \
+lzfse==0.4.2.post1 ; platform_machine != 'ARM64' or sys_platform != 'win32' \
     --hash=sha256:01c8c607196cf10671fe0d138d64866b6090c98e105c0c777444c30bc586ac0f \
     --hash=sha256:0237ac89bfad61e47e72dfbb1435cb2d22eb36fcb0259730adb9368eeb84e719 \
     --hash=sha256:06b70ec976affceee30a23d3aa5977a13de13d964e9c1cf2085835facc004740 \
@@ -1277,7 +1277,7 @@ psycopg==3.3.9 \
     # via
     #   -c requirements.lock
     #   clouddiskexplorer (pyproject.toml)
-psycopg-binary==3.3.9 ; implementation_name != 'pypy' \
+psycopg-binary==3.3.9 ; (implementation_name != 'pypy' and platform_machine != 'ARM64') or (implementation_name != 'pypy' and sys_platform != 'win32') \
     --hash=sha256:0793764fac48b5f0bf4d7154e38c60def4fa0cce16caa60b737f770bd29016ac \
     --hash=sha256:08689018e9169ca8e6769f5b3f2ce748442bda95b5f1ec260995a8ff63e6d6a4 \
     --hash=sha256:0953c1b94c73f97efce5b8fb1dad85cf5e4085b94902e439e27e6805ebc8be99 \
