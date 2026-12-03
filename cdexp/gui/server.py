@@ -55,7 +55,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["case-notes", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -1069,6 +1069,67 @@ class App:
                 if row["kind"] == "file" and not item.get("stream"):   # a stream result is not the file's contents
                     item.update(files.file_type(volume, row))
 
+    # -- the examiner's notes and bookmarks, in the open case's record (cdexp case note / bookmark / notes) --------
+
+    @staticmethod
+    def _case_call(call, *args):
+        """case.py's refusals (no case open, an empty or too long note) as API errors."""
+        from .. import case
+
+        try:
+            return call(*args)
+        except SystemExit as exc:
+            message = str(exc.code)
+            raise ApiError(409 if case.current(cli.CONFIG) is None else 400, message,
+                           "no_case" if case.current(cli.CONFIG) is None else "bad_note") from None
+        except (OSError, ValueError) as exc:
+            raise ApiError(500, f"the examination record was not written: {exc}", "record_failed") from None
+
+    def case_note(self, body: dict) -> dict:
+        from .. import case
+
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise ApiError(400, "text must be a string", "bad_note")
+        return self._case_call(case.add_note, cli.CONFIG, text)
+
+    def bookmark(self, name, label, body: dict) -> dict:
+        """Bookmark one entry (body: path or ref, as the entry route takes them; note; hash) in the open case."""
+        from .. import case
+
+        if case.current(cli.CONFIG) is None:      # before reading the evidence: a bookmark needs somewhere to go
+            raise ApiError(409, "no case is open (cdexp case open DIR, in a terminal)", "no_case")
+        note = body.get("note")
+        if note is not None and not isinstance(note, str):
+            raise ApiError(400, "note must be a string", "bad_note")
+        query = {"path": body.get("path", "/"), "ref": None if body.get("ref") is None else str(body.get("ref")),
+                 "deleted": "1" if body.get("deleted") else ""}
+        state = self.volume(name, label)
+        path, ref = _sequence_ref(state, query)
+        with state.index_lock:
+            index = state.require_index()
+            row = resolve_entry(index, path, ref, deleted=query["deleted"] == "1")
+            fs_type = index.meta().get("fs_type")
+        if row is None:
+            raise self._not_found(state, query.get("path"))
+        sha256 = None
+        if body.get("hash"):
+            if row["kind"] != "file":
+                raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
+            with fs_locked(state):
+                sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+        item = case.bookmark_item(name, label, fs_type, row, sha256)
+        return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None)
+
+    def case_notes(self) -> list:
+        from .. import case
+
+        state = case.current(cli.CONFIG)
+        if state is None:
+            raise ApiError(409, "no case is open (cdexp case open DIR, in a terminal)", "no_case")
+        path = Path(state["dir"]) / case.RECORD
+        return case.noted(Path(state["dir"])) if path.is_file() else []
+
     def entry(self, name, label, query):
         state = self.volume(name, label)
         zone = _zone_of(state)   # before index_lock: resolving takes it too
@@ -1756,7 +1817,8 @@ def _azure_module():
 # The examination record (cdexp/case.py) of a GUI session: what reads or exports evidence, and what changes state.
 # Browsing (ls, find, entry, metadata), polling and the tickets before a download are not recorded; the download is.
 _RECORDED_GETS = {"download", "bytes", "raw", "registry", "accounts", "network", "system", "usb"}
-_NOT_RECORDED_POSTS = {"download-ticket", "raw-ticket", "result-ticket"}
+_NOT_RECORDED_POSTS = {"download-ticket", "raw-ticket", "result-ticket",
+                       "note", "bookmark"}   # these two write their own line (case.add_note, case.add_bookmark)
 _SECRET_BODIES = {"unlock", "unlock-image", "storage-key"}    # a password or key in the body: its fields not recorded
 
 
@@ -2195,6 +2257,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"open": False})
                 return self._json(200, {"open": True, "name": state.get("name"), "authority": state.get("authority"),
                                         "record": str(Path(state["dir"]) / case.RECORD)})
+            case ("POST", "case", "note"):
+                return self._json(201, app.case_note(self._body()))
+            case ("GET", "case", "notes"):
+                return self._json(200, app.case_notes())
+            case ("POST", "disks", name, "volumes", label, "bookmark"):
+                return self._json(201, app.bookmark(name, label, self._body()))
             case ("GET", "limits"):
                 # the limitations register of this build (standards item 6); caps=1 adds every reader's MAX_* bound
                 from .. import limits

@@ -6,7 +6,9 @@
 - `cdexp case note TEXT` adds the examiner's own note to the open case's examination record, and
   `cdexp case bookmark DISK PATH [--note TEXT] [--hash]` a bookmark of one entry: where it is (disk, volume, path,
   reference) and what it was (kind, size, deleted, its times, and with `--hash` its SHA-256). Both are chained like
-  every line, so a note changed later shows in `case verify`; `cdexp case notes` lists them. The GUI's part follows.
+  every line, so a note changed later shows in `case verify`; `cdexp case notes` lists them. The same through the
+  API (feature `case-notes`): `POST /api/case/note`, `POST .../bookmark`, `GET /api/case/notes`. The GUI's
+  buttons follow.
 
 ### UFS: inodes and folders prefetched before the walk (2026-12-03)
 - A UFS1/UFS2 volume on a remote disk now fetches its inodes in use and its folders' blocks in four parallel

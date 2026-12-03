@@ -831,6 +831,48 @@ def test_the_gui_says_whether_a_case_is_open(server, env):
     assert server.json("GET", "/api/case") == {"open": False}
 
 
+def test_notes_and_bookmarks_through_the_api(server, env, fat_image):
+    """POST /api/case/note, POST .../bookmark and GET /api/case/notes (feature case-notes): the same lines as
+    `cdexp case note` and `case bookmark`, each written once (no `gui` line beside it), and refused with no case
+    open, before the evidence is read."""
+    import hashlib
+
+    from cdexp import case
+
+    assert "case-notes" in server.json("GET", "/api/info")["features"]
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    big = next(row for row in server.json("GET", vol_url("t", label, "ls", path="/")) if row["name"].lower() == "big.bin")
+    for method, url, body in (("POST", "/api/case/note", {"text": "x"}), ("GET", "/api/case/notes", None),
+                              ("POST", vol_url("t", label, "bookmark"), {"path": big["path"]})):
+        assert server.json(method, url, body, expect=409)["code"] == "no_case"
+
+    folder = env / "case-api"
+    case.open_case(cli.CONFIG, folder, "api-case", None)
+    server.json("POST", "/api/case/note", {"text": "First look at the stick."}, expect=201)
+    assert server.json("POST", "/api/case/note", {"text": " "}, expect=400)["code"] == "bad_note"
+    assert server.json("POST", "/api/case/note", {"text": 5}, expect=400)["code"] == "bad_note"
+    written = server.json("POST", vol_url("t", label, "bookmark"),
+                          {"path": big["path"], "ref": big["ref"], "note": "the big one", "hash": True}, expect=201)
+    response, data = server.request("GET", vol_url("t", label, "download", path=big["path"]))
+    want = hashlib.sha256(data).hexdigest()
+    assert written["item"]["sha256"] == want and written["item"]["path"] == big["path"]
+    assert written["item"]["disk"] == "t" and written["item"]["volume"] == label and written["text"] == "the big one"
+    assert server.json("POST", vol_url("t", label, "bookmark"), {"path": "/", "hash": True},
+                       expect=400)["code"] == "not_a_file"
+    assert server.json("POST", vol_url("t", label, "bookmark"), {"path": "/nope"}, expect=404)
+
+    noted = server.json("GET", "/api/case/notes")
+    assert [(line["event"], line.get("text")) for line in noted] == [("note", "First look at the stick."),
+                                                                     ("bookmark", "the big one")]
+    time.sleep(0.3)      # a gui line is written after its response: none must come
+    lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    assert not [line for line in lines if line["event"] == "gui" and line["action"].split()[-1] in ("note", "bookmark")]
+    assert case.verify(folder)["problems"] == []
+
+
 def test_an_open_case_records_what_the_gui_reads_and_exports(server, env, fat_image):
     """The examination record (cdexp/case.py) of a GUI session: downloads, exports and state changes are lines of
     the case's record; browsing is not; an unlock's password is never written."""
