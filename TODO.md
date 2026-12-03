@@ -1092,7 +1092,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     the XOR of the others'; with any of the RAID5's members missing, every file reads as Linux read it. Two missing
     are refused when opened. RAID6 of 4 and RAID10 of 4 added to the fixtures, both read as Linux reads them, and
     a RAID6 one member short rebuilt from P. Then a RAID6 two members short, rebuilt from P and Q as
-    lib/raid6/recov.c does: every pair of the 4 checked.)
+    lib/raid6/recov.c does: every pair of the 4 checked.) Prefetch planner for arrays (MdDisk.prefetch_ranges is a no-op):
+    measured 2026-12-03, not built: indexing the 14 MiB RAID5 fixture over HTTP at 50 ms a request took 14 requests
+    in 1.2 s, the remote disks' 1 MiB read-ahead already holding the metadata. Look again with a large array.
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
     parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
