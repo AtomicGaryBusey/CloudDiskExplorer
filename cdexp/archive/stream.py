@@ -628,6 +628,9 @@ BLOCK_MAGIC, END_MAGIC = 0x314159265359, 0x177245385090
 BZIP2_BLOCK_MAX = 16 << 20      # bytes of one block's compressed data read at once (a 900 kB block cannot need more)
 BZIP2_BLOCKS_MAX = 1 << 22      # magics taken from one file (a block of zeros is 40 bytes: a crafted file could hold
                                 # hundreds of millions; past this the file is refused, with the reason)
+BZIP2_BATCH = 64                # blocks sized at once, between calls of the progress hook
+BZIP2_TRIES = 16                # ends tried for one block when a magic turns out not to be its end
+BZIP2_SPAN_MAX = 2 << 20        # bytes of compressed data one block can span (900 kB that does not compress: 0.92 MB)
 BZIP2_KEEP = 4                  # decoded blocks kept (one decodes to 900 kB as a rule, 46 MB at the format's most)
 
 
@@ -666,7 +669,8 @@ class IndexedBzip2(io.RawIOBase):
         self.index_path = (directory / f"bzip2-index-{offset}-{self.packed}.json") if directory is not None else None
         self.blocks: list[tuple[int, int, int, int]] | None = None    # (bit start, bit end, level, decoded offset)
         self._size = None
-        self.members, self.trailing = 1, 0
+        self._members, self._trailing = 1, 0
+        self._plain = None      # the one-pass reader, when the file could not be indexed
         self.reused = False
         self.pos = 0
         self._decoded: OrderedDict[int, bytes] = OrderedDict()
@@ -688,7 +692,7 @@ class IndexedBzip2(io.RawIOBase):
                 return
             self.blocks, self._size = blocks, int(saved["size"])
             self._offsets = [b[3] for b in blocks]
-            self.members, self.trailing = int(saved["members"]), int(saved["trailing"])
+            self._members, self._trailing = int(saved["members"]), int(saved["trailing"])
             self.reused = True
         except (OSError, ValueError, KeyError, TypeError):
             self.blocks = None          # an index from another version, or damaged: built again
@@ -701,7 +705,7 @@ class IndexedBzip2(io.RawIOBase):
         try:
             self.index_path.parent.mkdir(parents=True, exist_ok=True)
             self.index_path.write_text(json.dumps({"version": 1, "packed": self.packed, "size": self._size,
-                                                   "members": self.members, "trailing": self.trailing,
+                                                   "members": self._members, "trailing": self._trailing,
                                                    "blocks": self.blocks}), encoding="utf-8")
         except OSError:
             pass                        # an index that cannot be saved costs only time
@@ -764,6 +768,13 @@ class IndexedBzip2(io.RawIOBase):
 
         bit, total, members = 0, 0, 0
         workers = min(8, os.cpu_count() or 1)
+        # The work is bounded, not only the number of magics: a crafted file can make a block fail to decode at
+        # every magic after it. A block is tried at no more than BZIP2_TRIES ends, within the span a block can have,
+        # and the failed tries of the whole file are limited; past either, the index is given up (the file is then
+        # read as before, in one pass, under its own checks). The caller's progress hook is called between batches
+        # on this thread, so an index job that is cancelled stops here too (a commit security review, 2026-12-03).
+        callback, reported = getattr(_progress, "callback", None), 0
+        failed, allowed = 0, 64 + len(marks) // 16
         with ThreadPoolExecutor(max_workers=workers) as pool:
             while bit + 32 <= self.packed * 8:
                 head = self._bytes(bit // 8, 4)
@@ -772,56 +783,75 @@ class IndexedBzip2(io.RawIOBase):
                 level = head[3] - 0x30
                 bit += 32
                 members += 1
-                # this stream's blocks, each taken to end at the next magic; sized together
-                run, cursor = [], bit
-                while cursor in is_start and after[cursor] is not None:
-                    run.append((cursor, after[cursor], level))
-                    cursor = after[cursor]
-                found = list(pool.map(size_of, run))
                 cursor = bit
-                for (start, end, _), size in zip(run, found):
-                    if start != cursor:
-                        break                           # an earlier block took a later magic as its end
-                    while size is None:                 # `end` was inside the block: try the magics after it
-                        end = after.get(end)
-                        if end is None:
-                            raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
-                        size = size_of((start, end, level))
-                    blocks.append((start, end, level, total))
-                    total += size
-                    cursor = end
-                while cursor in is_start:               # blocks after one whose end was moved: one at a time
-                    end, size = after[cursor], None
-                    while end is not None and size is None:
-                        size = size_of((cursor, end, level))
-                        if size is None:
+                while cursor in is_start:
+                    run, at = [], cursor                # the next blocks, each taken to end at the next magic
+                    while at in is_start and after[at] is not None and len(run) < BZIP2_BATCH:
+                        run.append((at, after[at], level))
+                        at = after[at]
+                    if not run:
+                        raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short")
+                    for (start, end, _), size in zip(run, list(pool.map(size_of, run))):
+                        if start != cursor:
+                            break                       # an earlier block took a later magic as its end
+                        tries = 0
+                        while size is None:             # `end` was inside the block: the magic after it, then
                             end = after.get(end)
-                    if size is None:
-                        raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
-                    blocks.append((cursor, end, level, total))
-                    total += size
-                    cursor = end
+                            tries += 1
+                            failed += 1
+                            if end is None:
+                                raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
+                            if tries > BZIP2_TRIES or end - start > BZIP2_SPAN_MAX * 8 or failed > allowed:
+                                raise ArchiveError("a bzip2 block does not decode at the magics that follow it: "
+                                                   "not indexed")
+                            size = size_of((start, end, level))
+                        blocks.append((start, end, level, total))
+                        total += size
+                        cursor = end
+                    if len(blocks) > BZIP2_BLOCKS_MAX:
+                        raise ArchiveError("more bzip2 blocks than cdexp indexes")
+                    if callback is not None and total - reported >= PROGRESS_EVERY:
+                        reported = total
+                        callback(total)                 # may raise: a cancelled job stops here
                 if cursor not in is_end:
                     raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short or has no end")
                 bit = -(-(cursor + 48 + 32) // 8) * 8   # the end magic, the stream's CRC, to the next whole byte
-                if len(blocks) > BZIP2_BLOCKS_MAX:
-                    raise ArchiveError("more bzip2 blocks than cdexp indexes")
         if members == 0:
             raise ArchiveError("corrupt compressed data: not a bzip2 stream")
         self.blocks, self._size = blocks, total
         self._offsets = [b[3] for b in blocks]
-        self.members, self.trailing = members, max(0, self.packed - bit // 8)
+        self._members, self._trailing = members, max(0, self.packed - bit // 8)
         self._save()
 
-    def _index(self) -> list:
-        if self.blocks is None:
-            self._build()
+    def _index(self) -> list | None:
+        """The block table, built on first need. A file that cannot be indexed (damaged, cut short, or made to cost
+        too much) is read by the one-pass reader instead, which says what is wrong with it as it always did: None."""
+        if self.blocks is None and self._plain is None:
+            try:
+                self._build()
+            except ArchiveError:
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["bzip2"], multi="bzip2")
         return self.blocks
 
     @property
     def size(self) -> int:
-        self._index()
+        if self._index() is None:
+            return self._plain.size
         return self._size
+
+    @property
+    def members(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.members
+        return self._members
+
+    @property
+    def trailing(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.trailing
+        return self._trailing
 
     def listed(self) -> None:
         self._index()
@@ -859,6 +889,11 @@ class IndexedBzip2(io.RawIOBase):
         from bisect import bisect_right
 
         blocks = self._index()
+        if blocks is None:
+            self._plain.seek(self.pos)
+            data = self._plain.read(n)
+            self.pos += len(data)
+            return data
         if n is None or n < 0:
             n = max(0, self._size - self.pos)
         out = []

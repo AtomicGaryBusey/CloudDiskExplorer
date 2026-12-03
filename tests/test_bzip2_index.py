@@ -76,16 +76,71 @@ def test_a_magic_that_is_not_a_blocks_start_is_passed_over(monkeypatch):
 
 
 def test_a_file_cut_short_or_damaged_is_an_error_not_short_data():
+    """A file that cannot be indexed is read by the one-pass reader, which says what is wrong as it always did."""
     data = _data(31)
     packed = bz2.compress(data, 1)
-    with pytest.raises(ArchiveError, match="cut short|does not decode"):
-        IndexedBzip2(io.BytesIO(packed[:len(packed) * 2 // 3])).size
+    cut = IndexedBzip2(io.BytesIO(packed[:len(packed) * 2 // 3]))
+    with pytest.raises(ArchiveError, match="ends early"):
+        cut.size
+    assert cut.blocks is None and cut._plain is not None
     damaged = bytearray(packed)
     damaged[len(packed) // 2] ^= 0x55                                     # inside a block: its CRC no longer holds
-    with pytest.raises(ArchiveError, match="does not decode|cut short"):
+    with pytest.raises(ArchiveError, match="corrupt compressed data"):
         IndexedBzip2(io.BytesIO(bytes(damaged))).size
-    with pytest.raises(ArchiveError, match="not a bzip2 stream"):
+    with pytest.raises(ArchiveError):
         IndexedBzip2(io.BytesIO(b"plain text, not bzip2 " * 10)).size
+
+
+def test_a_file_made_to_cost_too_much_to_index_is_read_in_one_pass_instead(monkeypatch):
+    """A commit security review, 2026-12-03: a crafted file can make a block fail to decode at magic after magic,
+    each try a decode. A block is tried at no more than BZIP2_TRIES ends; past that the index is given up and the
+    file is read as before, in one pass. Here 400 false magics stand inside one block."""
+    data = _data(61)
+    packed = bz2.compress(data, 1)
+    real = streams._magic_offsets
+    honest = sorted(real(packed, 0, streams.BLOCK_MAGIC))
+    fakes = [honest[1] + 1000 + 97 * i for i in range(400) if honest[1] + 1000 + 97 * i < honest[2]]
+    assert len(fakes) > streams.BZIP2_TRIES * 4
+    tries = []
+    real_block = IndexedBzip2._block
+
+    def counted(self, start, end, level):
+        tries.append(start)
+        return real_block(self, start, end, level)
+
+    monkeypatch.setattr(streams, "_magic_offsets",
+                        lambda piece, base, magic: real(piece, base, magic) + (fakes if magic == streams.BLOCK_MAGIC
+                                                                               and base == 0 else []))
+    monkeypatch.setattr(IndexedBzip2, "_block", counted)
+    indexed = IndexedBzip2(io.BytesIO(packed))
+    indexed.seek(0)
+    assert indexed.read() == data                       # the same data, by the one-pass reader
+    assert indexed.blocks is None and indexed._plain is not None
+    assert len(tries) <= streams.BZIP2_BATCH * 2 + streams.BZIP2_TRIES + 8      # not one decode per false magic
+    assert (indexed.size, indexed.members, indexed.trailing) == (len(data), 1, 0)
+
+
+def test_the_progress_hook_is_called_while_the_index_is_built_and_can_stop_it(monkeypatch):
+    """The GUI's index job cancels a long decompression through the hook (a decompression bomb costs time, not
+    memory): the block index's build calls it too, between batches, on the caller's thread."""
+    monkeypatch.setattr(streams, "PROGRESS_EVERY", 1 << 16)
+    monkeypatch.setattr(streams, "BZIP2_BATCH", 2)
+    data = _data(71)
+    seen = []
+
+    class Cancelled(Exception):
+        pass
+
+    def stop(done):
+        seen.append(done)
+        raise Cancelled()
+
+    indexed = IndexedBzip2(io.BytesIO(bz2.compress(data, 1)))
+    with streams.progress_hook(stop), pytest.raises(Cancelled):
+        indexed.size
+    assert len(seen) == 1 and 0 < seen[0] < len(data)
+    assert indexed.blocks is None and indexed._plain is None          # nothing half-built is kept
+    assert indexed.size == len(data)                                  # and without the hook it builds
 
 
 def test_the_index_is_saved_and_reused_and_a_damaged_one_is_built_again(tmp_path, monkeypatch):

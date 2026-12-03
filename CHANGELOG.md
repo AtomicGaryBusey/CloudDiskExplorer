@@ -10,6 +10,11 @@
   `cdexp carve 'inner:ARCHIVE#/images/X.dd'` in 5 s (over ten minutes). Each block's CRC is checked by libbz2 as
   before; a stream's combined CRC is not. A place where the block magic occurs inside a block's data is passed
   over; a file cut short or damaged is an error, as before.
+- The index's build is bounded and can be stopped: a block is tried at no more than 16 ends within the span a
+  block can have, the failed tries of a file are limited, and the caller's progress hook is called between batches,
+  so a cancelled index job stops there. A file that cannot be indexed is read in one pass as before, under that
+  reader's checks (the commit security review found the first version's retries unbounded and its build deaf to
+  cancelling; fixed the same night).
 
 ### Validation: NIST's carving images are read from NIST's server (2026-12-03)
 - The carving validation (carve-4) no longer needs CFReDS' images downloaded by hand: with `CDEXP_NETWORK_TESTS=1`
