@@ -1023,7 +1023,8 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
     if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2, and the first qcow (version 1)
         try:
             return qcow.QcowDisk(disk, source, opener=opener, parent=parent, search=search,
-                                 open_raw=_raw_backing_opener if opener is not None else None, password=password)
+                                 open_raw=(_inner_raw_opener(source) if source.startswith("inner:") else
+                                           _raw_backing_opener) if opener is not None else None, password=password)
         except qcow.QcowLocked:
             raise                           # its password is wanted: said as it is, for a caller to ask
         except qcow.QcowError as exc:
@@ -1133,7 +1134,8 @@ def _extent_opener(descriptor: str):
 
 
 def _raw_backing_opener(source: str):
-    """A qcow2 image's raw backing file (its format extension says raw): a regular file, or a URL."""
+    """A qcow2 image's raw backing file (its format extension says raw): a regular file, or a URL (qcow.py passes only
+    the file name of the name the image gives, beside it). For an image inside another source, _inner_raw_opener."""
     if "://" not in source:
         try:
             mode = os.stat(source).st_mode
@@ -1142,6 +1144,27 @@ def _raw_backing_opener(source: str):
         if not S_ISREG(mode):
             raise ContainerError(f"{source}: not a regular file")
     return open_source(source, cache_dir=CACHE)
+
+
+def _inner_raw_opener(child: str):
+    """A raw backing file for a qcow2 image inside another source: the file of that name beside the image in the same
+    folder of the same volume. qcow.py already passes only a file name for a raw one; this takes the file name again,
+    so no candidate's path is followed here whatever passes it."""
+    from . import inner
+    from .vhd import file_name
+
+    outer, label, path = inner.split(child)
+    folder = path.rsplit("/", 1)[0]
+
+    def open_raw(candidate: str):
+        name = file_name(candidate)
+        if not name:
+            raise ContainerError(f"a backing file named {candidate[:200]!r}: not a file name")
+        try:
+            return _open_inner(f"inner:{outer}#{'' if label == 'auto' else label + ':'}{folder}/{name}")
+        except SystemExit as exc:
+            raise ContainerError(f"{name} beside it: {exc}") from None
+    return open_raw
 
 
 def _inner_parent_opener(child: str, seen: tuple = ()):

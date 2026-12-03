@@ -182,18 +182,30 @@ def test_no_backing_file_is_followed_when_parents_are_not(sets):
 
 
 
-def test_an_image_inside_an_archive_follows_no_backing_file(sets):
-    """inner: opens images without a parent opener: a backing file, raw or qcow2, is never looked for on the host."""
+def test_an_image_inside_an_archive_follows_no_backing_file_on_this_computer(sets):
+    """A backing file, raw or qcow2, is never looked for on the host from inside evidence. From 2026-12-03 an image
+    inside another source finds its backing file beside it there (as a snapshot in an ESXi datastore does): read as
+    qemu-img reads the chain; with the backing file not in the archive it is refused, though one of that name is
+    beside the archive on this computer."""
     import zipfile
 
-    folder, _ = sets
+    folder, want = sets
     archive = folder / "ev.zip"
     with zipfile.ZipFile(archive, "w") as z:
         for name in ("child.qcow2", "base.qcow2", "onraw.qcow2", "raw.img"):
             z.write(folder / name, name)
     for name in ("child.qcow2", "onraw.qcow2"):
-        with pytest.raises(SystemExit, match="is needed"):
-            cli.open_any(f"inner:{archive}#/{name}")
+        disk = cli.open_any(f"inner:{archive}#/{name}")
+        try:
+            assert (_sha(disk), disk.size) == want[name], name
+        finally:
+            disk.close()
+    orphan = folder / "orphan.zip"
+    with zipfile.ZipFile(orphan, "w") as z:
+        z.write(folder / "child.qcow2", "child.qcow2")
+    assert (folder / "base.qcow2").is_file()
+    with pytest.raises(SystemExit):
+        cli.open_any(f"inner:{orphan}#/child.qcow2")
 
 
 # tests/fixtures/make-qcow-luks.sh: a LUKS-encrypted qcow2 qemu-img made (LUKS1, aes-xts-plain64), with its test
@@ -340,3 +352,32 @@ def test_qcow_version_1_reads_as_qemu_img_reads_it(tmp_path, name):
     if name == "child.qcow":
         assert "backing file 'base.qcow'" in disk.describe() and disk.describe().startswith("qcow version 1")
     disk.close()
+
+
+def test_a_backing_name_that_climbs_out_of_an_archive_never_reaches_this_computer(sets, monkeypatch):
+    """A qcow2 image inside an archive whose qcow2 backing file is named by a relative path of many "..": the parent
+    search joins it to the inner: name, and normalised it climbs out of it to a path on this computer (here: a valid
+    base image in the current folder). The inner: parent opener (2026-12-03) takes only the last part of each name,
+    beside the image inside the archive, so it is refused and the file here is never read."""
+    import os
+    import shutil
+    import struct
+    import zipfile
+
+    folder, _ = sets
+    monkeypatch.chdir(folder)
+    shutil.copy(folder / "base.qcow2", folder / "secret.qcow2")
+    archive = folder / "ev.zip"
+    inside = f"inner:{archive}#/evil.qcow2"
+    depth = len(os.path.normpath(os.path.dirname(inside)).replace("\\", "/").split("/"))
+    name = ("../" * depth + "secret.qcow2").encode()
+    assert os.path.normpath(os.path.join(os.path.dirname(inside), name.decode())) == "secret.qcow2"
+    image = bytearray((folder / "child.qcow2").read_bytes())
+    at = 2048                                                          # free room in the first cluster
+    image[at:at + len(name)] = name
+    struct.pack_into(">QI", image, 8, at, len(name))
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("evil.qcow2", bytes(image))
+    with pytest.raises(SystemExit, match="backing file could not be opened"):
+        disk = cli.open_any(inside)
+        disk.close()
