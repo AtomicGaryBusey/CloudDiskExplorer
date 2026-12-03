@@ -835,11 +835,15 @@ def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it
     # time is earned by what was written, not promised by the size the header declares: at 12,000 bytes a second
     # this tool's 4,000 a second fall behind, whatever size the archive claims for the member (a commit security
     # review of the first version: a crafted size bought unlimited time, and a trickle kept the tool alive)
+    # The tool here writes for 10 s and is past its time from about 2.25 s on: it cannot end before it is seen to
+    # be late. With 3 s of writing it ended 0.8 s after its time, and a look every second missed it about one run
+    # in six on Windows 11 x64 (2026-12-03).
     monkeypatch.setattr(external, "OUTPUT_RATE", 12_000)
+    trickle = steady.replace("range(12)", "range(40)")
     for claimed in (12_000, 1 << 60):
         began = time.monotonic()
         with pytest.raises(ArchiveError, match="did not finish in time"):
-            external._run("tool", [sys.executable, "-c", steady], fs,
+            external._run("tool", [sys.executable, "-c", trickle], fs,
                           Member(stored="a", kind="file", size=claimed, ref=1))
         assert time.monotonic() - began < 8
     assert external._allowed(fs, 1 << 62) == external.MAX_SECONDS       # and never more than the ceiling

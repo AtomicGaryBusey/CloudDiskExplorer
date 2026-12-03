@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archives: a running tool is looked at four times a second (2026-12-03)
+- An external tool's time was checked once a second, so a tool under a second past its time could end unseen. A
+  test's tool did, about one run in six on Windows 11 x64; the test's tool now writes long past its time as well.
+- The suite under the rule that a file left open fails its test: no such failure on Windows 11 ARM64 or x64.
+
 ### bzip2 by its blocks: the stream's CRC is checked too (2026-12-03)
 - The block index checked each block's CRC and not the stream's, which says the blocks are these, in this order. A
   file with a whole block taken out, repeated or moved read as sound through the index, where bzip2 refuses it.

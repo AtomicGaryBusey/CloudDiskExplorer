@@ -48,6 +48,11 @@ def _deadline(fs) -> float:
 MAX_SECONDS = 6 * 3600.0        # the most any one extraction is given, whatever it writes
 
 
+# How often a running tool is looked at. At a second, a tool past its time by under a second could end before it
+# was seen to be late (a test's tool did, about one run in six on Windows 11 x64, 2026-12-03).
+POLL = 0.25
+
+
 def _allowed(fs, written: int) -> float:
     """Seconds an external tool may have taken so far, having written `written` bytes of the member: the archive's
     time (_deadline) and the time those bytes are worth at OUTPUT_RATE, never more than MAX_SECONDS.
@@ -342,7 +347,7 @@ def _run(tool: str, command: list, fs, member, feed=None):
     try:
         while True:
             try:
-                code = proc.wait(timeout=min(1.0, quiet))
+                code = proc.wait(timeout=min(POLL, quiet))
                 break
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
