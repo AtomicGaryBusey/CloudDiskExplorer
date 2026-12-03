@@ -114,6 +114,9 @@ Tested from 2026-12-03 by a fifth agent session on the ZGX (Ubuntu 24.04.5, aarc
 from uv: every extra installs from aarch64 wheels, and 3.14 brings the standard library's `compression.zstd`, which
 cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 
+- Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
+  images read over HTTPS and graded as on macOS and Windows, with Ubuntu 24.04's PhotoRec 7.1 (`apt install
+  testdisk`), older than macOS's 7.2 and Windows' 7.3-WIP.
 - `cdexp reproduce` at 3200b643: two runs compared clean (29 probes, the 8 expected differences: elapsed times,
   times of writing, library versions), and every probe's output the same as macOS's (Python 3.13).
 

@@ -907,3 +907,43 @@ def test_a_remote_disk_whose_first_read_fails_is_closed_when_the_command_ends(tm
         server.server_close()
     assert made and all(disk.closed for disk in made)
     assert all(disk.audit is None or disk.audit.closed for disk in made)
+
+
+def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(tmp_path, monkeypatch):
+    """The Linux ARM64 session, 2026-12-03: a read that failed after every retry was followed by "no volume with a
+    recognized filesystem", which reads as a verdict on the format. When reads failed while the volumes were probed,
+    that is what is said. Here a .tar.bz2 read by its blocks (as NIST's carving archive is) cannot be read in its middle."""
+    import re
+
+    from cdexp import blob, cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0.01,) * 4)
+    monkeypatch.setattr(blob, "PATIENT_WAITS", (0.01,) * 4)
+
+    import io
+    import tarfile
+
+    from cdexp.archive import stream
+
+    monkeypatch.setattr(stream, "BZIP2_INDEX_MIN", 1 << 16)    # read by its blocks: the index scans the whole file
+    archive = tmp_path / "set.tar.bz2"
+    with tarfile.open(archive, "w:bz2") as tar:
+        body = os.urandom(3 << 20)
+        info = tarfile.TarInfo("a.bin")
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+    middle = archive.stat().st_size // 2
+
+    def fault(n, rng):
+        start, stop = map(int, re.match(r"bytes=(\d+)-(\d+)", rng).groups())
+        return 500 if start <= middle <= stop else None
+
+    server, url, gets = _faulty_server(archive, fault)
+    try:
+        with pytest.raises(SystemExit, match=r"no volume could be recognized: \d+ read\(s\) from the disk's source "
+                                             r"failed"):
+            cli.main(["ls", url, "/"])
+    finally:
+        server.shutdown()
+        server.server_close()

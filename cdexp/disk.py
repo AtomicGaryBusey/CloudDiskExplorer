@@ -1218,6 +1218,9 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return vol
 
     if label == "auto":
+        from .blob import FAILED_REQUESTS
+
+        failed_before = FAILED_REQUESTS.count
         if not all(known.get(v.label) for v in vols):
             before = dict(known)
             for vol in vols:
@@ -1230,6 +1233,12 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             return kind and (not kind.endswith(":locked") or v.label in keys)
         candidates = [v for v in vols if usable(v)] or [v for v in vols if known.get(v.label)]
         if not candidates:
+            failed = FAILED_REQUESTS.count - failed_before
+            if failed:
+                # not a verdict on the format: reads the probes needed did not come (the Linux ARM64 session, 2026-12-03:
+                # a transient failure from NIST's server read as "no volume with a recognized filesystem")
+                raise KeyError(f"no volume could be recognized: {failed} read(s) from the disk's source failed while "
+                               f"its volumes were probed, so this says nothing of what they hold; run it again")
             raise KeyError("no volume with a recognized filesystem")
         label = max(candidates, key=lambda v: v.size).label
 

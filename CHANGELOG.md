@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A failed read while volumes are probed is said, not "no volume with a recognized filesystem" (2026-12-03)
+- When a remote source's reads failed while cdexp looked for its volumes (an archive's detection catches the
+  error), it said "no volume with a recognized filesystem", which reads as a verdict on the format. It says how many
+  reads failed and that this tells nothing of what the volumes hold. Found by the Linux ARM64 session on NIST's
+  carving archive.
+
 ### F2FS, ReiserFS and EROFS files' allocated bytes count whole blocks (2026-12-03)
 - `find --allocated` and the API's `allocated` counted F2FS and ReiserFS runs in 2 KiB units (a disc's), so a partly
   filled last block counted short (174,000 bytes allocated as 174,080, not 176,128). Their runs are in whole blocks
