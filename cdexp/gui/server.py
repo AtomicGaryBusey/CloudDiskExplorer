@@ -571,10 +571,12 @@ class App:
                 split(url)
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_url") from None
-        elif url.startswith("spaces:"):
-            body = url[len("spaces:"):]
+        elif url.startswith(("spaces:", "md:", "vg:", "ldm:")):
+            kind, _, body = url.partition(":")
             if not body or any(c.isspace() for c in body):
-                raise ApiError(400, "spaces:A+B[#SPACE]: the member disks; saved names, URLs or paths", "bad_url")
+                what = {"spaces": "spaces:A+B[#SPACE]", "md": "md:A+B[#ARRAY]", "vg": "vg:A+B[#VG]",
+                        "ldm": "ldm:A+B[#VOLUME]"}[kind]
+                raise ApiError(400, f"{what}: the member disks; saved names, URLs or paths", "bad_url")
         elif url.startswith("gcp://"):
             raise ApiError(400, "a gcp:// source is made by gcp open (it needs its reader VM's token)", "bad_url")
         elif url.startswith("ebs://"):

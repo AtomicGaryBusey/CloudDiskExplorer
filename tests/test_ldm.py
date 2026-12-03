@@ -360,3 +360,29 @@ def test_check_disk_compares_the_sides_of_a_mirror(images, env, capsys):
     assert "mirror copies: 1 range(s) differ, 65536 bytes" in out
     assert "1048576 +65536" in out and "mirror copies differ (Windows dynamic mirror; reads use side 1, Volume3-01" in out
     assert "read each copy with ldm:...#Volume3:N" in out
+
+
+def test_the_gui_adds_dynamic_disk_and_raid_sources(images, env):
+    """The GUI's Add Disk took spaces: but refused md:, vg: and ldm: ("not a URL, an existing image file...") though
+    the CLI reads them: each is now added and opened like any source."""
+    import threading
+
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        client = Client(app.port, app.token)
+        source = spec(images, "2008r2", ["mirrored-1", "mirrored-2"])
+        client.json("POST", "/api/disks", {"name": "dyn", "url": source}, expect=201)
+        volumes = client.json("GET", "/api/disks/dyn")["volumes"]
+        assert [v["fs_type"] for v in volumes] == ["ntfs"]
+        assert client.json("POST", "/api/disks", {"name": "bad", "url": "ldm: x"}, expect=400)["code"] == "bad_url"
+        for kind in ("md", "vg"):
+            said = client.json("POST", "/api/disks", {"name": f"x{kind}", "url": f"{kind}:"}, expect=400)
+            assert said["code"] == "bad_url" and "the member disks" in said["error"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.library.close()
