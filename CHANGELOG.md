@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Record: a GUI job that outlives its case still ends in its record (2026-12-03)
+- A case closed from a terminal while a GUI job of it ran left that job with no end line, and `case report` listed
+  it as not ended. Its end is now written into that case's record, marked `after_case_closed`, the chain unbroken;
+  a case opened since is not written to.
+
 ### Windows: long paths counted as Windows counts them, SQLite included; four more from the full run (2026-12-03)
 From the first full suite run on Windows 11 ARM64 (3,760 passed, 22 failed at 767d07f4; 15 still failing after the
 fixes above, all handled here):

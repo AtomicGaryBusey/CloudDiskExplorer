@@ -240,7 +240,7 @@ def _not_ended(entries: list[dict]) -> list[dict]:
 def _gui_not_ended(entries: list[dict]) -> list[dict]:
     """The GUI's requests whose "gui started" line no request line names (the GUI stopped during them: a long
     download), and the jobs a request started whose end no "gui job ended" line records (the GUI stopped during the
-    job, or the case was closed while it ran). Lines from before 2026-11-25 have no start line and are not listed."""
+    job; a job that outlived its case writes its end there all the same, from 2026-12-03). Lines from before 2026-11-25 have no start line and are not listed."""
     ended = {e.get("start_seq") for e in entries if e.get("event") == "gui"}
     jobs_ended = {e.get("start_seq") for e in entries if e.get("event") == "gui job ended"}
     out = [{"seq": e.get("seq"), "what": "request", "action": e.get("action"), "disk": e.get("disk"),
@@ -313,8 +313,8 @@ def markdown(data: dict) -> str:
             kind = f"the job {_md(e['job'])} that {_md(e['action'])} started" if e["what"] == "job" else _md(e["action"])
             return f"{kind}{' on ' + on if on else ''} (line {_md(line)}, process {_md(e['pid'])})"
 
-        lines.append("- GUI requests and jobs that started and have no line saying they ended (the GUI stopped, or "
-                     "the case was closed while a job ran): " + "; ".join(gui_where(e) for e in data["gui_not_ended"])
+        lines.append("- GUI requests and jobs that started and have no line saying they ended (the GUI stopped "
+                     "while they ran): " + "; ".join(gui_where(e) for e in data["gui_not_ended"])
                      + ".")
     lines.append("")
 

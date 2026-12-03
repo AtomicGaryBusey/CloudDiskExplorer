@@ -425,17 +425,30 @@ def record_gui(config: Path, action: str, disk: str | None, volume: str | None, 
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 
 
+def _closed_case(directory: Path) -> dict:
+    """The case whose record is in `directory`, as its last line names it: for a line written after the case was
+    closed (a GUI job that outlived it)."""
+    try:
+        with open(directory / RECORD, "rb") as fh:
+            last = json.loads(_last_line(fh) or b"{}")
+    except (OSError, ValueError):
+        last = {}
+    return {"dir": str(directory), "name": last.get("case"), "authority": last.get("authority")}
+
+
 def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: str, status: str, message: str,
                        started: float, finished: float, log) -> None:
-    """A GUI job's end (done, error or cancelled), naming the "gui started" line of the request that started it.
-    Written only while that case is open: a job still running when its case was closed has no end in the record,
-    and `case report` lists it as not ended."""
+    """A GUI job's end (done, error or cancelled), naming the "gui started" line of the request that started it, in
+    the record of the case that was open when it started. A job still running when that case was closed (from a
+    terminal) ends there all the same, its line marked `after_case_closed`: it did end, and the record says when."""
     state = current(config)
-    if state is None or state["dir"] != start[0]:
-        return
+    late = state is None or state["dir"] != start[0]
+    if late:
+        state = _closed_case(Path(start[0]))
     from .blob import scrub
 
     entry = {"event": "gui job ended", **base_entry(state), "start_seq": start[1], "job": job_id, "kind": kind,
+             **({"after_case_closed": True} if late else {}),
              "status": status, "message": scrub(message)[:500],
              "started": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="milliseconds")
              .replace("+00:00", "Z"), "ended": None}

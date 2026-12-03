@@ -305,3 +305,23 @@ def test_on_windows_a_lock_held_too_long_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(case, "LOCK_WAIT", 0.05)
     with open(tmp_path / "f", "a+b") as fh, pytest.raises(OSError):
         case._lock(fh)
+
+
+def test_a_gui_job_that_outlives_its_case_still_ends_in_that_cases_record(env):
+    """A case closed from a terminal while a GUI job of it runs: the job's end goes into that case's record, marked
+    after_case_closed, rather than nowhere (before 2026-12-03 it had no end, and case report listed it as not ended).
+    Another case open by then is not written to."""
+    first = env / "case-a"
+    case.open_case(cli.CONFIG, first, "26-0100", None)
+    start = case.record_gui_start(cli.CONFIG, "export", "d", "0", {}, lambda m: None)
+    case.close_case(cli.CONFIG)
+    other = env / "case-b"
+    case.open_case(cli.CONFIG, other, "26-0101", None)
+    case.record_gui_job_end(cli.CONFIG, start, "7", "export", "done", "Exported 3 of 3 file(s)", 1.0, 2.0,
+                            lambda m: None)
+    ended = lines(first)[-1]
+    assert ended["event"] == "gui job ended" and ended["after_case_closed"] is True
+    assert ended["start_seq"] == start[1] and ended["case"] == "26-0100" and ended["job"] == "7"
+    assert case.verify(first)["problems"] == []                    # still one unbroken chain
+    assert not [e for e in lines(other) if e["event"] == "gui job ended"]
+    case.close_case(cli.CONFIG)

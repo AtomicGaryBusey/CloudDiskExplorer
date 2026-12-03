@@ -6265,8 +6265,8 @@ a draft for you and counsel: it paraphrases the rules and is not legal advice.
 - **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
   had none), the sources, the actions with how many ended in an error, and each command that started and has no
   line saying it ended (killed, or the machine stopped), with its process; likewise each GUI request and each job a
-  GUI request started (an analysis, an export) with no end line: the GUI stopped, or the case was closed while the
-  job ran. GUI lines from before 2026-11-25 have no start line, so they are not listed.
+  GUI request started (an analysis, an export) with no end line: the GUI stopped while it ran. A job still running
+  when its case is closed ends in that case's record all the same, its line marked `after_case_closed`. GUI lines from before 2026-11-25 have no start line, so they are not listed.
 - **Tools and their limits** (ISO/IEC 27042 9.2): each build the record names (flagged when it had uncommitted
   changes, or is not the build drafting the report), the libraries each one read data with, as the record names
   them (an action recorded before cdexp named them gets the drafting build's, said so), the validation report that covers each action

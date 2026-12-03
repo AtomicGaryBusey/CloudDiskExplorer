@@ -47,7 +47,8 @@ to CHANGELOG, and its line here says so.
 2. (Done 2026-11-25.) **`case report` lists GUI downloads**, files and byte ranges too: every streamed download is
    hashed as it is sent (CHANGELOG). Left: the browser's saved copy is not known to the program (hash it).
 3. (Done 2026-11-25.) **A GUI request or job killed mid-way leaves a line**: `gui started` and `gui job ended`
-   (CHANGELOG). Left: a job still running when its case is closed gets no end line in that case's record.
+   (CHANGELOG). (Done 2026-12-03: a job still running when its case is closed ends in that case's record, marked
+   `after_case_closed`.)
 4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
    whose stored part is mostly zeros is still read whole where it is stored.
 5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG). Left: VDI, UDIF, EWF, sparse
