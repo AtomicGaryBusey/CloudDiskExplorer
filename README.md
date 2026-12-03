@@ -111,7 +111,7 @@ Cloud Disk Explorer reads EBS snapshots through the
 [EBS direct APIs](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-accessing-snapshot.html):
 `ListSnapshotBlocks` names the 512 KiB blocks that hold data (blocks never written are never fetched)
 and `GetSnapshotBlock` reads one, with its SHA-256 checked. Install the AWS extra:
-`pip install "CloudDiskExplorer[aws]"`.
+`uv pip install -e ".[aws]"` in your checkout.
 
 ```sh
 cdexp aws accounts --profile case42                     # who you are signed in as
@@ -200,7 +200,7 @@ Apple disk images (DMG) work the same way: the chunk tables are read from the en
 the compressed chunks a read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA).
 Inside, HFS+ is read with libfshfs and APFS with dissect.apfs; each volume of an APFS container is its own
 volume (`0:apfs0`, ...), also in a bare container with no partition map (a `dd` of a Mac's container disk).
-Install with `pip install "CloudDiskExplorer[apple]"`. Reading one small file from
+Install with `uv pip install -e ".[apple]"` in your checkout. Reading one small file from
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Sparse images (`.sparseimage`), sparse bundles (the
 `.sparsebundle` folder, or its `Info.plist` path or URL; bands are fetched beside it) and segmented DMGs (`X.dmg` with
 its `X.002.dmgpart` ... beside it) are read too. Parallels Desktop disks open from their `.hdd` bundle folder: plain, expanding and
@@ -344,7 +344,7 @@ volume, `0`, holding the archive's file tree. Listing a zip or 7z reads only its
 cabinet's at the start; a tar or RAR is listed header by header. A member stored without compression is
 read straight from its bytes; compressed ones are decompressed from the start of their stream (a 7z
 "folder", which in a solid archive holds many files; a whole tar.gz, with decompressor states kept every
-16 MiB so later reads restart close by; with `pip install "CloudDiskExplorer[gzip]"`, a .tar.gz or .gz of 32 MiB or
+16 MiB so later reads restart close by; with `uv pip install -e ".[gzip]"` in your checkout, a .tar.gz or .gz of 32 MiB or
 more keeps its seek points in the cache, so reopening it does not decompress it again).
 
 ```sh
@@ -360,7 +360,7 @@ sets (`X.001`, `X.z01`…`X.zip`, `X.part1.rar`, `X.rar`+`X.r00`) are read as on
 Encrypted zip (ZipCrypto, WinZip AES), 7z (AES-256) and RAR (RAR 3/4 and RAR 5 AES) members, and encrypted file
 lists, are decrypted once the password (or several) is given with `cdexp unlock ARCHIVE -v 0 --password-file FILE` or the
 GUI's Archive password dialog. Cabinet sets are joined like split archives. `.tar.zst`
-and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
+and Zstandard members need Python 3.14 or `uv pip install -e ".[zstd]"` in your checkout. Decompressed here: zip
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
 LZX and Quantum (Quantum with a caution: checked on one small sample); RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
@@ -387,6 +387,26 @@ az snapshot grant-access -g RG -n evidence-snap --access-level Read \
     --duration-in-seconds 14400 --query accessSAS -o tsv > disk.sas
 ```
 
+## Install
+
+Cloud Disk Explorer is not on PyPI: install it from a checkout of this repository (or from a numbered release,
+below). It needs Python 3.10 or later; 3.12.12 or later, or 3.13.6 or later, is better, since their `tarfile`
+handles a damaged tar header correctly ([docs/platforms.md](docs/platforms.md)). The GUI comes built: Node is
+needed only to change it ([frontend/README.md](frontend/README.md)).
+
+```sh
+git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git && cd CloudDiskExplorer
+uv venv                                   # or: python -m venv .venv
+uv pip install -e .                       # or: .venv/bin/pip install -e .   (Windows: .venv\Scripts\pip)
+uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
+```
+
+The commands are then in `.venv/bin` (Windows: `.venv\Scripts\cdexp.exe`): activate the venv, or give that
+path. Which extras have packages for which platform, Windows on Arm included, is in
+[docs/platforms.md](docs/platforms.md). On Windows run cdexp from PowerShell or cmd: Git Bash rewrites an
+argument such as `/` into a Windows path, so `cdexp ls DISK /` says "not found" there (or set
+`MSYS_NO_PATHCONV=1`).
+
 ## Usage
 
 The install adds two commands: `CloudDiskExplorer` (with no arguments it opens the GUI) and `cdexp`,
@@ -400,7 +420,6 @@ have no wheel there, and what they add: `aws login` credentials, LZFSE-compresse
 and a bundled libpq ([docs/platforms.md](docs/platforms.md)).
 
 ```sh
-uv pip install -e .                       # or: pip install -e .
 cdexp add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
 cdexp info web01                          # VHD footer, partitions, filesystems, written ranges
 cdexp ls web01 /Windows/System32/config -l

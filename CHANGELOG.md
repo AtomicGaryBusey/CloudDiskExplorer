@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### README: how to install (2026-12-02)
+- An Install section: not on PyPI, so from a checkout; the Python versions; a venv; the extras; where the commands
+  are on Windows; that the GUI comes built; PowerShell or cmd rather than Git Bash. The extras' install lines
+  name the checkout (`uv pip install -e ".[aws]"`) instead of a PyPI package that does not exist. The package
+  description names Google Cloud and disk images. From the Windows 11 ARM64 install test's notes.
+
 ### Tests: two Windows differences (2026-12-02)
 - `test_a_command_killed_before_it_ends_leaves_its_start_line`: the child prints its own pid, which the record
   must name and which is killed. On Windows a venv's `python.exe` runs the interpreter as a child of its own, so
