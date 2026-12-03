@@ -442,3 +442,40 @@ def test_a_subvolume_is_deleted_only_when_an_orphan_item_agrees(monkeypatch):
     monkeypatch.setattr(fs.fs, "_root_tree", _root_tree_with(fs, {5}, {5}))
     assert [(oid, deleted) for oid, _, deleted in fs.subvolume_items()] == [(5, True), (256, False), (257, False)]
     assert not fs.problems
+
+
+def _backref_tree(fs, parent_of: dict, names: dict):
+    """The image's root tree with ROOT_BACKREF items replaced: each subvolume's parent and name as given, its
+    folder in the parent the root folder (dirid 256)."""
+    from types import SimpleNamespace
+
+    from dissect.btrfs.c_btrfs import c_btrfs
+
+    real = fs.fs._root_tree
+
+    class Tree:
+        def find(self, objectid=None, type=None, offset=None):
+            if type == c_btrfs.BTRFS_ROOT_BACKREF_KEY and objectid in parent_of:
+                name = names[objectid]
+                ref = c_btrfs.btrfs_root_ref(dirid=256, sequence=0, name_len=len(name)).dumps() + name
+                return SimpleNamespace(key=SimpleNamespace(offset=parent_of[objectid])), ref
+            return real.find(objectid, type, offset)
+
+        def cursor(self):
+            return real.cursor()
+
+    return Tree()
+
+
+def test_a_back_reference_cycle_ends_and_names_are_escaped(monkeypatch):
+    """A subvolume's path comes from back-references an image writes: a cycle (257's parent 256, 256's 257) ends
+    with an error naming it instead of looping (dissect.btrfs's Subvolume.path never ended), and a name holding '/'
+    is shown escaped, as the listing shows it."""
+    from cdexp.btrfs import BtrfsError
+
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
+    monkeypatch.setattr(fs.fs, "_root_tree", _backref_tree(fs, {257: 256, 256: 257}, {257: b"a", 256: b"b"}))
+    with pytest.raises(BtrfsError, match="do not reach the top level"):
+        fs.subvolume_path(257)
+    monkeypatch.setattr(fs.fs, "_root_tree", _backref_tree(fs, {257: 5}, {257: b"x/y; read-only"}))
+    assert fs.subvolume_path(257) == "/x\\x2fy; read-only"

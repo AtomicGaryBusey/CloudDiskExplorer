@@ -426,11 +426,11 @@ def test_btrfs_subvolumes(tmp_path):
     assert fields["uuid"] == "c43e9dc0-b6f3-4ede-a293-a13312ca00e7" and fields["checksum"] == "crc32c"
     assert (fields["sector_size"], fields["node_size"], fields["devices"]) == (4096, 16384, 1)
     assert fields["default_subvolume"] == 256
-    assert fields["subvolume_5"] == "/ (the top level)"
-    assert fields["subvolume_256"] == "/@; the default"
-    assert fields["subvolume_257"] == "/.snapshots/1/snapshot; read-only"
+    assert (fields["subvolume_5"], fields["subvolume_5_state"]) == ("/", "top level")
+    assert (fields["subvolume_256"], fields["subvolume_256_state"]) == ("/@", "default")
+    assert (fields["subvolume_257"], fields["subvolume_257_state"]) == ("/.snapshots/1/snapshot", "read-only")
     assert any("cdexp lists the default subvolume (256) at /" in note for note in meta["notes"])
     plain = _meta(fixturecopy.gunzip("btrfs-subvols.img.gz", tmp_path / "p.img"))
-    assert plain["fields"]["subvolume_256"] == "/archive; read-only"
-    assert plain["fields"]["subvolume_257"] == "/home"
+    assert (plain["fields"]["subvolume_256"], plain["fields"]["subvolume_256_state"]) == ("/archive", "read-only")
+    assert (plain["fields"]["subvolume_257"], plain["fields"]["subvolume_257_state"]) == ("/home", "read-write")
     assert not any("cdexp lists the default" in note for note in plain["notes"])

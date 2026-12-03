@@ -728,15 +728,18 @@ def _btrfs(volume, fields: dict, notes: list) -> None:
                   default_subvolume=fs.default_subvolume.objectid)
     items = reader.subvolume_items()
     for oid, readonly, deleted in items[:MAX_SUBVOLUMES_SHOWN]:
+        # the path (names from the image, escaped as the listing escapes them) and the flags (from the structure)
+        # in fields of their own, so no name can pass for a flag
         try:
-            path = "/" + fs.open_subvolume(oid).path if oid != 5 else "/ (the top level)"
+            fields[f"subvolume_{oid}"] = reader.subvolume_path(oid) if oid != 5 else "/"
         except Exception as exc:              # a crafted or damaged back-reference: said, and the rest still listed
-            path = f"(path not read: {type(exc).__name__})"
-        said = [path]
+            fields[f"subvolume_{oid}"] = None
+            notes.append(str(exc))
+        said = ["top level"] if oid == 5 else []
+        said += ["default"] if oid == fs.default_subvolume.objectid else []
         said += ["read-only"] if readonly else []
         said += ["deleted, not yet cleaned up"] if deleted else []
-        said += ["the default"] if oid == fs.default_subvolume.objectid else []
-        fields[f"subvolume_{oid}"] = "; ".join(said)
+        fields[f"subvolume_{oid}_state"] = ", ".join(said) or "read-write"
     if len(items) > MAX_SUBVOLUMES_SHOWN:
         notes.append(f"{len(items)} subvolumes: the first {MAX_SUBVOLUMES_SHOWN} shown")
     if fs.default_subvolume.objectid != 5:

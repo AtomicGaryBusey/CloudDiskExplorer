@@ -252,6 +252,40 @@ class BtrfsFS:
             out.append((oid, readonly, refs == 0 and oid in orphans))
         return out
 
+    def subvolume_path(self, oid: int) -> str:
+        """A subvolume's path from the top level, from its back-references (ROOT_BACKREF: its parent subvolume and
+        name) and, within each parent, the folders above it (INODE_REF), each name escaped as the listing escapes
+        it. dissect.btrfs's Subvolume.path follows both with no bound, so a crafted cycle never ended: here each
+        walk keeps what it has seen and stops at MAX_DEPTH, raising BtrfsError."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        def name(raw) -> str:
+            return escape_component(bytes(raw).decode("utf-8", errors="surrogateescape"))
+
+        path: list[str] = []
+        seen: set[int] = set()
+        while oid != 5:
+            if oid in seen or len(seen) >= MAX_DEPTH:
+                raise BtrfsError(f"subvolume {oid}: its back-references do not reach the top level (a cycle)")
+            seen.add(oid)
+            try:
+                item, data = self.fs._root_tree.find(objectid=oid, type=c_btrfs.BTRFS_ROOT_BACKREF_KEY)
+                root_ref = c_btrfs.btrfs_root_ref(bytes(data))
+                parent, folders = item.key.offset, []
+                tree, inum, inside = self.fs.open_subvolume(parent).tree, root_ref.dirid, set()
+                while inum != 256:              # BTRFS_FIRST_FREE_OBJECTID: the parent subvolume's root folder
+                    if inum in inside or len(inside) >= MAX_DEPTH:
+                        raise BtrfsError(f"subvolume {oid}: the folders above it do not reach its parent's root")
+                    inside.add(inum)
+                    ref_item, ref_data = tree.find(inum, c_btrfs.BTRFS_INODE_REF_KEY)
+                    folders.append(name(c_btrfs.btrfs_inode_ref(bytes(ref_data)).name))
+                    inum = ref_item.key.offset
+            except _READ_ERRORS as exc:
+                raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({exc})") from exc
+            path = [*reversed(folders), name(root_ref.name), *path]
+            oid = parent
+        return "/" + "/".join(path)
+
     def entries(self) -> list[Entry]:
         """Every entry: the default subvolume's tree, the subvolumes its folders lead to, and then each subvolume no
         folder leads to (the top level when another subvolume is the default, as openSUSE's snapper sets it; a
