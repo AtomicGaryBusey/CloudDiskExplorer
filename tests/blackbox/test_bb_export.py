@@ -170,15 +170,23 @@ def test_exported_files_are_private(cdexp, multi_fs, tmp_path):
         assert mode == (0o700 if p.is_dir() else 0o600), (p, oct(mode))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need privileges on Windows")
 def test_a_planted_symlink_does_not_lead_outside(cdexp, multi_fs, tmp_path):
     """cli.md "cp" (Safe paths): cdexp refuses to write anywhere outside OUTPUT, including through a symbolic
-    link planted in it."""
+    link planted in it. Where Windows refuses to make a symbolic link (no Developer Mode), the link is a junction,
+    which leads elsewhere the same way and needs no privilege (the test skipped on all of Windows before
+    2026-12-03)."""
     out = tmp_path / "out"
     elsewhere = tmp_path / "elsewhere"
     out.mkdir()
     elsewhere.mkdir()
-    os.symlink(elsewhere, out / "dir1")
+    try:
+        os.symlink(elsewhere, out / "dir1", target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(elsewhere), str(out / "dir1"))
     cdexp("cp", "-v", "0", "-o", out, "-r", multi_fs, "/dir1")
     assert list(elsewhere.iterdir()) == []
 

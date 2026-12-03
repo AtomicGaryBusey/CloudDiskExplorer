@@ -40,6 +40,9 @@ documentation changed. They weaken its independence for the tests named, and are
 - 2026-12-03, `test_bb_export.py::test_a_short_read_is_an_error_and_leaves_no_partial_file`: a file that could not be
   copied now has a manifest row noting `NOT EXPORTED` (cli.md, "The manifest", from 2026-12-02; requirement
   export-6). The test asserted the earlier behaviour, that such a file has no row; it now asserts the row.
+- 2026-12-03, `test_bb_export.py::test_a_planted_symlink_does_not_lead_outside`: it skipped on all of Windows
+  ("symbolic links need privileges"). It now runs there: with a symbolic link where Windows allows one, and with a
+  junction where it does not. What it asserts is unchanged.
 
 ## Running
 
