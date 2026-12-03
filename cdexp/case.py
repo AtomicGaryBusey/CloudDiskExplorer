@@ -530,6 +530,27 @@ def add_note(config: Path, text: str) -> dict:
                                        "text": _note_text(text)}, stamp="at")
 
 
+def bookmark_item(disk: str, volume: str, fs_type: str | None, row, sha256: str | None = None) -> dict:
+    """What a bookmark records of one index row: where it is and what it was (the CLI's and the GUI's alike)."""
+    keys = row.keys()
+    item = {"disk": disk, "volume": volume, "fs": fs_type, "path": row["path"], "ref": row["ref"],
+            "kind": row["kind"], "size": row["size"], "deleted": bool(row["deleted"]),
+            "times_ns": {key: int(row[key]) for key in ("btime", "mtime", "ctime", "atime")
+                         if key in keys and row[key] is not None}}
+    if fs_type == "fat":
+        item["times_local"] = True      # FAT keeps the writer's local clock, with no zone
+    if sha256 is not None:
+        item["sha256"] = sha256
+    return item
+
+
+def sha256_of(fh) -> str:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: fh.read(1 << 20), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def add_bookmark(config: Path, item: dict, text: str | None = None) -> dict:
     """A bookmark of one entry of the evidence (`item`: disk, volume, path, ref, kind, size, deleted, its times and,
     if asked, its SHA-256, as read when it was bookmarked), with the examiner's note on it, in the open case's

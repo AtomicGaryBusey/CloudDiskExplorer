@@ -385,3 +385,16 @@ def test_a_note_too_long_is_refused(env, capsys):
     with pytest.raises(SystemExit, match="at most"):
         cli.main(["case", "note", "x" * (case.MAX_NOTE + 1)])
     assert case.noted(env / "case-l") == []
+
+
+def test_notes_from_an_edited_record_print_no_terminal_controls(env, capsys):
+    """`case notes DIR` reads a record anyone could have edited: no field of it reaches the terminal as a control
+    sequence (the time, the line number, the examiner, the bookmark's source, volume, path and hash alike)."""
+    folder = env / "case-e"
+    folder.mkdir()
+    esc = "\x1b]0;owned\x07"
+    line = {"seq": 0, "prev": case.GENESIS, "event": "bookmark", "at": esc, "examiner": esc, "text": esc,
+            "item": {"disk": esc, "volume": esc, "path": esc, "sha256": esc}}
+    (folder / case.RECORD).write_text(json.dumps(line) + "\n", encoding="utf-8")
+    shown = run(capsys, "case", "notes", str(folder)).out
+    assert "\x1b" not in shown and "\x07" not in shown and shown.count("owned") == 7

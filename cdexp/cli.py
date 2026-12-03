@@ -4031,24 +4031,14 @@ def _bookmark_item(args) -> dict:
         raise SystemExit("no case is open (cdexp case open DIR)")
     session = Session(args)
     row = session.entry(args.path)
-    keys = row.keys()
-    item = {"disk": args.disk, "volume": session.volume.label, "fs": session.volume.fs_type, "path": row["path"],
-            "ref": row["ref"], "kind": row["kind"], "size": row["size"], "deleted": bool(row["deleted"]),
-            "times_ns": {key: _ns(row[key]) for key in ("btime", "mtime", "ctime", "atime")
-                         if key in keys and row[key] is not None}}
-    if session.volume.fs_type == "fat":
-        item["times_local"] = True      # FAT keeps the writer's local clock, with no zone
+    sha256 = None
     if args.hash:
         if row["kind"] != "file":
             raise SystemExit(f"{args.path} is a {row['kind']}: only a file's contents are hashed")
         from . import files
 
-        digest = hashlib.sha256()
-        fh = files.open_entry(session.volume, row)[0]
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            digest.update(chunk)
-        item["sha256"] = digest.hexdigest()
-    return item
+        sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
+    return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256)
 
 
 def cmd_case(args):
@@ -4112,13 +4102,13 @@ def cmd_case(args):
             print(json.dumps(found, indent=1))
             return
         for entry in found:
-            head = f"{entry.get('at')}  line {entry.get('seq')}  {entry.get('examiner')}"
+            shown = lambda key, within=entry: _printable(str(within.get(key)))   # a record is a file anyone can edit
+            head = f"{shown('at')}  line {shown('seq')}  {shown('examiner')}"
             item = entry.get("item")
             if isinstance(item, dict):
-                head += (f"  bookmark {_printable(str(item.get('disk')))} -v {_printable(str(item.get('volume')))} "
-                         f"{_printable(str(item.get('path')))}")
+                head += f"  bookmark {shown('disk', item)} -v {shown('volume', item)} {shown('path', item)}"
                 if item.get("sha256"):
-                    head += f"  sha256 {item['sha256']}"
+                    head += f"  sha256 {shown('sha256', item)}"
             print(head)
             if entry.get("text"):
                 for line in str(entry["text"]).splitlines() or [""]:
