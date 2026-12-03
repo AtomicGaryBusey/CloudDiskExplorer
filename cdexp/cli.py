@@ -4588,8 +4588,12 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
+        try:
+            written = str(destination.relative_to(out_dir.resolve()))     # a renamed folder shows too (_CON\a.txt)
+        except ValueError:
+            written = destination.name
         for reason in renamed:
-            log(f"  note: {_printable(shown)}: {_printable(reason)}, written as {_printable(destination.name)}")
+            log(f"  note: {_printable(shown)}: {_printable(reason)}, written as {_printable(written)}")
         if not stream:
             try:
                 efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
