@@ -12,6 +12,8 @@
   one side of a mirror) as volumes of its own, `LABEL:ldmN`, read and indexed like any other. A file system found
   where its partition begins is still listed, flagged as possibly only the first part of a spanned, striped or
   RAID-5 volume: the type byte and private header are the image's to write, so nothing is hidden on them.
+- A mirror's sides can disagree: with both disks given, the description says which side is read, and
+  `ldm:...#VOLUME:N` reads side N.
 
 ### MD RAID: arrays holding a file system read right (2026-12-03)
 - New fixtures made by Linux's own md driver (RAID5, RAID1, RAID0, each holding ext4) found three faults, now

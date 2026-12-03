@@ -316,3 +316,23 @@ def test_a_planted_private_header_hides_no_file_system(env, capsys, fat_image):
     planted.write_bytes(bytes(data))
     out = run(capsys, "info", str(planted)).out
     assert " fat " in out
+
+
+@pytest.mark.parametrize("group", ["2003r2", "2008r2"])
+def test_each_side_of_a_mirror_can_be_read(images, env, capsys, group):
+    """A mirror's sides can disagree (one disk away while the other was written): with both disks given, which side
+    is read is said, and #VOLUME:N reads side N; a side that is not there, or needs a disk not given, is refused."""
+    both = ["mirrored-1", "mirrored-2"]
+    said = run(capsys, "info", spec(images, group, both)).out
+    assert "side 1 of 2 read (Volume3-01): the others with #Volume3:N" in said
+    for side in (1, 2):
+        source = spec(images, group, both, f"Volume3:{side}")
+        assert f"side {side} of 2 read (Volume3-0{side})" in run(capsys, "info", source).out
+        assert run(capsys, "cat", source, "/test.txt").out == "Filesystem test"
+    with pytest.raises(SystemExit, match="Volume3 has 2 sides: side 3 is not one"):
+        cli.open_any(spec(images, group, both, "Volume3:3"))
+    with pytest.raises(SystemExit, match=r"side 2 of Volume3 \(Volume3-02\) needs disks not given"):
+        cli.open_any(spec(images, group, ["mirrored-1"], "Volume3:2"))
+    striped = "Stripe1" if group == "2003r2" else "Volume2"
+    with pytest.raises(SystemExit, match=f"{striped} is not a mirror"):
+        cli.open_any(spec(images, group, ["striped-1", "striped-2"], f"{striped}:1"))

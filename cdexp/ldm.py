@@ -481,9 +481,12 @@ class Member:
     head: PrivHead
 
 
-def assemble(db: Database, volume: Volume, members: list[Member]) -> tuple[VolumeStream, str, list[str]]:
+def assemble(db: Database, volume: Volume, members: list[Member], side: int | None = None) \
+        -> tuple[VolumeStream, str, list[str]]:
     """The volume as a stream, a description, and what is missing (disks not given: the volume is read without them
-    when its layout allows, a mirror from either side, RAID-5 one column short)."""
+    when its layout allows, a mirror from either side, RAID-5 one column short). `side` (from 1) picks which side of
+    a mirror is read; by default the first that can be. The stream's `side` says which was: (number, count, the
+    component's name), or None for a volume that is not a mirror."""
     by_guid = {m.head.disk_guid: m for m in members}
     missing: list[str] = []
 
@@ -524,10 +527,23 @@ def assemble(db: Database, volume: Volume, members: list[Member]) -> tuple[Volum
             readers.append(_raid5(columns, comp.chunk * SECTOR))
         else:
             raise LdmError(f"{comp.name}: a component of type {comp.kind}")
-    usable = [r for r in readers if r is not None]
-    if not usable:
-        raise LdmError(f"{volume.name} ({db.describe(volume)}) needs disks not given: {', '.join(sorted(set(missing)))}")
-    stream = VolumeStream(size, usable[0])
+    if side is not None:
+        if len(layout) < 2:
+            raise LdmError(f"{volume.name} is not a mirror: it has no sides to choose")
+        if not 1 <= side <= len(layout):
+            raise LdmError(f"{volume.name} has {len(layout)} sides: side {side} is not one")
+        if readers[side - 1] is None:
+            raise LdmError(f"side {side} of {volume.name} ({layout[side - 1][0].name}) needs disks not given: "
+                           f"{', '.join(sorted(set(missing)))}")
+        chosen = side - 1
+    else:
+        usable = [i for i, r in enumerate(readers) if r is not None]
+        if not usable:
+            raise LdmError(f"{volume.name} ({db.describe(volume)}) needs disks not given: "
+                           f"{', '.join(sorted(set(missing)))}")
+        chosen = usable[0]
+    stream = VolumeStream(size, readers[chosen])
+    stream.side = (chosen + 1, len(layout), layout[chosen][0].name) if len(layout) > 1 else None
     return stream, db.describe(volume), sorted(set(missing))
 
 
@@ -577,6 +593,10 @@ class LdmDisk(io.RawIOBase):
 
     def describe(self) -> str:
         note = ""
+        side = getattr(self._stream, "side", None)
+        if side and not self.missing:   # both sides here: which one is read, and how to read the other
+            number, count, name = side
+            note = f"; side {number} of {count} read ({name}): the others with #{self.volume.name}:N"
         if self.missing:
             how = "read from the other side of the mirror" if self.kind == "mirrored" else \
                 "the missing column rebuilt from parity" if self.kind == "RAID-5" else "read without it"
@@ -632,6 +652,10 @@ def _open_volume(spec: str, resolve, open_disk, cache_dir, kept: list) -> LdmDis
     if unknown:
         raise LdmError(f"disk {unknown[0]} is not in its group's database")
     volumes = sorted(db.volumes.values(), key=lambda v: v.name)
+    side = None
+    name, colon, number = want.rpartition(":")
+    if colon and number.isdigit() and name:      # VOLUME:N, side N of a mirror
+        want, side = name, int(number)
     if want:
         chosen = [v for v in volumes if v.name == want]
         if not chosen:
@@ -660,7 +684,7 @@ def _open_volume(spec: str, resolve, open_disk, cache_dir, kept: list) -> LdmDis
             raise LdmError(f"disk group {db.group_name!r}: {say} the disks given; choose one with ldm:...#VOLUME "
                            f"({listed})")
         volume = found[0]
-    stream, kind, missing = assemble(db, volume, members)
+    stream, kind, missing = assemble(db, volume, members, side)
     disk = LdmDisk(stream, volume, db.group_name, kind, len(members), missing)
     disk._kept = kept
     disk._stats_source = members[0].fh
