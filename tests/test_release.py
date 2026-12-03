@@ -856,3 +856,27 @@ def test_a_release_page_is_the_notes_up_to_their_changes_with_where_the_rest_is(
     body = tool.page_body(tmp_path, "9.9.9", archive)
     assert body.startswith("# CloudDiskExplorer 9.9.9") and "| f | met |" in body and "x" * 100 not in body
     assert hashlib.sha256(b"archive").hexdigest() in body and len(body) < 125_000
+
+
+def test_a_junction_in_a_release_folder_is_a_link_not_a_folder(tmp_path):
+    """On Windows a junction is a folder to lstat and is_symlink says no, yet it leads out of the folder as a
+    symbolic link does: check_sums took `dir/f` through one for a file of the release (2026-12-03). Any reparse
+    point is a link. The stat is checked here on every platform; on Windows a real junction is made too."""
+    import stat
+    import types
+
+    assert R._is_link(types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=0x410))
+    assert not R._is_link(types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=0x10))
+    assert not R._is_link(types.SimpleNamespace(st_mode=stat.S_IFREG | 0o600))
+    assert R._is_link(types.SimpleNamespace(st_mode=stat.S_IFLNK | 0o777))
+    if sys.platform != "win32":
+        return
+    import _winapi
+
+    folder = tmp_path / "bundle"
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "f").write_text("f", encoding="utf-8")
+    folder.mkdir()
+    _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(folder / "dir"))
+    (folder / R.SUMS).write_text(f"{R.sha256(tmp_path / 'elsewhere' / 'f')}  dir/f\n", encoding="utf-8")
+    assert "dir/f: a symbolic link" in R.check_sums(folder)

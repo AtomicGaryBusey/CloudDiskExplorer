@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Releases: a junction in a release folder is a link (2026-12-03)
+- `check_sums` (a release folder against its signed SHA256SUMS) refused symbolic links but took a Windows junction
+  for a folder, so a listed file could be read through one from outside the release. Any reparse point is a link
+  now. Found when the tests first made junctions: where Windows refuses a symbolic link to a folder, the tests
+  make a junction (so the linked-folder guards run on every Windows machine; they hold with both, Windows 11
+  ARM64), and the release's symlink test runs on Windows wherever links are allowed.
+
 ### Windows x64: a whole CI run passed; folders are removed past read-only files (2026-12-03)
 - `tools/ci.py run` passed whole on Windows 11 x64 at 8db8aaef (suite 3,920 passed and 0 failed, 14 of 15
   validation reports met, the GUI sweep 437 of 437), as it had on Windows 11 ARM64 at a3a2981a (docs/platforms.md).

@@ -705,18 +705,28 @@ def _canonical(rel: str) -> bool:
     return all(p not in ("", ".", "..") for p in parts) and PurePosixPath(rel).as_posix() == rel
 
 
+def _is_link(status) -> bool:
+    """Whether an lstat result is of a link: a symbolic link, or on Windows any reparse point. A junction there is
+    a folder to lstat (its mode is a directory's, and is_symlink says no), yet it leads elsewhere as a symbolic
+    link does: taken for a folder, a release's files could be read from outside it (found 2026-12-03, when the
+    tests first made junctions)."""
+    return stat.S_ISLNK(status.st_mode) or bool(
+        getattr(status, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
 def _regular(folder: Path, rel: str) -> str | None:
-    """None when rel is a regular file under folder with no symbolic link on the way; else what it is."""
+    """None when rel is a regular file under folder with no symbolic link or junction on the way; else what it is."""
     path = folder
     for i, part in enumerate(rel.split("/")):
         path = path / part
         try:
-            mode = path.lstat().st_mode
+            status = path.lstat()
+            mode = status.st_mode
         except FileNotFoundError:
             return "missing"
         except OSError as e:
             return f"unreadable ({e.strerror})"
-        if stat.S_ISLNK(mode):
+        if _is_link(status):
             return "a symbolic link"
         last = i == len(rel.split("/")) - 1
         if last and not stat.S_ISREG(mode):
@@ -745,6 +755,13 @@ def read_sums(folder: Path) -> tuple[dict[str, str], list[str]]:
     return listed, problems
 
 
+def _linked(path: Path) -> bool:
+    try:
+        return _is_link(path.lstat())
+    except OSError:
+        return False
+
+
 def check_sums(folder: Path) -> list[str]:
     """Problems with folder's files against its SHA256SUMS ([] when every file matches, none is unlisted, and none
     is a link or anything but a regular file)."""
@@ -758,10 +775,10 @@ def check_sums(folder: Path) -> list[str]:
     for path in sorted(folder.rglob("*")):
         rel = path.relative_to(folder).as_posix()
         if rel in listed or rel in (SUMS, SUMS + ".sig"):
-            if rel in (SUMS, SUMS + ".sig") and path.is_symlink():
+            if rel in (SUMS, SUMS + ".sig") and _linked(path):
                 problems.append(f"{rel}: a symbolic link")
             continue
-        if path.is_symlink():
+        if _linked(path):
             problems.append(f"{rel}: a symbolic link, not in {SUMS}")
         elif path.is_file():
             problems.append(f"{rel}: not in {SUMS}")
