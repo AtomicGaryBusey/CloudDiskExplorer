@@ -393,11 +393,52 @@ def test_subvolumes_no_folder_leads_to_are_listed_as_their_own():
 
 
 def test_a_subvolume_with_no_references_is_listed_as_deleted(monkeypatch):
-    """A subvolume deleted and not yet cleaned up (its root item's refs 0, no folder leading to it) is listed under
-    /(deleted subvolume ID), its entries marked deleted."""
+    """A subvolume deleted and not yet cleaned up is listed under /(deleted subvolume ID), its entries marked
+    deleted; a live subvolume reached from one of its folders (the snapshot under the top level) keeps its own,
+    live state: deleted is never inherited."""
     fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
     real = fs.subvolume_items
-    monkeypatch.setattr(fs, "subvolume_items", lambda: [(oid, ro, 0 if oid == 5 else refs) for oid, ro, refs in real()])
+    monkeypatch.setattr(fs, "subvolume_items", lambda: [(oid, ro, oid == 5) for oid, ro, _ in real()])
     got = {e.path: e for e in fs.entries()}
-    assert got["/(deleted subvolume 5)"].deleted and got["/(deleted subvolume 5)/top.txt"].deleted
+    top = "/(deleted subvolume 5)"
+    assert got[top].deleted and got[f"{top}/top.txt"].deleted and got[f"{top}/.snapshots/1"].deleted
+    assert not got[f"{top}/.snapshots/1/snapshot"].deleted
+    assert not got[f"{top}/.snapshots/1/snapshot/etc/hostname"].deleted
     assert not got["/etc/hostname"].deleted and fs.deleted_subvolumes == {5}
+
+
+def _root_tree_with(fs, refs_zero: set[int], orphans: set[int]):
+    """The image's root tree, with these subvolumes' root items' refs set to 0 and these orphan items."""
+    from types import SimpleNamespace
+
+    from dissect.btrfs.c_btrfs import c_btrfs
+
+    items = []
+    for item, data in fs.fs._root_tree.cursor().walk(type=c_btrfs.BTRFS_ROOT_ITEM_KEY):
+        root_item = c_btrfs.btrfs_root_item(bytes(data))
+        if item.key.objectid in refs_zero:
+            root_item.refs = 0
+        items.append((SimpleNamespace(key=SimpleNamespace(objectid=item.key.objectid)), root_item.dumps()))
+
+    class Cursor:
+        def walk(self, objectid=None, type=None, offset=None):
+            if type == c_btrfs.BTRFS_ROOT_ITEM_KEY:
+                yield from items
+            elif type == c_btrfs.BTRFS_ORPHAN_ITEM_KEY:
+                yield from ((SimpleNamespace(key=SimpleNamespace(offset=o)), b"") for o in orphans)
+
+    return SimpleNamespace(cursor=Cursor)
+
+
+def test_a_subvolume_is_deleted_only_when_an_orphan_item_agrees(monkeypatch):
+    """refs 0 is a field an image can set, and a deleted entry may be passed over by a copy or a hash: a subvolume
+    is taken as deleted only when the root tree also holds the orphan item the kernel adds on deletion. With refs 0
+    and no orphan item it is listed as live, and the listing says why."""
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
+    monkeypatch.setattr(fs.fs, "_root_tree", _root_tree_with(fs, {5}, set()))
+    assert [(oid, deleted) for oid, _, deleted in fs.subvolume_items()] == [(5, False), (256, False), (257, False)]
+    assert "subvolume 5: its root item has no references but the root tree has no orphan item" in fs.problems[0]
+    fs.problems.clear()
+    monkeypatch.setattr(fs.fs, "_root_tree", _root_tree_with(fs, {5}, {5}))
+    assert [(oid, deleted) for oid, _, deleted in fs.subvolume_items()] == [(5, True), (256, False), (257, False)]
+    assert not fs.problems

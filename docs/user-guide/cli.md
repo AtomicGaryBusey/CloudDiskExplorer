@@ -334,7 +334,8 @@ before the last snapshot is gone. How QNX itself clears a deleted entry or inode
 the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
 edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is
 the default and snapshots no folder leads to, under `/(subvolume ID)`, or `/(deleted subvolume ID)` with their entries
-marked deleted when one was deleted and not yet cleaned up; when a real folder already has that name, the
+marked deleted when one was deleted and not yet cleaned up (no references, and the orphan item the kernel adds on
+deletion; a subvolume a folder of it leads to keeps its own state); when a real folder already has that name, the
 subvolume is listed beside it as `/(subvolume ID) #2` and a note says so; `info` counts them, read-only ones too), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
 UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
