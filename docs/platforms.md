@@ -124,6 +124,7 @@ test images, so runs on different machines can be compared. Measured on 2026-11-
 | macOS, machine zone America/Los_Angeles against Asia/Tokyo (`TZ`) | the same: the examining machine's zone changes no output, FAT's local times included |
 | macOS against Linux (Ubuntu 24.04 in Docker, aarch64, Python 3.12.3; a checkout with git, the Mac's library versions) | the same |
 | macOS against Windows 11 (ARM64 VM, Python 3.13.2; the wheel built from that commit, `--fixtures`) | the same, plus one: `cp` prints the manifest's local path with `\` |
+| macOS (arm64, Python 3.13.2) against Windows 11 ARM64 on real hardware (Python 3.13.17, python.org), build 5778dac8, 29 probes (2026-12-03) | every probe's standard output identical, the ten analysis and metadata probes included |
 
 All 19 probes (listings, `stat`, `cat`, timelines, `grep`, FAT recovery, `fat-orphans`, `check-image`, and every
 exported file with its name, size and hashes) gave byte-identical output on all three. The libraries differed

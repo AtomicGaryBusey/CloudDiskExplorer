@@ -31,8 +31,10 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 5. **The GUI sweep passes in Edge and Chromium** on Windows (409/409 at 5b5ea5f7 on x64; not yet on ARM64).
 6. **Exports onto NTFS**: reserved names, trailing dots, case-insensitive collisions are handled (files.py);
    untested: paths over 260 characters with and without LongPathsEnabled, and a destination on exFAT or FAT.
-7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS (ARM64 VM matched at 5e736b3d;
-   x64 not yet).
+7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS. ARM64, real hardware: `reproduce`'s
+   29 probes give the same standard output as macOS at 5778dac8 (2026-12-03); `validation --run` 15 functions, 13
+   met, listing and carving partly (carving's dataset now read by URL: to be rerun). x64: asked of the Windows
+   x86 session.
 8. **Local CI (`tools/ci.py run`) works on Windows**, so a release can be checked there by one command.
 9. **Docs**: the README's Install section covers Windows (767d07f4); docs/platforms.md lists every difference.
 
