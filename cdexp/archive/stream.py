@@ -655,6 +655,10 @@ def _magic_offsets(data: bytes, base_bit: int, magic: int) -> list[int]:
     return found
 
 
+# 2: built with each stream's CRC checked against its blocks' (an index of version 1 was not: built again)
+BZIP2_INDEX_VERSION = 2
+
+
 class IndexedBzip2(io.RawIOBase):
     """A bzip2 file (one stream or several) read by its blocks: (bit offset, decoded offset) of each, found once and
     saved. Reads decode only the blocks they cover."""
@@ -686,7 +690,7 @@ class IndexedBzip2(io.RawIOBase):
             return
         try:
             saved = json.loads(self.index_path.read_text(encoding="utf-8"))
-            if saved.get("version") != 1 or saved.get("packed") != self.packed:
+            if saved.get("version") != BZIP2_INDEX_VERSION or saved.get("packed") != self.packed:
                 return
             blocks = [tuple(int(v) for v in b) for b in saved["blocks"]]
             if any(len(b) != 4 for b in blocks) or len(blocks) > BZIP2_BLOCKS_MAX:
@@ -705,7 +709,7 @@ class IndexedBzip2(io.RawIOBase):
             return
         try:
             self.index_path.parent.mkdir(parents=True, exist_ok=True)
-            self.index_path.write_text(json.dumps({"version": 1, "packed": self.packed, "size": self._size,
+            self.index_path.write_text(json.dumps({"version": BZIP2_INDEX_VERSION, "packed": self.packed, "size": self._size,
                                                    "members": self._members, "trailing": self._trailing,
                                                    "blocks": self.blocks}), encoding="utf-8")
         except OSError:

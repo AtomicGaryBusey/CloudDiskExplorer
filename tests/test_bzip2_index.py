@@ -236,3 +236,21 @@ def test_a_stream_whose_blocks_are_not_the_ones_its_crc_names_is_refused_as_bzip
         wrong.seek(0)
         wrong.read()
     assert wrong.blocks is None
+
+
+def test_an_index_saved_before_the_streams_crc_was_checked_is_built_again(tmp_path, monkeypatch):
+    import json as _json
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    path = tmp_path / "data.bz2"
+    path.write_bytes(bz2.compress(_data(95), 1))
+    with open(path, "rb") as fh:
+        first = IndexedBzip2(fh)
+        first.size
+        saved = first.index_path
+    old = _json.loads(saved.read_text(encoding="utf-8"))
+    assert old["version"] == streams.BZIP2_INDEX_VERSION == 2
+    old["version"] = 1
+    saved.write_text(_json.dumps(old), encoding="utf-8")
+    with open(path, "rb") as fh:
+        assert not IndexedBzip2(fh).reused
