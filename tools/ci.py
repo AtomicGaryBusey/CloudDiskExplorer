@@ -5,6 +5,9 @@ each run (the owner's decision, 2026-11-25: a local CI process, not GitHub's).
     .venv/bin/python tools/ci.py run [--skip suite,validation,sweep] [--runs DIR] [--keep N]
     .venv/bin/python tools/ci.py last [--runs DIR]
 
+On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step runs under the interpreter that runs this file
+(the one with the test tools installed, wherever its environment is), so start it with that one.
+
 `run` does, in order, stopping no step for another's failure:
 
 1. the suite, in four parts (test files dealt round-robin, the heavy ones apart), each with its own temporary
@@ -33,7 +36,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PYTHON = ROOT / ".venv" / "bin" / "python"
+# The interpreter running this file: the environment with the test tools. Not ROOT/.venv/bin/python, which is not
+# where a Windows venv keeps it (Scripts/python.exe), nor where a release's test environment is (the first Windows
+# run died there in its first step, 2026-12-03).
+PYTHON = Path(sys.executable)
 RUNS = Path.home() / ".local" / "share" / "cdexp-ci"
 MIN_FREE = 30 << 30                 # bytes kept free; a suite part is stopped under it
 PARTS = 4
@@ -179,7 +185,11 @@ def run(runs: Path, skip: set[str], keep: int) -> int:
             summary["steps"][name] = {"left_out": True}
             continue
         print(f"{name}...", flush=True)
-        summary["steps"][name] = function()
+        try:
+            summary["steps"][name] = function()
+        except Exception as exc:        # a step that could not even start: said in the record, and the rest still run
+            summary["steps"][name] = {"ok": False, "did_not_run": f"{type(exc).__name__}: {exc}"}
+            print(f"  {name} did not run: {type(exc).__name__}: {exc}", flush=True)
         (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
     summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("left_out"))
@@ -197,6 +207,8 @@ def describe(folder: Path) -> str:
     for name, r in s["steps"].items():
         if r.get("left_out"):
             lines.append(f"  {name}: left out (--skip)")
+        elif r.get("did_not_run"):
+            lines.append(f"  {name}: DID NOT RUN ({r['did_not_run']})")
         elif name == "suite":
             lines.append(f"  suite: {r.get('passed', 0)} passed, {r.get('failed', 0)} failed, {r.get('error', 0)} "
                          f"errors, {r.get('resource_warnings', 0)} ResourceWarnings; lowest free "

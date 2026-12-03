@@ -39,3 +39,24 @@ def test_a_suite_with_skipped_tests_is_judged_not_left_out(tmp_path):
     assert "suite: 10 passed, 1 failed" in text and "sweep: left out" in text
     steps = summary["steps"]
     assert not all(s.get("ok", False) for s in steps.values() if not s.get("left_out"))
+
+
+def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(tmp_path, monkeypatch):
+    """The first Windows run died in its first step: ci.py named ROOT/.venv/bin/python, which a Windows venv does not
+    have (Scripts\\python.exe), and left an empty run folder. Steps run under the interpreter running ci.py; a step
+    that raises is in summary.json as did_not_run, the other steps still run, and the run does not pass."""
+    import json
+    import sys
+
+    assert ci.PYTHON == Path(sys.executable)
+    monkeypatch.setattr(ci, "git", lambda *a: "abcdef12" * 5 if a[:1] == ("rev-parse",) else "")
+    monkeypatch.setattr(ci, "with_datasets", lambda: None)
+    monkeypatch.setattr(ci, "run_suite", lambda folder: (_ for _ in ()).throw(FileNotFoundError("no interpreter")))
+    monkeypatch.setattr(ci, "run_validation", lambda folder, runs: {"ok": True, "verdicts": {}})
+    monkeypatch.setattr(ci, "run_sweep", lambda folder: {"ok": True, "passed": 1, "checks": 1})
+    assert ci.run(tmp_path, set(), 5) == 1
+    (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    steps = json.loads((folder / "summary.json").read_text(encoding="utf-8"))["steps"]
+    assert steps["suite"] == {"ok": False, "did_not_run": "FileNotFoundError: no interpreter"}
+    assert steps["validation"]["ok"] and steps["sweep"]["ok"]
+    assert "suite: DID NOT RUN (FileNotFoundError: no interpreter)" in ci.describe(folder)

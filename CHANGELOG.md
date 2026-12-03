@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Local CI runs on Windows; README additions from the Windows proofread (2026-12-03)
+- `tools/ci.py` runs every step under the interpreter that runs it, instead of `ROOT/.venv/bin/python`, which a
+  Windows venv does not have: its first Windows run died in its first step and left an empty run folder. A step
+  that cannot start is now in the record (`did_not_run`), the other steps still run, and the run does not pass.
+- README, Windows: the winget commands for python.org's ARM64 Python and TestDisk, where RARLAB's UnRAR comes
+  from, long paths counted in UTF-16 units, and the MCP server. Each checked on the Windows 11 ARM64 laptop.
+
 ### GUI: a refresh right after an image unlock does not derive the key again (2026-12-03)
 - The page asks for a refresh right after a successful unlock, and `refresh` took a disk whose layout was not read
   yet for a raw image that may have been misread, and reopened it: an encrypted image's key derivation ran a

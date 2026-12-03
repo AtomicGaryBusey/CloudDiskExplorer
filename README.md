@@ -416,19 +416,25 @@ Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and t
 - The commands are in `.venv\Scripts` (`.venv\Scripts\cdexp.exe`).
 - Run cdexp from PowerShell or cmd: Git Bash rewrites an argument such as `/` into a Windows path, so
   `cdexp ls DISK /` says "not found" there (or set `MSYS_NO_PATHCONV=1`).
-- Deep folders work with Windows' LongPathsEnabled setting off (the default): cdexp opens paths of 240 characters
-  or more in their extended form. Keep the cache, the configuration and case folders on NTFS: FAT and exFAT keep
+- Deep folders work with Windows' LongPathsEnabled setting off (the default): cdexp opens paths of 240 UTF-16
+  units or more in their extended form (an emoji counts as two), and a cache or configuration folder from 120. Keep the cache, the configuration and case folders on NTFS: FAT and exFAT keep
   no access lists, so nothing private is saved there and an export there is readable by every user.
-- Optional: RARLAB's `unrar.exe` on the PATH for RAR 7 compression; TestDisk's `photorec_win.exe` for `cdexp carve`
-  (given with `--photorec`, or on the PATH).
+- Optional, for `cdexp carve`: `winget install CGSecurity.TestDisk` puts `photorec_win` on the PATH, where cdexp
+  finds it (or give its path with `--photorec`).
+- Optional, for RAR 7 compression: RARLAB's "UnRAR for Windows" (`unrarw64.exe` from rarlab.com, a self-extractor;
+  there is no winget package), extracted to a folder on the PATH. WinRAR's own installer is not needed.
+- The companion MCP server (CloudDiskExplorer-MCP, a separate repository) runs on Windows from its commit
+  3c21019; its README says what differs there.
 
 ### Windows 11 on ARM64
 
 A tested platform: the suite, the GUI sweep and the MCP server are run on a Windows 11 Pro ARM64 laptop (build
 28000, 64 GB). What is particular to it:
 
-- **Python:** use python.org's ARM64 installer (`uv venv --python C:\path\to\python.exe`), not uv's own CPython
-  there: uv's build hashes about 3.8 times slower (its OpenSSL), which slows every unlock and every hash.
+- **Python:** use python.org's ARM64 build, not uv's own CPython there.
+  `winget install --id Python.Python.3.13 --architecture arm64` installs it to
+  `%LOCALAPPDATA%\Programs\Python\Python313-arm64\python.exe`; then `uv venv --python` that path, or run it with
+  `-m venv .venv`. Why: uv's build hashes about 3.8 times slower (its OpenSSL), which slows every unlock and every hash.
 - **Extras:** four optional packages have no Windows ARM64 wheel, so the lock files skip them there: `awscrt`
   (credentials from `aws login`; profiles, SSO and the environment still work), `lzfse` (LZFSE-compressed DMGs and APFS files are then decoded in Python, about 200 times slower),
   `indexed-gzip` (saved gzip seek points) and `psycopg-binary` (Postgres hash sets then need a libpq on the PATH).
