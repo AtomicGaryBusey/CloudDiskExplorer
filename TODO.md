@@ -1028,7 +1028,7 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   - (Done 2026-12-03.) **Compressed extents** (zlib, LZO, Zstandard): fixtures from `mkfs.btrfs --rootdir --compress`
     (btrfs-progs 6.14, Debian 13: no mount needed), every file read back. Zstandard was not read at all on Python
     3.13 (dissect.btrfs needs backports.zstd there), and zlib and Zstandard extents were decoded with no bound: cdexp
-    decodes both itself, to at most 128 KiB (BTRFS_MAX_UNCOMPRESSED). Subvolumes: `mkfs.btrfs --subvol` makes them
+    decodes both itself, to at most 128 KiB (BTRFS_MAX_UNCOMPRESSED), and LZO's segments to the same bound in all. Subvolumes: `mkfs.btrfs --subvol` makes them
     offline too (rw and ro), so listing every subvolume can be tested without a btrfs kernel; snapshots proper still
     need one.
   - No prefetch planner yet (per-block reads over a ranged remote disk); and deleted-file recovery (old CoW trees) is

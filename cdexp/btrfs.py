@@ -45,7 +45,8 @@ MAX_LINK = 4096               # a symlink target longer than this (a crafted ima
 # less. dissect.btrfs decodes zlib and Zstandard extents with no bound (a crafted extent of a few MiB could make
 # gigabytes), and Zstandard only with Python 3.14's compression.zstd or backports.zstd: on 3.13 a Zstandard-compressed
 # file was not read at all. cdexp decodes both itself, no further than that bound, Zstandard through zstdframe (3.14's
-# module, else the zstandard package cdexp already uses); LZO stays dissect's (its output is bounded per segment).
+# module, else the zstandard package cdexp already uses), and LZO's segments one by one, stopping once they pass it
+# (dissect bounds each segment, not their sum: an extent of many segments made as many times a segment's worth).
 MAX_EXTENT_BYTES = 128 * 1024
 
 
@@ -53,9 +54,12 @@ def _decode_extent(original):
     def decode(buf: bytes, compression: int, encryption: int, sector_size: int) -> bytes:
         from dissect.btrfs.c_btrfs import c_btrfs
 
-        if encryption or compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD):
+        if encryption or compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD,
+                                             c_btrfs.BTRFS_COMPRESS_LZO):
             return original(buf, compression, encryption, sector_size)
-        if compression == c_btrfs.BTRFS_COMPRESS_ZLIB:
+        if compression == c_btrfs.BTRFS_COMPRESS_LZO:
+            out = _lzo_extent(buf, sector_size)
+        elif compression == c_btrfs.BTRFS_COMPRESS_ZLIB:
             engine = zlib.decompressobj()
             out = engine.decompress(buf, MAX_EXTENT_BYTES + 1)
         else:
@@ -69,6 +73,32 @@ def _decode_extent(original):
 
     decode.cdexp = True
     return decode
+
+
+def _lzo_extent(buf: bytes, sector_size: int) -> bytes:
+    """An LZO extent as the kernel writes it (fs/btrfs/lzo.c, and dissect.btrfs's reading of it): a 4-byte total,
+    then segments of a 4-byte length and their data, none crossing a sector's last 4 bytes; decoded segment by
+    segment, no further than MAX_EXTENT_BYTES in all."""
+    from dissect.btrfs.stream import _lzo_worst_compress
+    from dissect.util.compression import lzo
+
+    if not 512 <= sector_size <= 65536:
+        raise ValueError(f"a sector of {sector_size} bytes")
+    data = io.BytesIO(buf)
+    data.read(4)                            # the total compressed size
+    limit = _lzo_worst_compress(sector_size)
+    out = bytearray()
+    while True:
+        length = int.from_bytes(data.read(4), "little")
+        if length == 0:
+            break
+        out += lzo.decompress(data.read(length), False, limit)
+        if len(out) > MAX_EXTENT_BYTES:
+            break                           # said by the caller
+        left = sector_size - (data.tell() % sector_size)
+        if left < 4:
+            data.seek(left, io.SEEK_CUR)
+    return bytes(out)
 
 
 def _install_decoder() -> None:

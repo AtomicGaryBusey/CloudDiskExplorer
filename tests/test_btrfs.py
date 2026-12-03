@@ -330,3 +330,25 @@ def test_files_in_subvolumes_are_listed():
         "/archive/old.txt": b"archived\n"}
     assert got["/home"].kind == got["/archive"].kind == got["/home/docs"].kind == "dir"
     assert len({e.ref for e in got.values()}) == len(got)
+
+
+def test_an_lzo_extent_is_decoded_no_further_than_btrfs_stores(monkeypatch):
+    """LZO's segments are decoded one by one and stop once their sum passes the bound (dissect bounds each segment,
+    not their sum). With the bound at 16 KiB, big.bin's 128 KiB extents are refused, and nothing past the bound is
+    decoded; at 128 KiB they read."""
+    from cdexp import btrfs as cdexp_btrfs
+
+    image = gzip.open(FIXTURES / "btrfs-lzo.img.gz").read()
+    calls = []
+    import dissect.util.compression.lzo as lzo_module
+    real = lzo_module.decompress
+    monkeypatch.setattr(lzo_module, "decompress", lambda *a, **k: calls.append(1) or real(*a, **k))
+    monkeypatch.setattr(cdexp_btrfs, "MAX_EXTENT_BYTES", 16 * 1024)
+    fs = BtrfsFS(io.BytesIO(image))
+    big = next(e for e in fs.entries() if e.path == "/big.bin")
+    calls.clear()
+    with pytest.raises(cdexp_btrfs.BtrfsError, match="more than 16384 bytes"):
+        fs.open(big).read(4096)
+    assert len(calls) <= 5          # 4 KiB segments: 16 KiB is passed on the fifth
+    monkeypatch.setattr(cdexp_btrfs, "MAX_EXTENT_BYTES", 128 * 1024)
+    assert fs.open(big).read() == bytes(range(256)) * 4096
