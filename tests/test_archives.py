@@ -571,16 +571,23 @@ def test_gui_split_sets(env, server):  # noqa: F811
 def _encrypted_zips(tmp_path) -> dict:
     """zip archives encrypted with the password 'infected': ZipCrypto (Info-ZIP) and WinZip AES (7-Zip); and an AE-2
     copy (no CRC-32: the HMAC is the check), made by editing the AE-1 one."""
-    if not (shutil.which("zip") and shutil.which("7zz")):
-        pytest.skip("needs zip and 7zz to make encrypted zips")
+    # 7-Zip's program is 7zz on macOS and Linux, 7z on Windows (7-Zip or NanaZip); Info-ZIP's zip is not on Windows,
+    # where 7-Zip makes the ZipCrypto archive too (-mem=ZipCrypto)
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        pytest.skip("needs 7-Zip (7zz or 7z) to make encrypted zips")
     src = tmp_path / "src"
     src.mkdir()
     (src / "readme.txt").write_bytes(b"hello archive\n")
     (src / "notes.txt").write_bytes(b"".join(b"line %04d\n" % i for i in range(3000)))
     out = {}
-    subprocess.run(["zip", "-q", "-P", "infected", str(tmp_path / "zipcrypto.zip"), "readme.txt", "notes.txt"],
-                   cwd=src, check=True)
-    subprocess.run(["7zz", "a", "-bso0", "-tzip", "-mem=AES256", "-pinfected", str(tmp_path / "aes.zip"),
+    if shutil.which("zip"):
+        subprocess.run(["zip", "-q", "-P", "infected", str(tmp_path / "zipcrypto.zip"), "readme.txt", "notes.txt"],
+                       cwd=src, check=True)
+    else:
+        subprocess.run([seven, "a", "-bso0", "-tzip", "-mem=ZipCrypto", "-pinfected", str(tmp_path / "zipcrypto.zip"),
+                        "readme.txt", "notes.txt"], cwd=src, check=True, capture_output=True)
+    subprocess.run([seven, "a", "-bso0", "-tzip", "-mem=AES256", "-pinfected", str(tmp_path / "aes.zip"),
                     "readme.txt", "notes.txt"], cwd=src, check=True, capture_output=True)
     data = bytearray((tmp_path / "aes.zip").read_bytes())
     at = 0

@@ -227,12 +227,19 @@ def _decompress(kind: int, data: bytes, size: int) -> bytes:
     if kind == ADC:
         return adc_decompress(data, size)
     if kind == LZFSE:
+        if _lzfse_raw_size(data) > size:
+            raise UdifError("an LZFSE chunk declares more data than its table entry allows; refused")
         try:
             import lzfse
         except ImportError:
-            raise UdifError('LZFSE-compressed DMGs need the lzfse package (pip install "CloudDiskExplorer[apple]")') from None
-        if _lzfse_raw_size(data) > size:
-            raise UdifError("an LZFSE chunk declares more data than its table entry allows; refused")
+            # No lzfse package (it has no wheel for Windows on Arm): decoded in Python (cdexp/lzfsepy.py), the same
+            # bytes about 200 times slower (56 ms for 800 KB against 0.3 ms), rather than no DMG at all
+            from . import lzfsepy     # dissect.util's tables, one output buffer through the stream
+
+            try:
+                return lzfsepy.decompress(data, limit=size)
+            except Exception as exc:
+                raise UdifError(f"an LZFSE chunk does not decompress: {type(exc).__name__}") from None
         return lzfse.decompress(data)
     raise UdifError(f"unknown chunk type 0x{kind:08x}")
 

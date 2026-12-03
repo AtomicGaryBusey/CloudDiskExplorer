@@ -2,6 +2,19 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### LZFSE without Apple's library; Windows prerequisites and the ARM64 section (2026-12-03)
+- LZFSE-compressed DMGs are read without the `lzfse` package, which has no wheel for Windows on Arm: decoded in
+  Python (`cdexp/lzfsepy.py`), the same bytes about 200 times slower, where before the image was refused. It uses
+  dissect.util's tables with one output buffer through the stream: dissect.util 3.24's own decoder refuses a match
+  that reaches into an earlier block (one chunk in six of an hdiutil DMG). APFS files compressed with LZFSE get the
+  same decoder where the library is missing. tests/test_dmg.py no longer needs the package, so
+  `cdexp validation --run` runs on Windows on Arm (its module-level skip ended the whole run with exit status 4).
+- README: a Windows section (NanaZip as the 7-Zip to install, the owner's instruction; paths, shells, long
+  paths) and a "Windows 11 on ARM64" section; docs/platforms.md has the same, with the first full run's numbers.
+- `validation` and `reproduce` remove their work folders through long paths (28 items stayed on Windows, silently).
+- Tests: the encrypted-zip maker takes `7z` as well as `7zz`, and makes the ZipCrypto archive with 7-Zip where
+  Info-ZIP's `zip` is missing (Windows); the quoted-URI test uses no `?` in a folder name on Windows.
+
 ### Windows: deep cache and configuration folders; an unlocked image is not opened twice (2026-12-03)
 - A `CDEXP_CACHE` or `CDEXP_CONFIG` folder 120 characters deep or more is taken in its extended form on Windows,
   so every path below it takes long paths: under a 223-character cache, `ls` failed making the disk's cache folder

@@ -75,7 +75,18 @@ def lzfse(chunk: bytes, size: int) -> bytes | None:
 def patch() -> None:
     """dissect.apfs's DecmpfsStream decodes LZVN and LZFSE chunks with Apple's library where it can."""
     global _patched
-    if _patched or _lzfse() is None:
+    if _patched:
+        return
+    if _lzfse() is None:
+        # No library (Windows on Arm has no wheel): dissect.util's Python decoder then reads LZFSE files, and it
+        # refuses a match that reaches into an earlier block of a stream. cdexp's stream loop is given in its place
+        # (lzfsepy.py: the same tables, one output buffer).
+        from dissect.util.compression import lzfse as py_lzfse
+
+        from . import lzfsepy
+
+        py_lzfse.decompress = lzfsepy.decompress
+        _patched = True
         return
     from dissect.apfs import stream
     from dissect.apfs.c_apfs import c_apfs

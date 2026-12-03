@@ -109,3 +109,53 @@ def test_an_lzfse_block_that_does_not_advance_is_refused_not_looped_on():
     thread.join(5)
     assert not thread.is_alive(), "looped"
     assert "does not advance" in outcome.get("refused", "") and outcome["lzfse"] is None
+
+
+def test_without_the_library_cdexps_python_decoder_reads_streams_dissects_refuses(monkeypatch):
+    """Windows on Arm has no lzfse wheel. dissect.util 3.24's Python decoder gives each block a buffer of its own
+    and refuses a match that reaches into an earlier block ("Invalid match distance": one chunk in six of
+    dmg-apfs-lzfse.dmg, 2026-12-03); cdexp/lzfsepy.py keeps one buffer through the stream, as Apple's decoder does,
+    and applecompress.patch gives it to dissect.apfs where the library is missing."""
+    from pathlib import Path
+
+    from dissect.util.compression import lzfse as py_lzfse
+
+    from cdexp import lzfsepy
+
+    from cdexp import cli, udif
+
+    # every LZFSE chunk of a DMG hdiutil made, as the library decodes it
+    chunks = []
+    real = udif._decompress
+
+    def keep(kind, chunk, size):
+        if kind == udif.LZFSE:
+            chunks.append(chunk)
+        return real(kind, chunk, size)
+
+    monkeypatch.setattr(udif, "_decompress", keep)
+    disk = cli.open_any(str(Path(__file__).parent / "fixtures" / "dmg-apfs-lzfse.dmg"))
+    disk.seek(0)
+    while disk.read(4 << 20):
+        pass
+    disk.close()
+    refused = 0
+    for chunk in chunks:
+        want = lzfse_lib.decompress(chunk)
+        assert lzfsepy.decompress(chunk) == want
+        with pytest.raises(ValueError, match="more data than the caller allows"):
+            lzfsepy.decompress(chunk, limit=len(want) - 1)
+        try:
+            refused += py_lzfse.decompress(chunk) != want
+        except ValueError:
+            refused += 1
+    assert len(chunks) == 6
+    for size in (0, 1, 5000):
+        assert lzfsepy.decompress(lzfse_lib.compress(b"lzfse " * size)) == b"lzfse " * size
+    if not refused:
+        pytest.skip("this dissect.util reads matches across blocks: cdexp's loop may be dropped")
+    monkeypatch.setattr(applecompress, "_lzfse", lambda: None)
+    monkeypatch.setattr(applecompress, "_patched", False)
+    monkeypatch.setattr(py_lzfse, "decompress", py_lzfse.decompress)       # restored after the test
+    applecompress.patch()
+    assert py_lzfse.decompress is lzfsepy.decompress

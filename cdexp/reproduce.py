@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import build
+from .winpath import io_path
 
 TEXT_CAP = 256 << 10        # the stdout and stderr kept for a diff (the hash is of the whole)
 
@@ -200,7 +201,7 @@ def run(temp: Path | None = None, only: list[str] | None = None, log=print, fixt
         for probe in probes:
             out = work / "out"
             if out.exists():
-                shutil.rmtree(out)
+                shutil.rmtree(io_path(out))
             out.mkdir()
             home = work / "state" / probe.id      # each probe starts with no saved sources and no cache
             env = {**os.environ, "CDEXP_CONFIG": str(home / "config"), "CDEXP_CACHE": str(home / "cache")}
@@ -216,7 +217,7 @@ def run(temp: Path | None = None, only: list[str] | None = None, log=print, fixt
                                           for name in files if (out / name).stat().st_size <= TEXT_CAP}})
             log(f"{probe.id}: exit {done.returncode}, {len(files)} file(s)")
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(io_path(work), ignore_errors=True)    # long paths on Windows too (winpath)
     return {"build": build.stamp(), "platform": _platform(), "started": started, "images": images,
             "probes": results}
 

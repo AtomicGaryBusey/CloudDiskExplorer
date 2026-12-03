@@ -995,7 +995,10 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
         results = json.loads(results_file.read_text(encoding="utf-8")) if results_file.is_file() else []
         traced = json.loads(code_file.read_text(encoding="utf-8")) if code_file.is_file() else None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        from .winpath import io_path
+
+        # by its long-path form: a plain rmtree left the paths over 260 characters behind, silently (ignore_errors)
+        shutil.rmtree(io_path(work), ignore_errors=True)
     finished = _now()
     (output_dir / "pytest.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     context = {"build": build.stamp(), "platform": _platform(), "started": started, "finished": finished,

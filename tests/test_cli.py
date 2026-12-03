@@ -289,7 +289,7 @@ def test_sqlite_is_opened_by_a_quoted_uri_and_a_long_windows_path_in_its_extende
 
     from cdexp import winpath
 
-    folder = tmp_path / "odd ?#% name"
+    folder = tmp_path / ("odd #% name" if os.name == "nt" else "odd ?#% name")     # Windows takes no ? in a name
     folder.mkdir()
     db = folder / "x.db"
     with sqlite3.connect(winpath.sqlite_path(db)) as made:

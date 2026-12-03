@@ -401,13 +401,40 @@ uv pip install -e .                       # or: .venv/bin/pip install -e .   (Wi
 uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
 ```
 
-The commands are then in `.venv/bin` (Windows: `.venv\Scripts\cdexp.exe`): activate the venv, or give that
-path. Which extras have packages for which platform, Windows on Arm included, is in
-[docs/platforms.md](docs/platforms.md). On Windows run cdexp from PowerShell or cmd: Git Bash rewrites an
-argument such as `/` into a Windows path, so `cdexp ls DISK /` says "not found" there (or set
-`MSYS_NO_PATHCONV=1`). On Windows on Arm, make the venv with python.org's ARM64 Python
-(`uv venv --python C:\path\to\python.exe`) rather than uv's own: uv's hashes about 3.8 times slower there, which
-slows every unlock and hash ([docs/platforms.md](docs/platforms.md)).
+The commands are then in `.venv/bin`: activate the venv, or give that path. Which extras have packages for which
+platform is in [docs/platforms.md](docs/platforms.md).
+
+### Windows
+
+Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and the MCP server run there
+([docs/platforms.md](docs/platforms.md) lists every difference and how cdexp handles it).
+
+- **Prerequisite: [NanaZip](https://github.com/M2Team/NanaZip)** (`winget install M2Team.NanaZip`, or the Microsoft
+  Store): the 7-Zip to install on Windows. It puts `7z` on the PATH by itself, which cdexp uses for archive members
+  in methods it does not decode itself, and it has a native ARM64 build. Stock 7-Zip installs to
+  `C:\Program Files\7-Zip` and does not add itself to the PATH, so cdexp does not find it there.
+- The commands are in `.venv\Scripts` (`.venv\Scripts\cdexp.exe`).
+- Run cdexp from PowerShell or cmd: Git Bash rewrites an argument such as `/` into a Windows path, so
+  `cdexp ls DISK /` says "not found" there (or set `MSYS_NO_PATHCONV=1`).
+- Deep folders work with Windows' LongPathsEnabled setting off (the default): cdexp opens paths of 240 characters
+  or more in their extended form. Keep the cache, the configuration and case folders on NTFS: FAT and exFAT keep
+  no access lists, so nothing private is saved there and an export there is readable by every user.
+- Optional: RARLAB's `unrar.exe` on the PATH for RAR 7 compression; TestDisk's `photorec_win.exe` for `cdexp carve`
+  (given with `--photorec`, or on the PATH).
+
+### Windows 11 on ARM64
+
+A tested platform: the suite, the GUI sweep and the MCP server are run on a Windows 11 Pro ARM64 laptop (build
+28000, 64 GB). What is particular to it:
+
+- **Python:** use python.org's ARM64 installer (`uv venv --python C:\path\to\python.exe`), not uv's own CPython
+  there: uv's build hashes about 3.8 times slower (its OpenSSL), which slows every unlock and every hash.
+- **Extras:** four optional packages have no Windows ARM64 wheel, so the lock files skip them there: `awscrt`
+  (credentials from `aws login`; profiles, SSO and the environment still work), `lzfse` (LZFSE-compressed DMGs and APFS files are then decoded in Python, about 200 times slower),
+  `indexed-gzip` (saved gzip seek points) and `psycopg-binary` (Postgres hash sets then need a libpq on the PATH).
+- **Helpers that run emulated (x64 builds only):** PhotoRec and TestDisk, RARLAB's unrar, and the Chromium that
+  Playwright installs for the GUI sweep. All three work under Windows' x64 emulation.
+- **NanaZip** is native ARM64.
 
 ## Usage
 
@@ -418,8 +445,8 @@ over automatically on first run.
 For casework, install a numbered release: its tag and checksum file are signed, its lock file pins every
 dependency by hash, and its notes say which validated functions changed since the last release
 ([docs/releasing.md](docs/releasing.md) says how to check one). On Windows on Arm the lock leaves out four optional packages that
-have no wheel there, and what they add: `aws login` credentials, LZFSE-compressed DMGs, saved gzip seek points
-and a bundled libpq ([docs/platforms.md](docs/platforms.md)).
+have no wheel there, and what they add: `aws login` credentials, Apple's fast LZFSE decoder (LZFSE DMGs are then
+decoded in Python, slower), saved gzip seek points and a bundled libpq ([docs/platforms.md](docs/platforms.md)).
 
 ```sh
 cdexp add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
@@ -652,7 +679,7 @@ listed here.
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |
 | [indexed_gzip](https://github.com/pauldmccarthy/indexed_gzip) by Paul McCarthy, with zlib's zran | Optional (`[gzip]`): seek points of large gzip files saved in the cache, so a reopened .tar.gz is not decompressed again | zlib |
 | [python-zstandard](https://github.com/indygreg/python-zstandard) by Gregory Szorc, with [Zstandard](https://facebook.github.io/zstd/) by Meta | Optional (`[zstd]`, before Python 3.14): Zstandard-compressed tars, files and archive members | BSD-3-Clause |
-| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (7z BCJ2 and PPMd, and RAR methods `rardec.py` lacks; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
+| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov (on Windows through [NanaZip](https://github.com/M2Team/NanaZip), M2-Team's fork of it) | Optional, run as separate programs when installed: archive members in methods not decompressed here (7z BCJ2 and PPMd, and RAR methods `rardec.py` lacks; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
 | [RARLAB](https://www.rarlab.com)'s `unrar` by Alexander Roshal | Optional, run as a separate program when installed: RAR members in RAR 7 compression, which the tools above refuse (`cdexp/archive/external.py`). None of its code is in cdexp | RARLAB's unrar licence (freeware) |
 | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) (part of TestDisk) by **Christophe Grenier**, CGSecurity | Optional, run as a separate program when installed: `cdexp carve` carves pictures with it (NIST CFTT tested it on its graphic file carving images: "Test Results for Graphic File Carving Tool: PhotoRec 7.0-WIP", July 2014) | GPL-2.0-or-later |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |

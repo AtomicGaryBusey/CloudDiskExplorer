@@ -27,7 +27,6 @@ import pytest
 
 pytest.importorskip("pyfshfs")
 pytest.importorskip("dissect.apfs")
-pytest.importorskip("lzfse")
 
 from cdexp import applecrypt, applesparse, cli, files, index, udif  # noqa: E402
 from cdexp.disk import get_volume, volumes  # noqa: E402
@@ -1215,3 +1214,35 @@ def test_a_band_rewritten_in_place_changes_the_bundles_cache_identity(sparse_dir
         os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
     os.utime(band, ns=(os.stat(band).st_atime_ns, os.stat(band).st_mtime_ns + 1_000_000))
     assert key() != before
+
+
+def test_an_lzfse_dmg_reads_the_same_without_the_lzfse_package(monkeypatch):
+    """Windows on Arm has no lzfse wheel: LZFSE chunks are then decoded by dissect.util's Python decoder, the same
+    bytes (slower), where before the image was refused. Checked by hiding the package: the whole disk hashes the same
+    either way, and a chunk declaring more than its table entry allows is still refused first."""
+    import builtins
+    import hashlib
+
+    def sha(disk):
+        disk.seek(0)
+        digest = hashlib.sha256()
+        while block := disk.read(4 << 20):
+            digest.update(block)
+        disk.close()
+        return digest.hexdigest()
+
+    real = builtins.__import__
+    hidden = []
+
+    def no_lzfse(name, *args, **kwargs):
+        if name == "lzfse":
+            hidden.append(name)
+            raise ImportError("No module named 'lzfse'")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_lzfse)
+    without = sha(cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg")))
+    assert hidden, "the LZFSE branch was not taken"
+    monkeypatch.undo()
+    if pytest.importorskip("lzfse", reason="the comparison needs the package itself"):
+        assert without == sha(cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg")))

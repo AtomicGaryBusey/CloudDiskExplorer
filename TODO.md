@@ -342,6 +342,14 @@ practitioner material.
 
 ## Upstream reports to consider
 
+- **dissect.util 3.24, `compression/lzfse.py`: a match reaching into an earlier block of a stream is refused**
+  ("Invalid match distance"). `_decode_lmd` gives each compressed block an output buffer of its own; Apple's decoder
+  matches against the whole stream's output, and hdiutil's LZFSE streams use that (one chunk in six of
+  tests/fixtures/dmg-apfs-lzfse.dmg). Found 2026-12-03 when Windows on Arm, which has no `lzfse` wheel, needed the
+  Python decoder; cdexp/lzfsepy.py keeps one buffer and reads all six. Not checked on dissect.util's main, nor
+  whether the "bvxn" (LZVN) block has the same limit. A report, or a pull request with the fixture's chunk as its
+  test, is the owner's decision (upstream filing is on hold).
+
 Cross-checked 2026-11-22 against each repository's main before filing anything not yet filed. dissect.util's
 timestamp bug (#160) and dissect.cstruct's expression thread safety (#190) were already fixed there, unreleased.
 Nothing else not yet filed has changed upstream: no matching issue or pull request was found, and the code is
