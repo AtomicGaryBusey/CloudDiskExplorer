@@ -9,6 +9,8 @@
   zip files, two module fixtures) and one in cdexp: the listing of an archive read a symlink's target and left
   the member open, a temporary file where an external tool had unpacked it. All closed. Self-serve item 6, done.
 - `tools/ci.py` no longer passes `-W default`, which would have turned the errors back into warnings.
+- The first whole run under the rule (3,919 passed, 4 failed) found four more, each a file opened inside an
+  expression and dropped during the test, which a collection at the test's end cannot see: closed.
 
 ### Windows: no text is read in the locale's encoding (2026-12-03)
 - Fifteen subprocess calls in cdexp and its tools read their output in the locale's encoding (git, pytest,

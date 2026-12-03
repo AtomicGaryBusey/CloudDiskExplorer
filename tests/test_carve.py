@@ -76,7 +76,8 @@ def test_a_raw_disk_is_carved_and_each_files_runs_are_its_bytes_on_the_disk(env,
         runs = [tuple(map(int, x.split("+"))) for x in row["disk_runs"].split(";")]
         assert b"".join(data[o:o + n] for o, n in runs) == pictures[name] and runs[0][0] == at[name]
         assert Path(row["output"]).read_bytes() == pictures[name] and row["volume_runs"] == ""
-    manifest = list(csv.DictReader(open(env / "out" / "cdexp-manifest.csv", encoding="utf-8")))
+    with open(env / "out" / "cdexp-manifest.csv", encoding="utf-8") as written:
+        manifest = list(csv.DictReader(written))
     assert {m["sha256"] for m in manifest} == {r["sha256"] for r in rows}
     assert all(m["command"] == "carve" and m["path"].startswith("carved:") and "PhotoRec" in m["notes"]
                for m in manifest)

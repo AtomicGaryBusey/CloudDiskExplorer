@@ -422,7 +422,9 @@ def test_self_extracting_archives(tmp_path, capsys):
     # a program with no archive in it is not an archive
     plain = tmp_path / "plain.exe"
     plain.write_bytes(b"MZ" + bytes(5000) + b"7z\xbc\xaf\x27\x1c" + bytes(100))
-    assert recognize(open(plain, "rb")) is None and not any(v.fs_type for v in volumes(LocalDisk(str(plain))))
+    with open(plain, "rb") as program:
+        assert recognize(program) is None
+    assert not any(v.fs_type for v in volumes(LocalDisk(str(plain))))
 
 
 def test_zstandard(capsys, monkeypatch):

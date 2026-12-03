@@ -127,7 +127,8 @@ def test_interix_symlinks_are_exported_as_their_stored_bytes(env, image, capsys,
 
     out = tmp_path / "out"
     run(capsys, "cp", str(image), "/links", "-r", "-o", str(out))
-    rows = {r["path"]: r for r in csv.DictReader(open(out / "cdexp-manifest.csv", newline="", encoding="utf-8"))}
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as written:
+        rows = {r["path"]: r for r in csv.DictReader(written)}
     for name, target in (("loop1", "loop2"), ("loop2", "loop1"), ("dangling", "/nowhere"), ("sym-rel", "target.txt")):
         row = rows[f"/links/{name}"]
         data = Path(row["output"]).read_bytes()
