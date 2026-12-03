@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,17 +41,28 @@ class Carved:
 
 
 def photorec(path: str | None = None) -> str:
-    """The PhotoRec program: `path`, else CDEXP_PHOTOREC, else `photorec` on the PATH."""
-    found = path or os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec")
+    """The PhotoRec program: `path`, else CDEXP_PHOTOREC, else `photorec` on the PATH (TestDisk's Windows build names
+    it `photorec_win.exe`)."""
+    found = path or os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec") or shutil.which("photorec_win")
     if not found or not Path(found).is_file():
         raise CarveError("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
                          "`brew install testdisk`), or give its path with --photorec")
     return found
 
 
+def _environment() -> dict:
+    """PhotoRec's environment. TestDisk's Windows build asks for administrator in its manifest, so a normal process
+    could not start it (WinError 740); reading an image file needs no such right, and `RunAsInvoker` runs it as the
+    examiner (seen on Windows 11 ARM64 with PhotoRec 7.3-WIP, 2026-12-02)."""
+    if sys.platform != "win32":
+        return dict(os.environ)
+    return {**os.environ, "__COMPAT_LAYER": "RunAsInvoker"}
+
+
 def version(program: str) -> str:
     """PhotoRec's version line, as `photorec /version` prints it."""
-    done = subprocess.run([program, "/version"], capture_output=True, text=True, timeout=60, check=False)
+    done = subprocess.run([program, "/version"], capture_output=True, text=True, timeout=60, check=False,
+                          stdin=subprocess.DEVNULL, env=_environment())
     found = re.search(r"^Version:\s*(\S+)", done.stdout, re.MULTILINE)
     if not found:
         raise CarveError(f"{program} /version said no version: is it PhotoRec?")
@@ -184,7 +196,8 @@ def run(session, opts, log, out_dir: Path):
             write_raw(fh, size, image, log)
         argv = command(program, image, out_dir, types)
         log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
-        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, check=False)
+        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, check=False,
+                              stdin=subprocess.DEVNULL, env=_environment())
         if done.returncode != 0:
             raise CarveError(f"PhotoRec exited with status {done.returncode}: {cli._printable(done.stderr[-500:])}")
     finally:

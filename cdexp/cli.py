@@ -7614,7 +7614,7 @@ def main(argv=None, prog: str = "cdexp"):
         for folder in (CACHE, CONFIG):
             if not private.keep_private(folder):
                 log(f"warning: {folder} cannot be made private to this user (a volume without access lists, such as "
-                    "FAT or exFAT?): keys are not saved there; keep it on NTFS")
+                    "FAT or exFAT?): nothing private (saved disks, keys, records) is saved there; keep it on NTFS")
     _route_library_output()
     parser = build_parser(prog)
     args, extras = parser.parse_known_args(argv)

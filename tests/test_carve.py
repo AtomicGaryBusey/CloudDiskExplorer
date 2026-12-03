@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import struct
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,3 +185,18 @@ def test_published_graphic_carving_images(case, env, capsys, record_property):
     assert grade["other"] == 0, grade                                      # no false positive
     if case in ("nofill", "basic", "shifted"):
         assert (grade["complete"] + grade["thumbnail"], grade["incomplete"]) == (complete, incomplete), grade
+
+
+def test_photorec_runs_as_the_examiner_on_windows_and_is_found_by_its_windows_name(tmp_path, monkeypatch):
+    """TestDisk's Windows build asks for administrator in its manifest: started plainly it failed with WinError 740
+    (Windows 11 ARM64, 2026-12-02). It runs as the invoker there, with no stdin, and photorec_win.exe on the PATH
+    is found."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert carve._environment()["__COMPAT_LAYER"] == "RunAsInvoker"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert "__COMPAT_LAYER" not in carve._environment() or os.environ.get("__COMPAT_LAYER")
+    program = tmp_path / "photorec_win"
+    program.write_text("")
+    monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
+    monkeypatch.setattr(carve.shutil, "which", lambda name: str(program) if name == "photorec_win" else None)
+    assert carve.photorec() == str(program)

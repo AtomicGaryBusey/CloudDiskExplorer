@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### `carve` on Windows: PhotoRec runs as the examiner (2026-12-02)
+- TestDisk's Windows build asks for administrator, so `cdexp carve` failed with WinError 740 from a normal
+  process. cdexp now starts it with `__COMPAT_LAYER=RunAsInvoker` and no stdin, and finds `photorec_win.exe` on
+  the PATH by that name. A configuration or cache folder on FAT or exFAT now warns that nothing private (saved
+  disks, keys, records) is saved there, not only keys. Both from the Windows 11 ARM64 install test.
+
 ### Exports: every file has a manifest row, and deep case folders work on Windows (2026-12-02)
 - A file `cp`, `collect` or the GUI's Export could not copy now has a manifest row, its `notes` beginning
   `NOT EXPORTED:` with the reason, and no size, hashes or output. Before, it was named on the console only, so the
