@@ -557,3 +557,39 @@ def test_a_job_end_is_written_once_whichever_comes_first():
         threading.Event().wait(0.01)
     threading.Event().wait(0.05)
     assert written == [fast, slow]
+
+
+@pytest.mark.parametrize("path, status", [("/no-such-file", 404), (None, 200)])
+def test_a_requests_line_is_in_the_record_before_its_reply_is_complete(gui, env, monkeypatch, path, status):
+    """The line was written after the reply, so a client that had its answer and at once closed the case found the
+    request missing from the record (a loaded Windows 11 ARM64 machine lost a test's line that way, 2026-12-03).
+    Here the record's write is made slow: the case is closed the moment the reply is read, and the line is there,
+    for an error's reply and for a download's body."""
+    import json
+    import time
+
+    from cdexp import case
+
+    real = case.record_gui
+
+    def slow(*args, **kwargs):
+        time.sleep(0.5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(case, "record_gui", slow)
+    label = _label(gui, "ntfs-slack")
+    if path is None:
+        listing = gui.json("GET", f"/api/disks/ntfs-slack/volumes/{quote(label, safe='')}/ls?path=/")
+        path = next(e["path"] for e in listing if not e.get("is_dir") and e.get("size"))
+    folder = env / "case-order"
+    case.open_case(cli.CONFIG, folder, "o-1", None)
+    try:
+        response, body = gui.request(
+            "GET", f"/api/disks/ntfs-slack/volumes/{quote(label, safe='')}/download?path={quote(path)}")
+        assert response.status == status
+    finally:
+        case.close_case(cli.CONFIG)
+    lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    line = next(e for e in lines if e.get("action") == "GET download" and e.get("event") == "gui")
+    if status == 200:
+        assert line["sent"]["complete"] is True and line["sent"]["size"] == len(body)

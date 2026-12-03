@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Examination record: a GUI request's line is written before its reply (2026-12-03)
+- The GUI wrote a request's line in the case's examination record after it had sent the reply. A client that had
+  its answer and at once closed the case, or read the record, could find the request missing: the line went
+  nowhere, or after the close. Seen once on a loaded Windows 11 ARM64 machine (a test's line was lost). The line
+  is now written before the reply's body; a download's, with its SHA-256 and size, after its last byte and before
+  the chunk that ends the body. A reply cut short is recorded when the request ends, as before.
+
 ### Releases: a junction in a release folder is a link (2026-12-03)
 - `check_sums` (a release folder against its signed SHA256SUMS) refused symbolic links but took a Windows junction
   for a folder, so a listed file could be read through one from outside the release. Any reparse point is a link

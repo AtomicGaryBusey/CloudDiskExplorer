@@ -1992,6 +1992,7 @@ class Handler(BaseHTTPRequestHandler):
         for secret in [*held_secrets(), *self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
             if secret.encode() in body:
                 body = body.replace(secret.encode(), b"<redacted>")
+        self._record_reply()        # before the reply: whoever has the reply finds its line in the record
         self._headers(status, "application/json", {"Cache-Control": "no-store", **(extra or {})}, len(body))
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -2078,6 +2079,17 @@ class Handler(BaseHTTPRequestHandler):
         case.record_gui_job_end(cli.CONFIG, job.record, job.id, job.kind, job.status, job.message, job.started,
                                 job.finished, lambda message: print(cli._printable(message), file=sys.stderr))
 
+    def _record_reply(self) -> None:
+        """This request's line, written before its reply is sent (a download's: before the end of its body). The
+        line used to be written after the reply, so a client that had its answer and at once closed the case, or
+        read the record, could find the request missing from it: the last action before a close is the one an
+        examination record must not lose (seen on a loaded Windows 11 ARM64 machine, 2026-12-03). Once per request;
+        a reply sent before the request is one to record (a wrong token or Host) has nothing pending."""
+        pending, self._pending = getattr(self, "_pending", None), None
+        if pending is not None:
+            method, parts, query = pending
+            self._record(method, parts, query, self._status)
+
     def _record(self, method: str, parts: list, query: dict, status) -> None:
         """This request's line in the open case's examination record, if it is one recorded (recorded_action)."""
         found = recorded_action(method, parts)
@@ -2141,22 +2153,23 @@ class Handler(BaseHTTPRequestHandler):
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
         self._record_begin(method, parts, query)
-        status = "ok"
+        self._status = "ok"                 # what the record's line says of the reply, set before the reply is sent
+        self._pending = (method, parts, query)
         try:
             self._api(method, parts, query)
         except ApiError as exc:
-            status = exc.status
+            self._status = exc.status
             self._error(exc.status, exc.message, exc.code, **exc.extra)
         except (BrokenPipeError, ConnectionResetError):
-            status = "connection closed"
+            self._status = "connection closed"
         except Exception as exc:
-            status = 500
+            self._status = 500
             # Escaped like the CLI's output: the text can quote evidence names (control and bidi characters).
             print(cli._printable(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}")),
                   file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}", "internal")
         finally:
-            self._record(method, parts, query, status)
+            self._record_reply()            # a reply that never reached its last bytes: the line is written here
 
     def _api(self, method, parts, query):
         app = self.app
@@ -2626,9 +2639,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
                     digest.update(data)
                     size += len(data)
-            if chunked:
-                self.wfile.write(b"0\r\n\r\n")
             complete = True
+            if chunked:
+                # every byte is sent; the line goes in the record before the chunk that tells the client so
+                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": True}
+                self._record_reply()
+                self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
             return  # the client went away
         except Exception as exc:
