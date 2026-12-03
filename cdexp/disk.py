@@ -760,10 +760,14 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     if detect:
         for vol in result:
-            if getattr(vol, "ldm_container", False):
-                vol.fs_type, vol.fs = None, None    # a dynamic disk's partition holds volumes, not a file system
-                continue
             vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
+            if vol.fs_type and getattr(vol, "ldm_container", False):
+                # Probed all the same: the type byte and the private header are the image's to write, so a file
+                # system is never hidden on them. Said instead: on a real dynamic disk, what begins here can be a
+                # whole simple volume or only the first part of a spanned, striped or RAID-5 one.
+                vol.description += (" (a file system found where the dynamic disk's partition begins: it may be a "
+                                    "whole simple volume, or only the first part of a spanned, striped or RAID-5 "
+                                    "one; the :ldm volumes are assembled from the disk's database)")
             reason = getattr(vol.fh, "cdexp_unreadable", None)
             if reason:
                 vol.description += f" (not readable yet: {reason})"
@@ -780,8 +784,9 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
     """The volumes of a dynamic disk (an MBR partition of type 0x42, or GPT's LDM data partition) that can be read
     from this disk alone, each its own volume ("LABEL:ldmN", N its place among the group's volumes by name), read
     through a handle of the whole disk (`whole`: the database is at the disk's own offsets). The partition itself is
-    then not probed for a file system: it is the dynamic disk's container, and a striped volume's first column
-    could pass for one. Volumes that need other disks are named in `info` with how to open them (ldm:)."""
+    still probed for a file system (nothing is hidden on a type byte or a header an image can write), and one found
+    there is flagged: it may be only the first part of a spanned, striped or RAID-5 volume. Volumes that need other
+    disks are named in `info` with how to open them (ldm:)."""
     if not any(mark in type_text.lower() for mark in LDM_PARTITION_TYPES):
         return []
     from .ldm import lone_volumes

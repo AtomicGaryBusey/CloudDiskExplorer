@@ -256,29 +256,34 @@ def test_names_from_the_database_reach_no_output_as_control_characters(images, e
     assert "\x1b" not in str(raised.value) and "V\\x1b[31mX" in str(raised.value)
 
 
-@pytest.mark.parametrize(("name", "label", "volume", "kind"), [
-    ("2003r2-simple-1", "0:ldm2", "Volume1", "simple"),
-    ("2003r2-mirrored-1", "0:ldm4", "Volume3", "mirrored"),
-    ("2008r2-mirrored-2", "2:ldm2", "Volume3", "mirrored"),     # a GPT disk: its LDM data partition
+@pytest.mark.parametrize(("name", "label", "volume", "kind", "at_start"), [
+    ("2003r2-simple-1", "0:ldm2", "Volume1", "simple", True),      # the volume begins where the partition does
+    ("2003r2-mirrored-1", "0:ldm4", "Volume3", "mirrored", True),
+    ("2008r2-mirrored-2", "2:ldm2", "Volume3", "mirrored", False),  # a GPT disk: its LDM data partition
 ])
-def test_a_dynamic_disk_named_alone_lists_the_volumes_it_holds(images, env, capsys, name, label, volume, kind):
+def test_a_dynamic_disk_named_alone_lists_the_volumes_it_holds(images, env, capsys, name, label, volume, kind,
+                                                               at_start):
     """A dynamic disk named alone: each volume readable from it alone (simple, or one side of a mirror) is a volume
     of its own, LABEL:ldmN (N its place among the group's volumes by name), read and indexed like any other. The
-    dynamic disk's partition itself is not probed for a file system (a simple volume at its start used to show as
-    the partition's)."""
+    dynamic disk's partition is still probed (nothing is hidden on a type byte or header an image can write): a file
+    system found there is listed, flagged as possibly only the first part of a larger volume."""
     image = str(images / f"ldm-{name}.img")
     out = run(capsys, "info", image).out
     line = next(l for l in out.splitlines() if l.strip().startswith(f"[{label}]"))
     assert " ntfs " in line and f"Windows dynamic volume {volume!r} ({kind}, disk group " in line
     container = next(l for l in out.splitlines() if l.strip().startswith(f"[{label.split(':')[0]}]"))
-    assert " ntfs " not in container and "its volumes readable from it alone are the :ldm volumes" in container
+    assert "its volumes readable from it alone are the :ldm volumes" in container
+    # the partition probed all the same: a volume beginning where it does shows there too, flagged
+    assert (" ntfs " in container) == at_start
+    assert ("only the first part of a spanned, striped or RAID-5 one" in container) == at_start
     assert run(capsys, "cat", image, "/test.txt", "-v", label).out == "Filesystem test"
     assert run(capsys, "cat", image, "/test.txt").out == "Filesystem test"      # the largest volume, chosen alone
 
 
 def test_a_disk_holding_no_volume_alone_lists_none_and_reads_no_half_volume(images, env, capsys):
     """2003 R2's first striped disk holds half of Stripe1 and half of the spanned Volume4: no volume is listed for it
-    alone, and its partition (which begins with Stripe1's first column, an NTFS boot sector) is not read as one."""
+    alone. Its partition begins with Stripe1's first column, an NTFS boot sector, which does not open as a file
+    system (its $MFT runs into the other column)."""
     image = str(images / "ldm-2003r2-striped-1.img")
     out = run(capsys, "info", image).out
     assert ":ldm" not in out.replace("the :ldm volumes", "") and " ntfs " not in out
@@ -295,3 +300,19 @@ def test_a_0x42_partition_with_no_private_header_keeps_its_file_system(env, caps
     retyped.write_bytes(bytes(data))
     out = run(capsys, "info", str(retyped)).out
     assert " fat " in out and ":ldm" not in out
+
+
+def test_a_planted_private_header_hides_no_file_system(env, capsys, fat_image):
+    """The type byte and the PRIVHEAD are the image's to write: a FAT disk given type 0x42 and a planted private
+    header (copied from a real dynamic disk, at sector 6, its database then past this small disk's end) still lists
+    its FAT file system. The case where the database is read too is the simple and mirrored disks' above: their
+    partitions are probed and flagged."""
+    data = bytearray(fat_image.read_bytes())
+    data[446 + 4] = 0x42
+    with tarfile.open(FIXTURES / "ldm-data.tar.xz") as tar:
+        donor = tar.extractfile("ldm-2003r2-simple-1.img").read()
+    data[6 * 512:7 * 512] = donor[6 * 512:7 * 512]
+    planted = env / "planted.img"
+    planted.write_bytes(bytes(data))
+    out = run(capsys, "info", str(planted)).out
+    assert " fat " in out
