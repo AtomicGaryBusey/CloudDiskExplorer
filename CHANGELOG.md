@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Installs on Windows on Arm: `cryptography` 51.0.0 (2026-12-02)
+- `requirements.lock` and `requirements-test.lock` pin `cryptography` 51.0.0, was 50.0.2. 50.0.2 has no Windows
+  ARM64 wheel, so installing from the locks there built it from source and failed; 51.0.0 has one. Nothing else in
+  the locks changed. The tests of what uses it pass on 51.0.0 (AD1, AFF4, qcow2, archives, LUKS, APFS, encrypted DMGs and
+  BitLocker's FVE fix): 424 passed, 13 skipped (fixtures and network only). Reported by the Windows 11 ARM64
+  install test on the owner's new laptop (docs/platforms.md).
+
 ### `carve`: pictures carved by PhotoRec (2026-11-25)
 - **`cdexp carve DISK [-v LABEL] --out DIR`** carves JPEG, PNG, GIF, BMP and TIFF pictures with PhotoRec, CGSecurity's
   carver, run with no prompts (the owner's decision: an established, independently tested carver rather than one of

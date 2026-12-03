@@ -51,6 +51,7 @@ Windows** (written for Windows, checked on the Mac by imitating Windows; waiting
 | `time.tzset` | not on Windows; zone-dependent behaviour is tested in a child process with `TZ` set (POSIX form, which Windows' C runtime also reads) | handled in tests |
 | The `[apple]` extra (`lzfse`, `libfshfs-python`, `dissect.apfs`) | native wheels: check that each exists for every platform a release targets | open: check per release |
 | `[zstd]`, `[gzip]` (`indexed_gzip`) | native wheels, as above | open: check per release |
+| `cryptography` (a core dependency, Rust) | Windows on Arm wheels (`win_arm64`) start at 51.0.0; 50.0.2 had Windows x64 only, so installing from a lock that pinned it built from source there (Rust and OpenSSL) and failed. Found 2026-12-02 by the owner's Windows 11 ARM64 laptop installing 5097f99c; the locks pin 51.0.0 since | handled; check per release that every pinned native wheel has a `win_arm64` build |
 | The `[yara]` extra (`yara-x`, Rust) | wheels for 1.21.0 (2026-09): macOS 14 and later (arm64, x86_64), Windows x64, Linux glibc 2.28 and later (x86_64, aarch64); none for Windows on Arm, musl (Alpine) or older macOS, where pip would need a Rust toolchain to build it. Without it `cdexp yara` says what to install; the tests skip | open: check per release |
 
 ## External programs
