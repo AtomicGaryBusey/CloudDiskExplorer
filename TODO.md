@@ -38,7 +38,7 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS. ARM64, real hardware: `reproduce`'s
    29 probes give the same standard output as macOS at 5778dac8 (2026-12-03); `validation --run` 15 functions, 14
    met and listing partly, as on macOS (a3a2981a; carving's NIST images read by URL). x64: the same verdicts at
-   8db8aaef; `reproduce` against the macOS hashes is still to come from it.
+   8db8aaef; `reproduce` at 488b2004: 29 probes, every output hash the same as macOS's (done 2026-12-03).
 8. **Local CI (`tools/ci.py run`) works on Windows**, so a release can be checked there by one command. ARM64:
    done 2026-12-03 (0256c30e made it start; the first run through all three steps at f483ef64). x64: done the same day
    (8db8aaef: suite, validation and sweep, 69 minutes).
