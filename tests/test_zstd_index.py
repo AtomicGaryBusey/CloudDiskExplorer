@@ -246,3 +246,18 @@ def test_a_long_run_of_skippable_frames_hides_nothing(tmp_path, monkeypatch, whe
         for name, body in files.items():
             with fs.open(members[name]) as member:
                 assert member.read() == body
+
+
+def test_a_decoders_own_error_class_is_an_archive_error():
+    """Python 3.14's compression.zstd raises ZstdError, which derives from Exception alone: a corrupt .zst escaped as
+    it, not as ArchiveError (the Linux ARM64 session, 2026-12-03). Shown here with a stand-in decoder, as this test
+    runs where 3.14's module may not exist."""
+    class OwnError(Exception):
+        pass
+
+    class Decoder:
+        def decompress(self, data, limit):
+            raise OwnError("Data corruption detected")
+
+    with pytest.raises(ArchiveError, match="corrupt compressed data: Data corruption detected"):
+        streams._Std(Decoder(), errors=(OwnError,)).decompress(b"x", 10)

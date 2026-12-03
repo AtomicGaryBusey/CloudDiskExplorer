@@ -580,3 +580,16 @@ def test_a_segment_with_no_guid_is_not_taken_into_a_set_that_records_one(tmp_pat
     shutil.copy(EWF / "ftk-split.E02", tmp_path / "case.E02")
     with pytest.raises(ewf.EwfError, match="carries no set GUID, where the set's first segment records"):
         _open(["case.E01", "case.E02"], tmp_path)
+
+
+def test_dissects_read_size_is_pinned_whatever_pythons_buffer_size():
+    """Python 3.14 raised io.DEFAULT_BUFFER_SIZE to 128 KiB, and dissect.util reads in blocks of it: one damaged EWF
+    chunk then hid every file in its 128 KiB window (the Linux ARM64 session, 2026-12-03). cdexp pins 8 KiB before
+    dissect is imported; shown in a fresh process with Python's size raised as 3.14 raises it."""
+    import subprocess
+    import sys
+
+    code = ("import io, os; io.DEFAULT_BUFFER_SIZE = 131072; os.environ.pop('DISSECT_STREAM_BUFFER_SIZE', None)\n"
+            "import cdexp, dissect.util.stream as s; print(s.STREAM_BUFFER_SIZE)")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True)
+    assert done.stdout.strip() == "8192"

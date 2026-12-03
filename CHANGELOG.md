@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Python 3.14: dissect's read size pinned, and Zstandard's own errors caught (2026-12-03)
+- Python 3.14 raised `io.DEFAULT_BUFFER_SIZE` from 8 KiB to 128 KiB, and dissect.util reads in blocks of it: on
+  3.14 one damaged 32 KiB EWF chunk hid every file in its 128 KiB window (a floppy's whole folder), and the
+  reference reader dissect.evidence read past an image's last segment. cdexp pins 8 KiB
+  (`DISSECT_STREAM_BUFFER_SIZE`, unless set), so damaged evidence reads the same on every Python.
+- 3.14's `compression.zstd.ZstdError` derives from `Exception` alone: a corrupt `.zst` escaped as it instead of a
+  corrupt-archive error. Both found by the Linux ARM64 session, the first run on Python 3.14.
+
 ### A failed read while volumes are probed is said, not "no volume with a recognized filesystem" (2026-12-03)
 - When a remote source's reads failed while cdexp looked for its volumes (an archive's detection catches the
   error), it said "no volume with a recognized filesystem", which reads as a verdict on the format. It says how many

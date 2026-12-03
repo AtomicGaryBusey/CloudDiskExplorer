@@ -113,16 +113,19 @@ class _Zlib:
 
 
 class _Std:
-    """bz2 and lzma decompressor objects (they buffer input themselves; they cannot be copied)."""
+    """bz2 and lzma decompressor objects (they buffer input themselves; they cannot be copied), and Python 3.14's
+    Zstandard one, whose ZstdError derives from Exception alone (`errors`: it escaped as itself, not ArchiveError,
+    found by the Linux ARM64 session on 3.14, 2026-12-03)."""
     copyable = False
 
-    def __init__(self, obj):
+    def __init__(self, obj, errors: tuple = ()):
         self.obj = obj
+        self.errors = (OSError, EOFError, lzma.LZMAError, ValueError, *errors)
 
     def decompress(self, data: bytes, limit: int) -> bytes:
         try:
             return self.obj.decompress(data, limit)
-        except (OSError, EOFError, lzma.LZMAError, ValueError) as exc:
+        except self.errors as exc:
             raise ArchiveError(f"corrupt compressed data: {exc}") from None
 
     @property
@@ -255,7 +258,7 @@ class _Zstd:
         try:
             from compression import zstd   # Python 3.14
 
-            self.std = _Std(zstd.ZstdDecompressor())
+            self.std = _Std(zstd.ZstdDecompressor(), errors=(zstd.ZstdError,))
             return
         except ImportError:
             self.std = None
