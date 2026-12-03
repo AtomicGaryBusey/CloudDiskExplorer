@@ -23,8 +23,8 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 2. **The whole suite passes**, with no Windows-only skip except where a feature truly cannot exist there (and that
    is in docs/platforms.md). ARM64: done 2026-12-03: 3,909 passed, 0 failed at a3a2981a (`tools/ci.py`'s second
    run there; the first, at f483ef64, had one stale assertion). A run under the leak rule (1af1abe5 on) is under
-   way. x64: under way (the Windows x86 session; its first quick set found the external tools' deadline, fixed in
-   b5ae1a48; its quick set is clean at 8db8aaef, deep paths included).
+   way. x64: done 2026-12-03: 3,920 passed, 0 failed at 8db8aaef (the Windows x86 session's first whole
+   `tools/ci.py run`; its quick set had found the external tools' deadline, fixed in b5ae1a48).
 3. **Every "untested on Windows" row of docs/platforms.md tested**, and every "gap on Windows" closed in code rather
    than documented: the machine's memory for RAR 7 (`physical_memory`), sparse local files' stored ranges
    (FSCTL_QUERY_ALLOCATED_RANGES), the build stamp without git, `stampedFolder`, the bundle symlink guard,
@@ -37,10 +37,11 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
    untested: paths over 260 characters with and without LongPathsEnabled, and a destination on exFAT or FAT.
 7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS. ARM64, real hardware: `reproduce`'s
    29 probes give the same standard output as macOS at 5778dac8 (2026-12-03); `validation --run` 15 functions, 14
-   met and listing partly, as on macOS (a3a2981a; carving's NIST images read by URL). x64: asked of the Windows
-   x86 session.
+   met and listing partly, as on macOS (a3a2981a; carving's NIST images read by URL). x64: the same verdicts at
+   8db8aaef; `reproduce` against the macOS hashes is still to come from it.
 8. **Local CI (`tools/ci.py run`) works on Windows**, so a release can be checked there by one command. ARM64:
-   done 2026-12-03 (0256c30e made it start; the first run through all three steps at f483ef64). x64: to run.
+   done 2026-12-03 (0256c30e made it start; the first run through all three steps at f483ef64). x64: done the same day
+   (8db8aaef: suite, validation and sweep, 69 minutes).
 9. **Docs**: the README's Install section covers Windows (767d07f4); docs/platforms.md lists every difference.
 
 ## Found 2026-12-03 (overnight, with the Windows session)

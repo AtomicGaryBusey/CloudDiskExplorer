@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows x64: a whole CI run passed; folders are removed past read-only files (2026-12-03)
+- `tools/ci.py run` passed whole on Windows 11 x64 at 8db8aaef (suite 3,920 passed and 0 failed, 14 of 15
+  validation reports met, the GUI sweep 437 of 437), as it had on Windows 11 ARM64 at a3a2981a (docs/platforms.md).
+- `winpath.remove_tree` removes a folder past files marked read-only, which Windows will not delete and git's
+  objects are: `rmtree` with `ignore_errors` left test repositories' `.git` folders in each run's temporary folder.
+  `validation`, `reproduce`, `gcp` and the CI and release tools use it. `tools/ci.py` runs pytest with `-rs`, so
+  its logs say why each test was skipped.
+
 ### Ex01: chunks of zeros are left out of scans (2026-12-03)
 - An EnCase Ex01 keeps an all-zero chunk as a pattern, with no data in the file: whole-volume scans leave those
   out. With this every image format that records what it did not store says so; an E01 stores every chunk.

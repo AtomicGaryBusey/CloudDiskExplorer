@@ -35,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 
-from cdexp.winpath import tree_path     # folders removed by their long-path form on Windows
+from cdexp.winpath import remove_tree     # folders removed by their long-path form on Windows
 
 ROOT = Path(__file__).resolve().parent.parent
 # The interpreter running this file: the environment with the test tools. Not ROOT/.venv/bin/python, which is not
@@ -123,9 +123,9 @@ def run_suite(run: Path) -> dict:
     parts = []
     for n, group in enumerate(deal(files) + [["tests/blackbox"]], 1):
         temp = run / f"suite-temp-{n}"
-        result = step([PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+        result = step([PYTHON, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",    # -rs: why each skip
                        f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
-        shutil.rmtree(tree_path(temp), ignore_errors=True)
+        remove_tree(temp)
         result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
         parts.append(result)
         print(f"  suite part {n}: exit {result['exit']}, {result.get('passed', 0)} passed, "
@@ -143,7 +143,7 @@ def run_validation(run: Path, runs: Path) -> dict:
     out, temp = run / "validation", run / "validation-temp"
     result = step([PYTHON, "-m", "cdexp", "validation", "--run", "--output-dir", out, "--temp", temp],
                   run / "validation.log")
-    shutil.rmtree(tree_path(temp), ignore_errors=True)
+    remove_tree(temp)
     verdicts = {}
     for report in sorted(out.glob("validation-*.json")):
         data = json.loads(report.read_text(encoding="utf-8"))
@@ -165,7 +165,7 @@ def run_sweep(run: Path) -> dict:
     found = re.findall(r"(\d+) of (\d+) checks passed", text)
     if found:
         result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])
-    shutil.rmtree(tree_path(run / "sweep" / "shots"), ignore_errors=True)     # the sheets show every shot, smaller
+    remove_tree(run / "sweep" / "shots")     # the sheets show every shot, smaller
     result["ok"] = result["exit"] == 0 and bool(found) and found[-1][0] == found[-1][1]
     return result
 
@@ -197,7 +197,7 @@ def run(runs: Path, skip: set[str], keep: int) -> int:
     summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("left_out"))
     (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     for old in sorted(p for p in runs.iterdir() if p.is_dir())[:-keep]:
-        shutil.rmtree(tree_path(old), ignore_errors=True)
+        remove_tree(old)
     print(describe(folder))
     return 0 if summary["ok"] else 1
 

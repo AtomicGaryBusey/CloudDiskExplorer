@@ -1040,10 +1040,10 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
                      "message": f"not collected on this platform: {why}"} for node, why in uncollected.items()]
         traced = json.loads(code_file.read_text(encoding="utf-8")) if code_file.is_file() else None
     finally:
-        from .winpath import tree_path
+        from .winpath import remove_tree
 
         # by its long-path form: a plain rmtree left the paths over 260 characters behind, silently (ignore_errors)
-        shutil.rmtree(tree_path(work), ignore_errors=True)
+        remove_tree(work)
     finished = _now()
     (output_dir / "pytest.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     context = {"build": build.stamp(), "platform": _platform(), "started": started, "finished": finished,

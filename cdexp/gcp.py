@@ -20,7 +20,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .winpath import tree_path
+from .winpath import remove_tree
 
 LABEL = "created-by=clouddiskexplorer"
 LABEL_KEY, LABEL_VALUE = LABEL.split("=")
@@ -236,7 +236,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
                project=project)
     finally:
-        shutil.rmtree(tree_path(meta), ignore_errors=True)
+        remove_tree(meta)
     try:
         _label_reader_disk(disk, zone, project)
     except GcpError:

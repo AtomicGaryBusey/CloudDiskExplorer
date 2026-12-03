@@ -7,6 +7,7 @@ import io
 import os
 import sqlite3
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -490,3 +491,30 @@ def test_no_text_is_read_or_written_in_the_locales_encoding():
              for folder in ("cdexp", "tools") for path in sorted((root / folder).rglob("*.py"))
              if "static" not in path.parts for line, what in _text_io_without_an_encoding(path)]
     assert found == []
+
+
+def test_a_folder_is_removed_past_read_only_files(tmp_path):
+    """Windows refuses to delete a file marked read-only, which git's object files are: a plain rmtree with
+    ignore_errors left the .git folders of the tests' repositories in each CI run's temporary folder (Windows 11
+    x64, 2026-12-03). remove_tree makes such a file writable and tries again, and says what it could not remove.
+    On POSIX it is a folder without write permission that blocks its files' removal: the same call clears that."""
+    import stat
+
+    from cdexp import winpath
+
+    tree = tmp_path / "repo" / ".git" / "objects" / "ab"
+    tree.mkdir(parents=True)
+    packed = tree / "cdef0123"
+    packed.write_bytes(b"object")
+    packed.chmod(stat.S_IREAD)                          # read-only: what Windows will not delete
+    if sys.platform != "win32":
+        tree.chmod(stat.S_IREAD | stat.S_IEXEC)         # and what POSIX will not delete from
+    try:
+        shutil.rmtree(tmp_path / "repo", ignore_errors=True)
+        assert packed.exists()                          # the plain way leaves it, and says nothing
+        assert winpath.remove_tree(tmp_path / "repo") == []
+        assert not (tmp_path / "repo").exists()
+    finally:
+        if tree.exists():
+            tree.chmod(stat.S_IRWXU)
+    assert winpath.remove_tree(tmp_path / "not there") == []

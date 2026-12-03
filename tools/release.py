@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT))
 
 from cdexp import release as R  # noqa: E402
 
-from cdexp.winpath import tree_path     # folders removed by their long-path form on Windows
+from cdexp.winpath import remove_tree     # folders removed by their long-path form on Windows
 
 LOCK, TEST_LOCK, BUILD_LOCK = R.LOCKS
 SIGNERS = ROOT / "release" / "allowed_signers"
@@ -163,7 +163,7 @@ class Agent:
         if self.pid:
             subprocess.run(["kill", self.pid], check=False)
             self.pid = None
-        shutil.rmtree(tree_path(self.folder), ignore_errors=True)
+        remove_tree(self.folder)
 
 
 def baseline(version: str, head: str, previous: str | None, previous_dir: Path | None,
@@ -352,7 +352,7 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
             print(f"deleted the tag {tag} this build made")
         if tree.exists():
             subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, check=False)
-        shutil.rmtree(tree_path(work), ignore_errors=True)
+        remove_tree(work)
 
 
 def code_map_files(code_map: dict) -> set[str]:

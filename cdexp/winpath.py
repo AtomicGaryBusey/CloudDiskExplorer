@@ -56,6 +56,36 @@ def tree_path(path) -> Path:
     return Path(_extended(str(path), limit=0))
 
 
+def remove_tree(path) -> list[str]:
+    """Remove a folder and everything in it, the way a clean-up should on every platform; returns what could not
+    be removed (path: reason), empty when all of it went. By the folder's long-path form (tree_path), and past
+    read-only files: Windows refuses to delete a file marked read-only, which git's object files are, so a plain
+    rmtree with ignore_errors left the .git folders of the tests' repositories behind in each run's temporary
+    folder (Windows 11 x64, 2026-12-03). A file that will not go is made writable, its folder too, and tried again."""
+    import shutil
+    import stat
+    import sys
+
+    left: list[str] = []
+
+    def again(function, target, error):
+        try:
+            os.chmod(os.path.dirname(target) or ".", stat.S_IRWXU)
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD | (stat.S_IEXEC if os.path.isdir(target) else 0))
+            function(target)
+        except OSError as exc:
+            left.append(f"{target}: {exc}")
+
+    target = tree_path(path)
+    if not os.path.lexists(target):
+        return left
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(target, onexc=again)
+    else:                       # 3.10 and 3.11: onerror, with the exception as exc_info
+        shutil.rmtree(target, onerror=lambda function, where, info: again(function, where, info[1]))
+    return left
+
+
 def sqlite_path(path) -> str:
     """What sqlite3.connect takes for the database file `path`: its extended form when long on Windows (SQLite's
     Windows VFS hands the name to CreateFileW, which refuses 260 characters or more otherwise: "unable to open database
