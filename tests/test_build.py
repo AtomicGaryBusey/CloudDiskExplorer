@@ -123,3 +123,21 @@ def test_an_index_names_the_build_that_made_it(tmp_path):
     meta = index.meta()
     assert meta["tool_version"] == build.version()
     assert json.loads(meta["tool_libraries"]) == build.libraries()
+
+
+def test_a_slow_git_is_stopped_within_seconds_and_the_tree_called_unknown(tmp_path, monkeypatch):
+    """A cdexp stopped while `git status` ran left git running after it, up to the old 20 s limit (seen on Windows 11
+    ARM64, 2026-12-03). A git that hangs is stopped at GIT_SECONDS and the tree is unknown, not waited for."""
+    import sys
+    import time
+
+    if sys.platform == "win32":
+        pytest.skip("the stand-in for git is a script: on Windows cmd.exe runs it, and the Python it starts holds the "
+                    "pipe after cmd.exe is stopped (the limit itself is the same code there)")
+    slow = tmp_path / "git"
+    slow.write_text(f'#!/bin/sh\nexec "{sys.executable}" -c "import time; time.sleep(30)"\n', encoding="utf-8")
+    slow.chmod(0o755)
+    monkeypatch.setattr(build.shutil, "which", lambda name: str(slow))
+    began = time.monotonic()
+    assert build.checkout_dirty(tmp_path) is None
+    assert time.monotonic() - began < build.GIT_SECONDS + 3 and build.GIT_SECONDS <= 5

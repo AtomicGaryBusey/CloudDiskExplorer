@@ -53,6 +53,12 @@ def dirty() -> bool | None:
     return checkout_dirty(ROOT)
 
 
+# How long `git status` may take before the tree is called unknown. A cdexp stopped while it ran left git running up to
+# this long after it (seen once on Windows 11 ARM64 by the MCP server's lifecycle test, 2026-12-03: 11 s): 20 s was
+# the limit before.
+GIT_SECONDS = 5
+
+
 def checkout_dirty(root: Path) -> bool | None:
     """Whether the checkout at `root` has changes to tracked files (untracked files are not counted: a scratch
     file beside the code does not change what runs). None without git, or when git fails."""
@@ -61,7 +67,7 @@ def checkout_dirty(root: Path) -> bool | None:
         return None
     try:
         done = subprocess.run([git, "-C", str(root), "-c", "core.fsmonitor=false", "status", "--porcelain",
-                               "--untracked-files=no"], capture_output=True, text=True, timeout=20,
+                               "--untracked-files=no"], capture_output=True, text=True, timeout=GIT_SECONDS,
                               encoding="utf-8", errors="replace",
                               stdin=subprocess.DEVNULL,   # never a parent's pipe (on Windows that can hang git)
                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
