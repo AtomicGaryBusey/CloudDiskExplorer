@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### VDI: say which blocks the image stored (2026-12-03)
+- A VirtualBox VDI's free and zero blocks are left out of whole-volume scans (`mlog`, `nonzero-map`,
+  `free-search`), from its block map, with a snapshot's parent's stored ranges where it leaves a block to it.
+  Before, a VDI gave its whole range and its zeros were read.
+
 ### Record: a GUI job that outlives its case still ends in its record (2026-12-03)
 - A case closed from a terminal while a GUI job of it ran left that job with no end line, and `case report` listed
   it as not ended. Its end is now written into that case's record, marked `after_case_closed`, the chain unbroken;

@@ -204,3 +204,25 @@ def test_a_file_whose_ranges_cannot_be_asked_is_read_whole(tmp_path, monkeypatch
     assert sparse.file_data_ranges(str(path), 0, 100) == [(0, 100)]
     monkeypatch.setattr(sparse, "_windows_allocated", lambda path, offset, length: [(10, 5)])
     assert sparse.file_data_ranges(str(path), 0, 100) == [(10, 5)]
+
+
+@pytest.mark.parametrize("name", ["dynamic", "base", "child", "grandchild"])
+def test_a_vdis_free_and_zero_blocks_are_left_out(tmp_path, monkeypatch, name):
+    """VDI's block map says which blocks are stored; free and zero blocks read as zeros, and a snapshot's parent's
+    stored ranges count where it leaves a block to it (before 2026-12-03 a VDI gave its whole range)."""
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    fixtures = Path(__file__).parent / "fixtures"
+    with tarfile.open(fixtures / ("vdi-sets.tar.gz" if name == "dynamic" else "vdi-chain.tar.xz")) as t:
+        t.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(next(tmp_path.rglob(f"{name}.vdi"))))     # a snapshot finds its parents beside it
+    try:
+        ranges = _left_out_reads_as_zeros(disk)
+        if name == "dynamic":                           # the chain's base stores every block: nothing to leave out
+            assert sum(n for _, n in ranges) < disk.size // 2, ranges
+    finally:
+        disk.close()

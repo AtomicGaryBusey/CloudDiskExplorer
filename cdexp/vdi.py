@@ -251,6 +251,26 @@ class VdiDisk(io.RawIOBase):
             raise VdiReadError(f"short read at byte {offset} of the parent image")
         return data
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges), from the block map: blocks stored
+        here, and what a snapshot's parent holds where it leaves a block to it. A free or zero block reads as zeros.
+        A map that cannot be followed gives the whole piece (the read then says why)."""
+        from .sparse import data_ranges, joined
+
+        out: list[tuple[int, int]] = []
+        try:
+            for voff, n, where in self.runs(offset, length):
+                if where == "parent":
+                    for run in data_ranges(self.parent, voff, n):
+                        joined(out, *run)
+                elif where is not None:
+                    joined(out, voff, n)
+        except (VdiError, OSError):
+            return [(offset, length)]
+        if offset + length > self.size:                 # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def allocated_ranges(self) -> list[tuple[int, int]] | None:
         """The virtual ranges the image (or, for a snapshot, its parent) stores blocks for (not free or zero
         blocks); None when the parent cannot tell."""
