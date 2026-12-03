@@ -219,3 +219,28 @@ def test_a_raid6_missing_a_member_is_rebuilt_from_p(env, capsys, missing):
     got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     assert got == _linux_read()
+
+
+@pytest.mark.parametrize("missing", [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)])
+def test_a_raid6_missing_two_members_is_rebuilt_from_p_and_q(env, capsys, missing):
+    """The point of RAID6: any two members may be lost. Their data is rebuilt as Linux's lib/raid6/recov.c does
+    (GF(2^8), generator 2, polynomial 0x11d): a data member and P from Q, two data members from P and Q. With every
+    pair of the 4 missing in turn (each stripe rotates which is data, P or Q), every file reads as Linux read it."""
+    import hashlib
+
+    spec = _fs_spec(env, "raid6", [n for n in range(4) if n not in missing])
+    cli.main(["info", spec])
+    assert "2 of 4 members present; the missing members' data rebuilt from P and Q parity" in capsys.readouterr().out
+    out = env / "out"
+    cli.main(["cp", spec, "/", "-r", "-o", str(out)])
+    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
+    assert got == _linux_read()
+
+
+def test_the_raid6_field_is_linuxs():
+    """The tables are lib/raid6's: 2^8 = 0x1d (the polynomial 0x11d), and every element times its inverse is 1."""
+    from cdexp import mdraid
+
+    assert mdraid._GF_EXP[8] == 0x1D and mdraid._GF_EXP[255] == 1
+    assert all(mdraid._gf_mul(a, mdraid._gf_inv(a)) == 1 for a in range(1, 256))

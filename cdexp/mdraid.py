@@ -131,8 +131,10 @@ class MdDisk(io.RawIOBase):
 
     def describe(self) -> str:
         kind = _LEVEL_NAMES.get(self.level, f"level {self.level}")
-        rebuilt = "; a missing member's data rebuilt from parity" if self.level in (4, 5, 6) and \
-            self.present == self.total - 1 else ""
+        short = self.total - self.present
+        rebuilt = "" if not short or self.level not in (4, 5, 6) else \
+            "; a missing member's data rebuilt from parity" if short == 1 else \
+            "; the missing members' data rebuilt from P and Q parity" if self.level == 6 and short == 2 else ""
         return f"Linux MD RAID array {self.name!r} ({kind}, {self.present} of {self.total} members present{rebuilt})"
 
 
@@ -164,22 +166,96 @@ def _raid456_read(self, offset: int, length: int) -> bytes:
     return b"".join(result)
 
 
+# GF(2^8) as Linux's RAID6 uses it (lib/raid6: generator 2, polynomial 0x11d): exp and log tables, and for a
+# constant c the 256-byte table that multiplies every byte of a block by c in one bytes.translate.
+_GF_EXP = [0] * 512
+_GF_LOG = [0] * 256
+_x = 1
+for _i in range(255):
+    _GF_EXP[_i] = _x
+    _GF_LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    _GF_EXP[_i] = _GF_EXP[_i - 255]
+
+
+def _gf_mul(a: int, b: int) -> int:
+    return 0 if a == 0 or b == 0 else _GF_EXP[_GF_LOG[a] + _GF_LOG[b]]
+
+
+def _gf_inv(a: int) -> int:
+    return _GF_EXP[255 - _GF_LOG[a]]
+
+
+def _gf_table(c: int) -> bytes:
+    return bytes(_gf_mul(c, x) for x in range(256))
+
+
+def _xor(a: bytes, b: bytes) -> bytes:
+    return (int.from_bytes(a, "little") ^ int.from_bytes(b, "little")).to_bytes(len(a), "little")
+
+
+def _member_chunk(self, i: int, at: int, length: int, missing: int) -> bytes:
+    start, dev = self.disk_map[i]
+    dev.fh.seek(dev.offset + start + at)
+    chunk = dev.fh.read(length)
+    if len(chunk) < length:
+        raise MdError(f"member {i} ends before the stripe that rebuilds member {missing}")
+    return chunk
+
+
 def _rebuilt(self, missing: int, qd_idx, at: int, length: int) -> bytes:
-    """A missing member's chunk, rebuilt as mdadm would: the XOR of the same place on every other member, the P
-    parity among them (Q, on RAID6, left out). One missing member only: two cannot be rebuilt this way."""
-    others = [i for i in range(self.virtual_disk.num_disks) if i not in (missing, qd_idx)]
+    """A missing member's chunk, rebuilt as Linux's md would. One member missing (RAID4/5, or RAID6 with P): the XOR
+    of the same place on every other member, P among them. On RAID6, two missing are rebuilt from P and Q as
+    lib/raid6/recov.c does: a data member and P from Q, two data members from both."""
+    n = self.virtual_disk.num_disks
+    others = [i for i in range(n) if i not in (missing, qd_idx)]
     absent = [i for i in others if i not in self.disk_map]
-    if absent:
+    if not absent:
+        value = b"\0" * length
+        for i in others:
+            value = _xor(value, _member_chunk(self, i, at, length, missing))
+        return value
+    if self.level != 6 or len(absent) > 1 or qd_idx is None or qd_idx not in self.disk_map:
         raise MdError(f"members {missing} and {absent[0]} are both missing: their data cannot be rebuilt from parity")
-    value = 0
-    for i in others:
-        start, dev = self.disk_map[i]
-        dev.fh.seek(dev.offset + start + at)
-        chunk = dev.fh.read(length)
-        if len(chunk) < length:
-            raise MdError(f"member {i} ends before the stripe that rebuilds member {missing}")
-        value ^= int.from_bytes(chunk, "little")
-    return value.to_bytes(length, "little")
+    return _rebuilt_from_q(self, missing, absent[0], at, length)
+
+
+def _rebuilt_from_q(self, missing: int, other: int, at: int, length: int) -> bytes:
+    """RAID6, two members missing, Q present: `missing` is a data member; `other` is P or a data member. The stripe's
+    data members in Q's order (data index k gets the coefficient 2^k) come from the layout itself."""
+    n = self.virtual_disk.num_disks
+    stripe_size = self.virtual_disk.stripe_size
+    row = at // stripe_size
+    order: dict[int, int] = {}          # member -> data index in this stripe
+    pd = qd = None
+    for k in range(n - 2):
+        _, _, dd, pd, qd, _ = self._get_stripe_read_info((row * (n - 2) + k) * stripe_size)
+        order[dd] = k
+    q = _member_chunk(self, qd, at, length, missing)
+    rest_p = b"\0" * length            # P of the data members present
+    rest_q = b"\0" * length            # Q of the data members present
+    for member, k in order.items():
+        if member in (missing, other):
+            continue
+        chunk = _member_chunk(self, member, at, length, missing)
+        rest_p = _xor(rest_p, chunk)
+        rest_q = _xor(rest_q, chunk.translate(_gf_table(_GF_EXP[k])))
+    x = order[missing]
+    if other == pd:                     # a data member and P: D_x = (Q + Q_rest) * 2^-x
+        return _xor(q, rest_q).translate(_gf_table(_gf_inv(_GF_EXP[x])))
+    y = order[other]                    # two data members: recov.c's raid6_2data_recov
+    p = _member_chunk(self, pd, at, length, missing)
+    pxy, qxy = _xor(p, rest_p), _xor(q, rest_q)
+    if x > y:
+        x, y = y, x
+    g = _GF_EXP[y - x]
+    denominator = _gf_inv(g ^ 1)
+    a, b = _gf_mul(g, denominator), _gf_mul(_gf_inv(_GF_EXP[x]), denominator)
+    dx = _xor(pxy.translate(_gf_table(a)), qxy.translate(_gf_table(b)))
+    return dx if order[missing] == x else _xor(pxy, dx)
 
 
 def _raid10_read(self, offset: int, length: int) -> bytes:

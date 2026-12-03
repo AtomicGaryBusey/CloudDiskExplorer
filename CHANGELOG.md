@@ -10,6 +10,8 @@
   The first two are dissect.volume's, worked around in cdexp.
 - A RAID4/5/6 array with one member missing (a seized or failed disk) is read: the missing member's chunks are
   rebuilt from parity, and `info` says so. Before, it stopped on a KeyError, or listed folders as unreadable.
+- A RAID6 with two members missing is read too: their data is rebuilt from P and Q as Linux does (GF(2^8)),
+  checked with every pair of a 4-member array missing.
 
 ### Btrfs: files inside subvolumes listed (2026-12-03)
 - The listing stopped at every subvolume: each numbers its own inodes from 256, and cdexp took a subvolume's root
