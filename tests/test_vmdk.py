@@ -236,18 +236,32 @@ def test_an_extent_named_many_times_is_opened_once():
 
 def test_a_descriptor_inside_an_archive_never_looks_on_this_computer(tmp_path, monkeypatch):
     """The cdexp MCP server asked: can an image from evidence (inner:) reach files on the host? A descriptor's
-    extents were looked up beside "inner:ARCHIVE#/disk.vmdk" as a host path; they are refused now. (Parents and
-    backing files are refused there already: inner: opens images without a parent opener.)"""
+    extents were looked up beside "inner:ARCHIVE#/disk.vmdk" as a host path; they were refused, and from 2026-12-03
+    they are read from beside the descriptor inside the same source (a VM's disk in a VMFS datastore). Never from
+    this computer: here a file of the extent's name with other bytes sits beside the archive, and the archive's
+    copy is what is read; with none in the archive, nothing is. (Parents and backing files are refused there:
+    inner: opens images without a parent opener.)"""
     import zipfile
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     _sets(tmp_path)
+    inside = bytearray((tmp_path / "flat-flat.vmdk").read_bytes())
+    inside[:16] = b"FROM THE ARCHIVE"
     archive = tmp_path / "ev.zip"
     with zipfile.ZipFile(archive, "w") as z:
-        for name in ("flat.vmdk", "flat-flat.vmdk", "child.vmdk", "base.vmdk"):
+        for name in ("flat.vmdk", "child.vmdk", "base.vmdk"):
             z.write(tmp_path / name, name)
-    with pytest.raises(SystemExit, match="no folder of files beside it"):
-        cli.open_any(f"inner:{archive}#/flat.vmdk")
+        z.writestr("flat-flat.vmdk", bytes(inside))
+    disk = cli.open_any(f"inner:{archive}#/flat.vmdk")       # the host's flat-flat.vmdk is beside the archive
+    try:
+        assert disk.read(16) == b"FROM THE ARCHIVE"
+    finally:
+        disk.close()
+    alone = tmp_path / "alone.zip"
+    with zipfile.ZipFile(alone, "w") as z:
+        z.write(tmp_path / "flat.vmdk", "flat.vmdk")
+    with pytest.raises(SystemExit, match="beside the descriptor"):
+        cli.open_any(f"inner:{alone}#/flat.vmdk")
     with pytest.raises(SystemExit, match="its parent is needed"):
         cli.open_any(f"inner:{archive}#/child.vmdk")
