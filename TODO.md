@@ -518,6 +518,21 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
+- **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
+  leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
+  Ranked by runs affected: 1. lnk's default scope (8 friction logs): read NetHood and the Desktop by default too, or
+  count shortcuts by folder in the summary. 2. inner disks' `sides_order` null when both acquisition times are known
+  (so `older_first` cannot use `likely_older`). 3. a guest clock with no logged correction: anchor an inner image's
+  last shutdown to the outer file's modified time, and report the offset. 4. text-logs: collapse repeated messages;
+  continuation lines inherit an earlier line's time (error.log lines 196-197 dated 09:41:58 hold the 11:01 exploit's
+  notices). 5. ext-deleted: names searchable; `likely_name` null where ls shows the name. 6. an "ever launched"
+  summary across prefetch, UserAssist, BAM, Shimcache and jump lists; prefetch `executable_path` with \VOLUME{...}
+  prefixes; prefetch list with run counts. 7. journal lifecycles keyed by segment and sequence (Desktop\temp rows
+  "recycled ... as $R...jpg" with created and deleted null while a shadow copy shows the file live later); a reason
+  filter keeping whole lifecycles. 8. recycle-bin: a recycled folder's members inline. 9. burns: the staged files
+  named per burn. 10. doc-meta: PDF text, and a per-file preview cap. 11. evtx: Defender's decoded fields; a
+  provider-and-ID pair filter (20001/20003 floods under ids). 12. fsevents: say before the run that the volume has no
+  page files. 13. disk_info: the partition table's own entries, the extended container included. None urgent.
 - **The MCP server's eval round r1113 (2026-11-12, 18 runs, cdexp 754258e; scores/r1113/score-r1113.md section 5
   in its private eval data).** Done 2026-11-12: 2 (editing time), 3 (words beside an empty main text), 4 (an IE
   row's local time with its UTC), 5 (`unread_bytes` on udf-history rows, and on every recovery analysis's rows from 5032cd39
