@@ -10001,14 +10001,19 @@ def diff_order(a, b) -> dict:
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     order = diff_order(a, b)
     swapped = False
-    if getattr(opts, "older_first", False) and order["older"] == "B":
-        # --older-first: the earlier side as A, so "added" is what appeared and "removed" what went
+    likely = getattr(opts, "older_first", False) == "likely"
+    by_inference = likely and order["older"] is None and order.get("likely_older") == "B"
+    if getattr(opts, "older_first", False) and (order["older"] == "B" or by_inference):
+        # --older-first: the earlier side as A, so "added" is what appeared and "removed" what went. With "likely"
+        # (--older-first-likely) the sides' own contents may decide it too, when nothing certain does (the MCP
+        # server's round r1203: two inner disks, both images' acquisitions known, sides_order's older null)
         a, b, swapped = b, a, True
         opts = argparse.Namespace(**{**vars(opts), "root_a": getattr(opts, "root_b", None),
                                      "root_b": getattr(opts, "root_a", None),
                                      "label_a": getattr(opts, "label_b", None),
                                      "label_b": getattr(opts, "label_a", None)})
-        order = {"older": "A", "basis": order["basis"]}
+        order = {"older": None, "likely_older": "A", "basis": order["basis"]} if by_inference else \
+            {"older": "A", "basis": order["basis"]}
     case_insensitive = a.case_insensitive and b.case_insensitive
     into_images = bool(getattr(opts, "into_images", False))
     images: list = []               # changed disk images, (row in A, row in B)
@@ -10421,8 +10426,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             result.summary["acquired_from"] = {side: "its own image" if not depth else
                                                "the image it is a file in" if depth == 1 else f"{depth} images out"
                                                for side, (_, depth) in zip("ab", found)}
-    result.summary["sides_order"] = {**order, "swapped": swapped}
-    if swapped:
+    result.summary["sides_order"] = {**order, "swapped": swapped,
+                                     **({"swapped_on": "likely_older, an inference"} if swapped and
+                                        order.get("older") is None else {})}
+    if swapped and order.get("older") is None:
+        result.notes.append(f"--older-first-likely: the sides were swapped on an inference, so A is likely the "
+                            f"earlier ({order['basis']}): \"added\" is what appeared after it, \"removed\" what went, "
+                            f"if that inference holds")
+    elif swapped:
         result.notes.append(f"--older-first: the sides were swapped, so A is the earlier ({order['basis']}): "
                             f"\"added\" is what appeared after it, \"removed\" what went")
     elif order["older"] == "B":

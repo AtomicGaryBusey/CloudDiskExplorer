@@ -688,7 +688,7 @@ class Analyses:
                 raise ApiError(400, "folder_depth must be a whole number from 1 to 64", "bad_request")
             opts["folder_depth"] = depth
             opts["into_images"] = body.get("into_images") is True
-            opts["older_first"] = body.get("older_first") is True
+            opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
         return argparse.Namespace(**opts)
 
     def _indexed_volumes(self, disk_state) -> list:

@@ -6877,6 +6877,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--older-first", action="store_true",
                    help="swap the sides when B is the earlier (a shadow copy of A, or acquired before it), so "
                         "'added' is what appeared and 'removed' what went")
+    p.add_argument("--older-first-likely", dest="older_first", action="store_const", const="likely",
+                   help="as --older-first, and also when only the sides' own file times say B is likely the earlier "
+                        "(sides_order's likely_older: an inference, said so in the output)")
     p.add_argument("--label-a", metavar="NAME", help="what to call A in the output (e.g. 'shadow copy 2026-10-01')")
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")

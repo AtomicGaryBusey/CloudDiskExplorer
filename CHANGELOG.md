@@ -6,6 +6,9 @@
 - `lnk` with no PATH reads each user's Desktop and network shortcuts (NetHood) as well as the Recent folders: the
   MCP server's eval round r1203 found agents asking for them after the default in 8 runs. The summary gives
   `elsewhere_by_folder`, the 20 folders with the most of the shortcuts still left out, as data (it was a note).
+- `diff --older-first-likely` (API `older_first: "likely"`): also swaps the sides when only `likely_older`, an
+  inference from the sides' own file times, says B is the earlier (two inner disks, both images' acquisitions known);
+  the summary's `swapped_on` and a note say so. `--older-first` still swaps on certainty only.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

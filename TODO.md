@@ -522,7 +522,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
   Ranked by runs affected: 1. (done 2026-12-03: the Desktops and NetHood read by default, elsewhere_by_folder in the
   summary) lnk's default scope (8 friction logs): read NetHood and the Desktop by default too, or
-  count shortcuts by folder in the summary. 2. inner disks' `sides_order` null when both acquisition times are known
+  count shortcuts by folder in the summary. 2. (done 2026-12-03: --older-first-likely / older_first "likely") inner disks' `sides_order` null when both acquisition times are known
   (so `older_first` cannot use `likely_older`). 3. a guest clock with no logged correction: anchor an inner image's
   last shutdown to the outer file's modified time, and report the offset. 4. text-logs: collapse repeated messages;
   continuation lines inherit an earlier line's time (error.log lines 196-197 dated 09:41:58 hold the 11:01 exploit's

@@ -656,6 +656,17 @@ def test_inner_disks_take_the_acquisition_of_the_image_they_are_in(tmp_path):
     assert any(n.startswith("which side shows the earlier moment: not known for certain") and "Likely B" in n
                for n in notes)          # in a note too: the command line prints notes, and has no summary
     assert "likely_older" not in order and "likely_older" not in unsure
+    # --older-first swaps on certainty only; --older-first-likely ("likely") on the inference too, and says so (the
+    # MCP server's round r1203: "older_first cannot use likely_older")
+    plain = _diff(inner(written, later), inner(b, earlier, container=False), older_first=True)[2]
+    assert plain.summary["sides_order"]["swapped"] is False
+    swapped = _diff(inner(written, later), inner(b, earlier, container=False), older_first="likely")[2]
+    told = swapped.summary["sides_order"]
+    assert told["swapped"] is True and told["swapped_on"] == "likely_older, an inference"
+    assert told["older"] is None and told["likely_older"] == "A"
+    assert any(n.startswith("--older-first-likely: the sides were swapped on an inference") for n in swapped.notes)
+    sure = _diff(inner(a, later), exact(b, earlier), older_first="likely")[2].summary["sides_order"]
+    assert sure["swapped"] is False         # nothing certain nor inferred puts B first: not swapped
 
 
 def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
