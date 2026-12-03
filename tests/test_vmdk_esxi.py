@@ -191,3 +191,21 @@ def test_an_extent_opened_by_itself_is_read_as_it_is_with_a_warning(tmp_path, ca
     lookalike.write_bytes(extent.read_bytes()[:8] + bytes(1 << 16))       # the magic, nothing that parses after it
     assert _read(lookalike) == lookalike.read_bytes()
     assert "ESXi snapshot" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field", [10, 16, 18, 24])          # volatile, directory, tables, grains offsets
+def test_an_sesparse_header_with_an_offset_far_past_the_file_is_an_error_and_never_hides_the_file(tmp_path, capsys,
+                                                                                                   field):
+    """A commit security review, 2026-12-03: an offset in the header far past the file made the seek raise, outside
+    the errors the header check caught, so the file could not be opened at all. Through its descriptor it is now a
+    VMDK error; opened alone it is read as it is, without the warning."""
+    base = _base(tmp_path, 8 * MIB, 8)
+    _sesparse(tmp_path, base, {1: b"x" * 4096})
+    extent = tmp_path / "snap-sesparse.vmdk"
+    image = bytearray(extent.read_bytes())
+    struct.pack_into("<Q", image, field * 8, 1 << 62)
+    extent.write_bytes(bytes(image))
+    with pytest.raises(SystemExit, match="past the end of the file"):
+        _read(tmp_path / "snap.vmdk")
+    assert _read(extent) == bytes(image)
+    assert "ESXi snapshot" not in capsys.readouterr().err

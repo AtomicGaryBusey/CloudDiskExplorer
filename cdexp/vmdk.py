@@ -518,6 +518,11 @@ class SeSparseDisk(VmdkDisk):
                 or any(raw[26 * 8:]):
             raise VmdkError(f"an SEsparse header this reader does not know (version {version:#x}, grain {grain}, "
                             f"table size {table_size}, flags {flags:#x})")
+        fh.seek(0, io.SEEK_END)
+        end = fh.tell()
+        for name in ("volatile", "gd", "tables", "grains"):        # every offset inside the file, before any seek
+            if at[name] * SECTOR >= end:
+                raise VmdkError(f"the SEsparse {name} offset (sector {at[name]}) is past the end of the file")
         fh.seek(at["volatile"] * SECTOR)
         volatile = fh.read(SECTOR)
         if len(volatile) < SECTOR or struct.unpack_from("<Q", volatile)[0] != SESPARSE_VOLATILE_MAGIC:
@@ -596,7 +601,7 @@ def snapshot_extent(fh) -> str | None:
         return "COWD" if reader is CowdDisk else "SEsparse"
     except RemoteError:
         raise
-    except (VmdkError, OSError, struct.error):
+    except Exception:           # a header check can only ever withhold the warning, never the file
         return None
 
 
