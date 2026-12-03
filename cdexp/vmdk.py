@@ -14,8 +14,9 @@ FLAT (raw bytes from a sector offset in the file), SPARSE (a sparse extent as ab
 (delta) disk names its parent (parentFileNameHint, and parentCID, which must be the parent's CID): a grain it never
 wrote (table entry 0) is the parent's, one written as zeros (1) is zeros. The parent is found as a differencing
 VHD's is (beside the child, or in a folder given with parents:), and checked, never assumed: a delta disk whose
-parent is missing or not the one it names is refused, never read as zeros. VMFS extents (ESXi's -flat files are
-FLAT; its -delta and -sesparse snapshot formats are not), and RDM disks are not read.
+parent is missing or not the one it names is refused, never read as zeros. ESXi's disks: VMFS extents (its -flat
+files) are read as FLAT, and its snapshots' -delta (COWD, VMFSSPARSE) and -sesparse (SESPARSE) extents from
+2026-12-03, written from qemu's reader of them (neither format is published); RDM disks are not read.
 """
 
 from __future__ import annotations
@@ -429,6 +430,169 @@ class VmdkDisk(io.RawIOBase):
             super().close()
 
 
+COWD_MAGIC = b"COWD"
+COWD_GTES = 4096                     # entries in a COWD grain table: fixed (qemu's vmdk_open_vmfs_sparse)
+SESPARSE_MAGIC = 0xCAFEBABE
+SESPARSE_VOLATILE_MAGIC = 0xCAFECAFE
+SESPARSE_VERSION = 0x0000000200000001
+
+
+def _setup(disk: VmdkDisk, fh, source: str, below, capacity_sectors: int, grain_sectors: int, gtes: int,
+           table_bytes: int, entry: int) -> None:
+    """The state VmdkDisk.__init__ sets, for an extent of another layout (COWD, SEsparse)."""
+    disk.fh, disk.source, disk.parent, disk.below = fh, source, None, below
+    disk.lock = threading.Lock()
+    fh.seek(0, io.SEEK_END)
+    disk.file_size = fh.tell()
+    if not grain_sectors or grain_sectors & (grain_sectors - 1) or grain_sectors * SECTOR > MAX_GRAIN:
+        raise VmdkError(f"grain size {grain_sectors} sectors: not a power of two up to {MAX_GRAIN >> 20} MiB")
+    disk.grain, disk.gtes, disk.size = grain_sectors * SECTOR, gtes, capacity_sectors * SECTOR
+    disk.grains = -(-capacity_sectors // grain_sectors)
+    disk.compressed = False
+    disk.descriptor, disk.cid = {}, None
+    disk.header = {"unclean": False}
+    disk._tables = OrderedDict()
+    disk._table_limit = max(1, table_bytes // (gtes * entry))
+    disk._decoded = OrderedDict()
+    disk.pos = 0
+    disk.cache_path = getattr(fh, "cache_path", None)
+    disk.allocated = None
+
+
+class CowdDisk(VmdkDisk):
+    """An ESX/ESXi "COWD" sparse extent: a -delta.vmdk of a vmfsSparse snapshot (and VMware's older hosted sparse
+    files). Written from qemu's block/vmdk.c (vmdk_open_vmfs_sparse; no public specification): after the magic a
+    header of 32-bit fields, a directory of 32-bit grain table sectors, tables of 4,096 32-bit grain sectors; 0 is
+    a grain never written here (the parent's). Read only from a descriptor, which names the parent."""
+
+    def __init__(self, fh, source: str = "", below=None, table_bytes: int = TABLE_CACHE_BYTES):
+        self.fh, self.parent = fh, None          # set first: close() runs even when the header is refused
+        fh.seek(0)
+        raw = fh.read(4 + 40)
+        if len(raw) < 44 or raw[:4] != COWD_MAGIC:
+            raise VmdkError("no COWD sparse extent header")
+        _version, _flags, sectors, grain, gd_sector, gd_entries = struct.unpack_from("<6I", raw, 4)
+        _setup(self, fh, source, below, sectors, grain, COWD_GTES, table_bytes, 4)
+        tables = -(-self.grains // COWD_GTES)
+        if not 0 < tables <= min(gd_entries, MAX_GD_ENTRIES):
+            raise VmdkError(f"a COWD extent of {self.size} bytes needs {tables} grain tables; its directory has "
+                            f"{gd_entries}")
+        self.gd = self._directory(gd_sector, tables)
+
+    def grain_sector(self, number: int) -> int:
+        """The grain's first sector, or 0 (never written here). COWD has no zero marker, so a 1 is a sector: it
+        lies in the header and is refused."""
+        sector = super().grain_sector(number)
+        if sector == 1:
+            raise VmdkReadError(f"grain {number} names sector 1, inside the COWD header")
+        return sector
+
+    def describe(self) -> str:
+        return f"VMDK COWD extent (vmfsSparse), {self.size / 2**30:.2f} GiB, {self.grain} B grains"
+
+
+class SeSparseDisk(VmdkDisk):
+    """An ESXi 6.5+ "SEsparse" extent, the -sesparse.vmdk of a snapshot of a disk over 2 TB, and of every snapshot
+    from ESXi 6.5 on VMFS 6. Written from qemu's block/vmdk.c (vmdk_open_se_sparse and get_cluster_offset; the
+    format has no public specification), with its checks: a constant and a volatile header, 4 KiB grains, a
+    directory of 64-bit entries (top nibble 1: a table's number) and tables of 4,096 64-bit entries, whose top
+    nibble is 0 for a grain never written here, 1 (unmapped) or 2 for zeros, 3 for a grain stored (its number
+    swizzled). An image whose journal is to be replayed is refused, as qemu refuses it: its tables may not be the
+    disk's."""
+
+    def __init__(self, fh, source: str = "", below=None, table_bytes: int = TABLE_CACHE_BYTES):
+        self.fh, self.parent = fh, None          # set first: close() runs even when the header is refused
+        fh.seek(0)
+        raw = fh.read(SECTOR)
+        if len(raw) < SECTOR:
+            raise VmdkError("no SEsparse header")
+        h = struct.unpack_from("<26Q", raw)
+        (magic, version, capacity, grain, table_size, flags, *reserved) = h[:10]
+        names = ("volatile", "volatile_size", "journal_header", "journal_header_size", "journal", "journal_size",
+                 "gd", "gd_size", "tables", "tables_size", "bitmap", "bitmap_size", "backmap", "backmap_size",
+                 "grains", "grains_size")
+        at = dict(zip(names, h[10:]))
+        if magic != SESPARSE_MAGIC:
+            raise VmdkError("no SEsparse header (magic 0xCAFEBABE)")
+        if version != SESPARSE_VERSION or grain != 8 or table_size != 64 or flags or any(reserved) \
+                or any(raw[26 * 8:]):
+            raise VmdkError(f"an SEsparse header this reader does not know (version {version:#x}, grain {grain}, "
+                            f"table size {table_size}, flags {flags:#x})")
+        fh.seek(at["volatile"] * SECTOR)
+        volatile = fh.read(SECTOR)
+        if len(volatile) < SECTOR or struct.unpack_from("<Q", volatile)[0] != SESPARSE_VOLATILE_MAGIC:
+            raise VmdkError("no SEsparse volatile header (magic 0xCAFECAFE)")
+        if struct.unpack_from("<Q", volatile, 24)[0]:
+            raise VmdkError("the SEsparse journal is to be replayed (the snapshot was not closed cleanly): its grain "
+                            "tables may not be the disk's, so it is not read")
+        _setup(self, fh, source, below, capacity, grain, table_size * SECTOR // 8, table_bytes, 8)
+        self.tables_at, self.grains_at = at["tables"], at["grains"]
+        tables = -(-self.grains // self.gtes)
+        entries = at["gd_size"] * SECTOR // 8
+        if not 0 < tables <= min(entries, MAX_GD_ENTRIES):
+            raise VmdkError(f"an SEsparse extent of {self.size} bytes needs {tables} grain tables; its directory "
+                            f"has {entries}")
+        if at["gd"] * SECTOR + tables * 8 > self.file_size:
+            raise VmdkError("the SEsparse grain directory runs past the end of the file")
+        self.gd = array("Q", self._read(at["gd"] * SECTOR, tables * 8))
+        if struct.pack("=Q", 1) != struct.pack("<Q", 1):
+            self.gd.byteswap()
+
+    def _table(self, index: int) -> array | None:
+        entry = self.gd[index]
+        if entry == 0:
+            return None
+        if entry >> 32 != 0x10000000:
+            raise VmdkReadError(f"SEsparse grain directory entry {index} ({entry:#x}) is not a table's")
+        sector = self.tables_at + (entry & 0xFFFFFFFF) * self.gtes * 8 // SECTOR
+        table = self._tables.get(sector)
+        if table is not None:
+            self._tables.move_to_end(sector)
+            return table
+        if sector * SECTOR + self.gtes * 8 > self.file_size:
+            raise VmdkReadError(f"SEsparse grain table {index} (sector {sector}) runs past the end of the file")
+        table = array("Q", self._read(sector * SECTOR, self.gtes * 8))
+        if struct.pack("=Q", 1) != struct.pack("<Q", 1):
+            table.byteswap()
+        self._tables[sector] = table
+        while len(self._tables) > self._table_limit:
+            self._tables.popitem(last=False)
+        return table
+
+    def grain_sector(self, number: int) -> int:
+        """The grain's first sector; 0: never written here (the parent's); 1: zeros (written as zeros, or unmapped)."""
+        table = self._table(number // self.gtes)
+        if table is None:
+            return 0
+        entry = table[number % self.gtes]
+        kind = entry >> 60
+        if kind == 0:
+            if entry:
+                raise VmdkReadError(f"SEsparse grain {number}: entry {entry:#x} is neither empty nor a grain")
+            return 0
+        if kind in (1, 2):
+            return 1
+        if kind == 3:
+            cluster = ((entry & 0x0FFF000000000000) >> 48) | ((entry & 0x0000FFFFFFFFFFFF) << 12)
+            return self.grains_at + cluster * (self.grain // SECTOR)
+        raise VmdkReadError(f"SEsparse grain {number}: entry {entry:#x} of an unknown kind")
+
+    def describe(self) -> str:
+        return f"VMDK SEsparse extent, {self.size / 2**30:.2f} GiB, {self.grain >> 10} KiB grains"
+
+
+def sparse_extent(fh, source: str, below, table_bytes: int):
+    """The reader for a sparse extent a descriptor names, by its magic: KDMV, COWD or SEsparse (qemu opens a
+    SPARSE or VMFSSPARSE line's file by its magic the same way)."""
+    fh.seek(0)
+    head = fh.read(8)
+    if head[:4] == COWD_MAGIC:
+        return CowdDisk(fh, source, below=below, table_bytes=table_bytes)
+    if len(head) == 8 and struct.unpack("<Q", head)[0] == SESPARSE_MAGIC:
+        return SeSparseDisk(fh, source, below=below, table_bytes=table_bytes)
+    return VmdkDisk(fh, source, below=below, table_bytes=table_bytes)
+
+
 class VmdkComposite(io.RawIOBase):
     """A disk a descriptor file assembles from extent files beside it (monolithicFlat, twoGbMaxExtent*, and their
     snapshots). `open_file(name)` opens an extent named in the descriptor (by file name only, beside the descriptor);
@@ -452,7 +616,7 @@ class VmdkComposite(io.RawIOBase):
                 raise
         self.extents: list[tuple[int, int, str, object, int]] = []    # (start, length, type, file or disk, offset)
         opened: dict[str, object] = {}              # each distinct extent file once, however often it is named
-        sparse = sum(1 for _, kind, _, _ in extents if kind == "SPARSE")
+        sparse = sum(1 for _, kind, _, _ in extents if kind in ("SPARSE", "VMFSSPARSE", "SESPARSE"))
         table_bytes = max(1 << 20, TABLE_CACHE_BYTES // max(1, sparse))   # one budget shared by the extents
 
         def open_once(name: str):
@@ -472,10 +636,11 @@ class VmdkComposite(io.RawIOBase):
                 elif kind in ("FLAT", "VMFS"):
                     fh = open_once(name or "")
                     self.extents.append((start, length, "FLAT", fh, offset * SECTOR))
-                elif kind == "SPARSE":
+                elif kind in ("SPARSE", "VMFSSPARSE", "SESPARSE"):    # the last two: ESXi's snapshot extents
                     fh = open_once(name or "")
                     below = self._below(start) if self.parent is not None else None
-                    disk = VmdkDisk(fh, name or "", below=below, table_bytes=table_bytes)
+                    disk = sparse_extent(fh, name or "", below, table_bytes)
+                    kind = "SPARSE"
                     if disk.size < length:
                         raise VmdkError(f"the sparse extent {name!r} holds {disk.size} bytes, not {length}")
                     self.extents.append((start, length, kind, disk, 0))

@@ -944,7 +944,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   NPS 2008 iPod0 images hold the same bytes in both (virgin and reboot2), so there is nothing to decode against.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   (done 2026-10-23: descriptor files with separate extents, and snapshot chains checked by CID; checked against
-  qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
+  qemu-img; ESXi's -delta (COWD) and -sesparse snapshot extents done 2026-12-03, checked against qemu-img on disks
+  made by hand: no real ESXi snapshot has been read yet), and (done 2026-10-23, also qcow2 and VDI)
   allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd clusters done 2026-10-24, qemu-img's image identical; LUKS encryption done 2026-10-24, qemu-img's decryption
 identical; the old AES encryption done 2026-11-09, qemu-img's decryption identical, research log 93); VDI read since 2026-10-23
   (dynamic, fixed; (done 2026-10-24: differencing images read through their parents, found by UUID and checked;

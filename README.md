@@ -315,7 +315,10 @@ byte for byte as libvmdk reads it. A descriptor file whose extents are files bes
 twoGbMaxExtentSparse and Flat) is read, extents opened by their file names beside it; a snapshot (delta) disk is
 read over its parent chain, each parent found as a differencing VHD's is and checked by its CID: a missing or
 different parent is refused, never read as zeros. Checked against qemu-img on disks it and qemu-io made (a 4.2 GiB
-disk in three extents, a two-level snapshot chain).
+disk in three extents, a two-level snapshot chain). ESXi's snapshot extents are read too: a -delta.vmdk (COWD) and a
+-sesparse.vmdk (SEsparse, every snapshot on VMFS 6), with grains written, left to the parent, zeroed and unmapped;
+neither format is published, so they are checked against qemu-img's reading of disks made by hand. An SEsparse
+snapshot whose journal is still to be replayed is refused, as qemu refuses it.
 
 QEMU images (qcow2, versions 2 and 3): clusters stored, zero, and zlib- or zstd-compressed (zstd with Python 3.14
 or the `zstandard` package), read through backing chains (a
@@ -731,7 +734,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   streamOptimized's markers and footer; `cdexp/vmdk.py`, written from it). **Joachim Metz**'s
   [libvmdk](https://github.com/libyal/libvmdk) (LGPL-3.0) was the reference reader the VMDK reader was checked
   against, used only in testing; **QEMU**'s `qemu-img` and `qemu-io` (GPL-2.0) made and read back the descriptor,
-  extent and snapshot fixtures (`tests/fixtures/make-vmdk.sh`), run only to make them.
+  extent and snapshot fixtures (`tests/fixtures/make-vmdk.sh`), run only to make them. ESXi's COWD and SEsparse
+  extents have no published specification: their layouts were taken from **QEMU**'s `block/vmdk.c` (GPL-2.0), the
+  only public reader, and written anew in Python; qemu-img reads the test disks as the reference.
 - Packet captures (`cdexp/pcap.py`, written from them): the IETF OPSAWG drafts describing the pcap and pcapng file
   formats, and tcpdump.org's list of link-layer header types. Its fixture (`tests/fixtures/make-pcap.sh`) is loopback
   traffic from **dnsmasq**, **curl**, **Python**'s `http.server` and **OpenSSL**, captured by **tcpdump**, converted

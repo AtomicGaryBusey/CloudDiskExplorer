@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### VMDK: ESXi's snapshot extents, COWD (-delta) and SEsparse (-sesparse) (2026-12-03)
+- A snapshot's descriptor naming a VMFSSPARSE or SESPARSE extent is read over its parent chain, as a SPARSE one
+  was. COWD: 32-bit grain directories and tables of 4,096 entries. SEsparse (ESXi 6.5+, every snapshot on VMFS 6):
+  4 KiB grains, 64-bit entries, zeroed and unmapped grains, cluster numbers stored swizzled. Neither is published:
+  written from qemu's reader and checked against qemu-img on disks made by hand. An SEsparse snapshot whose journal
+  is to be replayed is refused, as qemu refuses it.
+
 ### Export: a rename's output name is said once, after all its reasons (2026-12-03)
 - An export's progress said "written as NAME" after each reason a file was renamed, so the first reason read as if
   its rule alone made the name (on Windows: trailing dots dropped, "written as trailing_ (ref 80)", where the suffix
