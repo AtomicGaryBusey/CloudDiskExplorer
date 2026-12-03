@@ -96,6 +96,20 @@ check that could be written to run there:
   with `CDEXP_NETWORK_TESTS=1`), and the AFF4 reference images (9) without `CDEXP_NETWORK_TESTS=1`;
 - the expected-everywhere skips above.
 
+The Postgres tests run on Windows too, given a server (x64, 2026-12-03, at 8e563fe4: `test_hashset_pg.py` 6 passed,
+0 skipped, psycopg 3.3.9's binary wheel on CPython 3.13). No installer, service or administrator is needed: EDB's
+portable binaries zip (`postgresql-16.16-1-windows-x64-binaries.zip`; `bin`, `lib` and `share` are enough), then
+
+```
+initdb -D DATA -U pgadmin --pwfile PWFILE -A scram-sha-256 -E UTF8 --locale=C      (then delete PWFILE)
+pg_ctl -D DATA -l server.log -w -o "-p 54316 -c listen_addresses=127.0.0.1" start
+```
+
+a login role and a database for the tests, `CDEXP_TEST_POSTGRES=postgresql://ROLE@127.0.0.1:54316/DB` and the
+password in `PGPASSWORD` for the pytest process only; `pg_ctl stop -m fast` and delete `DATA` after. Started from a
+Python script, send `pg_ctl start`'s output to a file or `DEVNULL`: with it captured through a pipe, `pg_ctl` never
+returns on Windows, because the server inherits the pipe's handles.
+
 `tests/test_dmg.py` is skipped as a whole when `libfshfs-python` or `dissect.apfs` is missing (without `lzfse`, LZFSE is decoded in Python and three tests that need the package itself skip)
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
