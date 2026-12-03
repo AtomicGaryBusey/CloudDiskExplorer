@@ -756,9 +756,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
         result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
+        result.extend(_ldm_volumes(vol, _type_text(part.type), SubFile(disk, 0, disk.size)))
 
     if detect:
         for vol in result:
+            if getattr(vol, "ldm_container", False):
+                vol.fs_type, vol.fs = None, None    # a dynamic disk's partition holds volumes, not a file system
+                continue
             vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
             reason = getattr(vol.fh, "cdexp_unreadable", None)
             if reason:
@@ -767,6 +771,37 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if note:
                 vol.description += f" ({note})"
     return result
+
+
+LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
+
+
+def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
+    """The volumes of a dynamic disk (an MBR partition of type 0x42, or GPT's LDM data partition) that can be read
+    from this disk alone, each its own volume ("LABEL:ldmN", N its place among the group's volumes by name), read
+    through a handle of the whole disk (`whole`: the database is at the disk's own offsets). The partition itself is
+    then not probed for a file system: it is the dynamic disk's container, and a striped volume's first column
+    could pass for one. Volumes that need other disks are named in `info` with how to open them (ldm:)."""
+    if not any(mark in type_text.lower() for mark in LDM_PARTITION_TYPES):
+        return []
+    from .ldm import lone_volumes
+
+    try:
+        found = lone_volumes(whole)
+    except Exception:
+        return []                           # its database not read: the partition is listed as it is
+    if found is None:
+        return []                           # a 0x42 partition with no private header: not a dynamic disk
+    out = []
+    for n, volume, kind, group, missing, stream in found:
+        said = f"; {', '.join(missing)} not here: read from the other side of the mirror" if missing else ""
+        out.append(Volume(f"{part.label}:ldm{n}", None, stream.size,
+                          f"Windows dynamic volume {volume.name!r} ({kind}, disk group {group!r}), read from this "
+                          f"disk alone{said}", stream))
+    part.ldm_container = True
+    part.description += " (a dynamic disk: its volumes readable from it alone are the :ldm volumes below; info " \
+                        "names the others and how to open them)"
+    return out
 
 
 def _md_volumes(member: "Volume", fresh) -> list:

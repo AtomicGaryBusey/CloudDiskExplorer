@@ -1102,8 +1102,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     mdadm made with --metadata=ddf under QEMU reads every file as Linux does, a member missing too.)
   - (Done 2026-12-03, the owner's pick: cdexp/ldm.py reads the LDM database and assembles simple, spanned,
     striped, mirrored and RAID-5 volumes from `ldm:` members, MBR and GPT; checked on libldm's Windows Server 2003 R2
-    and 2008 R2 disks, the partial sets too. Still open: volumes listed on a dynamic disk named alone (today its
-    listing describes them and says how to open them); a mirror's two sides compared; Windows 7 and later databases
+    and 2008 R2 disks, the partial sets too. (Done the same day: volumes readable from a dynamic disk named alone listed
+    as LABEL:ldmN.) Still open: a mirror's two sides compared; Windows 7 and later databases
     (no image here; Windows 11 client builds make none).)
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM

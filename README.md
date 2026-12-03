@@ -614,8 +614,8 @@ the volume (see `cdexp/fvefix.py`).
 - **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
   are assembled from the group's disks, named the same way: `cdexp add db 'ldm:DISK1+DISK2'` (`#VOLUME` picks one
   volume when the disks hold several). A mirror reads from either disk alone; a RAID-5 one disk short is rebuilt
-  from parity. A member disk named alone is described in a listing with its group's volumes and the disks each one
-  needs. Read by cdexp's own reader of the LDM database (`cdexp/ldm.py`), checked on disks Windows Server 2003 R2 and
+  from parity. A dynamic disk named alone lists the volumes it holds by itself (`LABEL:ldmN`), and describes its
+  group's other volumes with the disks each one needs. Read by cdexp's own reader of the LDM database (`cdexp/ldm.py`), checked on disks Windows Server 2003 R2 and
   2008 R2 made.
 - **LVM volume groups spanning several disks.** A single-PV VG on a partition is read automatically; one whose
   extents span physical volumes on different disks is assembled by naming them: `cdexp add db

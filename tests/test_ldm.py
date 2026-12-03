@@ -254,3 +254,44 @@ def test_names_from_the_database_reach_no_output_as_control_characters(images, e
     with pytest.raises(SystemExit) as raised:
         cli.open_any(f"ldm:{planted}#Nope")
     assert "\x1b" not in str(raised.value) and "V\\x1b[31mX" in str(raised.value)
+
+
+@pytest.mark.parametrize(("name", "label", "volume", "kind"), [
+    ("2003r2-simple-1", "0:ldm2", "Volume1", "simple"),
+    ("2003r2-mirrored-1", "0:ldm4", "Volume3", "mirrored"),
+    ("2008r2-mirrored-2", "2:ldm2", "Volume3", "mirrored"),     # a GPT disk: its LDM data partition
+])
+def test_a_dynamic_disk_named_alone_lists_the_volumes_it_holds(images, env, capsys, name, label, volume, kind):
+    """A dynamic disk named alone: each volume readable from it alone (simple, or one side of a mirror) is a volume
+    of its own, LABEL:ldmN (N its place among the group's volumes by name), read and indexed like any other. The
+    dynamic disk's partition itself is not probed for a file system (a simple volume at its start used to show as
+    the partition's)."""
+    image = str(images / f"ldm-{name}.img")
+    out = run(capsys, "info", image).out
+    line = next(l for l in out.splitlines() if l.strip().startswith(f"[{label}]"))
+    assert " ntfs " in line and f"Windows dynamic volume {volume!r} ({kind}, disk group " in line
+    container = next(l for l in out.splitlines() if l.strip().startswith(f"[{label.split(':')[0]}]"))
+    assert " ntfs " not in container and "its volumes readable from it alone are the :ldm volumes" in container
+    assert run(capsys, "cat", image, "/test.txt", "-v", label).out == "Filesystem test"
+    assert run(capsys, "cat", image, "/test.txt").out == "Filesystem test"      # the largest volume, chosen alone
+
+
+def test_a_disk_holding_no_volume_alone_lists_none_and_reads_no_half_volume(images, env, capsys):
+    """2003 R2's first striped disk holds half of Stripe1 and half of the spanned Volume4: no volume is listed for it
+    alone, and its partition (which begins with Stripe1's first column, an NTFS boot sector) is not read as one."""
+    image = str(images / "ldm-2003r2-striped-1.img")
+    out = run(capsys, "info", image).out
+    assert ":ldm" not in out.replace("the :ldm volumes", "") and " ntfs " not in out
+    with pytest.raises(SystemExit, match="no volume with a recognized filesystem"):
+        cli.main(["ls", image, "/"])
+
+
+def test_a_0x42_partition_with_no_private_header_keeps_its_file_system(env, capsys, fat_image):
+    """The partition type alone does not make a dynamic disk: an MBR partition of type 0x42 with no PRIVHEAD (here
+    the FAT test disk, its type byte changed) is probed and read as before."""
+    data = bytearray(fat_image.read_bytes())
+    data[446 + 4] = 0x42
+    retyped = env / "retyped.img"
+    retyped.write_bytes(bytes(data))
+    out = run(capsys, "info", str(retyped)).out
+    assert " fat " in out and ":ldm" not in out

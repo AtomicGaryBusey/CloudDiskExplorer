@@ -686,3 +686,26 @@ def describe_member(fh) -> str | None:
         return f"Windows dynamic disk (its LDM database was not read: {exc})"
     return (f"Windows dynamic disk {me} of disk group {db.group_name!r}: {volumes}; open one with "
             f"`ldm:DISK[+DISK...][#VOLUME]`")
+
+
+def lone_volumes(fh) -> list[tuple[int, Volume, str, str, list[str], VolumeStream]] | None:
+    """The volumes of a dynamic disk's group that can be read from this disk alone (simple; spanned or striped wholly
+    on it; one side of a mirror), as (their place among the group's volumes by name, the volume, its kind, the
+    group's name, the disks not here, its stream). None for a disk that is not dynamic (no private header); raises
+    LdmError for a database that is not read."""
+    head = find_privhead(fh)
+    if head is None:
+        return None
+    db = read_database(fh, head)
+    member = Member(fh, head)
+    here = next((name for name, guid in db.disks.values() if guid == head.disk_guid), None)
+    out = []
+    for n, volume in enumerate(sorted(db.volumes.values(), key=lambda v: v.name)):
+        if here is None or here not in needed_disks(db, volume):
+            continue
+        try:
+            stream, kind, missing = assemble(db, volume, [member])
+        except LdmError:
+            continue                        # needs disks not here: open it with ldm:DISK1+DISK2
+        out.append((n, volume, kind, db.group_name, missing, stream))
+    return out
