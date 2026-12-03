@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### lnk reads the Desktops and NetHood by default (2026-12-03)
+- `lnk` with no PATH reads each user's Desktop and network shortcuts (NetHood) as well as the Recent folders: the
+  MCP server's eval round r1203 found agents asking for them after the default in 8 runs. The summary gives
+  `elsewhere_by_folder`, the 20 folders with the most of the shortcuts still left out, as data (it was a note).
+
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,
   spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT dynamic disks. A mirror reads from either disk

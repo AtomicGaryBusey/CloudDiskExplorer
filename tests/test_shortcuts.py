@@ -395,6 +395,8 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     contents = {f"{recent}/secret.docx.lnk": make_lnk(), f"{recent}/bad.lnk": b"junk",
                 "/Documents and Settings/old/Recent/a.lnk": make_lnk(local=False),
                 "/Users/x/Desktop/elsewhere.lnk": make_lnk(),
+                "/Users/x/AppData/Roaming/Microsoft/Windows/Network Shortcuts/share on server/target.lnk": make_lnk(),
+                "/ProgramData/Microsoft/Windows/Start Menu/Programs/tool.lnk": make_lnk(),
                 f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms":
                     make_cfb({"1": make_lnk(), "DestList": destlist(3, [(1, "C:\\a.txt", FT_CREATED)])}),
                 "/Users/x/NTUSER.DAT": _bag_hive(),
@@ -403,14 +405,19 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     opts = types.SimpleNamespace(path=None)
     result = ops.run_lnk(session, opts, lambda m: None)
     found = list(result.rows)
-    assert [r["lnk"].rsplit("/", 1)[1] for r in found] == ["a.lnk", "bad.lnk", "secret.docx.lnk"]
+    # The MCP server's round r1203: the default reads the Desktops and NetHood too
+    assert [r["lnk"].rsplit("/", 1)[1] for r in found] == ["a.lnk", "target.lnk", "bad.lnk", "secret.docx.lnk",
+                                                            "elsewhere.lnk"]
+    found = [found[0], found[2], found[3]]
     assert found[0]["user"] == "old" and found[0]["network_share"] == "\\\\SERVER\\share"
     assert found[2]["volume_serial"] == "1234-ABCD" and found[2]["droid_mac"] == "08:00:27:3a:4b:5c"
     assert found[1]["note"].startswith("not read")
-    assert result.summary == {"files": 3, "unreadable": 1, "elsewhere": 1,
-                              "covered": "the users' Recent folders (Windows' and Office's, XP's too)"}
+    start = "/ProgramData/Microsoft/Windows/Start Menu/Programs"
+    assert result.summary == {"files": 5, "unreadable": 1, "elsewhere": 1, "elsewhere_by_folder": {start: 1},
+                              "covered": "the users' Recent folders (Windows' and Office's, XP's too), Desktops and "
+                                         "network shortcuts (NetHood)"}
     # The MCP server's round r1110: the default says what it covered, and which shortcuts it left out, by folder
-    assert any(n.startswith("not read: 1 other .lnk file(s)") and "/Users/x/Desktop (1)" in n and "--all" in n
+    assert any(n.startswith("not read: 1 other .lnk file(s)") and f"{start} (1)" in n and "--all" in n
                for n in result.notes)
     assert any("the shortcut's own record of the target's volume" in n and '"fixed"' in n for n in result.notes)
     assert not any("Authorized USB" in n or "Leakage" in n for n in result.notes)      # no test case in output
@@ -418,8 +425,9 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     named = list(ops.run_lnk(session, types.SimpleNamespace(path=["/Users/x/Desktop"]), lambda m: None).rows)
     assert [r["lnk"] for r in named] == ["/Users/x/Desktop/elsewhere.lnk"]
     every = ops.run_lnk(session, types.SimpleNamespace(path=None, all=True), lambda m: None)
-    assert len(list(every.rows)) == 4 and every.summary["covered"] == "every .lnk on the volume"
-    assert every.summary["elsewhere"] is None and not any(n.startswith("not read: ") for n in every.notes)
+    assert len(list(every.rows)) == 6 and every.summary["covered"] == "every .lnk on the volume"
+    assert every.summary["elsewhere"] is None and every.summary["elsewhere_by_folder"] is None
+    assert not any(n.startswith("not read: ") for n in every.notes)
     with pytest.raises(SystemExit, match="not both"):
         ops.run_lnk(session, types.SimpleNamespace(path=["/Users"], all=True), lambda m: None)
 

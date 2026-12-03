@@ -520,7 +520,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
-  Ranked by runs affected: 1. lnk's default scope (8 friction logs): read NetHood and the Desktop by default too, or
+  Ranked by runs affected: 1. (done 2026-12-03: the Desktops and NetHood read by default, elsewhere_by_folder in the
+  summary) lnk's default scope (8 friction logs): read NetHood and the Desktop by default too, or
   count shortcuts by folder in the summary. 2. inner disks' `sides_order` null when both acquisition times are known
   (so `older_first` cannot use `likely_older`). 3. a guest clock with no logged correction: anchor an inner image's
   last shutdown to the outer file's modified time, and report the offset. 4. text-logs: collapse repeated messages;
