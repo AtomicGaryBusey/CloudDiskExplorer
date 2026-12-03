@@ -85,6 +85,17 @@ which runs only with `CDEXP_NETWORK_TESTS=1`; and `test_extract_never_writes_out
 `test_refs_reader.py` for two of its three volumes (one is enough). `ppmd.7z` in `test_archives.py` is
 also skipped when neither bsdtar nor 7-Zip is installed.
 
+On Windows 11 (x64, 2026-12-03: 34 skips in a whole run, ARM64 alike), every skip is one of these, and none is a
+check that could be written to run there:
+
+- the platform has no such thing: FIFOs (2), macOS's `F_PUNCHHOLE`, `libcompression` and `mkbom`/`lsbom`, a
+  folder removed while a file in it is open (`test_blob`), POSIX modes (black box), and, without Developer Mode,
+  a symbolic link to a file (4; folder links are made as junctions and run; a machine with Developer Mode runs all);
+- data or services kept off the repository: `CDEXP_TEST_POSTGRES` (4, a Postgres server), `CDEXP_AWS_SNAPSHOT`,
+  `CDEXP_AD1_LOCAL` (2) and `CDEXP_FTK_LOCAL` (2), the local libewf export of the L01s (2; their by-URL check runs
+  with `CDEXP_NETWORK_TESTS=1`), and the AFF4 reference images (9) without `CDEXP_NETWORK_TESTS=1`;
+- the expected-everywhere skips above.
+
 `tests/test_dmg.py` is skipped as a whole when `libfshfs-python` or `dissect.apfs` is missing (without `lzfse`, LZFSE is decoded in Python and three tests that need the package itself skip)
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
