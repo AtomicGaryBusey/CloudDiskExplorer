@@ -406,13 +406,15 @@ practitioner material.
   checked on the locked dissect.volume): `MDVirtualDisk` takes the superblock's `size` as the array's for
   RAID1/4/5/6/10, but in metadata 1.x it is each member's used size (md_p.h), so a RAID5 of 3 reads as half; and
   `RAID456Stream._read` and `RAID10Stream._read` read `length` where they mean `read_length`, so a read crossing
-  a chunk returns too much (3 MiB asked of a RAID5 gave 77 MiB). cdexp works around both (cdexp/mdraid.py). Not
+  a chunk returns too much (3 MiB asked of a RAID5 gave 77 MiB). cdexp works around both (cdexp/mdraid.py; draft:
+  docs/upstream/issue-drafts/dissect.volume-md-array-size-and-chunk-reads.md). Not
   filed: upstream filing waits for the owner.
 
 - **dissect.util, the native `lzo.decompress`: `buflen` does not bound the output** (found 2026-12-03, checked on
   the locked dissect.util): a real Btrfs LZO segment of 300 bytes asked for with `buflen=100` gave all 4,096 bytes;
   the docstring says `buflen` is a buffer that "will fit the output". dissect.btrfs relies on it per segment. cdexp
-  works around it (refuses a segment longer than a sector's worst case before decoding, cdexp/btrfs.py). Not filed:
+  works around it (refuses a segment longer than a sector's worst case before decoding, cdexp/btrfs.py; draft:
+  docs/upstream/issue-drafts/dissect.util-lzo-buflen-not-a-bound.md). Not filed:
   upstream filing waits for the owner.
 
 - **dissect.util 3.24, `compression/lzfse.py`: a match reaching into an earlier block of a stream is refused**
