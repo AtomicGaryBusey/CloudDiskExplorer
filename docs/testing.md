@@ -89,6 +89,13 @@ also skipped when neither bsdtar nor 7-Zip is installed.
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
 
+## The examiner's own folders
+
+Every test runs with configuration and cache folders of its own (`tests/conftest.py`, `_own_folders`): cdexp's
+`cli.CONFIG` and `cli.CACHE`, and `CDEXP_CONFIG` and `CDEXP_CACHE` for the processes it starts. A run that changes the
+real `~/.config/clouddiskexplorer/sources.json` fails at its end. Before 2026-12-03 a test that did not ask for
+folders used the real ones: CI runs left three test disks (`r`, `w`, `p`) saved there on macOS and Windows.
+
 ## Files left open
 
 A test that leaves a file or a SQLite connection open fails. `pyproject.toml` makes `ResourceWarning` an error

@@ -85,6 +85,49 @@ def close_opened(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_folders(tmp_path_factory):
+    """Every test gets configuration and cache folders of its own, in cdexp (cli.CONFIG, cli.CACHE) and in the
+    environment its subprocesses inherit. Before, a test that did not ask for them wrote to the examiner's real
+    ones: three test disks were found saved in the real sources.json on macOS and Windows 11 ARM64 after CI runs
+    (2026-12-03; one test's monkeypatch.undo() undid its fixture's folders too). This patch is its own, so no
+    test's undo reaches it."""
+    from cdexp import cli
+
+    home = tmp_path_factory.mktemp("cdexp-home")
+    own = pytest.MonkeyPatch()
+    own.setattr(cli, "CONFIG", home / "config")
+    own.setattr(cli, "CACHE", home / "cache")
+    own.setenv("CDEXP_CONFIG", str(home / "config"))
+    own.setenv("CDEXP_CACHE", str(home / "cache"))
+    yield
+    own.undo()
+
+
+def _real_sources():
+    """The examiner's own saved sources, where cdexp keeps them with no folder named (its default)."""
+    try:
+        path = Path.home() / ".config" / "clouddiskexplorer" / "sources.json"
+        return path, (path.stat().st_mtime_ns, path.read_bytes()) if path.exists() else None
+    except (OSError, RuntimeError):
+        return None, None
+
+
+def pytest_sessionstart(session):
+    session.config._real_sources = _real_sources()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """A run that changed the examiner's real saved sources fails, whatever its tests said: a test escaped its own
+    folders (or cdexp was used beside the run, which this cannot tell apart)."""
+    path, before = getattr(session.config, "_real_sources", (None, None))
+    if path is None or _real_sources()[1] == before:
+        return
+    print(f"\nERROR: {path} changed during this test run: a test wrote to the real configuration "
+          f"(or cdexp was used beside the run)")
+    session.exitstatus = 1
+
+
+@pytest.fixture(autouse=True)
 def _close_what_each_test_opened(request):
     """close_opened for every test, set up after the test's tmp_path so that it closes first: fixtures end in the
     reverse of their setup, and an autouse fixture is set up first, so the tmp_path of a passed test was removed

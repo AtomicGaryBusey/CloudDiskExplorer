@@ -844,15 +844,16 @@ def test_allocated_bytes_on_find_and_ls_rows(tmp_path, server, monkeypatch):
     from cdexp import files
     from test_gui import vol_url
 
-    monkeypatch.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [(10, 2), (None, 100), (40, 1)],
-                                                                             4096))
-    sparse = {"kind": "file", "size": 500_000}
-    assert files.allocated_bytes(None, sparse) == 3 * 4096                  # the hole of 100 units takes none
-    assert files.allocated_bytes(None, {"kind": "file", "size": 0}) == 0
-    assert files.allocated_bytes(None, {"kind": "dir", "size": 0}) is None
-    monkeypatch.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [], 4096))
-    assert files.allocated_bytes(None, sparse) is None                      # resident or inline: not known
-    monkeypatch.undo()
+    # its own context: monkeypatch.undo() here undid the server fixture's folders too, and the disk below was saved
+    # in the examiner's real configuration (found 2026-12-03)
+    with monkeypatch.context() as m:
+        m.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [(10, 2), (None, 100), (40, 1)], 4096))
+        sparse = {"kind": "file", "size": 500_000}
+        assert files.allocated_bytes(None, sparse) == 3 * 4096              # the hole of 100 units takes none
+        assert files.allocated_bytes(None, {"kind": "file", "size": 0}) == 0
+        assert files.allocated_bytes(None, {"kind": "dir", "size": 0}) is None
+        m.setattr(files, "open_entry", lambda volume, entry, *a, **k: (None, [], 4096))
+        assert files.allocated_bytes(None, sparse) is None                  # resident or inline: not known
     image = tmp_path / "plain.img"
     image.write_bytes(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
     server.json("POST", "/api/disks", {"name": "p", "url": str(image)}, expect=201)
