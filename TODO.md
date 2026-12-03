@@ -613,8 +613,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
     clones, reflinks), so a diff can take an excluded clone off once; a job's busy time with no read waiting. Left:
     (done 2026-11-19: the CLI's `find --allocated` and `--shared`); reflinks on XFS and Btrfs not tried (no test image).
     Checked on every file system 2026-11-20 (FAT's null fixed). (Done 2026-11-20: Btrfs, UFS and VMFS files'
-    runs.) Left: F2FS, EROFS and ReiserFS runs are rounded to 2 KiB, not the block (a partly filled last block counts
-    short); Btrfs runs not tried on a compressed or multi-device image (none to hand); VMFS files over 65,536 blocks
+    runs.) (Done 2026-12-03: F2FS and ReiserFS runs in whole blocks.) Left: EROFS's
+    tail-packed (inline) tails, which share the inode's metadata block and are not block-aligned, are not counted; Btrfs runs not tried on a compressed or multi-device image (none to hand); VMFS files over 65,536 blocks
     have none.
   - `nonzero-map --live`: folders' own blocks are live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT and exFAT
     since 2026-11-19, checked against dissect.fat's walk and the exFAT reader's listing on seven images); APFS

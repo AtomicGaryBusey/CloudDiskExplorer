@@ -121,6 +121,7 @@ class ReiserFS:
         if not 0 < sb["root_block"] < sb["block_count"]:
             raise ReiserError(f"the root block {sb['root_block']} is outside the volume ({sb['block_count']} blocks)")
         self.sb, self.block_size = sb, sb["block_size"]
+        self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None

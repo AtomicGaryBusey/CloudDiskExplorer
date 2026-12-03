@@ -140,6 +140,7 @@ class F2fsFS:
             raise F2fsError(f"log_blocks_per_seg {sb['log_blocks_per_seg']}: F2FS segments are 512 blocks (9)")
         self.sb = sb
         self.block_size = BLOCK
+        self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.blocks_per_seg = 1 << sb["log_blocks_per_seg"]
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
