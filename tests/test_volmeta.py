@@ -413,3 +413,24 @@ def test_the_fat_kept_current_is_the_one_read(fat_image, tmp_path, capsysbinary,
             pass
         got = capsysbinary.readouterr().out
         assert (got == want) is whole, flags
+
+
+def test_btrfs_subvolumes(tmp_path):
+    """Btrfs (2026-12-03): the superblock's facts and every subvolume, with its path from the top level, whether it
+    is read-only (the snapshot) and which is the default, and how cdexp's listing places them when the default is
+    not the top level (as snapper sets it)."""
+    path = fixturecopy.gunzip("btrfs-snapper.img.gz", tmp_path / "s.img")
+    meta = _meta(path)
+    fields = meta["fields"]
+    assert meta["fs_type"] == "btrfs"
+    assert fields["uuid"] == "c43e9dc0-b6f3-4ede-a293-a13312ca00e7" and fields["checksum"] == "crc32c"
+    assert (fields["sector_size"], fields["node_size"], fields["devices"]) == (4096, 16384, 1)
+    assert fields["default_subvolume"] == 256
+    assert fields["subvolume_5"] == "/ (the top level)"
+    assert fields["subvolume_256"] == "/@; the default"
+    assert fields["subvolume_257"] == "/.snapshots/1/snapshot; read-only"
+    assert any("cdexp lists the default subvolume (256) at /" in note for note in meta["notes"])
+    plain = _meta(fixturecopy.gunzip("btrfs-subvols.img.gz", tmp_path / "p.img"))
+    assert plain["fields"]["subvolume_256"] == "/archive; read-only"
+    assert plain["fields"]["subvolume_257"] == "/home"
+    assert not any("cdexp lists the default" in note for note in plain["notes"])

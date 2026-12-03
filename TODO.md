@@ -1032,8 +1032,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     from the root tree's root items, under `/(subvolume ID)`: the top level when another is the default, as snapper
     sets it (fixture `btrfs-snapper.img.gz`: its read-only snapshot's earlier /etc/hostname now listed), and one
     with no references, deleted and not cleaned up, under `/(deleted subvolume ID)`, its entries deleted. Not built
-    offline, so tested by its refs alone.) Still open: marking in the listing which folders are subvolumes and
-    which read-only (`describe` counts them); a deleted subvolume on a real disk.
+    offline, so tested by its refs alone.) (Done the same day: `volinfo` lists each subvolume with its
+    path, read-only, deleted and default.) Still open: a deleted subvolume on a real disk.
   - (Done 2026-12-03.) **Compressed extents** (zlib, LZO, Zstandard): fixtures from `mkfs.btrfs --rootdir --compress`
     (btrfs-progs 6.14, Debian 13: no mount needed), every file read back. Zstandard was not read at all on Python
     3.13 (dissect.btrfs needs backports.zstd there), and zlib and Zstandard extents were decoded with no bound: cdexp

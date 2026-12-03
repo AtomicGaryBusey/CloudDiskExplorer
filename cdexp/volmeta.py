@@ -707,5 +707,44 @@ def _apfs(volume, fields: dict, notes: list) -> None:
         notes.append("this APFS view has no single volume superblock")
 
 
+# -- Btrfs ----------------------------------------------------------------------------------------
+
+BTRFS_CSUM = {0: "crc32c", 1: "xxhash64", 2: "sha256", 3: "blake2b"}
+MAX_SUBVOLUMES_SHOWN = 1000
+
+
+def _btrfs(volume, fields: dict, notes: list) -> None:
+    """The superblock's facts, and each subvolume: its path from the top level (from its back-reference), whether
+    it is read-only (as snapshots are) or deleted and not yet cleaned up, and which is the default."""
+    reader = volume.fs
+    fs = reader.fs
+    sb = fs.sb
+    _c_text(fields, "label", bytes(sb.label))
+    uuid = bytes(sb.fsid).hex()
+    fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
+    fields.update(generation=sb.generation, total_bytes=sb.total_bytes, bytes_used=sb.bytes_used,
+                  devices=sb.num_devices, sector_size=sb.sectorsize, node_size=sb.nodesize,
+                  checksum=BTRFS_CSUM.get(sb.csum_type, f"type {sb.csum_type}"),
+                  default_subvolume=fs.default_subvolume.objectid)
+    items = reader.subvolume_items()
+    for oid, readonly, deleted in items[:MAX_SUBVOLUMES_SHOWN]:
+        try:
+            path = "/" + fs.open_subvolume(oid).path if oid != 5 else "/ (the top level)"
+        except Exception as exc:              # a crafted or damaged back-reference: said, and the rest still listed
+            path = f"(path not read: {type(exc).__name__})"
+        said = [path]
+        said += ["read-only"] if readonly else []
+        said += ["deleted, not yet cleaned up"] if deleted else []
+        said += ["the default"] if oid == fs.default_subvolume.objectid else []
+        fields[f"subvolume_{oid}"] = "; ".join(said)
+    if len(items) > MAX_SUBVOLUMES_SHOWN:
+        notes.append(f"{len(items)} subvolumes: the first {MAX_SUBVOLUMES_SHOWN} shown")
+    if fs.default_subvolume.objectid != 5:
+        notes.append(f"subvolume paths are from the top level; cdexp lists the default subvolume "
+                     f"({fs.default_subvolume.objectid}) at /, and the top level and any subvolume no folder of the "
+                     f"default leads to under /(subvolume ID)")
+    notes.extend(p for p in reader.problems if p.startswith("subvolume "))
+
+
 READERS = {"fat": _fat, "exfat": _exfat, "ntfs": _ntfs, "ext": _ext, "xfs": _xfs, "udf": _udf, "iso9660": _iso9660,
-           "hfs": _hfs, "apfs": _apfs}
+           "hfs": _hfs, "apfs": _apfs, "btrfs": _btrfs}

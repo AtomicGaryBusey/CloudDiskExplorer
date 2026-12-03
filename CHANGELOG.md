@@ -11,6 +11,8 @@
   the default, as openSUSE's snapper sets it (its snapshots, earlier states of the system, were not reached at all),
   and a subvolume deleted and not yet cleaned up, under `/(deleted subvolume ID)`, its entries marked deleted.
   `info` counts the other subvolumes, the read-only and the deleted ones.
+- `volinfo` reads Btrfs: the superblock's label, UUID, generation, sizes and checksum type, and each subvolume
+  with its path, whether it is read-only (a snapshot), deleted or the default.
 
 ### Btrfs: Zstandard-compressed files read on Python 3.13; compressed extents bounded (2026-12-03)
 - A Btrfs file compressed with Zstandard was not read on Python 3.13 (dissect.btrfs needs `backports.zstd`
