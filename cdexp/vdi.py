@@ -255,7 +255,7 @@ class VdiDisk(io.RawIOBase):
         """What of [offset, offset + length) may hold data (sparse.data_ranges), from the block map: blocks stored
         here, and what a snapshot's parent holds where it leaves a block to it. A free or zero block reads as zeros.
         A map that cannot be followed gives the whole piece (the read then says why)."""
-        from .sparse import data_ranges, joined
+        from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
         try:
@@ -264,7 +264,7 @@ class VdiDisk(io.RawIOBase):
                     for run in data_ranges(self.parent, voff, n):
                         joined(out, *run)
                 elif where is not None:
-                    joined(out, voff, n)
+                    in_file(out, self.fh, voff, n, where)
         except (VdiError, OSError):
             return [(offset, length)]
         if offset + length > self.size:                 # past the disk's end: a read there comes up short, and says so

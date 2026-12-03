@@ -455,7 +455,7 @@ class QcowDisk(io.RawIOBase):
         compressed clusters, and what the backing file holds where this image leaves a cluster to it. An unallocated
         cluster with no backing file, and a zero cluster (version 3), read as zeros. Asked a piece at a time, so the
         answer is bounded by the piece; tables that cannot be read give the whole piece (the read then says why)."""
-        from .sparse import data_ranges, joined
+        from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
         try:
@@ -463,6 +463,8 @@ class QcowDisk(io.RawIOBase):
                 if what == "below":
                     for run in data_ranges(self.parent, voff, n):
                         joined(out, *run)
+                elif isinstance(what, int):
+                    in_file(out, self.fh, voff, n, what)    # stored as it is: what the image's file holds of it
                 elif what != "zero":
                     joined(out, voff, n)
         except (QcowError, OSError, struct.error):

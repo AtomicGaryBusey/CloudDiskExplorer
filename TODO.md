@@ -230,7 +230,8 @@ case), and the messages and docs on private files say what each platform does (p
   - the other image formats' maps: (qcow2 and VMDK done 2026-11-25; VDI, UDIF, sparse images and bundles and Parallels
     2026-12-03) EWF
     give the whole range;
-  - a VHD's or VHDX's own file, when it is a sparse local file itself, is not asked in turn;
+  - (done 2026-12-03, for VHD, VHDX, VDI, qcow2 and VMDK: `sparse.in_file`) a VHD's or VHDX's own file, when it is a
+    sparse local file itself, is asked in turn;
   - the Windows timing of test_refs_efs with this (the next Windows run).
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check

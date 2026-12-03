@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Images whose own file is sparse (2026-12-03)
+- A VHD, VHDX, VDI, qcow2 or VMDK asks its own file what it stores for each stored run, so a fixed or
+  preallocated image written with holes is not scanned where the file never wrote: its map calls every block
+  stored. A fixed VDI copied sparsely gave its whole range before. Through a file that cannot say, nothing changes.
+
 ### Archives: an external tool's time goes with the member's size (2026-12-03)
 - The time bsdtar, 7-Zip or unrar is given went with the archive's size alone, so a small archive holding a large
   member stopped a correct tool: the 594 kB RAR 7 fixture's 4.4 GB member takes unrar 47 s on Windows 11 x64, and

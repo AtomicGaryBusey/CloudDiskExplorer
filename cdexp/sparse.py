@@ -81,6 +81,15 @@ def joined(out: list[tuple[int, int]], start: int, length: int) -> None:
         out.append((start, length))
 
 
+def in_file(out: list[tuple[int, int]], fh, virtual: int, length: int, at: int) -> None:
+    """Add to `out` what of an image's stored run may hold data: `length` bytes at virtual offset `virtual`, kept
+    at byte `at` of the image's own file `fh`. The file is asked in turn (data_ranges), so where an image file is
+    itself sparse (a fixed or preallocated image written with holes), a block the image's map calls stored but the
+    file never wrote is left out too. A file that cannot say gives the whole run, as before."""
+    for start, n in data_ranges(fh, at, length):
+        joined(out, start - at + virtual, n)
+
+
 def merged(ranges) -> list[tuple[int, int]]:
     """Ranges sorted, with those that touch or overlap joined."""
     out: list[list[int]] = []

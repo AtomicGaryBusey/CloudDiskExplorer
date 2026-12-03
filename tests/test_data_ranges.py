@@ -356,3 +356,33 @@ def test_a_zero_chunk_laid_over_a_stored_one_hides_nothing_from_a_scan_or_a_read
         disk.seek(start)
         assert disk.read(6 * 512) == want[start:start + 6 * 512], start
     disk.close()
+
+
+def test_an_image_whose_own_file_is_sparse_leaves_out_what_the_file_never_wrote(tmp_path, monkeypatch):
+    """A fixed (preallocated) image's map calls every block stored. Written with holes, as a copy of mostly-empty
+    disk often is, the file itself knows better: each stored run is asked of the image's own file too. A fixed VDI
+    copied sparsely: before, all of it was given; and through a file that cannot say, all of it still is."""
+    import tarfile
+
+    import fixturecopy
+
+    from cdexp import cli, vdi
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with tarfile.open(Path(__file__).parent / "fixtures" / "vdi-sets.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    dense = tmp_path / "static.vdi"
+    holes = fixturecopy.copy(dense, tmp_path / "static-sparse.vdi")      # zero pieces left as holes
+    disk = cli.open_any(str(holes))
+    try:
+        assert disk.kind == "fixed"
+        whole = sparse.data_ranges(disk, 0, disk.size)
+        if sparse.file_data_ranges(str(holes), 0, holes.stat().st_size) == [(0, holes.stat().st_size)]:
+            pytest.skip("this file system keeps no holes: nothing to leave out")
+        assert sum(n for _, n in whole) < disk.size // 2, whole
+        _left_out_reads_as_zeros(disk)
+    finally:
+        disk.close()
+    with open(dense, "rb") as plain:                    # a file object with no data_ranges: it cannot say
+        assert sparse.data_ranges(vdi.VdiDisk(io.BytesIO(plain.read())), 0, 1 << 20) == [(0, 1 << 20)]

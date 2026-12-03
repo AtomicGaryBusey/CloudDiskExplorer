@@ -346,7 +346,7 @@ class VmdkDisk(io.RawIOBase):
         here, and what lies below where a snapshot leaves a grain to it (`below(offset, length)`, a composite's for
         its extents; else the parent's). A grain never written with nothing below, or written as zeros, reads as
         zeros. Tables that cannot be read give the whole piece (the read then says why)."""
-        from .sparse import data_ranges, joined
+        from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
         try:
@@ -356,6 +356,8 @@ class VmdkDisk(io.RawIOBase):
                         data_ranges(self.parent, voff, n) if self.parent is not None else [(voff, n)])
                     for run in found:
                         joined(out, *run)
+                elif isinstance(where, int):
+                    in_file(out, self.fh, voff, n, where)
                 elif where is not None:
                     joined(out, voff, n)
         except (VmdkError, OSError, struct.error):
@@ -543,7 +545,7 @@ class VmdkComposite(io.RawIOBase):
     def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
         """What of [offset, offset + length) may hold data (sparse.data_ranges), extent by extent: a ZERO extent
         none, a flat one what its file stores, a sparse one its grains (and the parent's where it leaves them)."""
-        from .sparse import data_ranges, joined
+        from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
         end = offset + length

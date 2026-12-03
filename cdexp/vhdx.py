@@ -420,7 +420,7 @@ class VhdxDisk(io.RawIOBase):
     def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
         """What of [offset, offset + length) may hold data (sparse.data_ranges): the blocks stored in this file, and
         what a differencing disk's parent holds for the rest. A block never written reads as zeros."""
-        from .sparse import data_ranges, joined
+        from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
         for voff, n, where in self.block_runs(offset, length):
@@ -428,7 +428,7 @@ class VhdxDisk(io.RawIOBase):
                 for run in data_ranges(self.parent, voff, n):
                     joined(out, *run)
             elif where is not None:
-                joined(out, voff, n)        # joined as they come: sector runs of a partly present block stay few
+                in_file(out, self.fh, voff, n, where)   # joined as they come: a partly present block's runs stay few
         if offset + length > self.size:                 # past the disk's end: a read there comes up short, and says so
             joined(out, max(offset, self.size), offset + length - max(offset, self.size))
         return out
