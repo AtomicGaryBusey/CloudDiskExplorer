@@ -479,3 +479,20 @@ def test_a_back_reference_cycle_ends_and_names_are_escaped(monkeypatch):
         fs.subvolume_path(257)
     monkeypatch.setattr(fs.fs, "_root_tree", _backref_tree(fs, {257: 5}, {257: b"x/y; read-only"}))
     assert fs.subvolume_path(257) == "/x\\x2fy; read-only"
+
+
+def test_a_subvolume_path_has_one_step_budget(monkeypatch):
+    """The snapshot's path (/.snapshots/1/snapshot) takes 3 steps: its back-reference and the 2 folders above it in
+    the top level. One budget covers both walks: at 2 it is refused (a cap per walk would have let 1 + 2 through),
+    at 3 it reads. And a path longer than MAX_SUBVOLUME_PATH is refused."""
+    from cdexp import btrfs as cdexp_btrfs
+
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
+    monkeypatch.setattr(cdexp_btrfs, "MAX_DEPTH", 2)
+    with pytest.raises(cdexp_btrfs.BtrfsError, match="within 2 steps"):
+        fs.subvolume_path(257)
+    monkeypatch.setattr(cdexp_btrfs, "MAX_DEPTH", 3)
+    assert fs.subvolume_path(257) == "/.snapshots/1/snapshot"
+    monkeypatch.setattr(cdexp_btrfs, "MAX_SUBVOLUME_PATH", 10)
+    with pytest.raises(cdexp_btrfs.BtrfsError, match="longer than 10 characters"):
+        fs.subvolume_path(257)

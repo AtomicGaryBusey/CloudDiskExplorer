@@ -39,6 +39,7 @@ MAGIC = b"_BHRfS_M"           # at offset 0x40 of the superblock (0x10040 on the
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
 MAX_RUNS = 1_000_000          # runs of one file given for its place on the volume; past it, none
+MAX_SUBVOLUME_PATH = 4096    # characters of a subvolume's path from the top level (volinfo); longer is refused
 MAX_SUBVOLUMES = 100_000      # subvolumes looked for beyond those a folder leads to
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
@@ -264,9 +265,14 @@ class BtrfsFS:
 
         path: list[str] = []
         seen: set[int] = set()
+        steps = 0               # one budget for the whole path, both walks together (the commit security review of
+                                # 6b7a3d29: a cap per walk let one path take MAX_DEPTH x MAX_DEPTH lookups)
+        start = oid
         while oid != 5:
-            if oid in seen or len(seen) >= MAX_DEPTH:
-                raise BtrfsError(f"subvolume {oid}: its back-references do not reach the top level (a cycle)")
+            steps += 1
+            if oid in seen or steps > MAX_DEPTH:
+                raise BtrfsError(f"subvolume {start}: its back-references do not reach the top level within "
+                                 f"{MAX_DEPTH} steps (a cycle, or nested too deep)")
             seen.add(oid)
             try:
                 item, data = self.fs._root_tree.find(objectid=oid, type=c_btrfs.BTRFS_ROOT_BACKREF_KEY)
@@ -274,8 +280,10 @@ class BtrfsFS:
                 parent, folders = item.key.offset, []
                 tree, inum, inside = self.fs.open_subvolume(parent).tree, root_ref.dirid, set()
                 while inum != 256:              # BTRFS_FIRST_FREE_OBJECTID: the parent subvolume's root folder
-                    if inum in inside or len(inside) >= MAX_DEPTH:
-                        raise BtrfsError(f"subvolume {oid}: the folders above it do not reach its parent's root")
+                    steps += 1
+                    if inum in inside or steps > MAX_DEPTH:
+                        raise BtrfsError(f"subvolume {start}: the folders above it do not reach its parent's root "
+                                         f"within {MAX_DEPTH} steps")
                     inside.add(inum)
                     ref_item, ref_data = tree.find(inum, c_btrfs.BTRFS_INODE_REF_KEY)
                     folders.append(name(c_btrfs.btrfs_inode_ref(bytes(ref_data)).name))
@@ -283,6 +291,8 @@ class BtrfsFS:
             except _READ_ERRORS as exc:
                 raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({exc})") from exc
             path = [*reversed(folders), name(root_ref.name), *path]
+            if sum(len(part) + 1 for part in path) > MAX_SUBVOLUME_PATH:
+                raise BtrfsError(f"subvolume {start}: its path is longer than {MAX_SUBVOLUME_PATH} characters")
             oid = parent
         return "/" + "/".join(path)
 
