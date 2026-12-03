@@ -85,6 +85,8 @@ def patch() -> None:
 
         from . import lzfsepy
 
+        # dissect.apfs gives the decoder a chunk and no size: lzfsepy holds each block to its header and the whole
+        # to DEFAULT_LIMIT (64 MiB; a file kept whole in its attribute may be larger than a 64 KiB chunk)
         py_lzfse.decompress = lzfsepy.decompress
         _patched = True
         return

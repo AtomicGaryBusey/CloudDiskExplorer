@@ -9,6 +9,10 @@
   that reaches into an earlier block (one chunk in six of an hdiutil DMG). APFS files compressed with LZFSE get the
   same decoder where the library is missing. tests/test_dmg.py no longer needs the package, so
   `cdexp validation --run` runs on Windows on Arm (its module-level skip ended the whole run with exit status 4).
+- The Python decoder holds every block to the size its header declares and to its caller's limit while it
+  decodes (64 MiB where the caller names none), refuses counts LZFSE does not allow, and an LZVN block larger than
+  LZFSE writes: its first version checked the limit only between blocks, so one crafted block could fill memory
+  (found by the commit security review, fixed the same night, before any release).
 - README: a Windows section (NanaZip as the 7-Zip to install, the owner's instruction; paths, shells, long
   paths) and a "Windows 11 on ARM64" section; docs/platforms.md has the same, with the first full run's numbers.
 - `validation` and `reproduce` remove their work folders through long paths (28 items stayed on Windows, silently).

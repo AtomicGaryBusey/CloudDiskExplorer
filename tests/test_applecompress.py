@@ -159,3 +159,26 @@ def test_without_the_library_cdexps_python_decoder_reads_streams_dissects_refuse
     monkeypatch.setattr(py_lzfse, "decompress", py_lzfse.decompress)       # restored after the test
     applecompress.patch()
     assert py_lzfse.decompress is lzfsepy.decompress
+
+
+def test_the_python_decoder_holds_a_crafted_block_to_its_size_while_decoding():
+    """A commit security review, 2026-12-03: the limit was checked only between blocks, so one block of crafted
+    matches could grow without bound. A block is held to the size its header declares and to the caller's limit
+    before each match is copied; counts LZFSE does not allow are refused; an LZVN block larger than LZFSE writes too."""
+    import struct
+
+    from cdexp import lzfsepy
+
+    data = b"abcdefgh" * 40000                                   # one block, nearly all matches
+    stream = bytearray(lzfse_lib.compress(data))
+    assert stream[:4] == b"bvx2" and lzfsepy.decompress(bytes(stream)) == data
+    lowered = bytes(stream[:4]) + struct.pack("<I", 1000) + bytes(stream[8:])     # the header now declares 1000 bytes
+    with pytest.raises(ValueError, match="more than it declares"):
+        lzfsepy.decompress(lowered)
+    with pytest.raises(ValueError, match="more data than the caller allows"):
+        lzfsepy.decompress(bytes(stream), limit=len(data) - 1)                    # refused at the header, not after
+    with pytest.raises(ValueError, match="more data than the caller allows"):
+        lzfsepy.decompress(b"bvx-" + struct.pack("<I", 1 << 31) + b"x")           # a raw block of 2 GiB
+    with pytest.raises(ValueError, match="larger than LZFSE writes"):
+        lzfsepy.decompress(b"bvxn" + struct.pack("<II", 1 << 20, 16) + bytes(16))
+    assert lzfsepy.DEFAULT_LIMIT == 64 << 20
