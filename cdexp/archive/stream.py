@@ -625,10 +625,11 @@ class IndexedGzip(io.RawIOBase):
 
 BZIP2_INDEX_MIN = 8 << 20       # smaller files decompress quickly enough without one
 BLOCK_MAGIC, END_MAGIC = 0x314159265359, 0x177245385090
-BZIP2_BLOCK_MAX = 16 << 20      # bytes of one block's compressed data read at once (a 900 kB block cannot need more)
 BZIP2_BLOCKS_MAX = 1 << 22      # magics taken from one file (a block of zeros is 40 bytes: a crafted file could hold
                                 # hundreds of millions; past this the file is refused, with the reason)
 BZIP2_BATCH = 64                # blocks sized at once, between calls of the progress hook
+BZIP2_HOOK_DECODES = 1024       # decodes between calls of the progress hook, whatever they yielded
+BZIP2_FAILS_FREE = 64           # decodes a file may waste, plus one for every 16 magics it holds
 BZIP2_TRIES = 16                # ends tried for one block when a magic turns out not to be its end
 BZIP2_SPAN_MAX = 2 << 20        # bytes of compressed data one block can span (900 kB that does not compress: 0.92 MB)
 BZIP2_KEEP = 4                  # decoded blocks kept (one decodes to 900 kB as a rule, 46 MB at the format's most)
@@ -719,7 +720,7 @@ class IndexedBzip2(io.RawIOBase):
         """The data of the block whose bits are [start, end), decoded as a stream of its own; None when those bits
         are not one whole block (`end` was not a block's end)."""
         first, last = start // 8, -(-end // 8)
-        if last - first > BZIP2_BLOCK_MAX:
+        if last - first > BZIP2_SPAN_MAX:       # more than a block can span: not one block, and not decoded to see
             return None
         raw = self._bytes(first, last - first)
         bits = (end - start)
@@ -773,8 +774,11 @@ class IndexedBzip2(io.RawIOBase):
         # and the failed tries of the whole file are limited; past either, the index is given up (the file is then
         # read as before, in one pass, under its own checks). The caller's progress hook is called between batches
         # on this thread, so an index job that is cancelled stops here too (a commit security review, 2026-12-03).
-        callback, reported = getattr(_progress, "callback", None), 0
-        failed, allowed = 0, 64 + len(marks) // 16
+        # Every decode that yields no block counts against one budget: a failed try, and a batch entry thrown away
+        # because an earlier block's end moved. The hook is called on work done (decodes), not only on output, so a
+        # file whose decodes all fail can be cancelled too.
+        callback, reported, decodes, hooked = getattr(_progress, "callback", None), 0, 0, 0
+        failed, allowed = 0, BZIP2_FAILS_FREE + len(marks) // 16
         with ThreadPoolExecutor(max_workers=workers) as pool:
             while bit + 32 <= self.packed * 8:
                 head = self._bytes(bit // 8, 4)
@@ -791,14 +795,18 @@ class IndexedBzip2(io.RawIOBase):
                         at = after[at]
                     if not run:
                         raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short")
+                    used = 0
+                    decodes += len(run)
                     for (start, end, _), size in zip(run, list(pool.map(size_of, run))):
                         if start != cursor:
                             break                       # an earlier block took a later magic as its end
+                        used += 1
                         tries = 0
                         while size is None:             # `end` was inside the block: the magic after it, then
                             end = after.get(end)
                             tries += 1
                             failed += 1
+                            decodes += 1
                             if end is None:
                                 raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
                             if tries > BZIP2_TRIES or end - start > BZIP2_SPAN_MAX * 8 or failed > allowed:
@@ -808,10 +816,15 @@ class IndexedBzip2(io.RawIOBase):
                         blocks.append((start, end, level, total))
                         total += size
                         cursor = end
+                    failed += len(run) - used           # decoded for nothing: the same budget
+                    if failed > allowed:
+                        raise ArchiveError("a bzip2 file whose blocks do not decode where its magics stand: "
+                                           "not indexed")
                     if len(blocks) > BZIP2_BLOCKS_MAX:
                         raise ArchiveError("more bzip2 blocks than cdexp indexes")
-                    if callback is not None and total - reported >= PROGRESS_EVERY:
-                        reported = total
+                    if callback is not None and (total - reported >= PROGRESS_EVERY
+                                                 or decodes - hooked >= BZIP2_HOOK_DECODES):
+                        reported, hooked = total, decodes
                         callback(total)                 # may raise: a cancelled job stops here
                 if cursor not in is_end:
                     raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short or has no end")

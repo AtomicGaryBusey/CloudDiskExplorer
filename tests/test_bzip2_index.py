@@ -185,3 +185,34 @@ def test_a_tar_bz2_over_the_threshold_lists_and_reads_its_members_through_the_in
             with fs.open(members[name]) as member:
                 assert member.read() == files[name]
     assert os.listdir(tmp_path / "cache")                               # the index was saved under the cache
+
+
+def test_decodes_thrown_away_count_against_the_budget_and_the_hook_runs_on_work_not_output(monkeypatch):
+    """The review of the first bound, 2026-12-03: batch entries decoded and then thrown away (an earlier block's
+    end moved) were not counted, and the hook was called on decoded output only, so a file whose decodes all fail
+    could not be cancelled. Both count now; and a span larger than a block can have is not decoded at all."""
+    data = _data(81)
+    packed = bz2.compress(data, 1)
+    real = streams._magic_offsets
+    honest = sorted(real(packed, 0, streams.BLOCK_MAGIC))
+    # one false magic early in every block: every batch loses its alignment, block after block
+    fakes = [a + 4000 for a in honest]
+    monkeypatch.setattr(streams, "_magic_offsets",
+                        lambda piece, base, magic: real(piece, base, magic) + (fakes if magic == streams.BLOCK_MAGIC
+                                                                               and base == 0 else []))
+    calls = []
+    monkeypatch.setattr(streams, "BZIP2_HOOK_DECODES", 4)
+    indexed = IndexedBzip2(io.BytesIO(packed))
+    with streams.progress_hook(calls.append):
+        indexed.seek(0)
+        assert indexed.read() == data
+    assert calls                                        # called on decodes, with under PROGRESS_EVERY of output
+    assert indexed.blocks is not None                   # a few wasted decodes are within the budget: indexed
+    monkeypatch.setattr(streams, "BZIP2_FAILS_FREE", 0)
+    strict = IndexedBzip2(io.BytesIO(packed))
+    strict.seek(0)
+    assert strict.read() == data
+    assert strict.blocks is None and strict._plain is not None        # the budget ran out: read in one pass
+    monkeypatch.setattr(streams, "BZIP2_SPAN_MAX", 1000)
+    monkeypatch.setattr(streams.bz2, "BZ2Decompressor", lambda: pytest.fail("a span over the limit was decoded"))
+    assert IndexedBzip2(io.BytesIO(packed))._block(honest[0], honest[1], 1) is None
