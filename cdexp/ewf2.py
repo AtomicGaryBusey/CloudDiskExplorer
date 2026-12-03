@@ -345,6 +345,27 @@ class Ewf2Disk(EwfDisk):
         self.cache_path = getattr(segments[0], "cache_path", None)
         self.allocated = None
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges): every chunk but those the image
+        keeps as a pattern of zeros (EnCase writes an all-zero chunk as the 8 bytes it repeats, with no data in the
+        file). A chunk of any other pattern, stored or compressed, may hold data. An EWF 1 image (E01) stores every
+        chunk, so it has nothing to leave out and gives its whole range."""
+        from .sparse import joined
+
+        out: list[tuple[int, int]] = []
+        end = min(offset + length, self.size)
+        position = max(0, offset)
+        while position < end:
+            i, inside = divmod(position, self.chunk_size)
+            take = min(end - position, self.chunk_size - inside)
+            chunk = self.chunks[i] if i < len(self.chunks) else None
+            if chunk is None or chunk.pattern is None or any(chunk.pattern):
+                joined(out, position, take)
+            position += take
+        if offset + length > self.size:         # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def describe(self) -> str:
         return super().describe().replace("EnCase image (EWF-E01,", "EnCase image (EWF2 Ex01,", 1)
 

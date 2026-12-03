@@ -386,3 +386,30 @@ def test_an_image_whose_own_file_is_sparse_leaves_out_what_the_file_never_wrote(
         disk.close()
     with open(dense, "rb") as plain:                    # a file object with no data_ranges: it cannot say
         assert sparse.data_ranges(vdi.VdiDisk(io.BytesIO(plain.read())), 0, 1 << 20) == [(0, 1 << 20)]
+
+
+def test_an_ex01s_chunks_of_zeros_are_left_out(tmp_path, monkeypatch):
+    """EnCase's Ex01 keeps an all-zero chunk as a pattern, with no data in the file: those are left out of a scan
+    (before 2026-12-03 an Ex01 gave its whole range). A chunk of another pattern is kept: it is not zeros."""
+    import tarfile
+
+    from cdexp import cli, ewf2
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with tarfile.open(Path(__file__).parent / "fixtures" / "ex01-sets.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    seen = {"zero": 0, "other": 0}
+    for path in sorted(tmp_path.glob("*.Ex01")):
+        disk = cli.open_any(str(path))
+        try:
+            assert isinstance(disk, ewf2.Ewf2Disk)
+            patterns = [c.pattern for c in disk.chunks if c.pattern is not None]
+            seen["zero"] += sum(1 for p in patterns if not any(p))
+            seen["other"] += sum(1 for p in patterns if any(p))
+            ranges = _left_out_reads_as_zeros(disk)
+            if any(not any(p) for p in patterns):
+                assert sum(n for _, n in ranges) < disk.size, path.name
+        finally:
+            disk.close()
+    assert seen["zero"] > 0, seen                # the fixtures do hold chunks of zeros to leave out

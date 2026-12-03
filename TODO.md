@@ -84,8 +84,8 @@ to CHANGELOG, and its line here says so.
 4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
    whose stored part is mostly zeros is still read whole where it is stored.
 5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG; VDI, UDIF, sparse images and bundles and
-   Parallels 2026-12-03). Left: EWF gives the whole range (EWF 1 stores every chunk, so it has nothing to leave out
-   short of decompressing; Ex01's pattern chunks could be); a composite VMDK snapshot has no fixture.
+   Parallels 2026-12-03; Ex01's chunks of zeros the same day). EWF 1 (E01) gives the whole range: it stores every
+   chunk, so it has nothing to leave out short of decompressing; a composite VMDK snapshot has no fixture.
 6. (Done 2026-12-03: `ResourceWarning` is an error, collected per test; the last 21 leaks closed, one of them in
    cdexp's archive listing.) **Files the tests open and leave to the garbage collector.** (Mostly done 2026-11-25, CHANGELOG: four leaks in
    cdexp itself fixed, all archive members' temporary files; the whole suite's 216 warnings are 21.) Left: 11
@@ -233,7 +233,7 @@ case), and the messages and docs on private files say what each platform does (p
   MLog-reading tests 147 s and 129 s. Left:
   - (Done 2026-11-25.) free-search, reading the zeros beside a skipped range as far as a match and its context;
   - the other image formats' maps: (qcow2 and VMDK done 2026-11-25; VDI, UDIF, sparse images and bundles and Parallels
-    2026-12-03) EWF
+    2026-12-03; Ex01's zero-pattern chunks too) nothing left but E01, which stores every chunk
     give the whole range;
   - (done 2026-12-03, for VHD, VHDX, VDI, qcow2 and VMDK: `sparse.in_file`) a VHD's or VHDX's own file, when it is a
     sparse local file itself, is asked in turn;

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Ex01: chunks of zeros are left out of scans (2026-12-03)
+- An EnCase Ex01 keeps an all-zero chunk as a pattern, with no data in the file: whole-volume scans leave those
+  out. With this every image format that records what it did not store says so; an E01 stores every chunk.
+
 ### Tests: a file or connection left open fails the test that left it (2026-12-03)
 - `ResourceWarning` is an error in the suite, and garbage is collected as each test ends so the failure is that
   test's own (docs/testing.md, "Files left open"). A whole-suite run that collected after every test pinned the 21
