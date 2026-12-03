@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Tests: two Windows differences (2026-12-02)
+- `test_a_command_killed_before_it_ends_leaves_its_start_line`: the child prints its own pid, which the record
+  must name and which is killed. On Windows a venv's `python.exe` runs the interpreter as a child of its own, so
+  Popen's pid was the launcher's (3360 against 27144 on Windows 11 ARM64).
+- `test_download_error_after_headers_fails_the_download`: on Windows the reset can drop the status line too
+  (`WinError 10054` from `getresponse()`); the test accepts that there only (docs/platforms.md).
+
 ### `gui --exit-on-stdin-eof`: children no longer get the parent's pipe (2026-12-02)
 - With `--exit-on-stdin-eof`, the watcher keeps its own copy of the stdin pipe and file descriptor 0 becomes the
   null device, so no process cdexp starts (git, bsdtar, PhotoRec, az, ...) inherits the pipe. On Windows a child

@@ -6,6 +6,7 @@ import json
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import unicodedata
 from pathlib import Path
@@ -51,10 +52,16 @@ def test_download_error_after_headers_fails_the_download(server, monkeypatch, ca
     conn = http.client.HTTPConnection("127.0.0.1", server.app.port, timeout=30)
     conn.request("GET", vol_url("d", "0", "download", path="/evil.bin"),
                  headers={"Host": f"127.0.0.1:{server.app.port}", "X-Cdexp-Token": server.token})
-    response = conn.getresponse()
-    assert response.status == 200 and response.getheader("Transfer-Encoding") == "chunked"
-    with pytest.raises((http.client.IncompleteRead, ConnectionError)):
-        response.read()  # a browser shows the download as failed
+    try:
+        response = conn.getresponse()
+    except ConnectionError:
+        # Windows: the reset drops what the client had not read yet, the status line included (Windows 11 ARM64,
+        # 2026-12-02). The download fails all the same, which is what matters; docs/platforms.md.
+        assert sys.platform == "win32"
+    else:
+        assert response.status == 200 and response.getheader("Transfer-Encoding") == "chunked"
+        with pytest.raises((http.client.IncompleteRead, ConnectionError)):
+            response.read()  # a browser shows the download as failed
     conn.close()
     assert "corrupt compression unit" in capsys.readouterr().err
 
@@ -66,7 +73,8 @@ def test_download_error_after_headers_fails_the_download(server, monkeypatch, ca
         with pytest.raises(ConnectionError):
             while chunk := sock.recv(65536):
                 received += chunk
-    assert received.startswith(b"HTTP/1.0 200") and b"500" not in received.split(b"\r\n\r\n", 1)[1]
+    if received or sys.platform != "win32":   # Windows may drop it all (above)
+        assert received.startswith(b"HTTP/1.0 200") and b"500" not in received.split(b"\r\n\r\n", 1)[1]
 
 
 def test_download_complete_is_chunked_and_whole(server, monkeypatch):

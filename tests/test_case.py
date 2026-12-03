@@ -87,20 +87,31 @@ def test_a_command_killed_before_it_ends_leaves_its_start_line(env, fat_image):
 
     folder = env / "case-k"
     case.open_case(cli.CONFIG, folder, "26-0099", None)
-    child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+    # The child says its own pid: on Windows a venv's python.exe is a launcher that runs the base interpreter as a
+    # process of its own, so Popen's pid is the launcher's, not cdexp's (Windows 11 ARM64 run, 2026-12-02).
+    child = subprocess.Popen([sys.executable, "-I", "-c",
+                              "import os, sys; print(os.getpid(), flush=True); from cdexp import cli; "
+                              "cli.main(sys.argv[1:])",
                               "gui", "--no-browser"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              env={**os.environ, "CDEXP_CONFIG": str(cli.CONFIG), "CDEXP_CACHE": str(cli.CACHE)})
+    pid = None
     try:
+        pid = int(child.stdout.readline())
+        if sys.platform != "win32":
+            assert pid == child.pid
         assert b"#token=" in child.stdout.readline()           # running: its start line is written by now
     finally:
-        child.kill() if sys.platform == "win32" else os.kill(child.pid, signal.SIGKILL)
+        # SIGKILL; on Windows os.kill with SIGTERM is TerminateProcess, as abrupt. cdexp itself, not the launcher.
+        os.kill(pid or child.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+        if pid and pid != child.pid:
+            child.kill()
         child.wait(timeout=20)
         child.stdout.close()
     found = lines(folder)
     assert [e["event"] for e in found][-1] == "command started" and found[-1]["command"] == "gui"
-    assert found[-1]["pid"] == child.pid
+    assert found[-1]["pid"] == pid
     data = casereport.draft(folder)
-    assert [(e["command"], e["pid"]) for e in data["not_ended"]] == [("gui", child.pid)]
+    assert [(e["command"], e["pid"]) for e in data["not_ended"]] == [("gui", pid)]
     assert "Commands that started and have no line saying they ended" in casereport.markdown(data)
     case.close_case(cli.CONFIG)
 
