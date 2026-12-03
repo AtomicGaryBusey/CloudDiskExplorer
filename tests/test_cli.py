@@ -351,3 +351,23 @@ def test_a_whole_session_under_deep_cache_and_configuration_folders(tmp_path, fa
             gui.wait(timeout=20)
         for pipe in (gui.stdin, gui.stdout, gui.stderr):
             pipe.close()
+
+
+def test_a_rename_with_two_reasons_names_the_output_once_after_both(tmp_path, capsys):
+    """Each reason was followed by "written as" and the final name, so the first read as if its rule alone made that
+    name (on Windows: "trailing dots dropped, written as trailing_ (ref 80)", the suffix the clash's; the owner chose
+    to have it reworded, 2026-12-03). Here, on any platform: a control character made _, and then the name clashes."""
+    import zipfile
+
+    archive = tmp_path / "names.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("a_b.txt", "first")
+        z.writestr("a\x7fb.txt", "second")         # DEL sorts after "_": exported second, so both reasons are its
+    out = tmp_path / "out"
+    cli.main(["cp", "-o", str(out), "-r", str(archive), "/"])
+    lines = [line for line in capsys.readouterr().err.splitlines() if "note:" in line and "a" in line]
+    first = next(line for line in lines if "control characters" in line)
+    second = next(line for line in lines if "same output name" in line)
+    assert "written as" not in first
+    assert first.split(": ")[1] == second.split(": ")[1]          # both of the same file
+    assert "written as a_b" in second and second.index("same output name") < second.index("written as")

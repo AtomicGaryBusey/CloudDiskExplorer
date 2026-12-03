@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Export: a rename's output name is said once, after all its reasons (2026-12-03)
+- An export's progress said "written as NAME" after each reason a file was renamed, so the first reason read as if
+  its rule alone made the name (on Windows: trailing dots dropped, "written as trailing_ (ref 80)", where the suffix
+  came from the name clash). The name now follows the last reason only. The manifest's notes are unchanged.
+
 ### Tests: the AFF4 reference images fetched where none is copied (2026-12-03)
 - With `CDEXP_NETWORK_TESTS=1`, `tests/test_aff4.py` fetches the AFF4 Canonical Reference Images from their GitHub
   repository at a pinned commit, each checked by its SHA-256, so its 9 reference tests run without a hand-made

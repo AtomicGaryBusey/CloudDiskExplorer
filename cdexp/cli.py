@@ -4611,8 +4611,12 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             written = str(destination.relative_to(out_dir.resolve()))     # a renamed folder shows too (_CON\a.txt)
         except ValueError:
             written = destination.name
-        for reason in renamed:
-            log(f"  note: {_printable(shown)}: {_printable(reason)}, written as {_printable(written)}")
+        for n, reason in enumerate(renamed, 1):
+            # the output name only after the last reason: it comes from all of them, and after each it read as that
+            # one rule's doing ("trailing dots dropped, written as trailing_ (ref 80)": the suffix was the clash's;
+            # the Windows ARM64 session, 2026-12-03)
+            log(f"  note: {_printable(shown)}: {_printable(reason)}"
+                + (f", written as {_printable(written)}" if n == len(renamed) else ""))
         if not stream:
             try:
                 efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
