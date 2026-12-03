@@ -40,6 +40,11 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a stream's combined CRC is not checked
   (each block's is); a remote archive is still read whole once for the scan (the index could be built from ranges
   as a member is asked for); xz and zstd members still restart from their stream's start.
+  The Windows session's idea for the cold run (403 s for one image: the whole 1.5 GB is read for the index's pass):
+  an index published beside the data, so only the member's blocks are read. An index from elsewhere must be checked
+  as it is used: each block's bits must start where the last ended (or after an end magic and a stream header), and
+  each must decode to the size the index gives, so a wrong index is an error, never misplaced data. Not built: the
+  carving test reads 1.9 of the archive's 2.4 GB anyway, so it helps single reads only.
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
   CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
   them are public at a stable URL is to be checked first.

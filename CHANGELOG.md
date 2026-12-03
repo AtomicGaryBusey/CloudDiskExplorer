@@ -29,6 +29,9 @@
   each against the SHA-256 in `tests/fixtures/cfreds-carving.json`, and keeps them for the next run. The image
   carved is checked against that SHA-256 in every case, a local folder's too. The owner's instruction: a product
   that reads disks where they are should not need its validation data fetched by hand (docs/testing.md).
+  First run over HTTPS, on Windows 11 ARM64 with PhotoRec 7.3-WIP: all seven cases passed; complete pictures
+  and thumbnails the same as PhotoRec 7.2 on macOS in every image, no false positive; 7.3-WIP carves fewer
+  incomplete fragments (docs/platforms.md).
 
 ### Validation: export-6, and the black-box export test follows the manifest's new rows (2026-12-03)
 - The full local CI at 314e1140 (3,896 passed, 1 failed; validation all met or partly met; the GUI sweep 437 of

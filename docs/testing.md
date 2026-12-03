@@ -109,6 +109,12 @@ the archive's start), and one 137 MB image out of the 1.5 GB archive in 32 s, th
 `cdexp carve 'inner:URL#/images/NAME.dd'` reads an image inside the archive with no copy kept at all: 5 s once the
 index is there (over ten minutes before).
 
+First run over HTTPS, on Windows 11 ARM64 from a home connection (1abbf1b9, 2026-12-03): the whole fetch (both
+archives' index, 14 image members and 40 pictures, each checked) 538 s, then each case 3 to 9 s; all seven passed
+with PhotoRec 7.3-WIP. By hand there, `cdexp carve "inner:https://cfreds-archive.nist.gov/FileCarvingTestReport/
+graphic-images.tbz2#/images/graphic-basic_1305121231.dd"` took 403 s cold (the archive's 1.5 GB is read once, for
+the index's pass) and 19 s warm, with 47 files carved both times and no copy of the image kept.
+
 ## Local CI
 
 `tools/ci.py run` is the project's continuous integration, run on this machine (the owner's decision, 2026-11-25:
