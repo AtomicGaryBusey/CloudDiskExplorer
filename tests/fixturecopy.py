@@ -3,6 +3,8 @@ they cost several GB of disk per suite run. Same bytes either way; zero blocks j
 
 from cdexp.sparse import mark_sparse, punch_hole
 
+from cdexp.winpath import tree_path     # folders removed by their long-path form on Windows
+
 BLOCK = 1 << 20
 _ZERO = bytes(BLOCK)
 
@@ -69,8 +71,8 @@ def remove(folder, what: str) -> None:
     gc.collect()                # file objects of disks the tests dropped, closed before their files are deleted
     failed = []
     if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=lambda _f, path, exc: failed.append(f"{path}: {exc}"))
+        shutil.rmtree(tree_path(folder), onexc=lambda _f, path, exc: failed.append(f"{path}: {exc}"))
     else:                       # 3.10 and 3.11: onerror, with the exception as exc_info
-        shutil.rmtree(folder, onerror=lambda _f, path, info: failed.append(f"{path}: {info[1]}"))
+        shutil.rmtree(tree_path(folder), onerror=lambda _f, path, info: failed.append(f"{path}: {info[1]}"))
     if failed:
         warnings.warn(f"{what} not deleted ({len(failed)} paths): {failed[0]}", stacklevel=2)

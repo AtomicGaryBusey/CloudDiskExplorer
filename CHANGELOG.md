@@ -11,6 +11,9 @@
 - `tools/ci.py` no longer passes `-W default`, which would have turned the errors back into warnings.
 - The first whole run under the rule (3,919 passed, 4 failed) found four more, each a file opened inside an
   expression and dropped during the test, which a collection at the test's end cannot see: closed.
+- `tools/ci.py`, `tools/release.py` and the tests' fixture helper remove their folders by the long-path form on
+  Windows (`winpath.tree_path`), as `validation` and `reproduce` do: a plain `rmtree` with `ignore_errors` leaves
+  what lies past 260 characters, and says nothing.
 
 ### Windows: no text is read in the locale's encoding (2026-12-03)
 - Fifteen subprocess calls in cdexp and its tools read their output in the locale's encoding (git, pytest,
