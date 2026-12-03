@@ -108,6 +108,15 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
   30 s on a 4.4 GB member that takes it 47 s there); the carving tests did not look for `photorec_win`; git's
   read-only object files kept `rmtree` from removing two temporary folders (`winpath.remove_tree`).
 
+## Linux on ARM64
+
+Tested from 2026-12-03 by a fifth agent session on the ZGX (Ubuntu 24.04.5, aarch64, 20 cores), with Python 3.14.6
+from uv: every extra installs from aarch64 wheels, and 3.14 brings the standard library's `compression.zstd`, which
+cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
+
+- `cdexp reproduce` at 3200b643: two runs compared clean (29 probes, the 8 expected differences: elapsed times,
+  times of writing, library versions), and every probe's output the same as macOS's (Python 3.13).
+
 ## Python and its libraries
 
 | What | Why it matters | Status |
