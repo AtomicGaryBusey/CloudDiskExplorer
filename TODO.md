@@ -22,19 +22,23 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
    which validates x64 from 2026-12-03).
 2. **The whole suite passes**, with no Windows-only skip except where a feature truly cannot exist there (and that
    is in docs/platforms.md). ARM64: done 2026-12-03: 3,909 passed, 0 failed at a3a2981a (`tools/ci.py`'s second
-   run there; the first, at f483ef64, had one stale assertion). A run under the leak rule (1af1abe5 on) is under
-   way. x64: done 2026-12-03: 3,920 passed, 0 failed at 8db8aaef (the Windows x86 session's first whole
-   `tools/ci.py run`; its quick set had found the external tools' deadline, fixed in b5ae1a48).
+   run there; the first, at f483ef64, had one stale assertion). Under the leak rule (e992a158): no file left
+   open; 3,911 passed, the 1 failure a record race fixed in 2ae2b83d. x64: done 2026-12-03: 3,920 passed, 0 failed at 8db8aaef (the Windows x86 session's first whole
+   `tools/ci.py run`; its quick set had found the external tools' deadline, fixed in b5ae1a48). Under the leak rule (488b2004): no file
+   left open; 3,921 passed, the 1 failure a test's timing, fixed in 766cc1a7.
 3. **Every "untested on Windows" row of docs/platforms.md tested**, and every "gap on Windows" closed in code rather
    than documented: the machine's memory for RAR 7 (`physical_memory`), sparse local files' stored ranges
    (FSCTL_QUERY_ALLOCATED_RANGES), the build stamp without git, `stampedFolder`, the bundle symlink guard,
-   `O_BINARY` opens, PhotoRec (`photorec_win.exe`), unrar.exe.
+   `O_BINARY` opens, PhotoRec (`photorec_win.exe`), unrar.exe. Done 2026-12-03: no row of docs/platforms.md
+   says "untested on Windows" or "awaits a Windows run" (c1b32b02, 305f1fc0), and the link guards ran with symbolic
+   links and with junctions (a junction in a release folder was taken for a folder: a1dcd146).
 4. **The MCP server runs on Windows** (its own repo: SIGHUP, `_end`'s SIGINT, `os.statvfs`; sent to its session
    2026-12-02). cdexp's side, `--exit-on-stdin-eof`, fixed in 9e298b74 and confirmed on ARM64.
 5. **The GUI sweep passes in Edge and Chromium** on Windows (409/409 at 5b5ea5f7 on x64; ARM64: 437 of 437 in
    Chromium at f483ef64, 2026-12-03, after the refresh-after-unlock fix).
 6. **Exports onto NTFS**: reserved names, trailing dots, case-insensitive collisions are handled (files.py);
-   untested: paths over 260 characters with and without LongPathsEnabled, and a destination on exFAT or FAT.
+   paths over 260 characters done on ARM64 (LongPathsEnabled off) and x64 (on), 2026-12-03. Untested: an export
+   whose destination is on exFAT or FAT (a configuration or cache folder there was refused by hand on ARM64).
 7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS. ARM64, real hardware: `reproduce`'s
    29 probes give the same standard output as macOS at 5778dac8 (2026-12-03); `validation --run` 15 functions, 14
    met and listing partly, as on macOS (a3a2981a; carving's NIST images read by URL). x64: the same verdicts at
