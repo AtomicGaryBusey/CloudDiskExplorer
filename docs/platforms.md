@@ -107,6 +107,9 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
   0 failed, 31 skipped, 0 ResourceWarnings, `test_hashset_pg.py` run; the sweep 447 of 447 (the case notes and
   bookmark checks included); validation as before but carving partly met, its PhotoRec not set for that run;
   `tests/test_carve.py` at the same commit with it set: 12 passed, 0 skipped.
+- A fifth, at 68a8e69f (65 minutes; PhotoRec, unrar, network tests and Postgres set): the suite 4,025 passed,
+  0 failed, 21 skipped, 0 ResourceWarnings; validation met but listing-2 (its NTFS case skipped; made to run in
+  84808106); the sweep 447 of 447.
 - `cdexp reproduce` (488b2004): two runs compared, 29 probes, the 6 expected differences (times of writing and
   path separators) and none unexpected; all 29 output hashes match macOS's. Under the rule that a file left open
   fails its test: no such failure (3,921 passed). Timings, idle: PBKDF2-SHA256 with a million rounds 0.29 s (ARM64
