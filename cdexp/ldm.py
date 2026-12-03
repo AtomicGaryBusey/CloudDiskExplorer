@@ -157,8 +157,22 @@ def _read(fh, offset: int, length: int) -> bytes:
     return data
 
 
+def _safe(text: str) -> str:
+    """A name from the database as cdexp shows it: every character that is not printable escaped (\\xNN, \\uNNNN,
+    \\UNNNNNNNN), so no name can move the cursor, colour or retitle a terminal, or pass for other text, wherever it is
+    shown (a listing, a description, an error)."""
+    out = []
+    for ch in text:
+        if ch.isprintable():
+            out.append(ch)
+        else:
+            code = ord(ch)
+            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
+    return "".join(out)
+
+
 def _text(raw: bytes) -> str:
-    return raw.split(b"\0", 1)[0].decode("ascii", errors="replace")
+    return _safe(raw.split(b"\0", 1)[0].decode("ascii", errors="replace"))
 
 
 def _size(fh) -> int:
@@ -220,7 +234,7 @@ class _Cursor:
         return int.from_bytes(self.take(n), "big")
 
     def vstr(self) -> str:
-        return self.take(self.byte()).decode("utf-8", errors="replace")
+        return _safe(self.take(self.byte()).decode("utf-8", errors="replace"))
 
 
 def read_database(fh, head: PrivHead) -> Database:

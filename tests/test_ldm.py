@@ -227,3 +227,30 @@ def test_a_volume_of_more_components_than_a_mirror_allows_is_refused(images):
     db._comps_of = None                     # the records changed: index them again
     with pytest.raises(ldm.LdmError, match=f"{ldm.MAX_COMPONENTS + 2} components"):
         db.layout(mirror)
+
+
+def test_names_from_the_database_reach_no_output_as_control_characters(images, env, capsys):
+    """Every name an LDM database holds is the image's to choose: a volume named with a terminal escape sequence is
+    shown escaped, in the member's description, the volume's description and the volume list of an error."""
+    import io
+
+    data, head, vmdb, slot, first = _database_parts(images)
+    at = vmdb + first
+    while data[at:at + 4] != b"VBLK" or data[at + 0x13] != ldm.VOLUME or \
+            data[at + 0x1A + data[at + 0x18]:at + 0x21 + data[at + 0x18]] != b"Volume1":
+        at += slot
+    name_at = at + 0x19 + data[at + 0x18]           # the name's length byte, after the object ID
+    assert data[name_at] == 7 and data[name_at + 1:name_at + 8] == b"Volume1"
+    data[name_at + 1:name_at + 8] = b"V\x1b[31mX"   # 7 bytes: ESC [ 3 1 m, a colour change
+    said = ldm.describe_member(io.BytesIO(bytes(data)))
+    assert "\x1b" not in said and "V\\x1b[31mX (simple on" in said
+    planted = env / "planted.img"
+    planted.write_bytes(bytes(data))
+    disk = cli.open_any(f"ldm:{planted}")
+    try:
+        assert "\x1b" not in disk.describe() and "'V\\\\x1b[31mX'" in disk.describe()
+    finally:
+        disk.close()
+    with pytest.raises(SystemExit) as raised:
+        cli.open_any(f"ldm:{planted}#Nope")
+    assert "\x1b" not in str(raised.value) and "V\\x1b[31mX" in str(raised.value)
