@@ -284,6 +284,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else getattr(fs, "run_unit", None) or SECTOR
         runs = [(offset // unit, -(-length // unit)) for offset, length in found.runs
                 if offset is not None and offset % unit == 0]
+        # a piece not on a unit's boundary (EROFS's tail packed beside its inode, in a block it shares) is no run in
+        # units, but its bytes are on the disk: allocated_bytes counts them as they are (2026-12-03)
+        fh.cdexp_unaligned_bytes = sum(length for offset, length in found.runs
+                                       if offset is not None and offset % unit)
         return fh, runs, unit
     if volume.fs_type == "exfat":
         from .exfat import ExfatError, ExfatStream
@@ -1336,9 +1340,10 @@ def allocated_bytes(volume, entry) -> int | None:
         runlist = getattr(fh, "runlist", None)
         if runlist:
             return sum(count for start, count in runlist if start is not None) * volume.fs.cluster_size
-    if not runs:
+    loose = getattr(fh, "cdexp_unaligned_bytes", 0) or 0
+    if not runs and not loose:
         return None
-    return sum(length for start, length in runs if start is not None) * unit
+    return sum(length for start, length in runs if start is not None) * unit + loose
 
 
 def file_type(volume, entry) -> dict:

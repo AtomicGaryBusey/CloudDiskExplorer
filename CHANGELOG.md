@@ -2,10 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
-### F2FS and ReiserFS files' allocated bytes count whole blocks (2026-12-03)
+### F2FS, ReiserFS and EROFS files' allocated bytes count whole blocks (2026-12-03)
 - `find --allocated` and the API's `allocated` counted F2FS and ReiserFS runs in 2 KiB units (a disc's), so a partly
   filled last block counted short (174,000 bytes allocated as 174,080, not 176,128). Their runs are in whole blocks
-  now, as ext's are.
+  now, as ext's are. EROFS's too, and a file's tail EROFS packs beside its inode (in a block it shares) is counted by
+  its bytes: a 162,000-byte file counted 159,744 before, its tail in no run.
 
 ### FAT32 with mirroring off is read from the FAT kept current (2026-12-03)
 - A FAT32 volume can turn mirroring off and keep only one FAT current (BPB_ExtFlags). cdexp read the first FAT

@@ -149,6 +149,7 @@ class ErofsFS:
         if not 9 <= sb["block_bits"] <= 16:
             raise ErofsError(f"blocks of 2 ** {sb['block_bits']} bytes are not EROFS's")
         self.sb, self.block_size = sb, 1 << sb["block_bits"]
+        self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         fh.seek(0, io.SEEK_END)
         self.volume_size = fh.tell()
         self.problems: list[str] = []
@@ -572,8 +573,11 @@ class ErofsFS:
                               gid=info["gid"], links=info["links"])
                 try:
                     if kind in ("file", "symlink") and info["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT):
-                        entry.runs = [(at, n) for _, n, at, inline in self._pieces(info)
-                                      if at is not None and inline is None]
+                        # the tail packed beside the inode (FLAT_INLINE) is the file's too, at its byte offset in
+                        # the metadata block it shares (from 2026-12-03: its bytes were in no run)
+                        entry.runs = [(at, n) if inline is None else (info["tail_at"], n)
+                                      for _, n, at, inline in self._pieces(info)
+                                      if at is not None or inline is not None]
                     if kind == "symlink":
                         entry.link = self.read_all(info, 4096).decode("utf-8", "replace")
                 except ErofsError as exc:
