@@ -38,6 +38,7 @@ MAX_VBLK_SIZE = 4096            # a record slot is 128 bytes as Windows makes it
 MAX_FRAGMENTS = 64              # slots one record spans
 MAX_RECORDS = 1 << 16
 MAX_PARTS = 1024                # partitions of one volume
+MAX_COMPONENTS = 8              # components of one volume: one, or a mirror's two sides
 MAX_COLUMNS = 64
 MAX_CHUNK_SECTORS = 1 << 16
 
@@ -108,11 +109,27 @@ class Database:
     components: dict[int, Component] = field(default_factory=dict)
     partitions: dict[int, Partition] = field(default_factory=dict)
 
+    _comps_of: dict | None = field(default=None, repr=False)
+    _parts_of: dict | None = field(default=None, repr=False)
+
+    def _index(self) -> None:
+        """Components by volume and partitions by component, built once: a layout is then a lookup, not a scan of
+        every record (a crafted database of many records would otherwise cost volumes x partitions steps)."""
+        self._comps_of, self._parts_of = {}, {}
+        for comp in self.components.values():
+            self._comps_of.setdefault(comp.parent, []).append(comp)
+        for part in self.partitions.values():
+            self._parts_of.setdefault(part.parent, []).append(part)
+
     def layout(self, volume: Volume) -> list[tuple[Component, list[Partition]]]:
-        comps = [c for c in self.components.values() if c.parent == volume.oid]
+        if self._comps_of is None:
+            self._index()
+        comps = self._comps_of.get(volume.oid, [])
+        if len(comps) > MAX_COMPONENTS:
+            raise LdmError(f"{volume.name}: {len(comps)} components (a mirror has 2)")
         out = []
         for comp in sorted(comps, key=lambda c: c.oid):
-            parts = [p for p in self.partitions.values() if p.parent == comp.oid]
+            parts = self._parts_of.get(comp.oid, [])
             if len(parts) > MAX_PARTS:
                 raise LdmError(f"{volume.name}: {len(parts)} partitions in one component")
             out.append((comp, parts))

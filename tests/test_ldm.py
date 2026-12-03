@@ -213,3 +213,17 @@ def test_a_raid5_of_fewer_than_three_columns_is_refused(images):
     comp.columns = 1
     with pytest.raises(ldm.LdmError, match="1 columns of"):
         ldm.assemble(db, raid, [ldm.Member(io.BytesIO(bytes(data)), head)])
+
+
+def test_a_volume_of_more_components_than_a_mirror_allows_is_refused(images):
+    import io
+
+    data, head, *_ = _database_parts(images)
+    db = ldm.read_database(io.BytesIO(bytes(data)), head)
+    mirror = next(v for v in db.volumes.values() if db.describe(v) == "mirrored")
+    side = next(c for c in db.components.values() if c.parent == mirror.oid)
+    for n in range(ldm.MAX_COMPONENTS):
+        db.components[10_000 + n] = ldm.Component(10_000 + n, f"extra{n}", side.kind, mirror.oid)
+    db._comps_of = None                     # the records changed: index them again
+    with pytest.raises(ldm.LdmError, match=f"{ldm.MAX_COMPONENTS + 2} components"):
+        db.layout(mirror)
