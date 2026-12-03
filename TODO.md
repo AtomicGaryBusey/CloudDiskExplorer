@@ -1057,8 +1057,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   "wire an existing `dissect.volume` parser" job (fixtures in dissect.volume's suite, or QEMU/Windows-VM built):
   - **Linux MD RAID — done 2026-10-29** (`cdexp/mdraid.py`, through `dissect.volume.md`; `tests/test_mdraid.py`):
     `md:DISK1+DISK2+...` assembles linear/RAID0/1/4/5/6/10 from named members (a RAID1 from a single member), and a
-    member disk is detected and described in the listing. Still open: auto-assembling a single-member array without
-    the `md:` prefix, and a first-party fixture with a file system on the array (QEMU-built).
+    member disk is detected and described in the listing. (Done 2026-12-03: a RAID1 member's array is listed beside it as
+    `LABEL:md`, read from that member alone.) Still open: a first-party fixture with a file system on the array
+    (QEMU-built).
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
     parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5

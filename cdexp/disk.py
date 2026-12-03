@@ -726,6 +726,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.append(Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
             # A bare APFS container (a dd of a Mac's container disk, Apple's cryptex images): its volumes
             result.extend(_apfs_volumes(result[-1]))
+            result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
@@ -754,6 +755,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             pass
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
+        result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
 
     if detect:
         for vol in result:
@@ -765,6 +767,27 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if note:
                 vol.description += f" ({note})"
     return result
+
+
+def _md_volumes(member: "Volume", fresh) -> list:
+    """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
+    (`fresh`), so reading the array never moves the member's. Other RAID levels need their other members: the member
+    is described with how to name them (md:DISK1+DISK2...)."""
+    from .mdraid import is_md, raid1_view
+
+    try:
+        if not is_md(member.fh):
+            return []
+        view = raid1_view(fresh)
+    except Exception:
+        return []
+    finally:
+        member.fh.seek(0)
+    if view is None:
+        return []
+    stream, size, name = view
+    return [Volume(f"{member.label}:md", None, size,
+                   f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads it)", stream)]
 
 
 def _apfs_volumes(container: "Volume") -> list:

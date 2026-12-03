@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A RAID1 member disk lists its array beside it (2026-12-03)
+- A disk that is a Linux MD RAID1 member is listed with the array read from it alone as volume `LABEL:md`, so a
+  mirror's file system is browsed without naming the array; before, the listing only said how to open it with
+  `md:DISK`. Other RAID levels need their other members and keep the hint.
+
 ### A VM's disk in a VMFS datastore opens by its descriptor (2026-12-03)
 - `inner:DATASTORE#/vm.vmdk` opened the descriptor but not its extents ("this source has no folder of files beside
   it"), so a datastore's VMs could only be read through their -flat files. The extents are now found beside the

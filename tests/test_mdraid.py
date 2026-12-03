@@ -92,3 +92,31 @@ def test_an_array_that_does_not_open_closes_its_members(env):
     with pytest.raises(mdraid.MdError, match="Missing disks"):
         mdraid.open_array(_members(env, "md-raid0-1", "md-raid0-2"), lambda name: name, open_disk)
     assert len(opened) == 2 and all(disk.closed for disk in opened)
+
+
+def test_a_raid1_member_lists_its_array_beside_it(env):
+    """A disk that is a RAID1 member lists the array read from it alone as volume "0:md", the bytes md:DISK reads;
+    before 2026-12-03 the listing only said how to open it. A RAID5 member, which needs its other members, does not."""
+    from cdexp.disk import volumes
+
+    spec = _members(env, "md-raid1-1")
+    path = spec[len("md:"):]
+    disk = cli.open_any(path)
+    array = cli.open_any(spec)
+    try:
+        found = {v.label: v for v in volumes(disk)}
+        assert "0:md" in found and "RAID1" in found["0:md"].description
+        md = found["0:md"]
+        assert md.size == array.size
+        for offset in (0, 4096, array.size - 4096):
+            md.fh.seek(offset)
+            array.seek(offset)
+            assert md.fh.read(4096) == array.read(4096)
+    finally:
+        disk.close()
+        array.close()
+    other = cli.open_any(_members(env, "md-raid5-1")[len("md:"):])
+    try:
+        assert not any(v.label.endswith(":md") for v in volumes(other))
+    finally:
+        other.close()

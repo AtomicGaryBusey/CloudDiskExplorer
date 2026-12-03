@@ -3,8 +3,9 @@ partition table and file system on the array can be read. Opened by naming the m
 ``md:DISK1+DISK2+...[#set]``. A RAID1 mirror assembles from a single member (the common case when one disk of a
 mirror is imaged); RAID0/4/5/6/10 need enough members to reconstruct.
 
-Member disks are also recognised in a volume listing and described (set name, level, member count), so an examiner
-who opens one member disk is told how to assemble the array.
+Member disks are also recognised in a volume listing and described (set name, level, member count). A RAID1
+member's array is listed beside it, read from that member alone ("LABEL:md", from 2026-12-03); for the other levels
+the examiner is told how to assemble the array from its members.
 """
 
 from __future__ import annotations
@@ -53,8 +54,31 @@ def describe_member(fh: BinaryIO) -> str:
         return "Linux MD RAID member (not read; open the array with md:DISK1+DISK2...)"
     name, level, disks = info
     kind = _LEVEL_NAMES.get(level, f"level {level}")
-    hint = "md:DISK" if level == 1 else f"md:DISK1+...+DISK{disks}"
-    return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; open the array with {hint})"
+    if level == 1:      # its array is listed beside it as LABEL:md (disk.volumes)
+        return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; the array is the :md volume below)"
+    return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; open the array with md:DISK1+...+DISK{disks})"
+
+
+def raid1_view(fh: BinaryIO):
+    """(stream, size, set name) of the RAID1 array `fh` is a member of, read from this member alone, as
+    ``md:DISK`` reads it; None for another level, or when it cannot be assembled from it. A volume listing shows it
+    beside the member, so a mirror's file system is browsed without naming the array (before 2026-12-03 the listing
+    only said how to open it)."""
+    info = member_info(fh)
+    if info is None or info[1] != 1:
+        return None
+    from dissect.volume.md.md import MD
+
+    try:
+        md = MD([fh])
+        arrays = [vd for cfg in md.configurations for vd in cfg.virtual_disks]
+        if len(arrays) != 1:
+            return None
+        stream = arrays[0].open()
+        size = arrays[0].size
+    except Exception:
+        return None
+    return stream, size, info[0]
 
 
 class MdDisk(io.RawIOBase):
