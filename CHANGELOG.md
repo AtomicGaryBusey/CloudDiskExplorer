@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### xz read by its blocks (2026-12-03)
+- A member late in a large `.tar.xz` (8 MiB and more) was reached by decompressing everything before it, every
+  time. xz streams end with an index of their blocks; cdexp now reads it from the file's end and decodes only the
+  block a read is in. Each block is held to its own check and to the sizes the index gives, so an index that lies
+  is an error, never misplaced data. xz 5.4 and later write blocks by default (24 MiB of data each at the default
+  level), as does `xz -T`; a file of one block gains nothing. A file whose indexes cannot be read this way is read
+  in one pass, as before.
+
 ### Windows: cdexp starts in a process with no home folder (2026-12-03)
 - Started without `USERPROFILE` (a service, a scheduled task, a launcher with a minimal environment), cdexp stopped
   with a traceback before reading its arguments, even with `CDEXP_CONFIG` and `CDEXP_CACHE` set. It now starts

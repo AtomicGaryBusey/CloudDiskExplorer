@@ -56,7 +56,8 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   `.tar.bz2` was decompressed from the archive's start. Now read by its blocks, from a saved index: 40 pictures out
   of NIST's 233 MB archive 259 s to 17 s, one 137 MB image of the 1.5 GB archive 216 s to 32 s, and
   `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a remote archive is still read whole once for the scan (the index could be built from ranges
-  as a member is asked for); xz and zstd members still restart from their stream's start.
+  as a member is asked for); zstd members still restart from their frame's start. (Done 2026-12-03: xz, by
+  the streams' own indexes, `IndexedXz`.)
   The Windows session's idea for the cold run (403 s for one image: the whole 1.5 GB is read for the index's pass):
   an index published beside the data, so only the member's blocks are read. An index from elsewhere must be checked
   as it is used: each block's bits must start where the last ended (or after an end magic and a stream header), and

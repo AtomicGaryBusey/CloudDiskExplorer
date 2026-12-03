@@ -5,6 +5,7 @@ archive) readable at any offset. It decompresses forward from the nearest known 
 (gzip, deflate) a copy of the decompressor is kept every 16 MiB of output on the first pass, so a later read
 restarts close by; bzip2 and LZMA decompressors cannot be copied, so a read behind the current position starts
 again from the beginning. Compressed input is fetched ahead in large batches when the archive is remote.
+A large .bz2 or .xz file is read by its blocks instead (IndexedBzip2, IndexedXz): a read decodes only its own.
 """
 
 from __future__ import annotations
@@ -940,6 +941,296 @@ class IndexedBzip2(io.RawIOBase):
             out.append(piece)
             self.pos += len(piece)
             want -= len(piece)
+        return b"".join(out)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+# -- xz read by its blocks ----------------------------------------------------------------------------------
+#
+# An xz stream ends with an index: each block's unpadded size (its header, data and check) and decompressed size.
+# Read backward from the file's end, it places every block without decompressing anything. A block is decoded by
+# itself as a stream of one block: the stream's own header, the block's bytes, and an index and footer made for
+# that one block, which liblzma then holds the block to (its sizes and its check), so an index that lies about a
+# block is an error once that block is read to its end. xz 5.4 and later compress in blocks by default (3 times
+# the dictionary: 24 MiB at the default level), as does `xz -T`; a file of one block per stream gains nothing.
+
+XZ_INDEX_MIN = 8 << 20          # smaller files decompress quickly enough without one
+XZ_RECORDS_MAX = 1 << 20        # blocks taken from one file's indexes
+XZ_INDEX_BYTES_MAX = 32 << 20   # bytes of one stream's index read (a record is 2 to 18 bytes)
+XZ_KEEP = 2                     # blocks kept open, each with its decoder (up to the dictionary's size of memory)
+XZ_MAGIC = b"\xfd7zXZ\x00"
+
+
+def _xz_number(data: bytes, at: int) -> tuple[int, int]:
+    """An xz multibyte integer at `at`: (value, the offset after it). ValueError if it is cut short, longer than
+    nine bytes, or not in its shortest form (liblzma refuses those too)."""
+    value = 0
+    for i in range(9):
+        if at + i >= len(data):
+            raise ValueError("an xz index is cut short")
+        byte = data[at + i]
+        if i and byte == 0:
+            raise ValueError("an xz index number is not in its shortest form")
+        value |= (byte & 0x7F) << (7 * i)
+        if not byte & 0x80:
+            return value, at + i + 1
+    raise ValueError("an xz index number is too long")
+
+
+def _xz_encode(value: int) -> bytes:
+    out = bytearray()
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _xz_tail(header: bytes, unpadded: int, size: int) -> bytes:
+    """The index and footer of a stream of one block, with `header`'s flags."""
+    import struct
+
+    flags = header[6:8]
+    index = b"\x00\x01" + _xz_encode(unpadded) + _xz_encode(size)
+    index += b"\x00" * (-len(index) % 4)
+    index += struct.pack("<I", zlib.crc32(index))
+    backward = struct.pack("<I", len(index) // 4 - 1)
+    return index + struct.pack("<I", zlib.crc32(backward + flags)) + backward + flags + b"YZ"
+
+
+class _Spliced(io.RawIOBase):
+    """`prefix`, then `length` bytes of `parent` from `start`, then `suffix`, read as one file. A remote parent's
+    prefetch is passed on for the middle part."""
+
+    def __init__(self, prefix: bytes, parent, start: int, length: int, suffix: bytes):
+        self.prefix, self.parent, self.start, self.length, self.suffix = prefix, parent, start, length, suffix
+        self.total = len(prefix) + length + len(suffix)
+        self.pos = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.total, offset, whence)
+        return self.pos
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.total - self.pos
+        n = max(0, min(n, self.total - self.pos))
+        out, middle = [], len(self.prefix)
+        while n > 0:
+            if self.pos < middle:
+                piece = self.prefix[self.pos:self.pos + n]
+            elif self.pos < middle + self.length:
+                self.parent.seek(self.start + self.pos - middle)
+                piece = self.parent.read(min(n, middle + self.length - self.pos))
+                if not piece:
+                    break
+            else:
+                at = self.pos - middle - self.length
+                piece = self.suffix[at:at + n]
+            out.append(piece)
+            self.pos += len(piece)
+            n -= len(piece)
+        return b"".join(out)
+
+    def prefetch_ranges(self, ranges) -> None:
+        root, base = root_of(self.parent)
+        prefetch = getattr(root, "prefetch_ranges", None)
+        if prefetch is None:
+            return
+        middle, wanted = len(self.prefix), []
+        for offset, count in ranges:
+            lo, hi = max(offset, middle), min(offset + count, middle + self.length)
+            if hi > lo:
+                wanted.append((base + self.start + lo - middle, hi - lo))
+        if wanted:
+            prefetch(wanted)
+
+
+class IndexedXz(io.RawIOBase):
+    """An xz file (one stream or several, with stream padding) read by its blocks, placed by the streams' own
+    indexes. A file whose indexes cannot be read that way (cut short, damaged, data after the last stream) is read
+    by the one-pass reader instead, which says what is wrong with it as it always did."""
+
+    def __init__(self, fh):
+        self.fh = fh
+        fh.seek(0, io.SEEK_END)
+        self.packed = fh.tell()
+        self.blocks: list[tuple] | None = None    # (start, padded, unpadded, size, offset, stream header)
+        self._offsets: list[int] = []
+        self._streams: list[int] = []
+        self._size = 0
+        self._plain = None
+        self._open: OrderedDict[int, Decompressed] = OrderedDict()
+        self.pos = 0
+
+    def _read(self, at: int, count: int) -> bytes:
+        self.fh.seek(at)
+        data = self.fh.read(count)
+        if len(data) != count:
+            raise ValueError("an xz file is shorter than its indexes say")
+        return data
+
+    def _build(self) -> None:
+        import struct
+
+        streams, blocks, at = [], [], self.packed
+        while at > 0:
+            while at > 0:                                   # stream padding: zero bytes, a multiple of four
+                piece = self._read(max(0, at - (64 << 10)), min(at, 64 << 10))
+                kept = len(piece.rstrip(b"\x00"))
+                at -= len(piece) - kept
+                if kept:
+                    break
+            if at % 4 or at < 12 + 12:
+                raise ValueError("not a whole xz stream at the end")
+            footer = self._read(at - 12, 12)
+            if footer[10:] != b"YZ" or struct.unpack("<I", footer[:4])[0] != zlib.crc32(footer[4:10]):
+                raise ValueError("no xz stream footer at the end")
+            size = (struct.unpack("<I", footer[4:8])[0] + 1) * 4
+            flags = footer[8:10]
+            index_at = at - 12 - size
+            if size > XZ_INDEX_BYTES_MAX or index_at < 12:
+                raise ValueError("an xz index out of bounds")
+            index = self._read(index_at, size)
+            if index[0] != 0 or struct.unpack("<I", index[-4:])[0] != zlib.crc32(index[:-4]):
+                raise ValueError("an xz index fails its check")
+            count, pos = _xz_number(index, 1)
+            if count + len(blocks) > XZ_RECORDS_MAX:
+                raise ValueError("more xz blocks than cdexp indexes")
+            records = []
+            for _ in range(count):
+                unpadded, pos = _xz_number(index, pos)
+                plain, pos = _xz_number(index, pos)
+                if unpadded < 5:
+                    raise ValueError("an xz index record too small for a block")
+                records.append((unpadded, plain))
+            if pos > len(index) - 4 or index[pos:-4].strip(b"\x00") or (len(index) - 4 - pos) > 3:
+                raise ValueError("an xz index's padding is not zeros")
+            start = index_at - sum(-(-u // 4) * 4 for u, _ in records)
+            header_at = start - 12
+            if header_at < 0:
+                raise ValueError("an xz stream's blocks start before the file")
+            header = self._read(header_at, 12)
+            if header[:6] != XZ_MAGIC or header[6:8] != flags or \
+                    struct.unpack("<I", header[8:12])[0] != zlib.crc32(header[6:8]):
+                raise ValueError("an xz stream header does not match its footer")
+            placed = []
+            for unpadded, plain in records:
+                padded = -(-unpadded // 4) * 4
+                placed.append((start, padded, unpadded, plain, header))
+                start += padded
+            blocks[:0] = placed
+            streams.insert(0, header_at)
+            at = header_at
+        if not streams:
+            raise ValueError("no xz stream")
+        table, total = [], 0
+        for start, padded, unpadded, plain, header in blocks:
+            if plain:
+                table.append((start, padded, unpadded, plain, total, header))
+                total += plain
+        self.blocks, self._streams, self._size = table, streams, total
+        self._offsets = [b[4] for b in table]
+
+    def _index(self) -> list | None:
+        if self.blocks is None and self._plain is None:
+            try:
+                self._build()
+            except ValueError:
+                self.blocks = None
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["xz"], multi="xz")
+        return self.blocks
+
+    @property
+    def size(self) -> int:
+        return self._plain.size if self._index() is None else self._size
+
+    @property
+    def members(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.members
+        return len(self._streams)
+
+    @property
+    def trailing(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.trailing
+        return 0
+
+    @property
+    def _starts(self):
+        """The offsets where a stream begins (the archive check reads their flags: one made with --check=none)."""
+        return self._plain._starts if self._index() is None else set(self._streams)
+
+    def listed(self) -> None:
+        self._index()
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.size if whence == io.SEEK_END else None, offset, whence)
+        return self.pos
+
+    def _block(self, number: int) -> Decompressed:
+        dec = self._open.get(number)
+        if dec is not None:
+            self._open.move_to_end(number)
+            return dec
+        start, padded, unpadded, plain, _, header = self.blocks[number]
+        one = _Spliced(header, self.fh, start, padded, _xz_tail(header, unpadded, plain))
+        dec = self._open[number] = Decompressed(one, 0, None, FACTORIES["xz"])
+        while len(self._open) > XZ_KEEP:
+            self._open.popitem(last=False)
+        return dec
+
+    def read(self, n=-1):
+        from bisect import bisect_right
+
+        blocks = self._index()
+        if blocks is None:
+            self._plain.seek(self.pos)
+            data = self._plain.read(n)
+            self.pos += len(data)
+            return data
+        if n is None or n < 0:
+            n = max(0, self._size - self.pos)
+        out, want = [], min(n, max(0, self._size - self.pos))
+        while want > 0:
+            number = bisect_right(self._offsets, self.pos) - 1
+            _, _, _, plain, offset, _ = blocks[number]
+            dec = self._block(number)
+            dec.seek(self.pos - offset)
+            piece = dec.read(min(want, offset + plain - self.pos))
+            if not piece:
+                raise ArchiveError("corrupt compressed data: an xz block ends before the size its index gives")
+            out.append(piece)
+            self.pos += len(piece)
+            want -= len(piece)
+            if self.pos == offset + plain and dec.read(1):
+                # read to the size the index gives: the block must end there, its check and sizes then hold
+                raise ArchiveError("corrupt compressed data: an xz block holds more than its index says")
         return b"".join(out)
 
     def readinto(self, buffer):
