@@ -247,3 +247,64 @@ def test_a_time_keeps_its_nanoseconds_and_no_birth_time_stays_none(name, monkeyp
     got = {e.path: e for e in UfsFS(io.BytesIO(_image(name))).entries()}
     assert got["/hello.txt"].mtime == when
     assert got["/hello.txt"].btime is None
+
+
+class _RemoteLike(io.BytesIO):
+    """A disk that records what is prefetched and, once `watching`, every read: as a remote disk, but local."""
+
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.prefetched: list[tuple[int, int]] = []
+        self.reads: list[tuple[int, int]] = []
+        self.watching = False
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        self.prefetched += ranges
+        return len(ranges)
+
+    def read(self, size=-1):
+        at = self.tell()
+        data = super().read(size)
+        if self.watching and data:
+            self.reads.append((at, len(data)))
+        return data
+
+
+@pytest.mark.parametrize("name", ["ufs1-groups", "ufs2-groups"])
+def test_planner_prefetches_every_inode_and_directory_the_walk_reads(name):
+    """planners.ufs_metadata fetches, before the walk, the inode blocks in use and every directory's blocks, in
+    each cylinder group (the images have two, both holding inodes and folders): the walk then reads nothing it did
+    not fetch, which over a remote disk is a round trip each, with read-ahead of the files' data around it. The
+    volume is a window 1 MiB into the disk, as a partition is."""
+    from cdexp.disk import SubFile
+
+    image = _image(name)
+    disk = _RemoteLike(b"\0" * (1 << 20) + image)
+    fs = UfsFS(SubFile(disk, 1 << 20, len(image)))
+    assert fs.fs.sb.fs_ncg == 2
+    fetched = sorted(disk.prefetched)
+    disk.watching = True
+    entries = fs.entries()
+    assert len(entries) == 40 * 32 and not fs.problems
+    assert {entry.ref // fs.fs.sb.fs_ipg for entry in entries} == {0, 1}
+
+    def covered(at: int, length: int) -> bool:
+        return any(start <= at and at + length <= start + size for start, size in fetched)
+
+    missed = [(at, length) for at, length in disk.reads if not covered(at, length)]
+    assert disk.reads and not missed, f"{len(missed)} of {len(disk.reads)} reads not prefetched, e.g. {missed[:3]}"
+    assert sum(size for _, size in fetched) < len(image) // 4      # the metadata, not the files' data
+
+
+def test_planner_bounds_a_crafted_superblock():
+    """A superblock claiming more cylinder groups than the planner considers is left to the walk: nothing is
+    fetched, and the planner reads no group at all."""
+    from cdexp.planners import ufs_metadata
+
+    disk = _RemoteLike(_image("ufs2-groups"))
+    fs = UfsFS(disk)
+    disk.prefetched.clear()
+    fs.fs.sb.fs_ncg = (1 << 20) + 1
+    disk.watching = True
+    assert ufs_metadata(fs.fs) == 0
+    assert disk.prefetched == [] and disk.reads == []

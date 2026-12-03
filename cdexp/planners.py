@@ -1,4 +1,4 @@
-"""Batched prefetch for the optical and Apple file systems, before their readers walk them.
+"""Batched prefetch for the optical, Apple and UFS file systems, before their readers walk them.
 
 pycdlib (ISO 9660, Joliet, Rock Ridge) reads every directory one after another when an image opens, and libfshfs
 reads the HFS+ catalog node by node. Each read of a region not yet cached is a round trip, so on a remote image
@@ -12,6 +12,7 @@ it in parallel batches first:
   is in its own "." record).
 - HFS+: the volume header gives the extents of the catalog, extents overflow and attributes files.
 - APFS: the object map, then the volume's file system tree, one B-tree level per batch.
+- UFS1/UFS2: the inodes in use (from each cylinder group's bitmap) and the directories' blocks.
 
 A planner only fetches; a failure in it costs nothing but the time saved.
 """
@@ -218,3 +219,106 @@ def hfs_metadata(fh) -> int:
             more += [(start * block, count * block) for start, count in (extents or [])[len(fork[1]):]]
     _fetch(fh, more)
     return sum(length for _, length in ranges + more)
+
+
+_UFS_MAX_BYTES = 256 << 20    # of metadata fetched: past that, the walk reads the rest itself
+_UFS_MAX_GROUPS = 1 << 20     # cylinder groups considered; a crafted superblock could claim billions
+_UFS_MAX_INODES = 1 << 22    # inodes in use looked at; past that, the walk reads the rest itself
+_UFS_MAX_DIRECTORY = 64 << 20 # a directory larger than this (a crafted size) is left to the walk
+_UFS_DEV_BSIZE = 512
+
+
+def ufs_metadata(fs) -> int:
+    """Prefetch a UFS1/UFS2 volume's inodes in use and its directories' blocks, in four parallel batches, before
+    the walk: dissect.ffs reads each inode and each directory block as it is met, and those are scattered among the
+    files' data across the cylinder groups, so over a remote disk each is a round trip with read-ahead of file data
+    around it (measured on a 128 MiB image of 4,800 files: 60 MiB read in 76 requests without this).
+
+    1. the cylinder group summary (`fs_csaddr`), whose free-inode count per group says which groups hold inodes;
+    2. the inode bitmap of each such group (the cylinder group header up to the end of its `cg_iusedoff` bitmap);
+    3. the inode blocks holding inodes marked in use;
+    4. the blocks of every directory among them (through dissect.ffs's own data runs).
+
+    `fs` is an opened dissect.ffs FFS. Every count and offset comes from the image: each is bounded, and a failure
+    costs only the time saved. Returns the bytes asked for."""
+    from dissect.ffs import ffs as _ffs
+
+    sb, fh = fs.sb, fs.fh
+    ncg, ipg, inopb, fsize = sb.fs_ncg, sb.fs_ipg, sb.fs_inopb, sb.fs_fsize
+    if not (0 < ncg <= _UFS_MAX_GROUPS and 0 < ipg and 0 < inopb and 512 <= fsize <= 65536):
+        return 0
+    budget = _UFS_MAX_BYTES
+    asked = 0
+
+    def fetch(ranges) -> list[bool]:
+        """Fetch the ranges that fit the budget; says which did."""
+        nonlocal budget, asked
+        kept, fits = [], []
+        for offset, length in ranges:
+            fits.append(0 < length <= budget)
+            if fits[-1]:
+                budget -= length
+                kept.append((offset, length))
+        _fetch(fh, kept)
+        asked += sum(length for _, length in kept)
+        return fits
+
+    def frag(number: int) -> int:
+        return _ffs.fsbtodb(fs, number) * _UFS_DEV_BSIZE
+
+    # 1. which groups hold inodes (struct csum: cs_ndir, cs_nbfree, cs_nifree, cs_nffree, 4 bytes each)
+    groups = range(ncg)
+    if 16 * ncg <= sb.fs_cssize <= 64 << 20:
+        fetch([(frag(sb.fs_csaddr), 16 * ncg)])
+        fh.seek(frag(sb.fs_csaddr))
+        summary = fh.read(16 * ncg)
+        if len(summary) == 16 * ncg:
+            groups = [c for c in range(ncg) if struct.unpack_from("<i", summary, 16 * c + 8)[0] < ipg]
+    # 2. their inode bitmaps: the bitmap's place in a header is the same in every group (from group 0's)
+    first = fs.cylinder_group(0).cg
+    bitmap = (ipg + 7) // 8
+    if not 0 < first.cg_iusedoff <= sb.fs_cgsize:
+        return asked
+    header = first.cg_iusedoff + bitmap
+    fetched = fetch([(frag(_ffs.cgtod(fs, c)), header) for c in groups])
+    # 3. the inode blocks holding inodes in use, from the bitmaps just fetched (one not fetched is not read here)
+    block_bytes = inopb * fs.inode_size
+    blocks, held = [], []   # an inode block's range, and the inodes in use it holds
+    count = 0
+    for c in (c for c, fits in zip(groups, fetched) if fits):
+        if count >= _UFS_MAX_INODES:
+            break
+        fh.seek(frag(_ffs.cgtod(fs, c)) + first.cg_iusedoff)
+        bits = fh.read(bitmap)
+        table = frag(_ffs.cgimin(fs, c))
+        last = -1
+        for byte_at, byte in enumerate(bits):
+            if not byte:
+                continue
+            for bit in range(8):
+                index = byte_at * 8 + bit
+                if byte & (1 << bit) and index < ipg:
+                    if index // inopb != last:
+                        last = index // inopb
+                        blocks.append((table + last * block_bytes, block_bytes))
+                        held.append([])
+                    held[-1].append(c * ipg + index)
+                    count += 1
+    used = [inum for fits, inums in zip(fetch(blocks), held) if fits for inum in inums]
+    # 4. the directories' blocks (a directory's mode is the first 2 bytes of its inode, UFS1 and UFS2 alike)
+    runs = []
+    for inum in used:
+        if inum < 2:   # 0 and 1 are never files (1 was the bad-blocks inode)
+            continue
+        fh.seek(frag(_ffs.ino_to_fsba(fs, inum)) + _ffs.ino_to_fsbo(fs, inum) * fs.inode_size)
+        mode = fh.read(2)
+        if len(mode) < 2 or struct.unpack("<H", mode)[0] & 0o170000 != 0o040000:
+            continue
+        node = fs.inode(inum)
+        if not 0 < (node.size or 0) <= _UFS_MAX_DIRECTORY:
+            continue
+        for start, count in node.dataruns():
+            if start is not None and count:
+                runs.append((frag(start), count * fsize))
+    fetch(runs)
+    return asked

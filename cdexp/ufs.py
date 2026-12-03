@@ -83,6 +83,12 @@ class UfsFS:
         try:
             fh.seek(0)
             self.fs = FFS(fh)
+            try:   # the inodes in use and the directories' blocks in parallel batches, before the walk (planners.py)
+                from .planners import ufs_metadata
+
+                ufs_metadata(self.fs)
+            except Exception:
+                pass
             self.run_unit = self.fs.fragment_size   # files.open_entry: runs in fragments from the volume's start
             root = self.fs.root
             self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_time(root, "btime"),

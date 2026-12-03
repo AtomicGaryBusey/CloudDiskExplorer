@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### UFS: inodes and folders prefetched before the walk (2026-12-03)
+- A UFS1/UFS2 volume on a remote disk now fetches its inodes in use and its folders' blocks in four parallel
+  batches before listing it (`planners.ufs_metadata`), from the cylinder group summary and each group's inode
+  bitmap. Indexing a 128 MiB image of 4,800 files with 50 ms per request: 4.1 s and 60.2 MiB before, 0.2 s and
+  7.6 MiB now. Bounded against a crafted superblock (groups, inodes, folder sizes, 256 MiB in all).
+
 ### Python 3.14: dissect's read size pinned, and Zstandard's own errors caught (2026-12-03)
 - Python 3.14 raised `io.DEFAULT_BUFFER_SIZE` from 8 KiB to 128 KiB, and dissect.util reads in blocks of it: on
   3.14 one damaged 32 KiB EWF chunk hid every file in its 128 KiB window (a floppy's whole folder), and the

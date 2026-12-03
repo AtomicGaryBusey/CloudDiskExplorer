@@ -1047,8 +1047,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
 - **UFS/FFS (UFS1/UFS2)** — **done 2026-10-29** (`cdexp/ufs.py`, through `dissect.ffs`; `tests/test_ufs.py`,
   `tests/fixtures/make-ufs.sh`). Reads UFS1 and UFS2 (files, folders, symlinks, times incl. the UFS2 birth time,
   ownership), with the same crafted-image hardening as the other readers. Fixtures are built offline from a
-  directory tree by NetBSD's `makefs` (which Debian packages) — no mount, no FreeBSD VM needed. Still open: no
-  prefetch planner (per-block reads over a ranged remote disk).
+  directory tree by NetBSD's `makefs` (which Debian packages) — no mount, no FreeBSD VM needed. Prefetch planner
+  done 2026-12-03 (`planners.ufs_metadata`; see the planners section).
 - **Volume-layer verification pass** — **done 2026-10-29**: the handled-vs-not matrix is
   [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md). cdexp assembles MBR/GPT/APM/BSD
   partitions, single-PV LVM (linear, striped, mirrored), Storage Spaces simple/mirror, and VSS; it does **not**
@@ -1489,6 +1489,11 @@ Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). APFS done 2026-10
 tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-17)). Rock Ridge continuation
 areas (CE): measured 2026-10-17 and not needed, since xorriso and genisoimage both put them right after the
 directories, where the read-ahead already has them ([benchmarks](docs/benchmarks.md#rock-ridge-continuation-areas-2026-10-17)).
+UFS1/UFS2 done 2026-12-03 (the owner's pick that day): indexing a 128 MiB UFS2 image of 4,800 files over HTTP with
+50 ms per request took 4.1 s and 60.2 MiB (76 requests) without it, 0.2 s and 7.6 MiB (71, mostly in parallel) with
+it: inodes and directory blocks lie among the files' data in each cylinder group, so each read fetched 1 MiB of file
+data around it. SquashFS measured the same day and not built (its metadata is contiguous). VMFS: still open, with
+no image to measure on (no tool here builds a VMFS datastore).
 
 ## Research
 
