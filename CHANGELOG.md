@@ -8,6 +8,8 @@
   the end); every read crossing a chunk of a RAID4/5/6/10 gave back too much, from the wrong places (a 700,000-byte
   file came out 3,649,120 bytes); and `info` and `cat` stopped on any array. Every file now reads as Linux reads it.
   The first two are dissect.volume's, worked around in cdexp.
+- A RAID4/5/6 array with one member missing (a seized or failed disk) is read: the missing member's chunks are
+  rebuilt from parity, and `info` says so. Before, it stopped on a KeyError, or listed folders as unreadable.
 
 ### Btrfs: files inside subvolumes listed (2026-12-03)
 - The listing stopped at every subvolume: each numbers its own inodes from 256, and cdexp took a subvolume's root

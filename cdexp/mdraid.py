@@ -131,7 +131,9 @@ class MdDisk(io.RawIOBase):
 
     def describe(self) -> str:
         kind = _LEVEL_NAMES.get(self.level, f"level {self.level}")
-        return f"Linux MD RAID array {self.name!r} ({kind}, {self.present} of {self.total} members present)"
+        rebuilt = "; a missing member's data rebuilt from parity" if self.level in (4, 5, 6) and \
+            self.present == self.total - 1 else ""
+        return f"Linux MD RAID array {self.name!r} ({kind}, {self.present} of {self.total} members present{rebuilt})"
 
 
 # dissect.volume's RAID4/5/6 and RAID10 streams read `length` (all that is still wanted) from each member where
@@ -145,17 +147,39 @@ def _raid456_read(self, offset: int, length: int) -> bytes:
     result = []
     stripe_size = self.virtual_disk.stripe_size
     while length:
-        stripe, offset_in_stripe, dd_idx, _, _, _ = self._get_stripe_read_info(offset)
-        dd_start, dd_dev = self.disk_map[dd_idx]
+        stripe, offset_in_stripe, dd_idx, _, qd_idx, _ = self._get_stripe_read_info(offset)
         read_length = min(length, stripe_size - offset_in_stripe)
-        dd_dev.fh.seek(dd_dev.offset + dd_start + stripe * stripe_size + offset_in_stripe)
-        piece = dd_dev.fh.read(read_length)
+        at = stripe * stripe_size + offset_in_stripe
+        if dd_idx in self.disk_map:
+            dd_start, dd_dev = self.disk_map[dd_idx]
+            dd_dev.fh.seek(dd_dev.offset + dd_start + at)
+            piece = dd_dev.fh.read(read_length)
+        else:
+            piece = _rebuilt(self, dd_idx, qd_idx, at, read_length)
         result.append(piece)
         if len(piece) < read_length:
             break                       # a member shorter than the array says: no more to give
         length -= read_length
         offset += read_length
     return b"".join(result)
+
+
+def _rebuilt(self, missing: int, qd_idx, at: int, length: int) -> bytes:
+    """A missing member's chunk, rebuilt as mdadm would: the XOR of the same place on every other member, the P
+    parity among them (Q, on RAID6, left out). One missing member only: two cannot be rebuilt this way."""
+    others = [i for i in range(self.virtual_disk.num_disks) if i not in (missing, qd_idx)]
+    absent = [i for i in others if i not in self.disk_map]
+    if absent:
+        raise MdError(f"members {missing} and {absent[0]} are both missing: their data cannot be rebuilt from parity")
+    value = 0
+    for i in others:
+        start, dev = self.disk_map[i]
+        dev.fh.seek(dev.offset + start + at)
+        chunk = dev.fh.read(length)
+        if len(chunk) < length:
+            raise MdError(f"member {i} ends before the stripe that rebuilds member {missing}")
+        value ^= int.from_bytes(chunk, "little")
+    return value.to_bytes(length, "little")
 
 
 def _raid10_read(self, offset: int, length: int) -> bytes:

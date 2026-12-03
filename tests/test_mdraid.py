@@ -181,3 +181,27 @@ def test_a_read_across_chunks_of_a_raid5_gives_what_was_asked(env):
     finally:
         for handle in handles:
             handle.close()
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2])
+def test_a_raid5_missing_a_member_is_rebuilt_from_parity(env, capsys, missing):
+    """A seized or failed disk often leaves an array a member short. dissect.volume has no reconstruction (cdexp
+    stopped on a KeyError, or listed folders as unreadable); cdexp rebuilds the missing member's chunks as the XOR of
+    the others', parity included: with any one member missing, every file reads as Linux read it, and `info` says
+    the data was rebuilt."""
+    import hashlib
+
+    spec = _fs_spec(env, "raid5", [n for n in range(3) if n != missing])
+    cli.main(["info", spec])
+    assert "2 of 3 members present; a missing member's data rebuilt from parity" in capsys.readouterr().out
+    out = env / "out"
+    cli.main(["cp", spec, "/", "-r", "-o", str(out)])
+    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
+    assert got == _linux_read()
+
+
+def test_two_members_missing_are_said_not_guessed(env):
+    """Parity rebuilds one member, not two: an array two members short is refused when opened, saying so."""
+    with pytest.raises(SystemExit, match="Missing disks"):
+        cli.open_any(_fs_spec(env, "raid5", [0]))

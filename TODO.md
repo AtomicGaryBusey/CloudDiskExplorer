@@ -1088,8 +1088,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     as Linux reads it. They found three faults: a RAID4/5/6/10 array sized as one member (dissect.volume), every
     read crossing a chunk of a RAID4/5/6/10 giving back too much from the wrong places (dissect.volume), and
     `info` and `cat` stopping on any array (MdDisk lacked stats, allocated and prefetch_ranges): all fixed in
-    cdexp.) Still open: a RAID4/5/6 with a member missing is not read (dissect.volume has no reconstruction from
-    parity; cdexp stops on a KeyError, or, without the parity's member, lists folders as unreadable).
+    cdexp.) (Done the same day: a RAID4/5/6 with one member missing is read, its chunks rebuilt from parity as
+    the XOR of the others'; with any of the RAID5's members missing, every file reads as Linux read it. Two missing
+    are refused when opened.) Still open: RAID6 with two members missing (Q's Reed-Solomon), not tested.
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
     parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
