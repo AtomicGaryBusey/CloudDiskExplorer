@@ -481,14 +481,17 @@ def test_a_checksum_list_with_a_duplicate_backslash_or_drive_path_is_refused(tmp
     assert sum(p.startswith("not a checksum line") for p in problems) == 3
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
 def test_a_listed_symbolic_link_is_refused_even_when_its_target_matches(tmp_path):
+    import portable
+
     outside = tmp_path / "outside"
     outside.write_text("synthetic")
     folder = tmp_path / "bundle"
     (folder / "sub").mkdir(parents=True)
-    (folder / "link").symlink_to(outside)
-    (folder / "dir").symlink_to(folder / "sub")
+    # skipped only where Windows refuses a link to a file (no Developer Mode): it was skipped on every Windows
+    # machine, the one with Developer Mode on included (Windows 11 ARM64, 2026-12-03)
+    portable.symlink(folder / "link", outside)
+    portable.symlink(folder / "dir", folder / "sub", directory=True)
     (folder / "sub" / "f").write_text("f")
     (folder / R.SUMS).write_text(f"{R.sha256(outside)}  link\n{R.sha256(folder / 'sub' / 'f')}  dir/f\n"
                                  f"{R.sha256(folder / 'sub' / 'f')}  sub/f\n")
