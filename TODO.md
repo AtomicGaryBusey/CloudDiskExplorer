@@ -1022,10 +1022,12 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   - **Other subvolumes and snapshots.** dissect.btrfs's `subvolumes` yields only the FS_TREE, so snapshots (prior
     states, deleted data) are not enumerated. Walking the Btrfs ROOT_TREE to list every subvolume and present each as
     its own volume (the APFS-container pattern, `btrfs:ID` trees) is the next step.
-  - **Compressed extents** (zlib, LZO, Zstandard): decoded by dissect.btrfs when its backend is present, but untested
-    here — the `--rootdir` fixture is uncompressed because Docker Desktop's kernel has no btrfs to mount. A compressed
-    (and multi-subvolume/snapshot) fixture needs a btrfs-capable kernel, e.g. the QEMU-in-Docker route `make-erofs.sh`
-    uses. Zstandard also needs dissect.btrfs's optional backend (the same `backports`/3.14 module absent on 3.13).
+  - (Done 2026-12-03.) **Compressed extents** (zlib, LZO, Zstandard): fixtures from `mkfs.btrfs --rootdir --compress`
+    (btrfs-progs 6.14, Debian 13: no mount needed), every file read back. Zstandard was not read at all on Python
+    3.13 (dissect.btrfs needs backports.zstd there), and zlib and Zstandard extents were decoded with no bound: cdexp
+    decodes both itself, to at most 128 KiB (BTRFS_MAX_UNCOMPRESSED). Subvolumes: `mkfs.btrfs --subvol` makes them
+    offline too (rw and ro), so listing every subvolume can be tested without a btrfs kernel; snapshots proper still
+    need one.
   - No prefetch planner yet (per-block reads over a ranged remote disk); and deleted-file recovery (old CoW trees) is
     a separate effort.
 - **SquashFS** — **done 2026-10-29** (`cdexp/squashfs.py`, through `dissect.squashfs`; `tests/test_squashfs.py`,

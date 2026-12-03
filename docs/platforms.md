@@ -129,6 +129,7 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 |---|---|---|
 | Python's `tarfile` from 3.13.6 and 3.12.12 | a header with a negative size ends the listing silently instead of looping; cdexp names it either way | handled (`archive/tar.py`) |
 | Python 3.14's `io.DEFAULT_BUFFER_SIZE` (128 KiB, 8 KiB before) | dissect.util reads in blocks of it: one damaged EWF chunk then hid every file in its 128 KiB window, and dissect.evidence read past an image's last segment | handled: cdexp sets `DISSECT_STREAM_BUFFER_SIZE` to 8192 before dissect is imported, unless set (found on Linux ARM64, 3.14.6; the 7 failures pass there at ed477067, with the variable unset) |
+| Btrfs Zstandard extents before Python 3.14 | dissect.btrfs decodes them only with 3.14's `compression.zstd` or `backports.zstd`, so on 3.13 such a file was not read | handled: cdexp decodes them through `zstdframe` (3.14's module, else `zstandard`), on every Python |
 | Python 3.14's `compression.zstd` | its `ZstdError` derives from `Exception` alone, so a corrupt `.zst` escaped as it | handled: caught as a corrupt archive (found on Linux ARM64, 3.14.6; both failures pass there at ed477067) |
 | `time.tzset` | not on Windows; zone-dependent behaviour is tested in a child process with `TZ` set (POSIX form, which Windows' C runtime also reads) | handled in tests |
 | The `[apple]` extra (`lzfse`, `libfshfs-python`, `dissect.apfs`) | native wheels: check that each exists for every platform a release targets | open: check per release |

@@ -7,6 +7,8 @@ import functools
 import gzip
 import hashlib
 import io
+import tracemalloc
+import zlib
 from pathlib import Path
 
 import pytest
@@ -266,3 +268,50 @@ def test_a_time_keeps_its_nanoseconds(monkeypatch):
     monkeypatch.setattr(d.INode, "mtime_ns", property(lambda self: when))
     got = {e.path: e for e in BtrfsFS(io.BytesIO(_image())).entries()}
     assert got["/hello.txt"].mtime == when
+
+
+@pytest.mark.parametrize(("algo", "kind"), [("zlib", 1), ("lzo", 2), ("zstd", 3)])
+def test_compressed_files_read_back(algo, kind):
+    """The same tree with every file compressed (mkfs.btrfs --compress, btrfs-progs 6.14): big.bin in compressed
+    extents, repeat.txt inline and compressed. Zstandard is read on Python 3.13 too, where dissect.btrfs alone needs
+    backports.zstd."""
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / f"btrfs-{algo}.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems
+    for path, (what, *rest) in _manifest().items():
+        if what == "file":
+            size, digest = rest
+            assert hashlib.sha256(fs.open(got[path]).read()).hexdigest() == digest, (algo, path)
+    assert fs.open(got["/repeat.txt"]).read() == b"the quick brown fox jumps over the lazy dog\n" * 60
+    stream = fs.open(got["/big.bin"])
+    assert {extent.compression for extent in stream._inner.extents} == {kind}      # really compressed
+    stream.seek(300_007)
+    assert stream.read(70_000) == (bytes(range(256)) * 4096)[300_007:370_007]       # across extents
+
+
+@pytest.mark.parametrize("algo", ["zlib", "zstd"])
+def test_a_compressed_extent_is_decoded_no_further_than_btrfs_stores(algo):
+    """An extent decoding to more than 128 KiB (BTRFS_MAX_UNCOMPRESSED) is a crafted or damaged one: refused, and
+    never decoded whole (a few MiB of zeros can say gigabytes). 128 KiB itself decodes."""
+    from dissect.btrfs import btrfs as btrfs_module, stream as stream_module
+
+    from cdexp import btrfs as cdexp_btrfs
+
+    def pack(data: bytes) -> bytes:
+        if algo == "zlib":
+            return zlib.compress(data)
+        import zstandard
+        return zstandard.ZstdCompressor().compress(data)
+
+    kind = 1 if algo == "zlib" else 3
+    for decode in (stream_module.decode_extent, btrfs_module.decode_extent):
+        assert decode(pack(b"a" * cdexp_btrfs.MAX_EXTENT_BYTES), kind, 0, 4096) == b"a" * cdexp_btrfs.MAX_EXTENT_BYTES
+        bomb = pack(b"\0" * (64 << 20))
+        tracemalloc.start()
+        try:
+            with pytest.raises(ValueError, match="more than 131072 bytes"):
+                decode(bomb, kind, 0, 4096)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 8 << 20, f"{peak} bytes at the peak: the extent was inflated whole"

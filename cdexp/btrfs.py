@@ -41,6 +41,46 @@ MAX_DEPTH = 256
 MAX_RUNS = 1_000_000          # runs of one file given for its place on the volume; past it, none
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
+# A compressed extent holds at most 128 KiB of a file (BTRFS_MAX_UNCOMPRESSED, fs/btrfs/compression.h), an inline one
+# less. dissect.btrfs decodes zlib and Zstandard extents with no bound (a crafted extent of a few MiB could make
+# gigabytes), and Zstandard only with Python 3.14's compression.zstd or backports.zstd: on 3.13 a Zstandard-compressed
+# file was not read at all. cdexp decodes both itself, no further than that bound, Zstandard through zstdframe (3.14's
+# module, else the zstandard package cdexp already uses); LZO stays dissect's (its output is bounded per segment).
+MAX_EXTENT_BYTES = 128 * 1024
+
+
+def _decode_extent(original):
+    def decode(buf: bytes, compression: int, encryption: int, sector_size: int) -> bytes:
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        if encryption or compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD):
+            return original(buf, compression, encryption, sector_size)
+        if compression == c_btrfs.BTRFS_COMPRESS_ZLIB:
+            engine = zlib.decompressobj()
+            out = engine.decompress(buf, MAX_EXTENT_BYTES + 1)
+        else:
+            from . import zstdframe
+
+            out = zstdframe.decompress(buf, MAX_EXTENT_BYTES + 1)
+        if len(out) > MAX_EXTENT_BYTES:
+            raise ValueError(f"a compressed extent decodes to more than {MAX_EXTENT_BYTES} bytes, more than Btrfs "
+                             f"stores in one: a damaged or crafted extent")
+        return out
+
+    decode.cdexp = True
+    return decode
+
+
+def _install_decoder() -> None:
+    from dissect.btrfs import btrfs as _btrfs_module, stream as _stream_module
+
+    for module in (_stream_module, _btrfs_module):
+        if not getattr(module.decode_extent, "cdexp", False):
+            module.decode_extent = _decode_extent(module.decode_extent)
+
+
+_install_decoder()
+
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
 # some metadata are compressed) and NotImplementedError for a feature it does not support; a partial failure lists
 # what it can rather than crashing.

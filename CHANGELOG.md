@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Btrfs: Zstandard-compressed files read on Python 3.13; compressed extents bounded (2026-12-03)
+- A Btrfs file compressed with Zstandard was not read on Python 3.13 (dissect.btrfs needs `backports.zstd`
+  there): cdexp now decodes it with the Zstandard decoder it already uses. zlib and Zstandard extents are decoded
+  to at most 128 KiB, the most Btrfs stores in one; a larger one is a crafted or damaged extent and is refused
+  instead of being inflated whole. New fixtures with zlib, LZO and Zstandard compression, every file read back.
+
 ### Case notes and bookmarks (2026-12-03)
 - `cdexp case note TEXT` adds the examiner's own note to the open case's examination record, and
   `cdexp case bookmark DISK PATH [--note TEXT] [--hash]` a bookmark of one entry: where it is (disk, volume, path,

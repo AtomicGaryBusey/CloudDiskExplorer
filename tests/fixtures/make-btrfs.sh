@@ -2,9 +2,9 @@
 # Build the Btrfs test fixture (cdexp/btrfs.py, read through dissect.btrfs). Needs Linux with btrfs-progs; run in a
 # Debian container, e.g.:
 #   docker run --rm --privileged -v "$PWD/tests/fixtures:/out" debian:12 bash /out/make-btrfs.sh
-# mkfs.btrfs --rootdir populates the image offline (no mount, no kernel btrfs), so it is a single, uncompressed
-# default subvolume. Compressed extents and extra subvolumes/snapshots need a mounted btrfs (a btrfs-capable kernel,
-# e.g. the QEMU route make-erofs.sh uses) and are a follow-up.
+# mkfs.btrfs --rootdir populates the image offline (no mount, no kernel btrfs). btrfs-progs 6.14 (Debian 13) also
+# compresses the files it copies (--compress), so the compressed fixtures are built here too: debian:trixie, e.g.
+#   docker run --rm -v "$PWD/tests/fixtures:/out" debian:trixie bash /out/make-btrfs.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update >/dev/null 2>&1
@@ -19,4 +19,11 @@ printf 'deep\n' > "$tree/dir/sub/deep.txt"
 ln -s hello.txt "$tree/link"
 mkfs.btrfs -f --rootdir "$tree" "$img" >/dev/null
 gzip -9 -n -c "$img" > /out/btrfs-plain.img.gz
-echo "built btrfs-plain.img.gz"
+# The same tree with every file compressed, one image per algorithm: big.bin in compressed extents of up to
+# 128 KiB, repeat.txt inline and compressed in its metadata leaf.
+python3 -c "open('$tree/repeat.txt','w').write('the quick brown fox jumps over the lazy dog\\n' * 60)"
+for algo in zlib lzo zstd; do
+    mkfs.btrfs -f --rootdir "$tree" --compress "$algo" "$img" >/dev/null
+    gzip -9 -n -c "$img" > "/out/btrfs-$algo.img.gz"
+done
+echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz and btrfs-zstd.img.gz"
