@@ -315,3 +315,18 @@ def test_a_compressed_extent_is_decoded_no_further_than_btrfs_stores(algo):
         finally:
             tracemalloc.stop()
         assert peak < 8 << 20, f"{peak} bytes at the peak: the extent was inflated whole"
+
+
+def test_files_in_subvolumes_are_listed():
+    """Each subvolume numbers its own inodes, its root being 256 in every one. The walk took a subvolume's root for
+    a directory already walked (the top level's 256) and listed nothing inside it, calling it a cycle: on a disk
+    laid out as Fedora's (root and home subvolumes), almost nothing showed. A read-only subvolume, as a snapshot
+    is, is read the same."""
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-subvols.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems
+    assert {p: fs.open(e).read() for p, e in got.items() if e.kind == "file"} == {
+        "/top.txt": b"top\n", "/home/a.txt": b"in home\n", "/home/docs/b.txt": b"home doc\n",
+        "/archive/old.txt": b"archived\n"}
+    assert got["/home"].kind == got["/archive"].kind == got["/home/docs"].kind == "dir"
+    assert len({e.ref for e in got.values()}) == len(got)

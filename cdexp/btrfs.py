@@ -88,6 +88,11 @@ _READ_ERRORS = (_DissectBtrfsError, NotImplementedError, OSError, ValueError, st
                 KeyError, zlib.error, lzma.LZMAError)
 
 
+def _walk_key(node) -> tuple:
+    """A directory as the walk knows it: its subvolume's object ID and its inode number."""
+    return getattr(getattr(node, "subvolume", None), "objectid", None), getattr(node, "inum", None)
+
+
 class BtrfsError(Exception):
     pass
 
@@ -169,7 +174,9 @@ class BtrfsFS:
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
-        walked: set[int] = {self._root_inode.inum}   # directory inode numbers entered, so a cycle is not re-followed
+        # directories entered, so a cycle is not re-followed: by subvolume and inode number, since each subvolume
+        # numbers its own inodes (its root is 256 in every one), and a subvolume is entered from a folder of another
+        walked: set[tuple] = {_walk_key(self._root_inode)}
         stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
         ref = 0
         while stack:
@@ -205,13 +212,14 @@ class BtrfsFS:
                     return out
                 if kind == "dir":
                     inum = getattr(child, "inum", None)
-                    if inum in walked:
+                    key = _walk_key(child)
+                    if key in walked:
                         self.problems.append(f"{path}: a directory (inode {inum}) already walked; listed but not "
                                              f"descended (a cycle in the image)")
                     elif depth >= MAX_DEPTH:
                         self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
                     else:
-                        walked.add(inum)
+                        walked.add(key)
                         stack.append((path, child, depth + 1))
         self._entries = out
         return out

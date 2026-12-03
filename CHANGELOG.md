@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Btrfs: files inside subvolumes listed (2026-12-03)
+- The listing stopped at every subvolume: each numbers its own inodes from 256, and cdexp took a subvolume's root
+  for a folder it had already walked ("a cycle in the image"), so nothing inside it was listed. On a disk laid out
+  as Fedora's, with `root` and `home` subvolumes, almost nothing showed. Folders are now told apart by subvolume and
+  inode, and every subvolume linked from a folder is listed, read-only ones (as snapshots are) included.
+
 ### Btrfs: Zstandard-compressed files read on Python 3.13; compressed extents bounded (2026-12-03)
 - A Btrfs file compressed with Zstandard was not read on Python 3.13 (dissect.btrfs needs `backports.zstd`
   there): cdexp now decodes it with the Zstandard decoder it already uses. zlib and Zstandard extents are decoded

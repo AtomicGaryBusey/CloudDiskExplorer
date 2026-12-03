@@ -26,4 +26,14 @@ for algo in zlib lzo zstd; do
     mkfs.btrfs -f --rootdir "$tree" --compress "$algo" "$img" >/dev/null
     gzip -9 -n -c "$img" > "/out/btrfs-$algo.img.gz"
 done
-echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz and btrfs-zstd.img.gz"
+# Subvolumes (mkfs.btrfs --subvol, offline too): /home a read-write one, /archive a read-only one, as a snapshot is.
+# Each numbers its own inodes, so its root is inode 256 like the top level's.
+sv=$(mktemp -d)
+printf 'top\n' > "$sv/top.txt"
+mkdir -p "$sv/home/docs" "$sv/archive"
+printf 'in home\n' > "$sv/home/a.txt"
+printf 'home doc\n' > "$sv/home/docs/b.txt"
+printf 'archived\n' > "$sv/archive/old.txt"
+mkfs.btrfs -f --rootdir "$sv" --subvol rw:home --subvol ro:archive "$img" >/dev/null
+gzip -9 -n -c "$img" > /out/btrfs-subvols.img.gz
+echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz, btrfs-zstd.img.gz and btrfs-subvols.img.gz"

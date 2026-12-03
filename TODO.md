@@ -1019,9 +1019,12 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   `tests/test_btrfs.py`, `tests/fixtures/make-btrfs.sh`). Adapts dissect.btrfs's default subvolume (FS_TREE) to the
   `_build_optical` reader interface, with the same crafted-image hardening as the SquashFS reader (reader-assigned
   refs, a directory-cycle guard, a depth cap). Still open, the forensically valuable parts:
-  - **Other subvolumes and snapshots.** dissect.btrfs's `subvolumes` yields only the FS_TREE, so snapshots (prior
-    states, deleted data) are not enumerated. Walking the Btrfs ROOT_TREE to list every subvolume and present each as
-    its own volume (the APFS-container pattern, `btrfs:ID` trees) is the next step.
+  - **Other subvolumes and snapshots.** (Done 2026-12-03: files inside subvolumes are listed. The walk had taken
+    each subvolume's root, inode 256 like the top level's, for a directory already walked, and listed nothing in it,
+    calling it a cycle; a disk laid out as Fedora's showed almost nothing. Fixture `btrfs-subvols.img.gz` from
+    `mkfs.btrfs --subvol`, a read-write and a read-only one.) Still open: subvolumes and snapshots that no folder
+    links (dissect.btrfs's `subvolumes()` walks the ROOT_REFs), and saying which folders are subvolumes and which
+    are read-only.
   - (Done 2026-12-03.) **Compressed extents** (zlib, LZO, Zstandard): fixtures from `mkfs.btrfs --rootdir --compress`
     (btrfs-progs 6.14, Debian 13: no mount needed), every file read back. Zstandard was not read at all on Python
     3.13 (dissect.btrfs needs backports.zstd there), and zlib and Zstandard extents were decoded with no bound: cdexp
