@@ -97,6 +97,9 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
   (the largest process UnRAR at 4 GB, for the RAR 7 fixture's dictionary); the Storage Spaces tests needed no
   splitting. The quick set also passed with a 111-character temporary folder and 240-character cache and
   configuration folders (LongPathsEnabled on).
+- A second whole run, at 1faca689 (2026-12-03, 67 minutes), with the xz and Zstandard readers: the suite 3,953
+  passed, 0 failed, 34 skipped, no file left open; validation the same as the first run's; the sweep 437 of 437.
+  Folder links ran as junctions (no Developer Mode), so only the four tests that link a file skipped for it.
 - `cdexp reproduce` (488b2004): two runs compared, 29 probes, the 6 expected differences (times of writing and
   path separators) and none unexpected; all 29 output hashes match macOS's. Under the rule that a file left open
   fails its test: no such failure (3,921 passed). Timings, idle: PBKDF2-SHA256 with a million rounds 0.29 s (ARM64
