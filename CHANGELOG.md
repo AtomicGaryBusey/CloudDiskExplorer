@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: cdexp starts in a process with no home folder (2026-12-03)
+- Started without `USERPROFILE` (a service, a scheduled task, a launcher with a minimal environment), cdexp stopped
+  with a traceback before reading its arguments, even with `CDEXP_CONFIG` and `CDEXP_CACHE` set. It now starts
+  when both are set, and otherwise says to set them. `GET /api/info`'s `home` is null in such a process.
+
 ### Archives: a running tool is looked at four times a second (2026-12-03)
 - An external tool's time was checked once a second, so a tool under a second past its time could end unseen. A
   test's tool did, about one run in six on Windows 11 x64; the test's tool now writes long past its time as well.

@@ -2184,7 +2184,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"version": __version__, "commit": about_commit, "build": build.stamp(),
                                         "find_limit": FIND_LIMIT,
                                         "ls_limit": LS_LIMIT,
-                                        "home": str(Path.home()), "about": as_json(), "features": FEATURES,
+                                        "home": str(cli.home_dir()) if cli.home_dir() is not None else None, "about": as_json(), "features": FEATURES,
                                         "optional_readers": optional.readers()})
             case ("GET", "case"):
                 # whether a case is open (cdexp case open, in a terminal): what this GUI does is recorded only then

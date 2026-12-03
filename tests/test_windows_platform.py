@@ -518,3 +518,24 @@ def test_a_folder_is_removed_past_read_only_files(tmp_path):
         if tree.exists():
             tree.chmod(stat.S_IRWXU)
     assert winpath.remove_tree(tmp_path / "not there") == []
+
+
+def test_cdexp_starts_without_a_home_folder_when_its_folders_are_named(tmp_path):
+    """On Windows a process started without USERPROFILE has no home (Path.home() raises): cdexp stopped with a
+    traceback before it read a single argument, though CDEXP_CONFIG and CDEXP_CACHE named both of its folders
+    (Windows 11 x64, 2026-12-03: a service, a scheduled task or a launcher with a minimal environment starts it so).
+    Here the home is taken away on any platform. Without the folders named, it says which variable to set."""
+    code = ("import pathlib, sys\n"
+            "def none(cls=None):\n    raise RuntimeError('Could not determine home directory.')\n"
+            "pathlib.Path.home = classmethod(none)\n"
+            "from cdexp import cli\n"
+            "sys.argv = ['cdexp', '--version']\n"
+            "cli.main()\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CDEXP_", "AZVHD_"))}
+    named = {**env, "CDEXP_CONFIG": str(tmp_path / "config"), "CDEXP_CACHE": str(tmp_path / "cache")}
+    done = subprocess.run([sys.executable, "-c", code], env=named, capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    assert done.stdout.strip()
+    bare = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8")
+    assert bare.returncode != 0 and "Traceback" not in bare.stderr
+    assert "CDEXP_CONFIG" in bare.stderr and "no home folder" in bare.stderr

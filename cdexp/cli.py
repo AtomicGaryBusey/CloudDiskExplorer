@@ -29,6 +29,17 @@ APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
 
 
+def home_dir() -> Path | None:
+    """The user's home folder, or None where there is none to find: on Windows a process started without
+    USERPROFILE (a service, a scheduled task, a launcher that passes a minimal environment), for which Path.home()
+    raises. cdexp started there stopped with a traceback even when both of its folders were named (Windows 11
+    x64, 2026-12-03)."""
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError):
+        return None
+
+
 def _app_dir(kind: str, env: str) -> Path:
     """~/.config or ~/.cache folder, unless CDEXP_<env> (or the older AZVHD_<env>) names one."""
     from .winpath import root       # a deep folder on Windows: in the form that takes long paths below it
@@ -36,7 +47,11 @@ def _app_dir(kind: str, env: str) -> Path:
     for name in (f"CDEXP_{env}", f"AZVHD_{env}"):
         if os.environ.get(name):
             return root(os.environ[name])
-    return root(Path.home() / f".{kind}" / APP_DIR)
+    home = home_dir()
+    if home is None:
+        raise SystemExit(f"cdexp: this process has no home folder (on Windows: USERPROFILE is not set), so there "
+                         f"is no default {kind} folder: name both folders with CDEXP_CONFIG and CDEXP_CACHE")
+    return root(home / f".{kind}" / APP_DIR)
 
 
 CACHE = _app_dir("cache", "CACHE")
@@ -127,7 +142,9 @@ def migrate_legacy_dirs() -> None:
     Saved sources that point at a SAS file ("@path") name the old folder, so they are rewritten too.
     Nothing happens when a folder was chosen with an environment variable or the new one exists.
     """
-    home = Path.home()
+    home = home_dir()
+    if home is None:
+        return                      # no home: both folders were named, and there is no old one to look for
     for kind, current in (("config", CONFIG), ("cache", CACHE)):
         legacy = home / f".{kind}" / LEGACY_DIR
         if current == home / f".{kind}" / APP_DIR and not current.exists() and legacy.is_dir():
