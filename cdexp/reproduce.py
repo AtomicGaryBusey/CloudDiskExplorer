@@ -72,6 +72,17 @@ PROBES: list[Probe] = [
     Probe("fat-orphans", ("fat-orphans", "--format", "json", "winorph.vhd")),
     Probe("ewf-info", ("info", "encase6-best.E01")),
     Probe("ewf-check", ("check-image", "encase6-best.E01")),
+    # analyses and volume metadata (2026-12-03): the outputs an examiner reports from, JSON where the command has it
+    Probe("ntfs-volinfo", ("volinfo", "ntfs.img")),
+    Probe("ntfs-check-volume", ("check-volume", "ntfs.img")),
+    Probe("ntfs-check-times", ("check-times", "ntfs.img")),
+    Probe("ntfs-nonzero-map", ("nonzero-map", "--format", "json", "ntfs.img")),
+    Probe("ext-volinfo", ("volinfo", "-v", "0", "multi.img")),
+    Probe("ext-deleted", ("ext-deleted", "--format", "json", "-v", "0", "multi.img")),
+    Probe("ext-journal", ("ext-journal", "--format", "json", "-v", "0", "multi.img")),
+    Probe("xfs-deleted", ("xfs-deleted", "--format", "json", "-v", "1", "multi.img")),
+    Probe("xfs-log", ("xfs-log", "--format", "json", "-v", "1", "multi.img")),
+    Probe("fat-check-volume", ("check-volume", "windel-FAT.vhd")),
 ]
 
 # Differences known to be legitimate: (probe id, part) -> why. A part is "stdout", "stderr", "exit" or a file's path.

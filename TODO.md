@@ -321,7 +321,8 @@ Can be done alone, in this order (each needs the one before it only where said):
    - x86-64 machines (all three runs were on Arm).
    - Linux with its own newest libraries rather than the Mac's versions. An earlier run with dissect.util 3.25.dev23
      gave the same evidence output.
-   - More probes: the analyses, the GUI's API, JSON outputs.
+   - More probes: (ten analysis and metadata probes added 2026-12-03: 29 in all) the GUI's API, the artifact
+     analyses (they need images with Windows or macOS artifacts in them).
    - A run per release, recorded with its notes.
 9. (Done 2026-11-22: `tests/blackbox`, 161 tests. They were written by one AI agent from the requirements and the user
    docs, told not to read the code or the developers' tests, and they are cited in the validation reports by the

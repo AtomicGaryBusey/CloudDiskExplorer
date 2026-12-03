@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### reproduce: ten probes of analyses and volume metadata (2026-12-03)
+- `cdexp reproduce` also runs `volinfo`, `check-volume`, `check-times`, `nonzero-map`, `ext-deleted`, `ext-journal`,
+  `xfs-deleted` and `xfs-log` on the test images (29 probes, were 19: listings, exports and image checks only).
+  Three runs on macOS, one in another time zone: no unexpected difference. The platform comparisons in
+  docs/platforms.md were made with the 19; the new ones are to be compared on Windows and Linux.
+
 ### Apple disk images, sparse images and bundles, Parallels disks: say what the image stored (2026-12-03)
 - Whole-volume scans (`mlog`, `nonzero-map`, `free-search`) leave out what these images never stored: a DMG's zero
   and ignored chunks (hdiutil writes a volume's free space as one), a sparse image's or sparse bundle's bands never
