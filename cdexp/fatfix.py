@@ -1,4 +1,5 @@
-"""Fixes for dissect.fat: a cluster chain that loops is followed forever, and lower-case short names show in capitals.
+"""Fixes for dissect.fat: a cluster chain that loops is followed forever, lower-case short names show in capitals,
+and a FAT32 volume with mirroring turned off is read from its first FAT, not the one kept current.
 
 `FAT.chain` follows FAT entries until an end-of-chain, bad or free value. A chain whose entries
 form a loop (FAT[c] = c, or a longer cycle) never reaches one, and `DirectoryEntry.dataruns`
@@ -83,6 +84,27 @@ def patch() -> None:
                 tortoise, power, lam = cluster, power * 2, 0
 
     fat.FAT.chain = chain
+
+    # FAT32 with mirroring turned off (BPB_ExtFlags bit 7) keeps only the FAT its bits 0-3 name current; dissect.fat
+    # reads the first ("Only parse the first FAT for now"), whose chains and free clusters can then be stale. The
+    # FAT read is the active one (asked of volume metadata by the MCP server, 2026-11-19; read from 2026-12-03).
+    original_fs_init = fat.FATFS.__init__
+
+    def fs_init(self, fh, *args, **kwargs):
+        original_fs_init(self, fh, *args, **kwargs)
+        self.cdexp_active_fat = 0
+        if self.type != fat.Fattype.FAT32:
+            return
+        flags = int(getattr(self.bpb_ext, "BPB_ExtFlags", 0))
+        active = flags & 0x0F
+        if flags & 0x80 and 0 < active < (self.bpb.BPB_NumFATs or 1):
+            from dissect.util.stream import RangeStream
+
+            start = (self.bpb.BPB_RsvdSecCnt + active * self.fat_size) * self.sector_size
+            self.fat = fat.FAT(RangeStream(fh, start, self.fat_size * self.sector_size), self.type)
+            self.cdexp_active_fat = active
+
+    fat.FATFS.__init__ = fs_init
 
     original_init = fat.DirectoryEntry.__init__
 

@@ -604,9 +604,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
     `xfs_recovery`, and a `404` for a slack name's path with `slack_name` and `inode`, on ext too; exFAT with no
     readable bitmap labelled `read with no free check`, and `allocation_bitmap`, FAT32 `fat_mirroring` and
     `active_fat` in volume metadata.) Left: a FAT volume's differing FAT copies and cross-linked chains need the
-    whole FAT read or walked (check-volume), so no cheap flag is offered; cdexp reads FAT 1 only, even when
-    another copy is the current one (said in the metadata's notes, not read from the current copy); exFAT TexFAT
-    (`active_fat` 1) likewise. (Done 2026-11-19: the CLI's `stat` and `cat` of a slack name's path, and the
+    whole FAT read or walked (check-volume), so no cheap flag is offered; (Done 2026-12-03: FAT32 with mirroring off is read
+    from the FAT its ExtFlags name current: dissect.fat, the free check and the census.) exFAT TexFAT (`active_fat`
+    1) is still read from its first FAT. (Done 2026-11-19: the CLI's `stat` and `cat` of a slack name's path, and the
     registry `hive` route's `404`, say it is one.)
   - (Done 2026-11-19: `shared=1` on find and ls, feature `find-shared`; `busy_seconds`, feature
     `job-busy-seconds`.) Asked by the MCP server 2026-11-12, very low: a `find` field naming shared extents (APFS

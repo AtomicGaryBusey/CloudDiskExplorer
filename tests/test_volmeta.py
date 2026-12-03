@@ -107,7 +107,7 @@ def test_fat32_mirroring_and_the_active_fat(images, tmp_path):
     path.write_bytes(data)
     fields = _meta(path)
     assert fields["fields"]["fat_mirroring"] is False and fields["fields"]["active_fat"] == 1
-    assert any("FAT 2 is the one kept current, but cdexp reads FAT 1" in n for n in fields["notes"])
+    assert any("FAT 2 is the one kept current: cdexp reads that one" in n for n in fields["notes"])
     struct.pack_into("<H", data, 40, 0x80)           # off, FAT 1 the active one: nothing to warn of
     path.write_bytes(data)
     fields = _meta(path)
@@ -373,3 +373,43 @@ def test_ls_of_a_fat_root_says_its_label_entry_is_not_listed(images, env, capsys
 
 def types_ns(**kw):
     return SimpleNamespace(**kw)
+
+
+def test_the_fat_kept_current_is_the_one_read(fat_image, tmp_path, capsysbinary, monkeypatch):
+    """FAT32 with mirroring off keeps only the FAT that BPB_ExtFlags names current; cdexp read FAT 1 whatever it said,
+    so with FAT 2 current a file's chain came from a stale copy (read from 2026-12-03). Here /big.bin's chain is
+    cleared in FAT 1 only, and FAT 2 is named current: the file reads whole. With mirroring on, FAT 1 is read and
+    the file is cut short (its chain ends at once), which shows the copy chosen is what decides."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    original = fat_image.read_bytes()
+    start = struct.unpack_from("<I", original, 446 + 8)[0] * 512           # the MBR's first partition
+    boot = original[start:start + 512]
+    reserved, = struct.unpack_from("<H", boot, 14)
+    fat_sectors, = struct.unpack_from("<I", boot, 36)
+    bps, = struct.unpack_from("<H", boot, 11)
+    fat1 = start + reserved * bps
+    cli.main(["cat", str(fat_image), "/big.bin"])
+    want = capsysbinary.readouterr().out
+    assert len(want) == 3 * 1024 * 1024 + 123
+    data = bytearray(original)
+    fat2 = fat1 + fat_sectors * bps
+    assert data[fat1:fat2] == data[fat2:fat2 + fat_sectors * bps]          # mirrored to begin with
+    changed = 0
+    for at in range(fat1 + 3 * 4, fat2, 4):                                 # every chain link in FAT 1: an end mark
+        value, = struct.unpack_from("<I", data, at)
+        if 2 <= value & 0x0FFFFFFF < 0x0FFFFFF0:
+            struct.pack_into("<I", data, at, 0x0FFFFFFF)
+            changed += 1
+    assert changed > 100
+    for flags, whole in ((0x81, True), (0x00, False)):
+        struct.pack_into("<H", data, start + 40, flags)
+        path = tmp_path / f"stale-{flags:02x}.img"
+        path.write_bytes(bytes(data))
+        try:
+            cli.main(["cat", str(path), "/big.bin"])
+        except SystemExit:
+            pass
+        got = capsysbinary.readouterr().out
+        assert (got == want) is whole, flags

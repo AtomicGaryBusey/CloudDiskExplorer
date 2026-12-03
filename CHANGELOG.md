@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### FAT32 with mirroring off is read from the FAT kept current (2026-12-03)
+- A FAT32 volume can turn mirroring off and keep only one FAT current (BPB_ExtFlags). cdexp read the first FAT
+  whatever it said, so with the second current a file's chain could come from a stale copy: the file cut short or
+  wrong, a deleted file's clusters judged free when they were not. The FAT named current is read now, by the file
+  reader and by the deleted-file checks; volume metadata says which.
+
 ### A RAID1 member disk lists its array beside it (2026-12-03)
 - A disk that is a Linux MD RAID1 member is listed with the array read from it alone as volume `LABEL:md`, so a
   mirror's file system is browsed without naming the array; before, the listing only said how to open it with

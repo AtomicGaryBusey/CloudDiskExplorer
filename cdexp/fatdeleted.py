@@ -83,7 +83,7 @@ def cluster_offset(fs, cluster: int) -> int | None:
 
 
 def run_is_free(fs, start: int, count: int) -> bool:
-    """Whether clusters start .. start+count-1 are all in the data area and free in the first FAT."""
+    """Whether clusters start .. start+count-1 are all in the data area and free in the FAT kept current."""
     if count <= 0:
         return True
     if start < 2 or start + count > data_clusters(fs):
@@ -91,7 +91,8 @@ def run_is_free(fs, start: int, count: int) -> bool:
     bits = getattr(fs.fat, "bits_per_entry", 0)
     if bits in (16, 32):       # one read of that part of the FAT
         width = bits // 8
-        fs.fh.seek(fs.bpb.BPB_RsvdSecCnt * fs.sector_size + start * width)
+        fs.fh.seek((fs.bpb.BPB_RsvdSecCnt + getattr(fs, "cdexp_active_fat", 0) * fs.fat_size) * fs.sector_size
+                   + start * width)       # the FAT kept current (fatfix): the first unless mirroring is off
         raw = fs.fh.read(count * width)
         if len(raw) < count * width:
             return False
@@ -345,8 +346,11 @@ SCAN_BATCH = 4096       # free clusters checked per batch (one prefetch, one pro
 FAT_PIECE = 4 << 20     # bytes of the FAT read at a time
 
 
-def _entries(fs, copy: int = 0):
-    """(cluster, value) of each data cluster's entry in a FAT copy (0: the first), the value masked to its width."""
+def _entries(fs, copy: int | None = None):
+    """(cluster, value) of each data cluster's entry in a FAT copy (0: the first; None: the one kept current, which is
+    the first unless FAT32 mirroring is off, fatfix), the value masked to its width."""
+    if copy is None:
+        copy = getattr(fs, "cdexp_active_fat", 0)
     bits = getattr(fs.fat, "bits_per_entry", 0)
     end = data_clusters(fs)
     if bits not in (16, 32):
@@ -378,7 +382,7 @@ def _impossible(fs, value: int) -> bool:
 
 
 def free_clusters(fs, impossible: bool = False):
-    """Each free cluster number of the data area, from the first FAT, in order; with `impossible`, also those whose
+    """Each free cluster number of the data area, from the FAT kept current, in order; with `impossible`, also those whose
     entry holds a value no FAT writes (overwritten: nothing says they are in use)."""
     for c, value in _entries(fs):
         if value == 0 or (impossible and _impossible(fs, value)):
@@ -386,11 +390,12 @@ def free_clusters(fs, impossible: bool = False):
 
 
 def census(fs) -> dict:
-    """What the first FAT says of the data area: free entries, entries holding impossible values (how many, the first
-    and last such cluster), and in how many entries the second FAT differs from it (FAT16/32)."""
+    """What the FAT kept current says of the data area (the first, unless FAT32 mirroring is off): free entries,
+    entries holding impossible values (how many, the first and last such cluster), and in how many entries another
+    copy (the second, or the first when the second is current) differs from it (FAT16/32)."""
     found = {"free": 0, "impossible": 0, "impossible_first": None, "impossible_last": None, "copies_differ": None}
     two = (fs.bpb.BPB_NumFATs or 1) >= 2 and getattr(fs.fat, "bits_per_entry", 0) in (16, 32)
-    second = _entries(fs, 1) if two else None
+    second = _entries(fs, 0 if getattr(fs, "cdexp_active_fat", 0) else 1) if two else None
     if two:
         found["copies_differ"] = 0
     for c, value in _entries(fs):
