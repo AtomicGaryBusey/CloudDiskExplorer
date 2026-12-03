@@ -1029,8 +1029,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   `tests/fixtures/make-squashfs.sh`). Adapts dissect.squashfs to the `_build_optical` reader interface; gzip and XZ
   read with Python's built-in `zlib`/`lzma`. (Done 2026-12-03: LZO and LZ4 read through dissect.util; Zstandard
   through cdexp's own decoder where dissect.squashfs finds neither 3.14's module nor backports.zstd; fixtures of
-  all five compressors.) Still open: there is no prefetch planner yet (reads are per-block, which is
-  slower over a ranged remote disk), unlike the ext/XFS/NTFS planners.
+  all five compressors.) (Not to be built, measured 2026-12-03: a prefetch planner. Indexing a 47 MB image of
+  4,800 files over HTTP took 4 requests and 2.2 MB with a one-batch prefetch of the metadata and without it: the
+  metadata is contiguous at the image's end, and the remote disk's read-ahead already fetches it in MiB pieces.)
 - **VMFS** — **VMFS5 and VMFS6 done 2026-10-29** (`cdexp/vmfs.py`, through `dissect.vmfs`; `tests/test_vmfs.py`).
   Opens VMware's LVM then the datastore, lists its files (VMDKs included) and reads their bytes, with the same
   crafted-image hardening as the other readers. The fixtures are Fox-IT's own dissect.vmfs test images (VMFS has no
