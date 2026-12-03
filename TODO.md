@@ -38,8 +38,9 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 5. **The GUI sweep passes in Edge and Chromium** on Windows (409/409 at 5b5ea5f7 on x64; ARM64: 437 of 437 in
    Chromium at f483ef64, 2026-12-03, after the refresh-after-unlock fix).
 6. **Exports onto NTFS**: reserved names, trailing dots, case-insensitive collisions are handled (files.py);
-   paths over 260 characters done on ARM64 (LongPathsEnabled off) and x64 (on), 2026-12-03. Untested: an export
-   whose destination is on exFAT or FAT (a configuration or cache folder there was refused by hand on ARM64).
+   paths over 260 characters done on ARM64 (LongPathsEnabled off) and x64 (on), 2026-12-03. An export onto exFAT and onto FAT32: done on
+   ARM64 at 92f0ae20 (2026-12-03): status 0, the warning that the volume keeps no access lists, 1,139 files whose
+   names and SHA-256s are those of the NTFS export, reserved names and trailing dots renamed the same way.
 7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS. ARM64, real hardware: `reproduce`'s
    29 probes give the same standard output as macOS at 5778dac8 (2026-12-03); `validation --run` 15 functions, 14
    met and listing partly, as on macOS (a3a2981a; carving's NIST images read by URL). x64: the same verdicts at
