@@ -336,3 +336,27 @@ def test_each_side_of_a_mirror_can_be_read(images, env, capsys, group):
     striped = "Stripe1" if group == "2003r2" else "Volume2"
     with pytest.raises(SystemExit, match=f"{striped} is not a mirror"):
         cli.open_any(spec(images, group, ["striped-1", "striped-2"], f"{striped}:1"))
+
+
+def test_check_disk_compares_the_sides_of_a_mirror(images, env, capsys):
+    """check-disk compares a dynamic mirror's sides in 64 KiB units, as it compares a Storage Spaces mirror's copies:
+    Windows' two sides agree; 4 KiB written on one side at the volume's 1 MiB is one range there, named with how to
+    read each side."""
+    import shutil
+
+    both = ["mirrored-1", "mirrored-2"]
+    assert "mirror copies: all 2 copies agree" in run(capsys, "check-disk", spec(images, "2003r2", both)).out
+    for name in both:
+        shutil.copy(images / f"ldm-2003r2-{name}.img", env / f"ldm-2003r2-{name}.img")
+    with open(env / "ldm-2003r2-mirrored-2.img", "r+b") as fh:
+        head = ldm.find_privhead(fh)
+        db = ldm.read_database(fh, head)
+        me = next(oid for oid, (_, guid) in db.disks.items() if guid == head.disk_guid)
+        part = next(p for p in db.partitions.values() if p.disk == me)
+        fh.seek((head.logical_start + part.start) * ldm.SECTOR + (1 << 20))
+        fh.write(b"\xaa" * 4096)
+    said = run(capsys, "check-disk", spec(env, "2003r2", both))
+    out = said.out + said.err                       # the rows on stdout, the notes on stderr
+    assert "mirror copies: 1 range(s) differ, 65536 bytes" in out
+    assert "1048576 +65536" in out and "mirror copies differ (Windows dynamic mirror; reads use side 1, Volume3-01" in out
+    assert "read each copy with ldm:...#Volume3:N" in out

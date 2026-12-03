@@ -11079,13 +11079,14 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
             for r in report["regions"]]
     mirror = None
     if getattr(disk, "copies", 1) > 1 and hasattr(disk, "compare_copies"):
-        # A Storage Spaces mirror: every slab's copies, compared interleave by interleave.
-        log(f"comparing the {disk.copies} copies of every slab of the mirror")
+        # A mirror (a Storage Spaces space, every slab's copies interleave by interleave; a Windows dynamic mirror,
+        # its sides in 64 KiB units): where its copies differ.
+        log(f"comparing the {disk.copies} copies of the mirror")
         mirror = disk.compare_copies()
+        note = getattr(disk, "copies_note", "Storage Spaces; reads use the lowest-numbered copy")
         for offset, length in mirror:
             rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
-                         "what": "mirror copies differ (Storage Spaces; reads use the lowest-numbered copy)",
-                         "finding": True})
+                         "what": f"mirror copies differ ({note})", "finding": True})
     parity = None
     if getattr(disk, "parity", False) and hasattr(disk, "compare_parity"):
         # A Storage Spaces parity space: every stripe on the members against its parity.
@@ -11185,8 +11186,9 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
                             + (f" ({diskcheck.later_text(found['later'])})" if found.get("later") else "")
                             + f": open it with -v {found['volume']}")
     if mirror:
+        how = getattr(disk, "copies_hint", "spaces:...#NAME,copy=N")
         result.notes.append(f"the copies of this mirror differ in {len(mirror)} range(s) (marked !): one copy has "
-                            "writes the other lacks; read each copy with spaces:...#NAME,copy=N")
+                            f"writes the other lacks; read each copy with {how}")
     return result
 
 

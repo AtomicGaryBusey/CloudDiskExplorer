@@ -14,6 +14,8 @@
   RAID-5 volume: the type byte and private header are the image's to write, so nothing is hidden on them.
 - A mirror's sides can disagree: with both disks given, the description says which side is read, and
   `ldm:...#VOLUME:N` reads side N.
+- `check-disk` compares a dynamic mirror's sides in 64 KiB units, as it compares a Storage Spaces mirror's copies,
+  and lists each range where they differ with the files there and how to read each side.
 
 ### MD RAID: arrays holding a file system read right (2026-12-03)
 - New fixtures made by Linux's own md driver (RAID5, RAID1, RAID0, each holding ext4) found three faults, now

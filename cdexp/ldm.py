@@ -544,6 +544,7 @@ def assemble(db: Database, volume: Volume, members: list[Member], side: int | No
         chosen = usable[0]
     stream = VolumeStream(size, readers[chosen])
     stream.side = (chosen + 1, len(layout), layout[chosen][0].name) if len(layout) > 1 else None
+    stream.sides = [(comp.name, reader) for (comp, _), reader in zip(layout, readers)] if len(layout) > 1 else []
     return stream, db.describe(volume), sorted(set(missing))
 
 
@@ -579,6 +580,44 @@ class LdmDisk(io.RawIOBase):
 
     def readinto(self, buffer) -> int:
         return self._stream.readinto(buffer)
+
+    @property
+    def copies(self) -> int:
+        """The sides of a mirror present (1 for any other volume): check-disk compares them when more than one."""
+        return max(1, sum(1 for _, reader in getattr(self._stream, "sides", []) if reader is not None))
+
+    @property
+    def copies_note(self) -> str:
+        side = getattr(self._stream, "side", None)
+        read = f"side {side[0]}, {side[2]}" if side else "the first side"
+        return f"Windows dynamic mirror; reads use {read} (another with #{self.volume.name}:N)"
+
+    @property
+    def copies_hint(self) -> str:
+        return f"ldm:...#{self.volume.name}:N"
+
+    def compare_copies(self, chunk: int = 1 << 20, progress=None) -> list[tuple[int, int]]:
+        """Volume (offset, length) ranges, in 64 KiB units, where the mirror's sides present differ."""
+        readers = [reader for _, reader in getattr(self._stream, "sides", []) if reader is not None]
+        if len(readers) < 2:
+            return []
+        unit = 64 * 1024
+        out: list[tuple[int, int]] = []
+        for start in range(0, self.size, chunk):
+            length = min(chunk, self.size - start)
+            blocks = [read(start, length) for read in readers]
+            if all(b == blocks[0] for b in blocks[1:]):
+                continue
+            for at in range(0, length, unit):
+                pieces = [b[at:at + unit] for b in blocks]
+                if any(p != pieces[0] for p in pieces[1:]):
+                    if out and out[-1][0] + out[-1][1] == start + at:
+                        out[-1] = (out[-1][0], out[-1][1] + len(pieces[0]))
+                    else:
+                        out.append((start + at, len(pieces[0])))
+            if progress:
+                progress(start + length, self.size)
+        return out
 
     @property
     def stats(self):
