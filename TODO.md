@@ -524,7 +524,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   summary) lnk's default scope (8 friction logs): read NetHood and the Desktop by default too, or
   count shortcuts by folder in the summary. 2. (done 2026-12-03: --older-first-likely / older_first "likely") inner disks' `sides_order` null when both acquisition times are known
   (so `older_first` cannot use `likely_older`). 3. a guest clock with no logged correction: anchor an inner image's
-  last shutdown to the outer file's modified time, and report the offset. 4. text-logs: collapse repeated messages;
+  last shutdown to the outer file's modified time, and report the offset. 4. (continuation interval done 2026-12-03: time_before) text-logs: collapse repeated messages;
   continuation lines inherit an earlier line's time (error.log lines 196-197 dated 09:41:58 hold the 11:01 exploit's
   notices). 5. ext-deleted: names searchable; `likely_name` null where ls shows the name. 6. an "ever launched"
   summary across prefetch, UserAssist, BAM, Shimcache and jump lists; prefetch `executable_path` with \VOLUME{...}

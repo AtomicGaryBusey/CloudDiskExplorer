@@ -185,8 +185,13 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     # The cdexp MCP server's round 33: whose time each row has, said in a column of its own
     assert [found[n]["time_from"] for n in (1, 2, 3, 4)] == [None, "this line", "previous line", "previous line"]
     # and in words in the row's note (round 37)
-    assert found[3]["note"] == "time of the previous line (line 2): this line has none of its own"
+    assert found[3]["note"].startswith("time of the previous line (line 2): this line has none of its own; "
+                                       "written between it and line 5 (2019-10-05T13:17:50")
+    assert "a CGI script's or child process's own output" in found[3]["note"]
     assert found[1]["note"] is None and found[2]["note"] is None
+    # The MCP server's round r1203: the interval it was written in, as data too
+    assert found[3]["time_before"] == found[4]["time_before"] == found[5]["time"]
+    assert found[2]["time_before"] is None and found[5]["time_before"] is None
 
 
 def test_with_no_zone_the_year_rests_on_the_last_write_time_in_utc(tmp_path, monkeypatch):

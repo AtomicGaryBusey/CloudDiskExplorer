@@ -3101,11 +3101,14 @@ copies. A PATH is a log file, or a folder for the logs in it. `--grep` keeps the
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which
-has none of its own; empty when the row has no time), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, `continuation` for a line in none
+has none of its own; empty when the row has no time), `time_before` (for a continuation, the next timed line's
+time: it was written between that line's and the line before's), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, `continuation` for a line in none
 of these forms after one with a time: the rest of that entry, such as a stack trace, with that line's time and a
 `year_from` naming it; or empty for a line in none of them with nothing timed before it), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
 `status`, `size`, `referrer` and `agent`; and `note`, which for a continuation says it in words: `time of the previous
-line (line N): this line has none of its own`.
+line (line N): this line has none of its own; written between it and line M (TIME)`. After an Apache error line
+the note adds that such a line is either the rest of that entry (a PHP stack trace) or a CGI script's or child
+process's own output, written when it ran: the interval, not the line before's time, is what is known.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by

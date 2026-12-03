@@ -5111,8 +5111,22 @@ def run_srum(session, opts, log) -> Result:
     return _simple_result("srum", SRUM_COLUMNS, rows)
 
 
-TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "year_from", "kind", "host", "program", "pid", "address",
-                    "user", "request", "status", "size", "referrer", "agent", "message", "repeated", "note"]
+TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "time_before", "year_from", "kind", "host",
+                    "program", "pid", "address", "user", "request", "status", "size", "referrer", "agent", "message",
+                    "repeated", "note"]
+def _continuation_note(ln) -> str:
+    """A continuation line's note: whose time it has, and the interval it was written in."""
+    said = f"time of the previous line (line {ln.continued_from}): this line has none of its own"
+    before = getattr(ln, "before", None)
+    if before is None:
+        return said + "; written after it, no later bound in this file"
+    said += f"; written between it and line {before.number} ({cli._time_full(before.time_ns)})"
+    if getattr(ln, "after_kind", None) == "apache-error":
+        said += (": in an Apache error log a line with no time is either the rest of the entry before it (a PHP "
+                 "stack trace) or a CGI script's or child process's own output, written when it ran")
+    return said
+
+
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"
                                           r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
                                           r"error_log)(?:[.-]\d+(?:\.gz)?|\.gz|-\d{8}(?:\.gz)?)?$")
@@ -5209,7 +5223,13 @@ def run_text_logs(session, opts, log) -> Result:
             textlogs.assign_years(lines, boots, mtime_local, notes_set, basis)
             textlogs.resolve(lines, zone, notes_set)
             last = None                 # the last line with a time of its own, in this file
-            for ln in lines:
+            following: dict[int, object] = {}   # a line's index -> the next line after it with a time of its own
+            upcoming = None
+            for i in range(len(lines) - 1, -1, -1):
+                following[i] = upcoming
+                if lines[i].time_ns is not None:
+                    upcoming = lines[i]
+            for i, ln in enumerate(lines):
                 counts["lines"] += 1
                 if ln.time_ns is None:
                     counts["without_time"] += 1
@@ -5219,6 +5239,11 @@ def run_text_logs(session, opts, log) -> Result:
                         ln.kind, ln.time_ns, ln.time_local = "continuation", last.time_ns, last.time_local
                         ln.year_from = f"line {last.number}'s time (this line has none of its own)"
                         ln.continued_from = last.number
+                        # ... no later than the next line with a time: the interval it was written in (the MCP
+                        # server's round r1203: an Apache error log's untimed lines held a CGI script's output written
+                        # 80 minutes after the line before)
+                        ln.before = following.get(i)
+                        ln.after_kind = last.kind
                         counts["continued"] = counts.get("continued", 0) + 1
                 else:
                     last = ln
@@ -5239,6 +5264,8 @@ def run_text_logs(session, opts, log) -> Result:
                        # whose time it is: a continuation's is the line before's (the cdexp MCP server's round 33)
                        "time_from": None if ln.time_ns is None else "previous line" if ln.kind == "continuation"
                        else "this line",
+                       "time_before": cli._time_full(ln.before.time_ns)
+                       if ln.kind == "continuation" and getattr(ln, "before", None) is not None else None,
                        "year_from": ln.year_from, "kind": ln.kind,
                        "host": f.get("host"), "program": f.get("program"), "pid": f.get("pid"),
                        "address": f.get("address"), "user": f.get("user"), "request": f.get("request"),
@@ -5249,8 +5276,7 @@ def run_text_logs(session, opts, log) -> Result:
                        "repeated": f.get("repeated"),
                        # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
                        "note": "; ".join(filter(None, [
-                           f"time of the previous line (line {ln.continued_from}): this line has none of its own"
-                           if ln.kind == "continuation" else None, ln.note])) or None}
+                           _continuation_note(ln) if ln.kind == "continuation" else None, ln.note])) or None}
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
