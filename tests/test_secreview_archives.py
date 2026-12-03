@@ -832,6 +832,14 @@ def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it
     with pytest.raises(ArchiveError, match="did not finish in time"):
         external._run("tool", [sys.executable, "-c", silent], fs, big)
     assert time.monotonic() - began < 8                     # stopped for writing nothing, not at the member's time
-    monkeypatch.setattr(external, "OUTPUT_RATE", 12_000)    # the member's time: 1 s on top of 1.5 s
-    with pytest.raises(ArchiveError, match="did not finish in time"):
-        external._run("tool", [sys.executable, "-c", steady], fs, big)
+    # time is earned by what was written, not promised by the size the header declares: at 12,000 bytes a second
+    # this tool's 4,000 a second fall behind, whatever size the archive claims for the member (a commit security
+    # review of the first version: a crafted size bought unlimited time, and a trickle kept the tool alive)
+    monkeypatch.setattr(external, "OUTPUT_RATE", 12_000)
+    for claimed in (12_000, 1 << 60):
+        began = time.monotonic()
+        with pytest.raises(ArchiveError, match="did not finish in time"):
+            external._run("tool", [sys.executable, "-c", steady], fs,
+                          Member(stored="a", kind="file", size=claimed, ref=1))
+        assert time.monotonic() - began < 8
+    assert external._allowed(fs, 1 << 62) == external.MAX_SECONDS       # and never more than the ceiling

@@ -8,6 +8,9 @@
   it was stopped at 30 ("unrar did not finish in time"). A tool that keeps writing now goes on, for the time the
   member's size allows on top of the archive's; one that writes nothing for the archive's time is stopped, as
   before. Its output was already held to the member's size. Found by the first x64 run of the Windows x86 session.
+  The extra time is earned by the bytes the tool has written, not promised by the size the archive's header
+  declares, and never passes six hours: a crafted size cannot buy time, nor a trickle of output keep a tool
+  alive (the commit security review of the first version).
 - tests/test_carve.py looks for `photorec_win` as cdexp does: with TestDisk installed on Windows every PhotoRec
   test skipped.
 
