@@ -189,3 +189,27 @@ def test_a_negative_seek_is_refused(images, env):
         assert disk.seek(10) == 10
     finally:
         disk.close()
+
+
+def test_a_damaged_database_is_described_not_raised(images, monkeypatch):
+    """describe_member, for a listing, says a database it cannot read, and the listing goes on: here a component
+    claims more partitions than MAX_PARTS."""
+    import io
+
+    monkeypatch.setattr(ldm, "MAX_PARTS", 0)
+    said = ldm.describe_member(io.BytesIO((images / "ldm-2003r2-simple-1.img").read_bytes()))
+    assert said.startswith("Windows dynamic disk (its LDM database was not read: ") and "partitions" in said
+
+
+def test_a_raid5_of_fewer_than_three_columns_is_refused(images):
+    """RAID-5 needs a parity column and two of data: a component claiming fewer is crafted (and would divide by
+    zero)."""
+    import io
+
+    data, head, *_ = _database_parts(images)
+    db = ldm.read_database(io.BytesIO(bytes(data)), head)
+    raid = next(v for v in db.volumes.values() if v.kind == "raid5")
+    (comp, _), = db.layout(raid)
+    comp.columns = 1
+    with pytest.raises(ldm.LdmError, match="1 columns of"):
+        ldm.assemble(db, raid, [ldm.Member(io.BytesIO(bytes(data)), head)])

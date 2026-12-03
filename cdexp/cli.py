@@ -2445,7 +2445,10 @@ def cmd_info(args):
             elif any(mark in vol.description.lower() for mark in ("type=0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")):
                 from . import ldm
 
-                said = ldm.describe_member(disk)   # its private header is at the disk's own offsets
+                try:
+                    said = ldm.describe_member(disk)   # its private header is at the disk's own offsets
+                except Exception as exc:               # never the listing's end, whatever the database holds
+                    said = f"Windows dynamic disk (its LDM database was not read: {type(exc).__name__})"
                 if said:
                     kind = said
         if encryption:

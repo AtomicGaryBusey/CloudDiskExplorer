@@ -479,7 +479,8 @@ def assemble(db: Database, volume: Volume, members: list[Member]) -> tuple[Volum
             else:
                 readers.append(_concatenated(pieces))
             continue
-        if not 0 < comp.columns <= MAX_COLUMNS or not 0 < comp.chunk <= MAX_CHUNK_SECTORS:
+        least = 3 if comp.kind == 3 else 1         # RAID-5 needs a parity column and two of data
+        if not least <= comp.columns <= MAX_COLUMNS or not 0 < comp.chunk <= MAX_CHUNK_SECTORS:
             raise LdmError(f"{comp.name}: {comp.columns} columns of {comp.chunk} sectors")
         columns: list[_Piece | None] = [None] * comp.columns
         for p in parts:
@@ -636,16 +637,21 @@ def _open_volume(spec: str, resolve, open_disk, cache_dir, kept: list) -> LdmDis
 
 
 def describe_member(fh) -> str | None:
-    """For a listing: what a dynamic disk's database says of it and its group's volumes, or None."""
+    """For a listing: what a dynamic disk's database says of it and its group's volumes; None when it is not a
+    dynamic disk. A database that cannot be read (damaged, or crafted to stop a listing) is said, never raised: the
+    rest of the listing goes on."""
     try:
         head = find_privhead(fh)
-        if head is None:
-            return None
-        db = read_database(fh, head)
     except (LdmError, OSError, ValueError, struct.error):
         return None
-    me = next((name for name, guid in db.disks.values() if guid == head.disk_guid), "?")
-    volumes = "; ".join(f"{v.name} ({db.describe(v)} on {', '.join(sorted(needed_disks(db, v)))})"
-                        for v in sorted(db.volumes.values(), key=lambda v: v.name)[:20])
+    if head is None:
+        return None
+    try:
+        db = read_database(fh, head)
+        me = next((name for name, guid in db.disks.values() if guid == head.disk_guid), "?")
+        volumes = "; ".join(f"{v.name} ({db.describe(v)} on {', '.join(sorted(needed_disks(db, v)))})"
+                            for v in sorted(db.volumes.values(), key=lambda v: v.name)[:20])
+    except (LdmError, OSError, ValueError, struct.error) as exc:
+        return f"Windows dynamic disk (its LDM database was not read: {exc})"
     return (f"Windows dynamic disk {me} of disk group {db.group_name!r}: {volumes}; open one with "
             f"`ldm:DISK[+DISK...][#VOLUME]`")
