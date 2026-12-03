@@ -125,6 +125,10 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 
 ## Python and its libraries
 
+Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 8e563fe4 (2026-12-03, `tools/ci.py run
+--skip sweep` in a 3.14 venv: 3,993 passed, 0 failed, 0 ResourceWarnings; validation's 15 reports as under 3.13), so
+3.14 is covered on macOS and on Linux ARM64 alike.
+
 | What | Why it matters | Status |
 |---|---|---|
 | Python's `tarfile` from 3.13.6 and 3.12.12 | a header with a negative size ends the listing silently instead of looping; cdexp names it either way | handled (`archive/tar.py`) |
