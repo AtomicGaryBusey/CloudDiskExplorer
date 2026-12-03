@@ -1392,7 +1392,11 @@ class Library:
             source = None
         with state.lock:
             layout = state._layout
-        raw = layout is None or layout.get("image") is None
+        # Raw only where the layout was read and says so. A disk whose layout is not read yet was just opened (an
+        # image unlock keeps the disk it opened): reopening that one ran an encrypted image's key derivation again,
+        # 37 s after the 37 s unlock on a slow machine, and the page asks for a refresh right after an unlock
+        # (Windows 11 ARM64 sweep, 2026-12-03).
+        raw = layout is not None and layout.get("image") is None
         if (source != state.source or raw) and not busy:
             self.forget(name)
         else:

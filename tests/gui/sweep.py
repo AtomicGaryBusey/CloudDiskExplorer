@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -163,6 +164,10 @@ class Sweep:
             if found:
                 self.url = found[0]
                 self.base, self.token = self.url.split("/#token=")
+                # Keep reading what the server writes: an unread pipe fills (about 4 KB on Windows, 64 KB on
+                # macOS) and the server then blocks in its next print.
+                self.gui_output = []
+                threading.Thread(target=lambda: self.gui_output.extend(self.gui.stdout), daemon=True).start()
                 return
         raise SystemExit("the GUI did not print its URL within 60 s")
 

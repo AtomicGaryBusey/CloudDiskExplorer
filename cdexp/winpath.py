@@ -46,6 +46,16 @@ def root(path) -> Path:
     return Path(_extended(str(path), limit=ROOT_LONG))
 
 
+def tree_path(path) -> Path:
+    """The path to walk or remove a whole folder by (shutil.rmtree, os.walk, copytree): on Windows always in its
+    extended form, however short. io_path extends a path only when it is long itself, which is right for opening
+    one file and wrong for a walk: the paths the walk makes below a 171-character folder pass 260 characters as
+    plain ones, and rmtree with ignore_errors left 28 of them behind, silently (Windows 11 ARM64, 2026-12-03)."""
+    if os.name != "nt":
+        return Path(path)
+    return Path(_extended(str(path), limit=0))
+
+
 def sqlite_path(path) -> str:
     """What sqlite3.connect takes for the database file `path`: its extended form when long on Windows (SQLite's
     Windows VFS hands the name to CreateFileW, which refuses 260 characters or more otherwise: "unable to open database

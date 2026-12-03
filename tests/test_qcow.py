@@ -261,8 +261,11 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server, monkeypatch):  # 
     opens = []
     real = cli.open_any
     monkeypatch.setattr(cli, "open_any", lambda *a, **k: opens.append(a) or real(*a, **k))
+    # the page asks for a refresh right after an unlock: the disk the unlock opened is kept all the same, so the key
+    # is not derived a second time (it was, for ?refresh=1: 37 s more on Windows 11 ARM64, past the sweep's wait)
+    assert server.json("GET", "/api/disks/gui-luks?refresh=1", timeout=180)["size"] == LUKS["size"]
     assert server.json("GET", "/api/disks/gui-luks", timeout=180)["size"] == LUKS["size"]
-    assert opens == []          # the disk the unlock opened is kept: no second key derivation for the next request
+    assert opens == []
     assert cli.load_keys("gui-luks")["image"] == {"password": LUKS["password"]}
     bodies = b"".join(server.bodies)
     assert LUKS["password"].encode() not in bodies and b"wrong-guess" not in bodies

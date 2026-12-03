@@ -2,6 +2,19 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a refresh right after an image unlock does not derive the key again (2026-12-03)
+- The page asks for a refresh right after a successful unlock, and `refresh` took a disk whose layout was not read
+  yet for a raw image that may have been misread, and reopened it: an encrypted image's key derivation ran a
+  second time (37 s after the 37 s unlock on Windows 11 ARM64, past the GUI sweep's wait, which is how it was
+  found; a few seconds on any machine). A disk is reopened for that reason only when its layout was read and
+  says raw. test_qcow's check makes the page's requests in the page's order.
+- Folders are walked and removed by their extended form on Windows however short they are (`winpath.tree_path`):
+  `io_path` extends only a path that is long itself, so `rmtree` below a 171-character folder still left long
+  children behind.
+- tests/test_lzfsepy.py tests the Python LZFSE decoder with results written down from Apple's library
+  (lzfse-vectors.json), so it runs where the package is missing: the bounds were tested only in a file that skips
+  there. The GUI sweep keeps reading its server's output (an unread pipe fills at about 4 KB on Windows).
+
 ### LZFSE without Apple's library; Windows prerequisites and the ARM64 section (2026-12-03)
 - LZFSE-compressed DMGs are read without the `lzfse` package, which has no wheel for Windows on Arm: decoded in
   Python (`cdexp/lzfsepy.py`), the same bytes about 200 times slower, where before the image was refused. It uses

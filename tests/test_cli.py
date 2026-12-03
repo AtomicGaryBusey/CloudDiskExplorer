@@ -183,6 +183,8 @@ def test_a_long_windows_output_path_is_given_in_its_extended_form():
     middling = "C:\\" + "m" * 130
     assert files._extended(middling, ntpath.abspath) == middling
     assert files._extended(middling, ntpath.abspath, limit=winpath.ROOT_LONG) == "\\\\?\\" + middling
+    # a folder to walk or remove is extended however short (winpath.tree_path): the walk's children are long
+    assert files._extended(short, ntpath.abspath, limit=0) == "\\\\?\\" + short
     # a short relative path under a deep current folder is long once made absolute
     under = "C:\\" + "\\".join(["d" * 50] * 5)
     assert files._extended("a.txt", lambda p: ntpath.join(under, p)) == "\\\\?\\" + under + "\\a.txt"

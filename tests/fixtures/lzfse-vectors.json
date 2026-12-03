@@ -1,0 +1,67 @@
+{
+ "note": "Expected results for cdexp/lzfsepy.py, made on macOS with Apple's library (the lzfse package 0.4.2.post1), 2026-12-03, so the Python decoder is tested where that package is not installed (Windows on Arm). dmg_chunks: each LZFSE chunk of tests/fixtures/dmg-apfs-lzfse.dmg in the order a whole read meets it: its compressed SHA-256, its decoded size and SHA-256. streams: compressed streams (base64) with their decoded size and SHA-256.",
+ "dmg_chunks": [
+  {
+   "compressed_sha256": "44d91df1ce56c9cceb239019e51f93e1ca074ad5243ca3358e30ccf91b987843",
+   "size": 512,
+   "sha256": "7ace07abb03a0038defc28e0de8a97e9460b294c34eb3503ce84ad6299058582"
+  },
+  {
+   "compressed_sha256": "23c918ef4032fb42b20cea8654f9379d51155752b0fe3cb7db3435b867f7c7c2",
+   "size": 512,
+   "sha256": "32d32c90f34deb7d62db13a9fb989c9954ecb6923264ca3a8aa8d8c127160618"
+  },
+  {
+   "compressed_sha256": "d02496e867aabb36d135b844468e92a3abd637e113a34085b1d291b4a3c01469",
+   "size": 16384,
+   "sha256": "d31b21efd3567463cbc07bb4e2ada2e1922ab53e13ba3e70ad7f1502c01b27df"
+  },
+  {
+   "compressed_sha256": "bad98f69334a85d72494a095fe9301b1f13a43f4598732dd3bbd4a0a4d433ed4",
+   "size": 622592,
+   "sha256": "3a3d99f7fb734a089d0307e67602e23f87d3b969a35feaabed7a1b534a958fea"
+  },
+  {
+   "compressed_sha256": "d02496e867aabb36d135b844468e92a3abd637e113a34085b1d291b4a3c01469",
+   "size": 16384,
+   "sha256": "d31b21efd3567463cbc07bb4e2ada2e1922ab53e13ba3e70ad7f1502c01b27df"
+  },
+  {
+   "compressed_sha256": "e905bdb624bfa7445d65a511046c6a078ddba1605700e07980456b6ed486d59d",
+   "size": 512,
+   "sha256": "03624b2b25a9b91f071129332187122995e65247463769eb248b86826b0c2dda"
+  }
+ ],
+ "streams": {
+  "repeats": {
+   "magic": "bvx2",
+   "base64": "YnZ4MgDiBAAQAGAAAIkAcEFMU9Z9yQAgiwAAAD9E4A9/AgAgAAAgAAAAAPwJT04AAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAj8aj8Wg8Go/Go/FoPBoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgCgAAAAAAAAAAAABwy////////////////////////////////////////////////////////9/////////////////////////////////////////////////////////3//7///////////////////////////////////////////////////////////////////////////////////////////////////////////////////7/////////////A/0fAWJ2eCQ=",
+   "size": 320000,
+   "sha256": "85292f2ed0694debb297d38b0c437006fba742e4f967bb053cdb242cf68c5251"
+  },
+  "empty": {
+   "magic": "bvx-",
+   "base64": "YnZ4LQAAAABidngk",
+   "size": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "one": {
+   "magic": "bvx-",
+   "base64": "YnZ4LQEAAAB4YnZ4JA==",
+   "size": 1,
+   "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+  },
+  "text": {
+   "magic": "bvx2",
+   "base64": "YnZ4MjB1AAAMAEAAAA4AMIDevpe9HQBAiwAAADwccA//AQAXAAAALAAAAAD4EZ6YU+AUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4SAAAAAAAAAAAAAAAAAAAAAICf5CcB4CcBgJ8EAH4SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD7fA4AAAAAAAAAAACw6v////////////////////n/A2J2eCQ=",
+   "size": 30000,
+   "sha256": "542b4ec44c2a528b236fbd08fecdc9c1f6a90664dfcd5926a7427e8950faee8e"
+  },
+  "small-lzvn": {
+   "magic": "bvxn",
+   "base64": "YnZ4boQDAABEAAAA4BBUaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgdAAf6mxhenkgZG9nLiA4LfD/8P/w//AO4i4gBgAAAAAAAABidngk",
+   "size": 900,
+   "sha256": "48046ee2e2bded150eb986c1deb51487f118ac774f8802392b953db227329eb6"
+  }
+ }
+}
