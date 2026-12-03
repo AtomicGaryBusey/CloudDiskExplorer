@@ -100,6 +100,9 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
 - A second whole run, at 1faca689 (2026-12-03, 67 minutes), with the xz and Zstandard readers: the suite 3,953
   passed, 0 failed, 34 skipped, no file left open; validation the same as the first run's; the sweep 437 of 437.
   Folder links ran as junctions (no Developer Mode), so only the four tests that link a file skipped for it.
+- A third, at e7d2068a (2026-12-03, 69 minutes, with CDEXP_NETWORK_TESTS=1): the suite 3,989 passed, 0 failed,
+  26 skipped (the AFF4 reference images now fetched and run), no file left open, and the real sources.json left
+  as it was (each test's own folders); validation as before; the sweep 437 of 437.
 - `cdexp reproduce` (488b2004): two runs compared, 29 probes, the 6 expected differences (times of writing and
   path separators) and none unexpected; all 29 output hashes match macOS's. Under the rule that a file left open
   fails its test: no such failure (3,921 passed). Timings, idle: PBKDF2-SHA256 with a million rounds 0.29 s (ARM64
