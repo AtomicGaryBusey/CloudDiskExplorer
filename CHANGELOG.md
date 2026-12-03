@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A disk whose first read fails is closed when the command ends (2026-12-03)
+- A remote source that failed as cdexp probed its format (a server error on the first read) left the opened disk's
+  audit log and page store open until garbage collection; on Windows its cache folder could not be removed
+  meanwhile. Found by the Windows x86 session.
+
 ### VMDK: ESXi's snapshot extents, COWD (-delta) and SEsparse (-sesparse) (2026-12-03)
 - A snapshot's descriptor naming a VMFSSPARSE or SESPARSE extent is read over its parent chain, as a SPARSE one
   was. COWD: 32-bit grain directories and tables of 4,096 entries. SEsparse (ESXi 6.5+, every snapshot on VMFS 6):

@@ -422,6 +422,13 @@ def _open_any(source: str, keys: dict | None = None):
 
         found = discover(source, cache_dir=CACHE) if not source.startswith(("ebs://", "gcp://")) else None
         disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
+        try:
+            # tracked from here: a probe below that fails (a remote source's error on its first read) left this disk
+            # open until garbage collection, its audit log and page store with it (the Windows x86 session,
+            # 2026-12-03; on Windows the cache folder then cannot be removed). `main` closes it as the command ends.
+            LEFT_OPEN.add(disk)
+        except TypeError:
+            pass
         from . import ewf
 
         if not found and ewf.is_ewf(disk):   # an EnCase image: the disk is inside its segment files

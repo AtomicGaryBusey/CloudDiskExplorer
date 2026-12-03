@@ -877,3 +877,33 @@ def test_a_budget_also_bounds_a_round_of_attempts(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_remote_disk_whose_first_read_fails_is_closed_when_the_command_ends(tmp_path, monkeypatch):
+    """The Windows x86 session, 2026-12-03: `info` on a source that answers 500 left its RemoteDisk open (its audit
+    log and page store) until garbage collection, which on Windows also keeps the cache folder from being removed.
+    The disk is opened, then probed for its format; the probe's failure is what reached `main`."""
+    from cdexp import blob, cli
+
+    path = tmp_path / "disk.img"
+    path.write_bytes(bytes(1 << 20))
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0.01,) * 4)    # the retries' waits, short: the failure is the point
+    monkeypatch.setattr(blob, "PATIENT_WAITS", (0.01,) * 4)
+    made = []
+    real = blob.RemoteDisk.__init__
+
+    def keep(self, *args, **kwargs):
+        made.append(self)
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(blob.RemoteDisk, "__init__", keep)
+    server, url, gets = _faulty_server(path, lambda n, rng: 500)
+    try:
+        with pytest.raises(SystemExit):
+            cli.main(["info", url])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert made and all(disk.closed for disk in made)
+    assert all(disk.audit is None or disk.audit.closed for disk in made)
