@@ -219,7 +219,7 @@ def _bookmarks(entries: list[dict]) -> list[dict]:
         item = e.get("item")
         if e.get("event") != "bookmark" or not isinstance(item, dict):
             continue
-        out.append({"seq": e.get("seq"), "at": e.get("at"),
+        out.append({"seq": e.get("seq"), "at": e.get("at"), "written_by": e.get("written_by"),
                     **{k: item.get(k) for k in ("disk", "volume", "path", "ref", "kind", "size", "deleted", "sha256")}})
     return out
 
@@ -337,13 +337,14 @@ def markdown(data: dict) -> str:
         lines += ["", "### Bookmarked entries", "",
                   "Entries bookmarked during the examination (`cdexp case bookmark`, or Bookmark in the GUI), as they "
                   "were when bookmarked. Their notes are not copied here.", "",
-                  "| Line | Bookmarked (UTC) | Source | Volume | Path | Kind | Size | SHA-256 |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  "| Line | Bookmarked (UTC) | Source | Volume | Path | Kind | Size | SHA-256 | Written by |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for b in data["bookmarks"]:
             line = b["seq"] + 1 if isinstance(b["seq"], int) else b["seq"]
             kind = _md(b["kind"]) + (" (deleted)" if b["deleted"] else "")
             lines.append(f"| {_md(line)} | {_md(b['at'])} | {_md(b['disk'])} | {_md(b['volume'])} | {_md(b['path'])} "
-                         f"| {kind} | {_md(b['size'])} | {_md(b['sha256'] or 'not taken')} |")
+                         f"| {kind} | {_md(b['size'])} | {_md(b['sha256'] or 'not taken')} "
+                         f"| {_md(b['written_by'] or 'the examiner')} |")
     lines.append("")
 
     lines += ["## Tools and their limits (ISO/IEC 27042 9.2)", "",

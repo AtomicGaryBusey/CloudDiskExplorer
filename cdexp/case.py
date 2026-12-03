@@ -520,13 +520,26 @@ def _note_text(text: str | None) -> str | None:
     return text
 
 
-def add_note(config: Path, text: str) -> dict:
+MAX_WRITTEN_BY = 200
+
+
+def _written_by(value: str | None) -> dict:
+    """`written_by`: who wrote a line when it is not the examiner the line names (an agent writing through the API,
+    as the MCP server does); absent when the examiner wrote it."""
+    if value is None:
+        return {}
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_WRITTEN_BY or not value.isprintable():
+        raise SystemExit(f"written_by must be printable text of 1 to {MAX_WRITTEN_BY} characters")
+    return {"written_by": value}
+
+
+def add_note(config: Path, text: str, written_by: str | None = None) -> dict:
     """The examiner's own note, in the open case's record: chained like every line, so a note changed or removed
-    later shows (`case verify`). Returns the line as written."""
+    later shows (`case verify`). `written_by` names who wrote it when not the examiner. Returns the line as written."""
     state = _open_state(config)
     if not (text or "").strip():
         raise SystemExit("an empty note is not recorded")
-    return append(Path(state["dir"]), {"event": "note", **base_entry(state), "at": None,
+    return append(Path(state["dir"]), {"event": "note", **base_entry(state), "at": None, **_written_by(written_by),
                                        "text": _note_text(text)}, stamp="at")
 
 
@@ -551,13 +564,13 @@ def sha256_of(fh) -> str:
     return digest.hexdigest()
 
 
-def add_bookmark(config: Path, item: dict, text: str | None = None) -> dict:
+def add_bookmark(config: Path, item: dict, text: str | None = None, written_by: str | None = None) -> dict:
     """A bookmark of one entry of the evidence (`item`: disk, volume, path, ref, kind, size, deleted, its times and,
     if asked, its SHA-256, as read when it was bookmarked), with the examiner's note on it, in the open case's
     record. The disk's source is kept as every line keeps one (text_of: a URL shortened, a token never); the
     path and the rest exactly as read. Returns the line as written."""
     state = _open_state(config)
-    entry = {"event": "bookmark", **base_entry(state), "at": None,
+    entry = {"event": "bookmark", **base_entry(state), "at": None, **_written_by(written_by),
              "item": {**item, "disk": text_of(str(item.get("disk", "")))}}
     if text:
         entry["text"] = _note_text(text)

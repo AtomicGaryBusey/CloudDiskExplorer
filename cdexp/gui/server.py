@@ -55,7 +55,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["case-notes", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["case-notes", "case-written-by", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -1091,7 +1091,7 @@ class App:
         text = body.get("text")
         if not isinstance(text, str):
             raise ApiError(400, "text must be a string", "bad_note")
-        return self._case_call(case.add_note, cli.CONFIG, text)
+        return self._case_call(case.add_note, cli.CONFIG, text, body.get("written_by"))
 
     def bookmark(self, name, label, body: dict) -> dict:
         """Bookmark one entry (body: path or ref, as the entry route takes them; note; hash) in the open case."""
@@ -1099,6 +1099,7 @@ class App:
 
         if case.current(cli.CONFIG) is None:      # before reading the evidence: a bookmark needs somewhere to go
             raise ApiError(409, "no case is open (cdexp case open DIR, in a terminal)", "no_case")
+        self._case_call(case._written_by, body.get("written_by"))      # refused before reading, as a bad note
         note = body.get("note")
         if note is not None and not isinstance(note, str):
             raise ApiError(400, "note must be a string", "bad_note")
@@ -1119,7 +1120,7 @@ class App:
             with fs_locked(state):
                 sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
         item = case.bookmark_item(name, label, fs_type, row, sha256)
-        return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None)
+        return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
     def case_notes(self) -> list:
         from .. import case

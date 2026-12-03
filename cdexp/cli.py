@@ -4109,6 +4109,8 @@ def cmd_case(args):
                 head += f"  bookmark {shown('disk', item)} -v {shown('volume', item)} {shown('path', item)}"
                 if item.get("sha256"):
                     head += f"  sha256 {shown('sha256', item)}"
+            if entry.get("written_by"):
+                head += f"  written by {shown('written_by')}"
             print(head)
             if entry.get("text"):
                 for line in str(entry["text"]).splitlines() or [""]:

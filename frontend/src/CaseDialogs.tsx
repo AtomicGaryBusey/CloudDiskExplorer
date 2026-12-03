@@ -189,6 +189,7 @@ export function NotesDialog({
                   <div key={line.seq} role="listitem" className="case-note">
                     <div className="case-note-head">
                       {printable(line.at)} · line {line.seq} · {printable(line.examiner ?? "")}
+                      {line.written_by && <> · written by {printable(line.written_by)}</>}
                       {line.item && (
                         <>
                           {" "}· bookmark <b>{printable(line.item.path)}</b> on {printable(line.item.disk)} / {printable(line.item.volume)}

@@ -864,7 +864,12 @@ def test_notes_and_bookmarks_through_the_api(server, env, fat_image):
                        expect=400)["code"] == "not_a_file"
     assert server.json("POST", vol_url("t", label, "bookmark"), {"path": "/nope"}, expect=404)
 
-    noted = server.json("GET", "/api/case/notes")
+    agent = "an AI agent through the cdexp MCP server"
+    by_agent = server.json("POST", "/api/case/note", {"text": "agent's", "written_by": agent}, expect=201)
+    assert by_agent["written_by"] == agent and "case-written-by" in server.json("GET", "/api/info")["features"]
+    assert server.json("POST", vol_url("t", label, "bookmark"), {"path": big["path"], "written_by": "a\nb"},
+                       expect=400)["code"] == "bad_note"
+    noted = [line for line in server.json("GET", "/api/case/notes") if line.get("text") != "agent's"]
     assert [(line["event"], line.get("text")) for line in noted] == [("note", "First look at the stick."),
                                                                      ("bookmark", "the big one")]
     time.sleep(0.3)      # a gui line is written after its response: none must come

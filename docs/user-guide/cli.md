@@ -6274,7 +6274,8 @@ line for one entry of the evidence, addressed as for [stat](#stat) (a path, or `
 writes a source: a URL as its host and file name), `volume`, `fs`, `path`, `ref`, `kind`, `size`, `deleted`, and
 `times_ns` (its `btime`, `mtime`, `ctime` and `atime` that the file system keeps, in nanoseconds since 1970;
 `times_local` true on FAT, whose times are the writer's local clock with no zone). With `--hash`, cdexp reads the
-file and adds its `sha256`. Notes and bookmarks are chained like every other line, so one changed or removed later
+file and adds its `sha256`. A line written through the API by someone other than the examiner the record names (an
+agent, through the MCP server) carries `written_by`, and `case notes` shows it. Notes and bookmarks are chained like every other line, so one changed or removed later
 shows in `case verify`. `case notes` lists them in the record's order (`--json`: the lines themselves). They need an
 open case: with none, nothing is recorded and the command says so.
 

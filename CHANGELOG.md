@@ -26,6 +26,8 @@
   API (feature `case-notes`): `POST /api/case/note`, `POST .../bookmark`, `GET /api/case/notes`. In the GUI,
   **Notes** in the title bar while a case is open, and **Bookmark…** on a file's or folder's right-click menu.
   `case report` lists the bookmarked entries and counts the notes, without copying their text.
+  A note or bookmark written through the API by someone other than the examiner (an agent through the MCP
+  server) carries `written_by` (feature `case-written-by`), shown by `case notes`, the GUI and `case report`.
 
 ### UFS: inodes and folders prefetched before the walk (2026-12-03)
 - A UFS1/UFS2 volume on a remote disk now fetches its inodes in use and its folders' blocks in four parallel

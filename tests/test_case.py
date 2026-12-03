@@ -398,3 +398,20 @@ def test_notes_from_an_edited_record_print_no_terminal_controls(env, capsys):
     (folder / case.RECORD).write_text(json.dumps(line) + "\n", encoding="utf-8")
     shown = run(capsys, "case", "notes", str(folder)).out
     assert "\x1b" not in shown and "\x07" not in shown and shown.count("owned") == 7
+
+
+def test_a_line_written_by_an_agent_says_so(env, capsys):
+    """written_by (from the API, as the MCP server sends it) is recorded on the line and shown by `case notes`:
+    the record's examiner is the account the line was written from, not necessarily who wrote it. Absent for the
+    examiner's own lines; anything but printable text of at most 200 characters is refused."""
+    folder = env / "case-w"
+    run(capsys, "case", "open", str(folder))
+    run(capsys, "case", "note", "mine")
+    case.add_note(cli.CONFIG, "from an agent", written_by="an AI agent through the cdexp MCP server")
+    for bad in ("", " ", "x" * 201, "a\nb", "\x1b]0;x\x07", 5):
+        with pytest.raises(SystemExit, match="written_by must be"):
+            case.add_note(cli.CONFIG, "refused", written_by=bad)
+    mine, agent = case.noted(folder)
+    assert "written_by" not in mine and agent["written_by"] == "an AI agent through the cdexp MCP server"
+    shown = run(capsys, "case", "notes").out
+    assert "written by an AI agent through the cdexp MCP server" in shown and shown.count("written by") == 1

@@ -474,6 +474,8 @@ export interface CaseNoteLine {
   event: "note" | "bookmark";
   at: string;
   examiner: string;
+  /** Who wrote the line when not the examiner it names (an agent through the MCP server). */
+  written_by?: string;
   text?: string;
   item?: {
     disk: string;
