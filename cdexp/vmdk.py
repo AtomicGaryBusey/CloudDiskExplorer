@@ -582,20 +582,44 @@ class SeSparseDisk(VmdkDisk):
 
 
 def snapshot_extent(fh) -> str | None:
-    """"COWD" or "SEsparse" when `fh` is such an extent: a file that holds only what a snapshot changed, readable
-    only through the descriptor that names it and its parent."""
+    """"COWD" or "SEsparse" when `fh` is such an extent, judged by its whole header as the readers check it (not by
+    the magic alone): a file that holds only what a snapshot changed, whose disk is read through the descriptor
+    that names it. Only for a warning: the file itself stays readable as it is."""
     try:
         fh.seek(0)
         head = fh.read(8)
+        if head[:4] != COWD_MAGIC and (len(head) < 8 or struct.unpack("<Q", head)[0] != SESPARSE_MAGIC):
+            return None
+        reader = CowdDisk if head[:4] == COWD_MAGIC else SeSparseDisk
+        probe = reader.__new__(reader)
+        reader.__init__(probe, _Borrowed(fh))
+        return "COWD" if reader is CowdDisk else "SEsparse"
     except RemoteError:
         raise
-    except OSError:
+    except (VmdkError, OSError, struct.error):
         return None
-    if head[:4] == COWD_MAGIC:
-        return "COWD"
-    if len(head) == 8 and struct.unpack("<Q", head)[0] == SESPARSE_MAGIC:
-        return "SEsparse"
-    return None
+
+
+class _Borrowed(io.RawIOBase):
+    """`fh` lent to a header check: closing this leaves `fh` open."""
+
+    def __init__(self, fh):
+        self.fh = fh
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        return self.fh.seek(offset, whence)
+
+    def tell(self):
+        return self.fh.tell()
+
+    def read(self, n=-1):
+        return self.fh.read(n)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
 
 
 def sparse_extent(fh, source: str, below, table_bytes: int):

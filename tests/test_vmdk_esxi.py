@@ -173,9 +173,11 @@ def test_a_cowd_grain_inside_its_header_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["COWD", "SEsparse"])
-def test_an_extent_opened_by_itself_is_refused_and_the_descriptor_named(tmp_path, kind):
-    """Opened directly, a -delta or -sesparse file was read as a raw disk: its own tables and changed grains, shown
-    as the disk. It holds only what the snapshot changed; the descriptor beside it names it and its parent."""
+def test_an_extent_opened_by_itself_is_read_as_it_is_with_a_warning(tmp_path, capsys, kind):
+    """Opened directly, a -delta or -sesparse file was read as a raw disk without a word: its own tables and changed
+    grains shown as the disk. A first fix refused it, on a header anyone can write; a commit security review
+    (2026-12-03): what a file's header says must never hide its bytes. It is read as it is, and a header that
+    parses as such an extent brings a warning naming the descriptor. Four bytes of magic alone bring none."""
     base = _base(tmp_path, 8 * MIB, 7)
     if kind == "COWD":
         _cowd(tmp_path, base, 2, {3: b"y" * 1024})
@@ -183,5 +185,9 @@ def test_an_extent_opened_by_itself_is_refused_and_the_descriptor_named(tmp_path
     else:
         _sesparse(tmp_path, base, {1: b"x" * 4096})
         extent = tmp_path / "snap-sesparse.vmdk"
-    with pytest.raises(SystemExit, match=f"ESXi snapshot's {kind} extent.*open the descriptor"):
-        _read(extent)
+    assert _read(extent) == extent.read_bytes()
+    assert f"ESXi snapshot's {kind} extent" in capsys.readouterr().err
+    lookalike = tmp_path / "raw.img"
+    lookalike.write_bytes(extent.read_bytes()[:8] + bytes(1 << 16))       # the magic, nothing that parses after it
+    assert _read(lookalike) == lookalike.read_bytes()
+    assert "ESXi snapshot" not in capsys.readouterr().err

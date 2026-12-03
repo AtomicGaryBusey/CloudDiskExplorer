@@ -8,8 +8,9 @@
   4 KiB grains, 64-bit entries, zeroed and unmapped grains, cluster numbers stored swizzled. Neither is published:
   written from qemu's reader and checked against qemu-img on disks made by hand. An SEsparse snapshot whose journal
   is to be replayed is refused, as qemu refuses it.
-- A -delta or -sesparse file opened by itself, without its descriptor, is refused and the descriptor named; before,
-  it was read as a raw disk of the extent's own bytes.
+- A -delta or -sesparse file opened by itself, without its descriptor, is read as the file it is, with a warning
+  naming the descriptor when its whole header parses as such an extent; before, nothing was said. (A first version
+  refused it; a commit security review: a header anyone can write must never hide a file's bytes.)
 
 ### Export: a rename's output name is said once, after all its reasons (2026-12-03)
 - An export's progress said "written as NAME" after each reason a file was renamed, so the first reason read as if

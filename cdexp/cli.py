@@ -1045,10 +1045,12 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
             return vmdk.VmdkDisk(disk, source, opener=opener, parent=parent, search=search)
         extent = vmdk.snapshot_extent(disk)
         if extent:
-            # read as a raw disk it showed the extent's own bytes: tables and changed grains, not the disk
-            raise vmdk.VmdkError(f"this is an ESXi snapshot's {extent} extent, which holds only what the snapshot "
-                                 "changed: open the descriptor that names it (the .vmdk beside it without -delta or "
-                                 "-sesparse in its name), which names its parent too")
+            # read as it is (raw): what an on-disk header says never hides the bytes (a commit security review,
+            # 2026-12-03, of a first version that refused the file); the examiner is told what it most likely is
+            log(f"warning: {_printable(source)} has the header of an ESXi snapshot's {extent} extent: read here as "
+                "the file it is (its tables and the grains the snapshot changed). The disk it belongs to is read "
+                "through the descriptor that names it (the .vmdk beside it without -delta or -sesparse), which names "
+                "its parent too")
     except vmdk.VmdkError as exc:
         raise ContainerError(f"VMDK: {exc}") from None
     except vhdx.VhdxError as exc:
