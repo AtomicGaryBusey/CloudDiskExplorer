@@ -92,7 +92,15 @@ def _lzo_extent(buf: bytes, sector_size: int) -> bytes:
         length = int.from_bytes(data.read(4), "little")
         if length == 0:
             break
-        out += lzo.decompress(data.read(length), False, limit)
+        # The kernel compresses one sector into each segment, never longer than LZO's worst case for it. Refused
+        # before decoding: dissect.util's native decoder does not stop at its buffer length (a 300-byte segment
+        # asked for 100 bytes gave 4,096), so a long crafted segment could decode to far more.
+        if length > limit:
+            raise ValueError(f"an LZO segment of {length} bytes, longer than one sector compresses to ({limit})")
+        piece = lzo.decompress(data.read(length), False, limit)
+        if len(piece) > sector_size:
+            raise ValueError(f"an LZO segment decodes to {len(piece)} bytes, more than a sector ({sector_size})")
+        out += piece
         if len(out) > MAX_EXTENT_BYTES:
             break                           # said by the caller
         left = sector_size - (data.tell() % sector_size)

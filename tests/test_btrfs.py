@@ -352,3 +352,18 @@ def test_an_lzo_extent_is_decoded_no_further_than_btrfs_stores(monkeypatch):
     assert len(calls) <= 5          # 4 KiB segments: 16 KiB is passed on the fifth
     monkeypatch.setattr(cdexp_btrfs, "MAX_EXTENT_BYTES", 128 * 1024)
     assert fs.open(big).read() == bytes(range(256)) * 4096
+
+
+def test_an_lzo_segment_longer_than_a_sector_compresses_to_is_refused_undecoded(monkeypatch):
+    """dissect.util's LZO decoder does not stop at the length it is given, so a long crafted segment is refused
+    before it is decoded: the kernel never writes one longer than LZO's worst case for one sector."""
+    import dissect.util.compression.lzo as lzo_module
+
+    from cdexp import btrfs as cdexp_btrfs
+
+    calls = []
+    monkeypatch.setattr(lzo_module, "decompress", lambda *a, **k: calls.append(1) or b"")
+    long_segment = (8 + 1 << 20).to_bytes(4, "little") + (1 << 20).to_bytes(4, "little") + b"\x11" * (1 << 20)
+    with pytest.raises(ValueError, match="longer than one sector compresses to"):
+        cdexp_btrfs._lzo_extent(long_segment, 4096)
+    assert calls == []

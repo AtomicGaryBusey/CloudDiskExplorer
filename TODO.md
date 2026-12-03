@@ -401,6 +401,12 @@ practitioner material.
 
 ## Upstream reports to consider
 
+- **dissect.util, the native `lzo.decompress`: `buflen` does not bound the output** (found 2026-12-03, checked on
+  the locked dissect.util): a real Btrfs LZO segment of 300 bytes asked for with `buflen=100` gave all 4,096 bytes;
+  the docstring says `buflen` is a buffer that "will fit the output". dissect.btrfs relies on it per segment. cdexp
+  works around it (refuses a segment longer than a sector's worst case before decoding, cdexp/btrfs.py). Not filed:
+  upstream filing waits for the owner.
+
 - **dissect.util 3.24, `compression/lzfse.py`: a match reaching into an earlier block of a stream is refused**
   ("Invalid match distance"). `_decode_lmd` gives each compressed block an output buffer of its own; Apple's decoder
   matches against the whole stream's output, and hdiutil's LZFSE streams use that (one chunk in six of
