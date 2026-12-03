@@ -325,3 +325,63 @@ def test_a_gui_job_that_outlives_its_case_still_ends_in_that_cases_record(env):
     assert case.verify(first)["problems"] == []                    # still one unbroken chain
     assert not [e for e in lines(other) if e["event"] == "gui job ended"]
     case.close_case(cli.CONFIG)
+
+
+def test_notes_and_bookmarks_are_chained_into_the_record(env, capsys, fat_image):
+    """`case note` and `case bookmark` put the examiner's notes and bookmarked entries in the record: chained like
+    every line, so a note changed later shows (`case verify`), and listed in order by `case notes`. A bookmark
+    keeps where the entry is and what it was (size, times, the SHA-256 with --hash); the disk's source as every line
+    keeps one."""
+    import hashlib
+
+    folder = env / "case-n"
+    run(capsys, "add", "t", str(fat_image))
+    with pytest.raises(SystemExit, match="no case is open"):
+        cli.main(["case", "note", "before the case"])
+    run(capsys, "case", "open", str(folder), "--name", "26-0050")
+    run(capsys, "case", "note", "Started on the FAT stick.\nSecond line.")
+    name = next(n for n in run(capsys, "ls", "t", "/Windows/System32").out.split() if n.lower() == "hello.txt")
+    run(capsys, "case", "bookmark", "t", f"/Windows/System32/{name}", "--hash", "--note", "the greeting")
+    run(capsys, "case", "bookmark", "t", "/Windows")
+    with pytest.raises(SystemExit, match="only a file's contents"):
+        cli.main(["case", "bookmark", "t", "/Windows", "--hash"])
+    with pytest.raises(SystemExit, match="empty note"):
+        cli.main(["case", "note", "  "])
+
+    noted = case.noted(folder)
+    assert [entry["event"] for entry in noted] == ["note", "bookmark", "bookmark"]
+    assert noted[0]["text"] == "Started on the FAT stick.\nSecond line." and noted[0]["case"] == "26-0050"
+    item = noted[1]["item"]
+    assert item["path"] == f"/Windows/System32/{name}" and item["kind"] == "file" and item["size"] == 15
+    assert item["sha256"] == hashlib.sha256(b"hello from fat\n").hexdigest()
+    assert item["fs"] == "fat" and item["times_local"] is True and item["times_ns"]["mtime"] > 0
+    assert item["disk"] == "t" and noted[1]["text"] == "the greeting"
+    assert noted[2]["item"]["kind"] == "dir" and "sha256" not in noted[2]["item"] and "text" not in noted[2]
+    assert all(line["seq"] > noted[0]["seq"] for line in noted[1:])
+
+    shown = run(capsys, "case", "notes").out
+    assert "Started on the FAT stick." in shown and "    Second line." in shown
+    assert f"bookmark t -v 0 /Windows/System32/{name}  sha256 {item['sha256']}" in shown
+    assert json.loads(run(capsys, "case", "notes", "--json").out) == noted
+
+    record = folder / case.RECORD             # a note changed afterwards breaks the chain
+    text = record.read_text(encoding="utf-8")
+    record.write_text(text.replace("Second line.", "Third line."), encoding="utf-8")
+    assert case.verify(folder)["problems"]
+
+
+def test_a_bookmarks_source_keeps_no_token(env, capsys, fat_image, range_server):
+    """A bookmark of a disk given by URL keeps its host and file name, never its query (a SAS token)."""
+    folder = env / "case-u"
+    url = range_server(fat_image)
+    run(capsys, "case", "open", str(folder))
+    run(capsys, "case", "bookmark", url, "/Windows")
+    (bookmark,) = case.noted(folder)
+    assert "SECRET" not in json.dumps(bookmark) and "127.0.0.1" in bookmark["item"]["disk"]
+
+
+def test_a_note_too_long_is_refused(env, capsys):
+    run(capsys, "case", "open", str(env / "case-l"))
+    with pytest.raises(SystemExit, match="at most"):
+        cli.main(["case", "note", "x" * (case.MAX_NOTE + 1)])
+    assert case.noted(env / "case-l") == []

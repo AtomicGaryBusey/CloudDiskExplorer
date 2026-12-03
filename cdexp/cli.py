@@ -4023,6 +4023,34 @@ def cmd_hashset(args):
     session.close()
 
 
+def _bookmark_item(args) -> dict:
+    """What a bookmark records of one entry: where it is and what it was when bookmarked (cdexp case bookmark)."""
+    from . import case
+
+    if case.current(CONFIG) is None:      # before the disk is opened: a bookmark needs somewhere to go
+        raise SystemExit("no case is open (cdexp case open DIR)")
+    session = Session(args)
+    row = session.entry(args.path)
+    keys = row.keys()
+    item = {"disk": args.disk, "volume": session.volume.label, "fs": session.volume.fs_type, "path": row["path"],
+            "ref": row["ref"], "kind": row["kind"], "size": row["size"], "deleted": bool(row["deleted"]),
+            "times_ns": {key: _ns(row[key]) for key in ("btime", "mtime", "ctime", "atime")
+                         if key in keys and row[key] is not None}}
+    if session.volume.fs_type == "fat":
+        item["times_local"] = True      # FAT keeps the writer's local clock, with no zone
+    if args.hash:
+        if row["kind"] != "file":
+            raise SystemExit(f"{args.path} is a {row['kind']}: only a file's contents are hashed")
+        from . import files
+
+        digest = hashlib.sha256()
+        fh = files.open_entry(session.volume, row)[0]
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+        item["sha256"] = digest.hexdigest()
+    return item
+
+
 def cmd_case(args):
     """The examination record (cdexp/case.py): open, show, set the authority, close and verify a case."""
     from . import case
@@ -4062,6 +4090,41 @@ def cmd_case(args):
                                                        "; the record does NOT verify (see the draft)"))
         else:
             print(body)
+        return
+    if what == "note":
+        written = case.add_note(CONFIG, sys.stdin.read() if args.text == "-" else args.text)
+        log(f"note recorded (line {written['seq']} of case {case.current(CONFIG)['name']!r})")
+        return
+    if what == "bookmark":
+        written = case.add_bookmark(CONFIG, _bookmark_item(args), args.note)
+        log(f"bookmark recorded: {_printable(written['item']['path'])} (line {written['seq']} of case "
+            f"{case.current(CONFIG)['name']!r})")
+        return
+    if what == "notes":
+        state = case.current(CONFIG)
+        directory = Path(args.dir) if args.dir else Path(state["dir"]) if state else None
+        if directory is None:
+            raise SystemExit("no case is open: name its folder (cdexp case notes DIR)")
+        if not (directory / case.RECORD).is_file():
+            raise SystemExit(f"no {case.RECORD} in {directory}")
+        found = case.noted(directory)
+        if args.json:
+            print(json.dumps(found, indent=1))
+            return
+        for entry in found:
+            head = f"{entry.get('at')}  line {entry.get('seq')}  {entry.get('examiner')}"
+            item = entry.get("item")
+            if isinstance(item, dict):
+                head += (f"  bookmark {_printable(str(item.get('disk')))} -v {_printable(str(item.get('volume')))} "
+                         f"{_printable(str(item.get('path')))}")
+                if item.get("sha256"):
+                    head += f"  sha256 {item['sha256']}"
+            print(head)
+            if entry.get("text"):
+                for line in str(entry["text"]).splitlines() or [""]:
+                    print("    " + _printable(line))
+        if not found:
+            print("no notes or bookmarks in this record")
         return
     if what == "verify":
         state = case.current(CONFIG)
@@ -6966,6 +7029,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")
     q.add_argument("--format", choices=["markdown", "json"], default="markdown")
     q.add_argument("-o", "--output", type=Path, help="write the draft here (it is not overwritten)")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("note", help="add your own note to the open case's record, chained like every line")
+    q.add_argument("text", help="the note ('-' reads it from stdin)")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("bookmark", help="bookmark one entry of the evidence in the open case's record: where "
+                                             "it is and what it was (size, times; its SHA-256 with --hash)")
+    q.add_argument("disk", help="saved name or source, as for `stat`")
+    q.add_argument("path", help="the entry's path, or @N (its reference), as for `stat`")
+    q.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
+    q.add_argument("--note", help="your note on it")
+    q.add_argument("--hash", action="store_true", help="read the file and record its SHA-256")
+    q.set_defaults(func=cmd_case)
+    q = case_sub.add_parser("notes", help="list a record's notes and bookmarks, in its order")
+    q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")
+    q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("verify", help="check a record's chain: a line changed, removed or added shows")
     q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")

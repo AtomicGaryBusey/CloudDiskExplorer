@@ -6231,6 +6231,9 @@ cdexp case open DIR [--name NAME] [--authority TEXT]
 cdexp case authority TEXT
 cdexp case show [--json]
 cdexp case close
+cdexp case note TEXT
+cdexp case bookmark DISK PATH [-v VOLUME] [--note TEXT] [--hash]
+cdexp case notes [DIR] [--json]
 cdexp case verify [DIR] [--json]
 cdexp case report [DIR] [--format markdown|json] [-o FILE]
 ```
@@ -6247,7 +6250,7 @@ Each line is one JSON object:
 |---|---|
 | `seq` | The line's number, from 0 |
 | `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
-| `event` | `case opened`, `case reopened`, `command started` (written as a command starts: its `command`, `options` and `started`), `command` (written as it ends), `gui` (a GUI request, below), `authority`, `case closed`, or `libraries` (below) |
+| `event` | `case opened`, `case reopened`, `command started` (written as a command starts: its `command`, `options` and `started`), `command` (written as it ends), `gui` (a GUI request, below), `authority`, `note` and `bookmark` (below), `case closed`, or `libraries` (below) |
 | `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
 | `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
 | `libraries` | The versions of the libraries the build reads data with, as a digest: the first 16 hex digits of the SHA-256 of their sorted JSON. The first line naming a digest comes after a `libraries` line that lists the versions themselves (`digest`, `libraries`), so a library upgraded in the middle of a case shows |
@@ -6259,6 +6262,17 @@ Each line is one JSON object:
 `case authority TEXT` sets the authority recorded from then on, for example a warrant and its scope, or
 consent. An image can be searched again later under another authority (*United States v. Ganias*, 2d Cir. 2016,
 en banc, left that question open), so set it each time it changes. `case authority ''` clears it.
+
+**Notes and bookmarks.** `case note TEXT` adds your own note to the record (`-` reads it from standard input; up
+to 65,536 characters), as a `note` line with its `text` and `at` (UTC). `case bookmark DISK PATH` adds a `bookmark`
+line for one entry of the evidence, addressed as for [stat](#stat) (a path, or `@N`), with your `--note` as its
+`text`. Its `item` says where the entry is and what it was when you bookmarked it: `disk` (written as every line
+writes a source: a URL as its host and file name), `volume`, `fs`, `path`, `ref`, `kind`, `size`, `deleted`, and
+`times_ns` (its `btime`, `mtime`, `ctime` and `atime` that the file system keeps, in nanoseconds since 1970;
+`times_local` true on FAT, whose times are the writer's local clock with no zone). With `--hash`, cdexp reads the
+file and adds its `sha256`. Notes and bookmarks are chained like every other line, so one changed or removed later
+shows in `case verify`. `case notes` lists them in the record's order (`--json`: the lines themselves). They need an
+open case: with none, nothing is recorded and the command says so.
 
 **Tamper evidence.** `case verify` checks the chain: a line that was changed, removed or added makes the line
 after it fail, and its exit status is 1. Someone who rewrites every line from the changed one onwards can make

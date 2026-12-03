@@ -498,7 +498,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   (Done 2026-10-24: hash-set lookup, `hashset` and `hashsets add|list|remove`, CLI, API and GUI: NSRL RDS v3 SQLite
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
-  the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Backlog, no urgency: case notes and bookmarks kept per case.
+  the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); next: the GUI's part, and `case report` listing them (it skips them now).
 - **The MCP server's eval round r1113 (2026-11-12, 18 runs, cdexp 754258e; scores/r1113/score-r1113.md section 5
   in its private eval data).** Done 2026-11-12: 2 (editing time), 3 (words beside an empty main text), 4 (an IE
   row's local time with its UTC), 5 (`unread_bytes` on udf-history rows, and on every recovery analysis's rows from 5032cd39

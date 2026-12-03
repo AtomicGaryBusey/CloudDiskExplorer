@@ -10,7 +10,8 @@ With no case open nothing is recorded: the record is opt-in, and says so (`cdexp
 Why: it supports what US practice asks of a forensic result (Rule 16 and Rule 26 disclosures of the facts or data
 considered; FRE 705 cross-examination) and ILAC G19 3.5's records, from which additions and losses must be
 detectable. It is not the examiner's contemporaneous notes, which stay the examiner's own: the record says what was
-run, not why.
+run, not why. An examiner who wants a note or a bookmark of an entry chained into it adds one (`case note`,
+`case bookmark`): a line of its own, written only when asked.
 
 Tamper evidence: each line carries `prev`, the SHA-256 of the line before it (the first line's is 64 zeros), and
 `seq`, its number. `cdexp case verify` checks the chain, so a line changed, removed or inserted shows, from that
@@ -498,6 +499,63 @@ def set_authority(config: Path, authority: str) -> dict:
     append(Path(state["dir"]), {"event": "authority", **base_entry(state), "at": None}, stamp="at")
     _save(config, state)
     return state
+
+
+MAX_NOTE = 64 * 1024        # characters of one note: a line of the record is read back up to MAX_LINE bytes
+NOTED_EVENTS = ("note", "bookmark")
+
+
+def _open_state(config: Path) -> dict:
+    state = current(config)
+    if state is None:
+        raise SystemExit("no case is open (cdexp case open DIR)")
+    return state
+
+
+def _note_text(text: str | None) -> str | None:
+    if text is None:
+        return None
+    if len(text) > MAX_NOTE:
+        raise SystemExit(f"a note is at most {MAX_NOTE} characters (this one has {len(text)}): split it")
+    return text
+
+
+def add_note(config: Path, text: str) -> dict:
+    """The examiner's own note, in the open case's record: chained like every line, so a note changed or removed
+    later shows (`case verify`). Returns the line as written."""
+    state = _open_state(config)
+    if not (text or "").strip():
+        raise SystemExit("an empty note is not recorded")
+    return append(Path(state["dir"]), {"event": "note", **base_entry(state), "at": None,
+                                       "text": _note_text(text)}, stamp="at")
+
+
+def add_bookmark(config: Path, item: dict, text: str | None = None) -> dict:
+    """A bookmark of one entry of the evidence (`item`: disk, volume, path, ref, kind, size, deleted, its times and,
+    if asked, its SHA-256, as read when it was bookmarked), with the examiner's note on it, in the open case's
+    record. The disk's source is kept as every line keeps one (text_of: a URL shortened, a token never); the
+    path and the rest exactly as read. Returns the line as written."""
+    state = _open_state(config)
+    entry = {"event": "bookmark", **base_entry(state), "at": None,
+             "item": {**item, "disk": text_of(str(item.get("disk", "")))}}
+    if text:
+        entry["text"] = _note_text(text)
+    return append(Path(state["dir"]), entry, stamp="at")
+
+
+def noted(directory: Path) -> list[dict]:
+    """The notes and bookmarks of a record, in its order (a line that is not JSON is skipped: `case verify` says
+    so)."""
+    found = []
+    with open(directory / RECORD, "rb") as fh:
+        for raw in fh:
+            try:
+                entry = json.loads(raw[:MAX_LINE])
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("event") in NOTED_EVENTS:
+                found.append(entry)
+    return found
 
 
 def close_case(config: Path) -> dict:
