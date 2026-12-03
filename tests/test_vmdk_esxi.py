@@ -170,3 +170,18 @@ def test_a_cowd_grain_inside_its_header_is_refused(tmp_path):
     (tmp_path / "snap-delta.vmdk").write_bytes(bytes(image))
     with pytest.raises((OSError, vmdk.VmdkError), match="inside the COWD header"):
         _read(tmp_path / "snap.vmdk")
+
+
+@pytest.mark.parametrize("kind", ["COWD", "SEsparse"])
+def test_an_extent_opened_by_itself_is_refused_and_the_descriptor_named(tmp_path, kind):
+    """Opened directly, a -delta or -sesparse file was read as a raw disk: its own tables and changed grains, shown
+    as the disk. It holds only what the snapshot changed; the descriptor beside it names it and its parent."""
+    base = _base(tmp_path, 8 * MIB, 7)
+    if kind == "COWD":
+        _cowd(tmp_path, base, 2, {3: b"y" * 1024})
+        extent = tmp_path / "snap-delta.vmdk"
+    else:
+        _sesparse(tmp_path, base, {1: b"x" * 4096})
+        extent = tmp_path / "snap-sesparse.vmdk"
+    with pytest.raises(SystemExit, match=f"ESXi snapshot's {kind} extent.*open the descriptor"):
+        _read(extent)

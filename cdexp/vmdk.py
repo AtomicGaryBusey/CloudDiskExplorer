@@ -581,6 +581,23 @@ class SeSparseDisk(VmdkDisk):
         return f"VMDK SEsparse extent, {self.size / 2**30:.2f} GiB, {self.grain >> 10} KiB grains"
 
 
+def snapshot_extent(fh) -> str | None:
+    """"COWD" or "SEsparse" when `fh` is such an extent: a file that holds only what a snapshot changed, readable
+    only through the descriptor that names it and its parent."""
+    try:
+        fh.seek(0)
+        head = fh.read(8)
+    except RemoteError:
+        raise
+    except OSError:
+        return None
+    if head[:4] == COWD_MAGIC:
+        return "COWD"
+    if len(head) == 8 and struct.unpack("<Q", head)[0] == SESPARSE_MAGIC:
+        return "SEsparse"
+    return None
+
+
 def sparse_extent(fh, source: str, below, table_bytes: int):
     """The reader for a sparse extent a descriptor names, by its magic: KDMV, COWD or SEsparse (qemu opens a
     SPARSE or VMFSSPARSE line's file by its magic the same way)."""

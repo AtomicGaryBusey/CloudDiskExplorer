@@ -1043,6 +1043,12 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
             return vhd.VhdDisk(disk, source, opener=opener, parent=parent, search=search)
         if vmdk.is_sparse(disk):
             return vmdk.VmdkDisk(disk, source, opener=opener, parent=parent, search=search)
+        extent = vmdk.snapshot_extent(disk)
+        if extent:
+            # read as a raw disk it showed the extent's own bytes: tables and changed grains, not the disk
+            raise vmdk.VmdkError(f"this is an ESXi snapshot's {extent} extent, which holds only what the snapshot "
+                                 "changed: open the descriptor that names it (the .vmdk beside it without -delta or "
+                                 "-sesparse in its name), which names its parent too")
     except vmdk.VmdkError as exc:
         raise ContainerError(f"VMDK: {exc}") from None
     except vhdx.VhdxError as exc:
