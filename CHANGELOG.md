@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Tests: the AFF4 reference images fetched where none is copied (2026-12-03)
+- With `CDEXP_NETWORK_TESTS=1`, `tests/test_aff4.py` fetches the AFF4 Canonical Reference Images from their GitHub
+  repository at a pinned commit, each checked by its SHA-256, so its 9 reference tests run without a hand-made
+  copy (owner's choice). One of them left two files open, unseen while it skipped; it closes them now.
+
 ### HTTPS: the CA bundle is loaded once per process (2026-12-03)
 - Every new HTTPS connection had urllib3 read requests' CA bundle again: about 0.3 s of CPU a connection with
   python.org's Windows x64 build (OpenSSL 3.0), 90% of a new connection's cost, and remote reads open up to 16 at a

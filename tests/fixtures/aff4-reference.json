@@ -1,0 +1,50 @@
+{
+ "note": "The AFF4 Canonical Reference Images (Evimetry, github.com/aff4/ReferenceImages), as published at the commit named in each URL (84773b0, 2026-09-14). They carry no licence, so they are not copied into this repository: with CDEXP_NETWORK_TESTS=1 tests/test_aff4.py fetches them once into CDEXP_AFF4_CACHE (or cdexp-aff4-reference in the temporary folder) and checks each file's SHA-256, taken 2026-12-03, against this list. Local names: AFF4Std's files at the top, Striped/ and PreStd/ (the repository's AFF4PreStd).",
+ "files": {
+  "Base-Linear.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Base-Linear.aff4",
+   "size": 3177529,
+   "sha256": "bcde3297ae95cd9df214bfb79821334628dad08f21ef38374a2c091481e391c0"
+  },
+  "Base-Linear-AllHashes.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Base-Linear-AllHashes.aff4",
+   "size": 3198879,
+   "sha256": "d8f098b1bb51eceb1e913c2389d3fb0a8543323d1db01bf8957e21bdccb1846d"
+  },
+  "Base-Allocated.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Base-Allocated.aff4",
+   "size": 3076183,
+   "sha256": "df6c705c15339a53cf86b221858f2cd6b85c56f7078287ae99273145efe567c1"
+  },
+  "Base-Linear-ReadError.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Base-Linear-ReadError.aff4",
+   "size": 2143595,
+   "sha256": "0b1c2edd6bdf37f2efe9c6fa274dd3c100de3fc5152d8a1fd82fb61f41c68e12"
+  },
+  "Striped/Base-Linear_1.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Striped/Base-Linear_1.aff4",
+   "size": 1976635,
+   "sha256": "56fea0e0b4c94fb7ce780a39129054fe869ee2fcfa77ee7c6ede4830b035c8c8"
+  },
+  "Striped/Base-Linear_2.aff4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4Std/Striped/Base-Linear_2.aff4",
+   "size": 1331311,
+   "sha256": "0d46baa88def85b784caf54a3a6c561e08019fbc22424a21f117d00b90c94505"
+  },
+  "PreStd/Base-Linear.af4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4PreStd/Base-Linear.af4",
+   "size": 2468963,
+   "sha256": "7fa00a5ad556803e1adc0accf1c4dc2ee2d9bfb21193c9945272d3e74771f665"
+  },
+  "PreStd/Base-Allocated.af4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4PreStd/Base-Allocated.af4",
+   "size": 2489252,
+   "sha256": "7ae4e1ee25f93277367c2b7a7acde8704c17fd4beeec4309d56be925795cd7ad"
+  },
+  "PreStd/Base-Linear-ReadError.af4": {
+   "url": "https://raw.githubusercontent.com/aff4/ReferenceImages/84773b088bf6cce551a515d8ebb486bad69b58b8/AFF4PreStd/Base-Linear-ReadError.af4",
+   "size": 1606821,
+   "sha256": "aa1bf5aff3d9407a6828a2297462e6f5c8bd9210a842959f2a6148a110766efa"
+  }
+ }
+}

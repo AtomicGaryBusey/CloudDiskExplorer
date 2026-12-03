@@ -71,9 +71,10 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   CA bundle loaded once (ed03563b) what is left is a TCP and TLS handshake per thread per call. To be timed on a real
   remote read before it is built: a pool that outlives the call changes how a cancelled prefetch waits for the runs
   already started (the `with` block waited for them before the claims were released).
-- **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
-  CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
-  them are public at a stable URL is to be checked first.
+- **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set; the
+  owner chose AFF4 and the L01s the same day): CDEXP_AFF4_REFERENCE's 9 tests done 2026-12-03 (fetched at a pinned
+  commit of github.com/aff4/ReferenceImages, each file's SHA-256 checked); the Digital Corpora L01s (2) next.
+  CDEXP_AD1_LOCAL (2) and CDEXP_FTK_LOCAL (2) are sets made here, with no public URL.
 - (Done 2026-12-03, 20786464: feature `xfs-log-volume`.) The MCP server asked for a feature of its own for
   `xfs-log`'s `log_volume` (caf9494b declared none).
 - (Done 2026-12-03.) `validation --run` stopped with pytest's exit status 4 when one cited test could not be

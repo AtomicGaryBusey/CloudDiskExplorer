@@ -131,6 +131,12 @@ the archive's start), and one 137 MB image out of the 1.5 GB archive in 32 s, th
 `cdexp carve 'inner:URL#/images/NAME.dd'` reads an image inside the archive with no copy kept at all: 5 s once the
 index is there (over ten minutes before).
 
+The AFF4 Canonical Reference Images (Evimetry, github.com/aff4/ReferenceImages; no licence, so not copied here) are
+taken the same way by `tests/test_aff4.py`'s 9 reference tests: from `CDEXP_AFF4_REFERENCE` when it names a folder
+holding them, or with `CDEXP_NETWORK_TESTS=1` fetched from the repository at a pinned commit, each file checked
+against `tests/fixtures/aff4-reference.json` and kept in `CDEXP_AFF4_CACHE` (default: `cdexp-aff4-reference` in
+the temporary folder), 25 MB.
+
 First run over HTTPS, on Windows 11 ARM64 from a home connection (1abbf1b9, 2026-12-03): the whole fetch (both
 archives' index, 14 image members and 40 pictures, each checked) 538 s, then each case 3 to 9 s; all seven passed
 with PhotoRec 7.3-WIP. By hand there, `cdexp carve "inner:https://cfreds-archive.nist.gov/FileCarvingTestReport/

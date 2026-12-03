@@ -1,8 +1,9 @@
 """AFF4 (cdexp/aff4.py) on containers pyaff4 0.34 wrote (tests/fixtures/make-aff4.py: snappy, zlib and stored, with a
 map laying the stream out of order among symbolic streams and a gap), every byte against the plan they were made
 from, which pyaff4 reads back range by range the same. The AFF4 Canonical Reference Images (Evimetry) carry no licence,
-so they are not here: with CDEXP_AFF4_REFERENCE naming a folder holding them (AFF4Std's files, Striped/ and Errata/),
-they are checked too, against pyaff4's reading of them and the hashes they store."""
+so they are not here: with CDEXP_NETWORK_TESTS=1 they are fetched from their repository and checked by SHA-256
+(tests/fixtures/aff4-reference.json), or CDEXP_AFF4_REFERENCE names a folder holding them (AFF4Std's files, Striped/
+and PreStd/); then they are checked too, against pyaff4's reading of them and the hashes they store."""
 
 import hashlib
 import io
@@ -174,8 +175,36 @@ def test_not_aff4():
     assert aff4.sibling_names("plain.aff4") == []
 
 
-# The canonical reference images, where they are here: each disk's SHA-256 as pyaff4 0.34 reads it
+# The canonical reference images: each disk's SHA-256 as pyaff4 0.34 reads it
 REFERENCE = os.environ.get("CDEXP_AFF4_REFERENCE")
+PUBLISHED = json.loads((Path(__file__).parent / "fixtures" / "aff4-reference.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="session")
+def reference():
+    """The reference images' folder: CDEXP_AFF4_REFERENCE when it names one; else, with CDEXP_NETWORK_TESTS=1, the
+    nine files fetched from their GitHub repository once per machine (25 MB, kept in CDEXP_AFF4_CACHE or
+    cdexp-aff4-reference in the temporary folder), each checked by its SHA-256 (tests/fixtures/aff4-reference.json).
+    The owner's choice, 2026-12-03: these tests skipped wherever nobody had copied the images by hand."""
+    if REFERENCE:
+        return Path(REFERENCE)
+    if os.environ.get("CDEXP_NETWORK_TESTS") != "1":
+        pytest.skip("the AFF4 reference images: set CDEXP_NETWORK_TESTS=1 to fetch them (25 MB), or "
+                    "CDEXP_AFF4_REFERENCE to a folder holding them")
+    import tempfile
+    import urllib.request
+
+    folder = Path(os.environ.get("CDEXP_AFF4_CACHE") or Path(tempfile.gettempdir()) / "cdexp-aff4-reference")
+    for name, published in PUBLISHED["files"].items():
+        path = folder / name
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == published["sha256"]:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(published["url"], timeout=120) as response:
+            data = response.read()
+        assert hashlib.sha256(data).hexdigest() == published["sha256"], f"{name} is not the file published"
+        path.write_bytes(data)
+    return folder
 PYAFF4 = {"Base-Linear.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01db3a388feda6c13",
           "Base-Linear-AllHashes.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01db3a388feda6c13",
           "Base-Allocated.aff4": "c1c99315c2ff74e3f37247639e4f8bb2fb7c49ad09f9d6965ac567ce5e6e3c75",
@@ -186,10 +215,9 @@ PYAFF4 = {"Base-Linear.aff4": "d7d6df4534f06568eb90a06e252592c9b79378b95bb9a7e01
           "PreStd/Base-Allocated.af4": "c1adb3dd01eb0bb5932e0ba9f9f11f60c679e5503e830fe414294c7689e1c448"}
 
 
-@pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
 @pytest.mark.parametrize("name", sorted(PYAFF4))
-def test_reference_images(env, name):
-    disk = cli.open_any(str(Path(REFERENCE) / name))
+def test_reference_images(env, name, reference):
+    disk = cli.open_any(str(reference / name))
     h = hashlib.sha256()
     while block := disk.read(1 << 20):
         h.update(block)
@@ -206,11 +234,10 @@ def test_reference_images(env, name):
     disk.close()
 
 
-@pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
-def test_a_changed_chunk_or_map_fails_the_block_hashes(env, tmp_path):
+def test_a_changed_chunk_or_map_fails_the_block_hashes(env, tmp_path, reference):
     """Base-Linear-AllHashes with one stored chunk's byte changed: that chunk's block hashes and the stream's hashes
     differ; with the map's mapPath changed (a member the reading does not use): its mapPathHash and mapHash differ."""
-    src = Path(REFERENCE) / "Base-Linear-AllHashes.aff4"
+    src = reference / "Base-Linear-AllHashes.aff4"
     container = zipfile.ZipFile(src)
     disk = aff4.Aff4Disk(open(src, "rb"), "ref")
     stream = next(s for s in disk._all_streams() if isinstance(s, aff4._ImageStream))
@@ -300,21 +327,22 @@ def test_a_member_read_is_bounded_by_its_limit_itself(sets):
 
 
 
-@pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
-def test_the_pre_standard_read_error_image_is_the_linear_one_but_where_it_was_unreadable():
+def test_the_pre_standard_read_error_image_is_the_linear_one_but_where_it_was_unreadable(reference):
     """pyaff4 does not read Evimetry 2.x's UnreadableData: the read-error image is checked against the linear one
     of the same device instead, identical outside its 2 MiB the map marks unreadable, and its stream's stored hashes."""
-    linear = aff4.Aff4Disk(open(Path(REFERENCE) / "PreStd/Base-Linear.af4", "rb"), "linear").read()
-    disk = aff4.Aff4Disk(open(Path(REFERENCE) / "PreStd/Base-Linear-ReadError.af4", "rb"), "error")
-    data = disk.read()
-    gaps = [(e[0], e[1]) for e in disk.data.entries if disk.data.targets[e[3]].urn.endswith("UnreadableData")]
-    assert sum(n for _, n in gaps) == 2 << 20
-    kept = bytearray(data)
-    for at, n in gaps:
-        assert data[at:at + 14] == b"UNREADABLEDATA"
-        kept[at:at + n] = linear[at:at + n]
-    assert bytes(kept) == linear
-    assert ops.run_check_image(disk, None, lambda m: None).summary["verified"] is True
+    with open(reference / "PreStd/Base-Linear.af4", "rb") as fh:
+        linear = aff4.Aff4Disk(fh, "linear").read()
+    with open(reference / "PreStd/Base-Linear-ReadError.af4", "rb") as fh:
+        disk = aff4.Aff4Disk(fh, "error")
+        data = disk.read()
+        gaps = [(e[0], e[1]) for e in disk.data.entries if disk.data.targets[e[3]].urn.endswith("UnreadableData")]
+        assert sum(n for _, n in gaps) == 2 << 20
+        kept = bytearray(data)
+        for at, n in gaps:
+            assert data[at:at + 14] == b"UNREADABLEDATA"
+            kept[at:at + n] = linear[at:at + n]
+        assert bytes(kept) == linear
+        assert ops.run_check_image(disk, None, lambda m: None).summary["verified"] is True
 
 
 def test_pre_standard_names_index_and_symbolic_streams():
