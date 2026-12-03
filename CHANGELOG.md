@@ -6,6 +6,9 @@
 - `inner:DATASTORE#/vm.vmdk` opened the descriptor but not its extents ("this source has no folder of files beside
   it"), so a datastore's VMs could only be read through their -flat files. The extents are now found beside the
   descriptor in the same folder of the same volume, as an E01's segments are. An RDM is still refused by name.
+- A snapshot or differencing disk inside another source (an ESXi snapshot in its datastore, a VMDK snapshot or a
+  differencing VHDX in an archive) opens over its parent, found by the file name it gives beside it in the same
+  source; it was refused ("its parent is needed"). Never looked for on this computer.
 
 ### SquashFS compressed with Zstandard is read (2026-12-03)
 - dissect.squashfs looks for Python 3.14's `compression.zstd` or `backports.zstd`; on 3.13 every Zstandard

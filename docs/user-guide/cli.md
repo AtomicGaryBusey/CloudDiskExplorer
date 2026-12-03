@@ -846,7 +846,9 @@ a cabinet whose set ID or number does not follow.
 The file is found through that volume's index (built first if needed) and read as `cat` reads it. What it
 holds is then opened like any image: a VHD, VHDX or DMG is unwrapped, an archive is browsed as volume `0`. A VMDK
 descriptor's extents, and an E01's other segments, are found beside it in the same folder of the same volume: a VM's
-disk in a VMFS datastore opens as `inner:DATASTORE#/vm.vmdk`.
+disk in a VMFS datastore opens as `inner:DATASTORE#/vm.vmdk`. A snapshot's or differencing disk's parent is found
+the same way, by the file name it gives, beside the child in the same source: an ESXi snapshot in its datastore, a
+differencing VHDX in an archive. Nothing named inside evidence is looked for on this computer.
 
 ```sh
 cdexp info 'inner:evidence.zip#/images/web01.vhdx'         # a VHDX in a zip

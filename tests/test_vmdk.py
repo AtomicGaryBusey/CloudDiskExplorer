@@ -263,5 +263,18 @@ def test_a_descriptor_inside_an_archive_never_looks_on_this_computer(tmp_path, m
         z.write(tmp_path / "flat.vmdk", "flat.vmdk")
     with pytest.raises(SystemExit, match="beside the descriptor"):
         cli.open_any(f"inner:{alone}#/flat.vmdk")
-    with pytest.raises(SystemExit, match="its parent is needed"):
-        cli.open_any(f"inner:{archive}#/child.vmdk")
+    # a snapshot's parent is looked for the same way, from 2026-12-03 (an ESXi snapshot in its datastore): read from
+    # the archive as qemu-img reads the chain; with the parent not in the archive, refused, though a base.vmdk is
+    # beside the archive on this computer
+    digest, size = _sets(tmp_path)["child.vmdk"]
+    child = cli.open_any(f"inner:{archive}#/child.vmdk")
+    try:
+        assert child.size == size and _sha(child) == digest
+    finally:
+        child.close()
+    orphan = tmp_path / "orphan.zip"
+    with zipfile.ZipFile(orphan, "w") as z:
+        z.write(tmp_path / "child.vmdk", "child.vmdk")
+    assert (tmp_path / "base.vmdk").is_file()
+    with pytest.raises(SystemExit, match="parent could not be opened"):
+        cli.open_any(f"inner:{orphan}#/child.vmdk")

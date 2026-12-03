@@ -335,7 +335,7 @@ def _open_any(source: str, keys: dict | None = None):
     if source.startswith("inner:"):
         disk = _open_inner(source)
         try:
-            inner = _open_container(disk, source, password=password)
+            inner = _open_container(disk, source, opener=_inner_parent_opener(source), password=password)
         except ContainerError as exc:
             disk.close()
             raise SystemExit(f"inner: {exc}")
@@ -1142,6 +1142,40 @@ def _raw_backing_opener(source: str):
         if not S_ISREG(mode):
             raise ContainerError(f"{source}: not a regular file")
     return open_source(source, cache_dir=CACHE)
+
+
+def _inner_parent_opener(child: str, seen: tuple = ()):
+    """The opener a snapshot or differencing disk inside another source (inner:) uses for its parent: by the file
+    name of the name it gives, beside it in the same folder of the same volume, never on this computer (an ESXi
+    snapshot's parent in its datastore, a differencing VHDX's in an archive). Before 2026-12-03 such a child was
+    refused ("its parent is needed"). The chain is checked as a local one is: a loop, or more than MAX_CHAIN."""
+    from . import inner
+    from .vhd import file_name
+
+    outer, label, path = inner.split(child)
+    folder = path.rsplit("/", 1)[0]
+    seen = seen + (child,)
+
+    def open_parent(candidate: str):
+        name = file_name(candidate)
+        if not name:
+            raise ContainerError(f"a parent named {candidate[:200]!r}: not a file name")
+        source = f"inner:{outer}#{'' if label == 'auto' else label + ':'}{folder}/{name}"
+        if source in seen:
+            raise ContainerError(f"{name}: already in this chain (the parent names loop)")
+        if len(seen) >= MAX_CHAIN:
+            raise ContainerError(f"a chain deeper than {MAX_CHAIN} disks")
+        try:
+            disk = _open_inner(source)
+        except SystemExit as exc:
+            raise ContainerError(f"{name} beside it: {exc}") from None
+        try:
+            wrapped = _open_container(disk, source, opener=_inner_parent_opener(source, seen))
+        except ContainerError:
+            disk.close()
+            raise
+        return wrapped if wrapped is not None else disk
+    return open_parent
 
 
 def _parent_opener(child: str, seen: tuple = (), search=()):

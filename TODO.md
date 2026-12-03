@@ -1037,8 +1037,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   open mkfs; owner OK'd the reuse, credited in the README) — a first-party fixture from a real ESXi datastore is a
   follow-up. Still open:
   - (Done 2026-12-03.) A VMDK inside a datastore opens as a disk by its descriptor: `inner:DATASTORE#/vm.vmdk`
-    finds the extents beside it in the same folder of the same volume. Not yet: a snapshot chain inside a
-    datastore (its parent is looked for by parentFileNameHint, which inner: does not yet resolve there).
+    finds the extents beside it in the same folder of the same volume. A snapshot chain inside a datastore
+    (or an archive) opens too, from the same day: the parent named by its hint is looked for by file name beside
+    the child in the same source. Not yet checked on a real ESXi datastore holding snapshots.
   - **Single-device datastores only.** A datastore spanned across several devices/extents (`LVM(fhs)` with more than
     one) needs cdexp to gather the spanning members; deferred.
   - No prefetch planner (per-block reads over a ranged remote disk).
