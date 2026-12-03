@@ -55,8 +55,9 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 - (Done 2026-12-03: `IndexedBzip2`, cdexp/archive/stream.py.) **bzip2 had no restart points**: each member of a
   `.tar.bz2` was decompressed from the archive's start. Now read by its blocks, from a saved index: 40 pictures out
   of NIST's 233 MB archive 259 s to 17 s, one 137 MB image of the 1.5 GB archive 216 s to 32 s, and
-  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a remote archive is still read whole once for the scan (the index could be built from ranges
-  as a member is asked for); a member inside one Zstandard frame still restarts from the frame's start (zstd
+  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. (Not to be built, 2026-12-03: an index made from ranges as a member is asked for. bzip2 records no block's
+  decoded size, so placing any block needs the size of every block before it: the first pass over a remote archive
+  reads it whole whatever is asked for, and the index is saved after it.) Left: a member inside one Zstandard frame still restarts from the frame's start (zstd
   and zstd -T write one frame). (Done 2026-12-03: xz, by the streams' own indexes, `IndexedXz`; Zstandard files
   of several frames, `IndexedZstd`.)
   The Windows session's idea for the cold run (403 s for one image: the whole 1.5 GB is read for the index's pass):
