@@ -115,9 +115,96 @@ class MdDisk(io.RawIOBase):
         buffer[: len(data)] = data
         return len(data)
 
+    @property
+    def stats(self):
+        """The first member disk's counters (its requests and cache), as a Storage Spaces disk gives them."""
+        return getattr(getattr(self, "_stats_source", None), "stats", None)
+
+    @property
+    def allocated(self):
+        return None         # every byte of the array is read through its members
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        """None: the array's ranges are not mapped to its members' (the RAID geometry), so a planner's batch is read
+        as the walk reads it."""
+        return 0
+
     def describe(self) -> str:
         kind = _LEVEL_NAMES.get(self.level, f"level {self.level}")
         return f"Linux MD RAID array {self.name!r} ({kind}, {self.present} of {self.total} members present)"
+
+
+# dissect.volume's RAID4/5/6 and RAID10 streams read `length` (all that is still wanted) from each member where
+# they mean `read_length` (what is left of this chunk), so a read crossing a chunk gave back too much, from the
+# wrong places: a 3 MiB read of a RAID5 gave 77 MiB, and a 700,000-byte file read as 3,649,120 bytes. Reads of
+# one aligned block inside a chunk were right, which is all the arrays of raw patterns exercised. Found 2026-12-03
+# with the first fixtures holding a file system (tests/fixtures/make-mdraid.sh). The same loops, reading only to
+# the chunk's end:
+
+def _raid456_read(self, offset: int, length: int) -> bytes:
+    result = []
+    stripe_size = self.virtual_disk.stripe_size
+    while length:
+        stripe, offset_in_stripe, dd_idx, _, _, _ = self._get_stripe_read_info(offset)
+        dd_start, dd_dev = self.disk_map[dd_idx]
+        read_length = min(length, stripe_size - offset_in_stripe)
+        dd_dev.fh.seek(dd_dev.offset + dd_start + stripe * stripe_size + offset_in_stripe)
+        piece = dd_dev.fh.read(read_length)
+        result.append(piece)
+        if len(piece) < read_length:
+            break                       # a member shorter than the array says: no more to give
+        length -= read_length
+        offset += read_length
+    return b"".join(result)
+
+
+def _raid10_read(self, offset: int, length: int) -> bytes:
+    result = []
+    stripe_size = self.virtual_disk.stripe_size
+    while length:
+        stripe_number, offset_in_stripe = divmod(offset, stripe_size)
+        stripe, dev = divmod(stripe_number * self.near_copies, self.raid_disks)
+        if self.far_offset:
+            stripe *= self.far_copies
+        device_start, device = self.disk_map[dev]
+        read_length = min(length, stripe_size - offset_in_stripe)
+        device.fh.seek(device.offset + device_start + stripe * stripe_size + offset_in_stripe)
+        piece = device.fh.read(read_length)
+        result.append(piece)
+        if len(piece) < read_length:
+            break
+        length -= read_length
+        offset += read_length
+    return b"".join(result)
+
+
+def _install_reads() -> None:
+    from dissect.volume.raid import stream
+
+    stream.RAID456Stream._read = _raid456_read
+    stream.RAID10Stream._read = _raid10_read
+
+
+_install_reads()
+
+
+def array_size(vd) -> int:
+    """The array's size in bytes. dissect.volume takes the superblock's `size` as the array's for RAID1/4/5/6/10, but
+    in metadata 1.x it is the used size of each member ("used size of component devices", md_p.h): the array is that
+    once for RAID1, (n - 1) times for RAID4 and 5, (n - 2) for RAID6, and n / copies for RAID10. Taken as it was, a
+    RAID5 of 3 members read as half its size, the rest of its file system past the end (found 2026-12-03 with the
+    first fixtures holding a file system, made by Linux)."""
+    per_member, n = vd.size, vd.num_disks
+    if vd.level in (4, 5):
+        return per_member * (n - 1)
+    if vd.level == 6:
+        return per_member * (n - 2)
+    if vd.level == 10:
+        copies = (vd.layout & 0xFF) * ((vd.layout >> 8) & 0xFF)
+        if copies <= 0 or copies > n:
+            raise MdError(f"{vd.name}: a RAID10 layout of {copies} copies over {n} members")
+        return per_member * n // copies
+    return vd.size                                  # linear and RAID0 (dissect sums the members), RAID1
 
 
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
@@ -169,6 +256,7 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         names = ", ".join(v.name for _, v in arrays) or "none"
         raise MdError(f"the members hold {len(arrays)} arrays ({names}); choose one with md:...#NAME")
     cfg, vd = arrays[0]
+    vd.size = array_size(vd)
     try:
         stream = vd.open()
     except Exception as exc:

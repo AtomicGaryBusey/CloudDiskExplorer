@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### MD RAID: arrays holding a file system read right (2026-12-03)
+- New fixtures made by Linux's own md driver (RAID5, RAID1, RAID0, each holding ext4) found three faults, now
+  fixed: a RAID4/5/6/10 array was sized as one member (a RAID5 of 3 read as half, the rest of its file system past
+  the end); every read crossing a chunk of a RAID4/5/6/10 gave back too much, from the wrong places (a 700,000-byte
+  file came out 3,649,120 bytes); and `info` and `cat` stopped on any array. Every file now reads as Linux reads it.
+  The first two are dissect.volume's, worked around in cdexp.
+
 ### Btrfs: files inside subvolumes listed (2026-12-03)
 - The listing stopped at every subvolume: each numbers its own inodes from 256, and cdexp took a subvolume's root
   for a folder it had already walked ("a cycle in the image"), so nothing inside it was listed. On a disk laid out

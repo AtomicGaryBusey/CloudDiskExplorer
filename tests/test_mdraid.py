@@ -1,7 +1,7 @@
-"""Linux MD RAID assembly (cdexp/mdraid.py, through dissect.volume.md), on Fox-IT's dissect.volume MD test images
-(AGPL; see tests/fixtures/md/SOURCE.txt) — mdadm arrays cannot be built offline here. The images hold a raw
-pattern, so the tests check that the array is assembled (and striping/parity reconstructed), not a file system on
-it. See docs/forensics/volume-layer-coverage.md."""
+"""Linux MD RAID assembly (cdexp/mdraid.py, through dissect.volume.md): on Fox-IT's dissect.volume MD test images
+(AGPL; see tests/fixtures/md/SOURCE.txt), which hold a raw pattern, and on arrays Linux's own md driver made under
+QEMU (make-mdraid.sh), each holding an ext4 file system whose every file Linux read back (md-fs-files.txt). See
+docs/forensics/volume-layer-coverage.md."""
 
 import gzip
 import shutil
@@ -54,7 +54,9 @@ def test_raid0_needs_all_members(env):
 
 def test_raid5_reconstructs_from_its_members(env):
     disk = cli.open_any(_members(env, "md-raid5-1", "md-raid5-2", "md-raid5-3"))
-    assert disk.level == 5 and disk.size == 2097152
+    # 2 MiB on each of 3 members, one of each stripe parity: 4 MiB (2 MiB until 2026-12-03, dissect.volume's size:
+    # one member's, which this test had pinned)
+    assert disk.level == 5 and disk.size == 4194304
     disk.seek(1_000_000)
     assert len(disk.read(4096)) == 4096
 
@@ -120,3 +122,62 @@ def test_a_raid1_member_lists_its_array_beside_it(env):
         assert not any(v.label.endswith(":md") for v in volumes(other))
     finally:
         other.close()
+
+
+FS_ARRAYS = {"raid5": 3, "raid1": 2, "raid0": 2}
+
+
+def _fs_spec(tmp_path, level: str, members=None) -> str:
+    paths = []
+    for n in members if members is not None else range(FS_ARRAYS[level]):
+        out = tmp_path / f"fs-{level}-{n}.img"
+        if not out.exists():
+            with gzip.open(FIXTURES / f"fs-{level}-{n}.img.gz", "rb") as src, open(out, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        paths.append(str(out))
+    return "md:" + "+".join(paths)
+
+
+def _linux_read() -> dict:
+    return {path[2:]: digest for digest, path in
+            (line.split(" ", 1) for line in (FIXTURES / "md-fs-files.txt").read_text().splitlines())}
+
+
+@pytest.mark.parametrize("level", sorted(FS_ARRAYS))
+def test_every_file_of_an_array_reads_as_linux_reads_it(env, capsys, level):
+    """An ext4 file system on each array (made by Linux's md driver): every file cdexp exports has the SHA-256 Linux
+    read. Found with these fixtures: a RAID5 read as half its size (dissect.volume took each member's size for the
+    array's), every read crossing a chunk of a RAID5 gave back too much from the wrong places (a 700,000-byte file
+    came out 3,649,120 bytes), and `info` and `cat` stopped on an array (no stats, allocated or prefetch)."""
+    import hashlib
+
+    spec = _fs_spec(env, level)
+    cli.main(["info", spec])
+    assert "size:     14680064" in capsys.readouterr().out if level != "raid1" else True
+    out = env / "out"
+    cli.main(["cp", spec, "/", "-r", "-o", str(out)])
+    got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
+    assert got == _linux_read()
+
+
+def test_a_read_across_chunks_of_a_raid5_gives_what_was_asked(env):
+    """dissect.volume's RAID4/5/6 (and RAID10) loops read all that was still wanted from each member: cdexp's read
+    only to the chunk's end."""
+    from dissect.volume.md.md import MD
+
+    from cdexp import mdraid
+
+    spec = _fs_spec(env, "raid5")
+    handles = [open(p, "rb") for p in spec[3:].split("+")]
+    try:
+        vd = MD(handles).configurations[0].virtual_disks[0]
+        vd.size = mdraid.array_size(vd)
+        assert vd.size == 14680064
+        stream = vd.open()
+        for offset, length in ((0, 4096), (65_500, 200), (1 << 20, 3 << 20), (5_000_000, 700_000)):
+            stream.seek(offset)
+            assert len(stream.read(length)) == length
+    finally:
+        for handle in handles:
+            handle.close()
