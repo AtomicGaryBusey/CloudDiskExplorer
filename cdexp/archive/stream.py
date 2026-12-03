@@ -306,7 +306,6 @@ def zstd():
 
 # Members that may follow one another (concatenated gzip, bzip2 and xz streams): their first bytes.
 NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bzip2": b"BZh", "xz": b"\xfd7zXZ\x00", "zstd": b"\x28\xb5\x2f\xfd"}
-SKIPPABLE_MAX = 1 << 16     # Zstandard skippable frames passed over in a row (each is one read)
 
 
 def zstd_skippable(head: bytes) -> bool:
@@ -316,11 +315,16 @@ def zstd_skippable(head: bytes) -> bool:
 
 
 def past_skippable(fh, at: int, end: int | None = None) -> int:
-    """The offset after the skippable frames at `at` (`at` itself if there are none, or if they run past `end`)."""
-    start = at
-    for _ in range(SKIPPABLE_MAX):
-        fh.seek(at)
-        head = fh.read(8)
+    """The offset after the skippable frames at `at` (`at` itself if there are none, or if they run past `end`).
+    No count limits them: each moves on at least 8 bytes, so the file's size does, and a limit let a crafted file
+    hide every frame after 65,536 empty ones behind a message blaming damage (found by the Windows ARM64 session,
+    2026-12-03). Read through a 1 MiB window, so a long run costs little."""
+    start, base, data = at, at, b""
+    while True:
+        if at + 8 > base + len(data) or at < base:
+            fh.seek(at)
+            data, base = fh.read(1 << 20), at
+        head = data[at - base:at - base + 8]
         if len(head) < 8 or not zstd_skippable(head):
             break
         at += 8 + int.from_bytes(head[4:8], "little")

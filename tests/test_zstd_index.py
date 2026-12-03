@@ -225,3 +225,24 @@ def test_skippable_frames_first_between_and_last_as_pzstd_and_the_seekable_forma
             with fs.open(members[name]) as member:
                 assert member.read() == files[name]
         assert fs.fh.trailing == 0 and fs.fh.members == len(pieces)
+
+
+@pytest.mark.parametrize("where", ["between", "first"])
+def test_a_long_run_of_skippable_frames_hides_nothing(tmp_path, monkeypatch, where):
+    """The Windows ARM64 session, 2026-12-03: 70,000 empty skippable frames (560 kB) in a file under the index's
+    threshold. A limit of 65,536 in a row made the one-pass reader stop there and call the rest the end (6 of 8
+    members not found, behind "unexpected end of data"), or the file not Zstandard at all when they came first."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    files = {f"d/f{i}.bin": _data(90 + i, 20) for i in range(4)}
+    tarred = _tar_of(files)
+    half = len(tarred) // 2
+    one, two = (zstandard.ZstdCompressor().compress(p) for p in (tarred[:half], tarred[half:]))
+    run = skippable(b"") * 70_000
+    path = tmp_path / "many.tar.zst"
+    path.write_bytes(one + run + two if where == "between" else run + one + two)
+    with open(path, "rb") as fh:
+        fs = open_archive(fh)
+        members = {m.stored: m for m in fs.members()}
+        for name, body in files.items():
+            with fs.open(members[name]) as member:
+                assert member.read() == body
