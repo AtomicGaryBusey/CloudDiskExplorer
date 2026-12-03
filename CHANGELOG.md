@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A VM's disk in a VMFS datastore opens by its descriptor (2026-12-03)
+- `inner:DATASTORE#/vm.vmdk` opened the descriptor but not its extents ("this source has no folder of files beside
+  it"), so a datastore's VMs could only be read through their -flat files. The extents are now found beside the
+  descriptor in the same folder of the same volume, as an E01's segments are. An RDM is still refused by name.
+
 ### SquashFS compressed with Zstandard is read (2026-12-03)
 - dissect.squashfs looks for Python 3.14's `compression.zstd` or `backports.zstd`; on 3.13 every Zstandard
   SquashFS volume (common in recent distributions' images and snaps) was recognised and not read. cdexp gives it

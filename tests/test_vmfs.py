@@ -218,3 +218,25 @@ def test_files_have_their_place_on_the_volume(comp, images, env, capsys):
     for path in ("/small", "/large-flat.vmdk"):
         assert files.open_entry(session.volume, session.index.lookup(path))[1] == [], path
     session.close()
+
+
+@pytest.mark.parametrize("comp", ["vmfs5", "vmfs6"])
+def test_a_vm_disk_in_the_datastore_opens_by_its_descriptor(images, env, comp):
+    """The datastore's VMDKs were listed but a VM's disk could not be opened: its descriptor's extent is a file
+    beside it in the datastore, and inner: sources had no folder to look in (2026-12-03). The extent is now found
+    in the same folder of the same volume, and the disk reads as its flat file does. An RDM is still refused."""
+    source = images[comp]
+    disk = cli.open_any(f"inner:{source}#/normal.vmdk")
+    flat = cli.open_any(f"inner:{source}#/normal-flat.vmdk")
+    try:
+        assert disk.size == flat.size == 69 << 30
+        assert "VMDK, vmfs" in disk.describe()
+        for offset in (0, 512, 1 << 20, flat.size - 4096):
+            disk.seek(offset)
+            flat.seek(offset)
+            assert disk.read(4096) == flat.read(4096)
+    finally:
+        disk.close()
+        flat.close()
+    with pytest.raises(SystemExit, match="VMFSRDM extents"):
+        cli.open_any(f"inner:{source}#/rdm.vmdk")

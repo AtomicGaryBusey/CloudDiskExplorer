@@ -844,7 +844,9 @@ a cabinet whose set ID or number does not follow.
 `inner:SOURCE#[VOLUME:]PATH` opens one file of another source as a disk. `SOURCE` is any `DISK` argument;
 `VOLUME` is one of its volumes (`auto`, the largest with a file system, when left out); `PATH` is the file.
 The file is found through that volume's index (built first if needed) and read as `cat` reads it. What it
-holds is then opened like any image: a VHD, VHDX or DMG is unwrapped, an archive is browsed as volume `0`.
+holds is then opened like any image: a VHD, VHDX or DMG is unwrapped, an archive is browsed as volume `0`. A VMDK
+descriptor's extents, and an E01's other segments, are found beside it in the same folder of the same volume: a VM's
+disk in a VMFS datastore opens as `inner:DATASTORE#/vm.vmdk`.
 
 ```sh
 cdexp info 'inner:evidence.zip#/images/web01.vhdx'         # a VHDX in a zip

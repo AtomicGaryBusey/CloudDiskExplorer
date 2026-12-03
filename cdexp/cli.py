@@ -1103,8 +1103,20 @@ def _extent_opener(descriptor: str):
         plain = file_name(name)
         if not plain:
             raise ContainerError(f"an extent named {name[:200]!r}: not a file name")
-        # Beside a plain local file or an http(s) URL only: an image inside an archive or another source (inner:,
-        # parts:, ...) has no folder of its own, and its extents are never looked for on this computer
+        if descriptor.startswith("inner:"):
+            # a descriptor inside another source (a VM's .vmdk in a VMFS datastore, a disk set in an archive): its
+            # extents are the files beside it there, in the same folder of the same volume, as its E01 segments
+            # are (never looked for on this computer). Before 2026-12-03 a datastore's VM disk could not be opened.
+            from . import inner
+
+            outer, label, path = inner.split(descriptor)
+            folder = path.rsplit("/", 1)[0]
+            try:
+                return _open_inner(f"inner:{outer}#{'' if label == 'auto' else label + ':'}{folder}/{plain}")
+            except SystemExit as exc:
+                raise ContainerError(f"the extent {plain!r} beside the descriptor: {exc}") from None
+        # Beside a plain local file or an http(s) URL only: an image inside an archive or another source (parts:,
+        # ...) has no folder of its own, and its extents are never looked for on this computer
         if not (descriptor.startswith(("http://", "https://")) or os.path.isfile(descriptor)):
             raise ContainerError(f"the extent {plain!r}: this source has no folder of files beside it (give the "
                                  f"descriptor and its extents as files)")

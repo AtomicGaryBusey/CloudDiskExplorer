@@ -1036,8 +1036,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   crafted-image hardening as the other readers. The fixtures are Fox-IT's own dissect.vmfs test images (VMFS has no
   open mkfs; owner OK'd the reuse, credited in the README) — a first-party fixture from a real ESXi datastore is a
   follow-up. Still open:
-  - **A VMDK inside a datastore is listed and its bytes read, but not auto-opened as a nested disk.** Reading
-    `*-flat.vmdk` + its descriptor as a disk (the natural two-layer payoff) is the next step.
+  - (Done 2026-12-03.) A VMDK inside a datastore opens as a disk by its descriptor: `inner:DATASTORE#/vm.vmdk`
+    finds the extents beside it in the same folder of the same volume. Not yet: a snapshot chain inside a
+    datastore (its parent is looked for by parentFileNameHint, which inner: does not yet resolve there).
   - **Single-device datastores only.** A datastore spanned across several devices/extents (`LVM(fhs)` with more than
     one) needs cdexp to gather the spanning members; deferred.
   - No prefetch planner (per-block reads over a ranged remote disk).
