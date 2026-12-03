@@ -1093,6 +1093,31 @@ _WINDOWS_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LP
 _WINDOWS_UNSAFE = re.compile(r'[<>:"|?*]')
 
 
+NAME_LIMIT = 255        # a name's length: UTF-16 units on Windows (NTFS, ReFS, exFAT), UTF-8 bytes elsewhere (APFS, ext4)
+
+
+def _name_length(name: str, windows: bool) -> int:
+    return len(name.encode("utf-16-le")) // 2 if windows else len(name.encode("utf-8", "surrogateescape"))
+
+
+def _fit(name: str, windows: bool) -> str:
+    """`name` cut to what the examiner's file system takes (NAME_LIMIT), its extension kept, with `~` and 8 hex
+    digits of the whole name's SHA-256 so two long names that share a beginning stay apart. A name that fits is
+    returned as it is."""
+    if _name_length(name, windows) <= NAME_LIMIT:
+        return name
+    stem, dot, ext = name.rpartition(".") if "." in name[1:] else (name, "", "")
+    if not dot or _name_length(ext, windows) > 16:
+        stem, dot, ext = name, "", ""
+    tag = "~" + hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    keep = NAME_LIMIT - _name_length(tag + dot + ext, windows)
+    while stem and _name_length(stem, windows) > keep:
+        stem = stem[:-1]
+    if stem and 0xD800 <= ord(stem[-1]) <= 0xDBFF:      # never end on half of a surrogate pair
+        stem = stem[:-1]
+    return stem + tag + dot + ext
+
+
 def _safe_component(name: str, windows: bool = False) -> str:
     name = _UNSAFE.sub("_", name)
     if name in ("", ".", ".."):
@@ -1105,7 +1130,7 @@ def _safe_component(name: str, windows: bool = False) -> str:
             name = name.rstrip(". ") + "_"
         if _WINDOWS_RESERVED.match(name):
             name = "_" + name
-    return name
+    return _fit(name, windows)
 
 
 LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_PATH less an 8.3 name), CreateFileW's 259
@@ -1166,7 +1191,7 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         base = f"{stem} ({label})" if label else stem
         n = 1
         while True:
-            name = f"{base}{'' if n == 1 and label else f' {n}'}{dot}{ext}"
+            name = _fit(f"{base}{'' if n == 1 and label else f' {n}'}{dot}{ext}", windows)
             candidate = root.joinpath(*parts[:-1], name)
             if candidate not in taken and not io_path(candidate).exists():
                 break
@@ -1206,6 +1231,10 @@ def _component_reason(name: str, windows: bool) -> str:
         why.append("Windows drops a name's trailing dots and spaces")
     if windows and _WINDOWS_RESERVED.match(_WINDOWS_UNSAFE.sub("_", name).rstrip(". ")):
         why.append(f"{name.split('.')[0]} is a reserved device name on Windows")
+    if _name_length(name, windows) > NAME_LIMIT or _fit(name, windows) != name:
+        unit = "UTF-16 units" if windows else "bytes (UTF-8)"
+        why.append(f"longer than this file system's {NAME_LIMIT} {unit} ({_name_length(name, windows)}): shortened, "
+                   "with ~ and 8 hex digits of its SHA-256")
     return f"renamed: {name!r}: " + ", ".join(why or ["not a name the output folder takes"])
 
 

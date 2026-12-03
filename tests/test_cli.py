@@ -231,3 +231,35 @@ def test_an_export_onto_a_volume_without_access_lists_warns(env, capsys, fat_ima
     monkeypatch.setattr(private, "keeps_access_lists", lambda path: False)
     err = run(capsys, "cp", "t", "/", "-r", "-o", str(env / "stick")).err
     assert "is on a volume without access lists (FAT or exFAT?)" in err
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_a_name_longer_than_the_examiners_file_system_takes_is_shortened_and_kept_apart(tmp_path, windows):
+    """NTFS takes 255 UTF-16 units, APFS and ext4 255 UTF-8 bytes: 255 Cyrillic letters from an NTFS image are 510
+    bytes, refused on a Mac, and a trailing dot's _ or a " (ref N)" can push a 255 name over on Windows. A long name
+    keeps its extension and gets ~ and 8 hex digits of its SHA-256, so two that share a beginning stay apart."""
+    from cdexp import files
+
+    taken: dict = {}
+    first, second = "Ж" * 300 + "a.docx", "Ж" * 300 + "b.docx"
+    why: list = []
+    a = files.safe_destination(tmp_path, _entry(f"/{first}"), taken, windows=windows, why=why)
+    b = files.safe_destination(tmp_path, _entry(f"/{second}"), taken, windows=windows)
+    assert a != b and a.suffix == b.suffix == ".docx"
+    for path in (a, b):
+        assert files._name_length(path.name, windows) <= 255 and "~" in path.name
+    assert any("shortened" in reason for reason in why)
+    again = files.safe_destination(tmp_path, _entry(f"/{first}", ref=9), taken, windows=windows)
+    assert again != a and files._name_length(again.name, windows) <= 255      # its " (ref 9)" does not push it over
+    edge = "x" * 254 + "."                              # Windows: its trailing dot becomes _, still 255
+    assert files._name_length(files._safe_component(edge, windows=True), True) == 255
+    assert files._safe_component("short.txt", windows) == "short.txt"
+
+
+def test_a_shortened_name_is_written_on_this_platforms_file_system(tmp_path):
+    from cdexp import files, private
+
+    destination = files.safe_destination(tmp_path, _entry("/" + "Ж" * 255 + ".txt"), {})
+    with private.create(destination) as f:              # refused (ENAMETOOLONG) before, on macOS and Linux
+        f.write(b"x")
+    assert destination.read_bytes() == b"x"

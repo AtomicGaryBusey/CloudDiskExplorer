@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Exports: a name too long for the examiner's disk is shortened (2026-12-02)
+- A name longer than the examiner's file system takes (255 UTF-16 units on NTFS, 255 UTF-8 bytes on APFS and
+  ext4) is shortened, its extension kept, with `~` and 8 hex digits of its SHA-256 so names that share a beginning
+  stay apart; the manifest's notes say so. Before, a 255-letter Cyrillic name from an NTFS image could not be
+  exported on a Mac or Linux (510 bytes), and on Windows a full-length name that gained a `_` or ` (ref N)` failed.
+
 ### Windows: an export onto FAT or exFAT says its files are readable by every user (2026-12-02)
 - Exported files are private to the examiner through their access lists; a FAT or exFAT stick keeps none. `cp`
   and the GUI's Export now say so once (GetVolumeInformationW) rather than writing there silently. The export is
