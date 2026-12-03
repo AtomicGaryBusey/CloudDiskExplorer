@@ -61,7 +61,7 @@ def _environment() -> dict:
 
 def version(program: str) -> str:
     """PhotoRec's version line, as `photorec /version` prints it."""
-    done = subprocess.run([program, "/version"], capture_output=True, text=True, timeout=60, check=False,
+    done = subprocess.run([program, "/version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
                           stdin=subprocess.DEVNULL, env=_environment())
     found = re.search(r"^Version:\s*(\S+)", done.stdout, re.MULTILINE)
     if not found:
@@ -196,7 +196,7 @@ def run(session, opts, log, out_dir: Path):
             write_raw(fh, size, image, log)
         argv = command(program, image, out_dir, types)
         log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
-        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, check=False,
+        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
                               stdin=subprocess.DEVNULL, env=_environment())
         if done.returncode != 0:
             raise CarveError(f"PhotoRec exited with status {done.returncode}: {cli._printable(done.stderr[-500:])}")

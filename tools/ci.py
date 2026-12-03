@@ -49,7 +49,7 @@ HEAVY = ("test_dedup.py", "test_refs_reader.py", "test_vhdx.py", "test_history.p
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
 
 
 def deal(files: list[str], parts: int = PARTS) -> list[list[str]]:

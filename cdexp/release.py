@@ -54,7 +54,9 @@ def parse_version(text: str) -> tuple[int, int, int]:
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+    # git's output is UTF-8 (paths, messages): not read in the locale's encoding, cp1252 on Windows
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True, encoding="utf-8",
+                          errors="surrogateescape").stdout
 
 
 def git_bytes(root: Path, *args: str) -> bytes:
@@ -781,7 +783,8 @@ def verify_signature(file: Path, allowed_signers: Path, principal: str = PRINCIP
     try:
         with open(file, "rb") as data:
             done = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", principal, "-n",
-                                   NAMESPACE, "-s", str(file) + ".sig"], stdin=data, capture_output=True, text=True)
+                                   NAMESPACE, "-s", str(file) + ".sig"], stdin=data, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace")
     except OSError as e:
         return False, str(e)
     return done.returncode == 0, (done.stdout + done.stderr).strip()
@@ -794,7 +797,7 @@ def fingerprints(allowed_signers: Path) -> list[str]:
         found = re.search(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]+)", line)
         if found and not line.lstrip().startswith("#"):
             done = subprocess.run(["ssh-keygen", "-l", "-f", "-"], input=f"{found.group(1)} {found.group(2)}\n",
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace")
             fields = done.stdout.split()
             out.append(f"{fields[1]} ({fields[-1].strip('()')})" if done.returncode == 0 and len(fields) > 2
                        else f"unreadable key: {found.group(1)}")
@@ -883,7 +886,8 @@ def sign_and_tag(repo: Path, sums: Path, tag: str, commit: str, message: str, si
     if not good:
         raise RuntimeError(f"the signature does not verify: {said}")
     made = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={signing_key}", "tag", "-s", tag,
-                           "-F", "-", commit], cwd=repo, env=env, input=message, text=True, capture_output=True)
+                           "-F", "-", commit], cwd=repo, env=env, input=message, text=True, capture_output=True,
+                          encoding="utf-8", errors="replace")
     if made.returncode != 0:
         raise RuntimeError(f"git tag failed: {made.stderr.strip()}")
     problems = tag_problems(repo, tag, commit, allowed_signers, sha256(sums))

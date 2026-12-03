@@ -1003,7 +1003,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     work = Path(tempfile.mkdtemp(prefix="cdexp-validation-", dir=temp))
     results_file = work / "results.json"
     code_file = work / "code.json"
-    env = {**os.environ, RESULTS_ENV: str(results_file)}
+    # the tests' output is read as UTF-8 whatever the locale (cp1252 on Windows turned names into other letters)
+    env = {**os.environ, RESULTS_ENV: str(results_file), "PYTHONIOENCODING": "utf-8"}
     if code_map is not None:
         env[CODE_ENV] = str(code_file)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "cdexp.validation", "-p", "no:cacheprovider",
@@ -1014,7 +1015,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     log(f"running {len(nodes)} test(s) for {len(chosen)} function(s)")
     uncollected: dict[str, str] = {}
     try:
-        done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
+        done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace")
         # pytest runs nothing (exit status 4) when one test named on its command line cannot be collected: a test
         # file skipped as a whole where an optional reader has no package (test_dmg.py did, for lzfse on Windows
         # on Arm, and every function's report was lost with it). Such tests are taken out, with pytest's own line
@@ -1031,7 +1033,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
             if not nodes:
                 break
             log(f"{len(gone)} test(s) could not be collected on this platform: run without them")
-            done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
+            done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace")
         results = json.loads(results_file.read_text(encoding="utf-8")) if results_file.is_file() else []
         results += [{"node": node, "outcome": "skipped", "when": "collect", "properties": {},
                      "message": f"not collected on this platform: {why}"} for node, why in uncollected.items()]

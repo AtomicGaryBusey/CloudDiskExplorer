@@ -61,11 +61,11 @@ def jobs_of(text: str) -> list[tuple[str, str]]:
 def main(out: Path) -> int:
     files, truth = out / "files", out / "truth"
     problems, checked = [], 0
-    stat = {line.split(" uid=")[0]: line for line in (out / "stat.txt").read_text().splitlines()}
+    stat = {line.split(" uid=")[0]: line for line in (out / "stat.txt").read_text(encoding="utf-8").splitlines()}
     # cron: the copied tab file, read by cdexp, against `crontab -u USER -l`
     for user_file in sorted(truth.glob("crontab-*.user")):
-        user = user_file.read_text().strip()
-        listed = (truth / user_file.name.replace(".user", ".txt")).read_text()
+        user = user_file.read_text(encoding="utf-8").strip()
+        listed = (truth / user_file.name.replace(".user", ".txt")).read_text(encoding="utf-8")
         copy = files / "private/var/at/tabs" / user
         if not copy.exists():
             problems.append("crontab of a user: listed by crontab -l but not copied")
@@ -78,7 +78,7 @@ def main(out: Path) -> int:
         print(f"crontab: {len(ours)} job(s) from the file, {len(apple)} in crontab -l, "
               f"{'the same' if ours == apple else 'DIFFERENT'}")
     # at: each job file, read by cdexp, against atq and at -c
-    atq = (truth / "atq.txt").read_text().splitlines()
+    atq = (truth / "atq.txt").read_text(encoding="utf-8").splitlines()
     for copy in sorted((files / "private/var/at/jobs").glob("*")) if (files / "private/var/at/jobs").exists() else []:
         if copy.name.startswith("."):
             continue
@@ -143,7 +143,7 @@ def main(out: Path) -> int:
             problems.append("a crontab: no header read")
         elif near is False:
             problems.append("a crontab: its header's time is not the file's mtime by this Mac's clock")
-        seeded = "cdexp-seed" in (files / r["path"].lstrip("/")).read_text(errors="replace")
+        seeded = "cdexp-seed" in (files / r["path"].lstrip("/")).read_text(encoding="utf-8", errors="replace")
         if seeded and r["label"] != "-":
             problems.append("the seed crontab was piped in, but the header does not name '-'")
         if "no local account" in (r["note"] or ""):
@@ -163,7 +163,7 @@ def main(out: Path) -> int:
     # Background Task Management's view: only its lines about cron and atrun are shown, never a login item's
     btm = truth / "dumpbtm.txt"
     if btm.exists():
-        lines = btm.read_text(errors="replace").splitlines()
+        lines = btm.read_text(encoding="utf-8", errors="replace").splitlines()
         hits = [ln.strip() for ln in lines if any(w in ln.lower() for w in ("cron", "atrun"))]
         print(f"sfltool dumpbtm: {len(lines)} lines; {len(hits)} mention cron or atrun:")
         for ln in hits[:40]:

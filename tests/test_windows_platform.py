@@ -86,7 +86,9 @@ def test_a_stale_owner_table_is_rebuilt_with_no_handle_left_open(env, tmp_path, 
     monkeypatch.setattr(Path, "unlink", windows_unlink)
     rebuilt = owner.build(session.volume, session.index)
     session.close()
-    with real_connect(rebuilt) as check:
+    import contextlib
+
+    with contextlib.closing(real_connect(rebuilt)) as check:    # sqlite's own `with` commits; it does not close
         assert dict(check.execute("SELECT key, value FROM meta"))["complete"] == "1"
 
 
@@ -445,3 +447,46 @@ def test_a_capped_read_allocates_what_it_reads_not_its_cap():
         tracemalloc.stop()
     assert out == b"x" * 5000 and peak < 16 << 20, peak
     assert read_at_most(io.BytesIO(b"abcdef"), 4) == b"abcd"          # the cap, as fh.read(cap)
+
+
+def _text_io_without_an_encoding(path):
+    """(line, what) of each call in a source file that reads or writes text in the locale's encoding: a subprocess
+    in text mode, open() in text mode, read_text() or write_text(), with no encoding given."""
+    import ast
+
+    out = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call):
+            continue
+        keywords = {k.arg: k.value for k in node.keywords if k.arg}
+        if "encoding" in keywords:
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name in ("run", "Popen", "check_output", "check_call", "call") and isinstance(func, ast.Attribute) \
+                and getattr(func.value, "id", "") == "subprocess":
+            if any(isinstance(keywords.get(k), ast.Constant) and keywords[k].value is True
+                   for k in ("text", "universal_newlines")):
+                out.append((node.lineno, "a subprocess in text mode"))
+        elif name == "open" and isinstance(func, ast.Name):
+            mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
+            if mode is None or (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                                and "b" not in mode.value):
+                out.append((node.lineno, "open() in text mode"))
+        elif name == "read_text" and isinstance(func, ast.Attribute) and not node.args:
+            out.append((node.lineno, "read_text()"))
+        elif name == "write_text" and isinstance(func, ast.Attribute) and len(node.args) < 2:
+            out.append((node.lineno, "write_text()"))
+    return out
+
+
+def test_no_text_is_read_or_written_in_the_locales_encoding():
+    """Windows' locale encoding is cp1252, not UTF-8: a tool's output or a file read without naming an encoding
+    turns non-ASCII names into other letters there, or fails on a byte cp1252 does not define. Fifteen subprocess
+    calls in cdexp and its tools read their output so before 2026-12-03 (git, pytest, PhotoRec, gcloud, tar,
+    ssh-keygen). Every text read and write in cdexp and tools names its encoding; this test reads the source."""
+    root = Path(__file__).parent.parent
+    found = [f"{path.relative_to(root)}:{line}: {what}"
+             for folder in ("cdexp", "tools") for path in sorted((root / folder).rglob("*.py"))
+             if "static" not in path.parts for line, what in _text_io_without_an_encoding(path)]
+    assert found == []

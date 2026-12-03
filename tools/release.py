@@ -46,7 +46,7 @@ LOCK_PYTHON = "3.10"                                   # the oldest Python pypro
 
 
 def run(*args, cwd=ROOT, env=None, capture=False) -> str:
-    done = subprocess.run([str(a) for a in args], cwd=cwd, env=env, check=False, text=True,
+    done = subprocess.run([str(a) for a in args], cwd=cwd, env=env, check=False, text=True, encoding="utf-8", errors="replace",
                           capture_output=capture)
     if done.returncode != 0:
         detail = (done.stderr or done.stdout or "")[-3000:] if capture else ""
@@ -146,7 +146,7 @@ class Agent:
         env = {**os.environ, "SSH_AUTH_SOCK": str(self.socket), "SSH_AGENT_PID": self.pid}
         reader = subprocess.Popen(["op-agents", "read", f"{self.reference}/private key?ssh-format=openssh"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        added = subprocess.run(["ssh-add", "-q", "-"], stdin=reader.stdout, env=env, capture_output=True, text=True)
+        added = subprocess.run(["ssh-add", "-q", "-"], stdin=reader.stdout, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         reader.stdout.close()
         if reader.wait() != 0 or added.returncode != 0:
             self.__exit__()
@@ -203,7 +203,7 @@ def other_files(paths: list[str]) -> list[str]:
 
 def environment(tree: Path) -> dict:
     def said(*args) -> str:
-        done = subprocess.run(list(args), capture_output=True, text=True)
+        done = subprocess.run(list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
         return (done.stdout or done.stderr).strip().splitlines()[0] if done.returncode == 0 else "unknown"
 
     built_with = R.locked_versions((tree / BUILD_LOCK).read_text(encoding="utf-8"))

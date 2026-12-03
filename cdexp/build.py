@@ -62,6 +62,7 @@ def checkout_dirty(root: Path) -> bool | None:
     try:
         done = subprocess.run([git, "-C", str(root), "-c", "core.fsmonitor=false", "status", "--porcelain",
                                "--untracked-files=no"], capture_output=True, text=True, timeout=20,
+                              encoding="utf-8", errors="replace",
                               stdin=subprocess.DEVNULL,   # never a parent's pipe (on Windows that can hang git)
                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.SubprocessError):

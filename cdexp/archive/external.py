@@ -102,7 +102,7 @@ def _windows_tar() -> str | None:
     if not _WINDOWS_TAR:
         exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
         try:
-            version = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+            version = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10).stdout
         except (OSError, subprocess.SubprocessError):
             version = ""
         _WINDOWS_TAR.append(exe if version.startswith("bsdtar") else None)

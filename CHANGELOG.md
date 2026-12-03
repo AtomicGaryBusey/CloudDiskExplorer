@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: no text is read in the locale's encoding (2026-12-03)
+- Fifteen subprocess calls in cdexp and its tools read their output in the locale's encoding (git, pytest,
+  PhotoRec, gcloud, tar, ssh-keygen): cp1252 on Windows, which turns non-ASCII names into other letters and fails
+  on bytes it does not define. All name UTF-8 now; `validation --run` also asks pytest for UTF-8 output. A test
+  reads cdexp's and tools' source for any text read or write with no encoding. Two more tests close what they
+  open (a SQLite connection left by `with connect(...)`, which commits and does not close; a manifest read).
+- docs/platforms.md and TODO.md record the first whole `tools/ci.py run` on Windows 11 ARM64.
+
 ### Images whose own file is sparse (2026-12-03)
 - A VHD, VHDX, VDI, qcow2 or VMDK asks its own file what it stores for each stored run, so a fixed or
   preallocated image written with holes is not scanned where the file never wrote: its map calls every block

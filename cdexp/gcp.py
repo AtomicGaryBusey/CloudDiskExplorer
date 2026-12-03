@@ -438,7 +438,7 @@ class Tunnel:
             self.process = subprocess.Popen(
                 ["gcloud", "compute", "start-iap-tunnel", vm, str(PORT), f"--local-host-port=127.0.0.1:{self.port}",
                  "--zone", zone, "--project", project],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
             while self.process.poll() is None and time.monotonic() < deadline:
                 try:
                     socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
