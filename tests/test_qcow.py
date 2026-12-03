@@ -244,7 +244,7 @@ def test_unlock_saves_the_password_and_the_disk_opens(env, tmp_path, capsys, mon
 
 
 
-def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
+def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server, monkeypatch):  # noqa: F811
     """The GUI asks for a LUKS qcow2's password as for an encrypted Apple image (423 image_locked), checks it by opening
     the image, and saves it as `cdexp unlock -v image` does; a wrong one counts against the disk."""
     path = _luks_image(tmp_path)
@@ -258,7 +258,11 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
                         timeout=180)
     assert wrong["code"] == "bad_key"
     server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": LUKS["password"]}, expect=200, timeout=180)
-    assert server.json("GET", "/api/disks/gui-luks")["size"] == LUKS["size"]
+    opens = []
+    real = cli.open_any
+    monkeypatch.setattr(cli, "open_any", lambda *a, **k: opens.append(a) or real(*a, **k))
+    assert server.json("GET", "/api/disks/gui-luks", timeout=180)["size"] == LUKS["size"]
+    assert opens == []          # the disk the unlock opened is kept: no second key derivation for the next request
     assert cli.load_keys("gui-luks")["image"] == {"password": LUKS["password"]}
     bodies = b"".join(server.bodies)
     assert LUKS["password"].encode() not in bodies and b"wrong-guess" not in bodies

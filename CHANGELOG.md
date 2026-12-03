@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: deep cache and configuration folders; an unlocked image is not opened twice (2026-12-03)
+- A `CDEXP_CACHE` or `CDEXP_CONFIG` folder 120 characters deep or more is taken in its extended form on Windows,
+  so every path below it takes long paths: under a 223-character cache, `ls` failed making the disk's cache folder
+  (WinError 206). A test runs add, ls, cp and the GUI's start under folders that deep.
+- The GUI keeps the disk it opened to check an image's password (LUKS qcow2, AFF4, AD1): the next request opened it
+  again and ran its key derivation again, seconds of dead time after the right password (35 s where the
+  interpreter's OpenSSL is slow). The encrypted-qcow2 GUI test takes 9 s, was 16 s.
+- test_emoji reads its exported copies through `io_path` (120 UTF-16 units of emoji are a long path on Windows).
+
 ### VDI: say which blocks the image stored (2026-12-03)
 - A VirtualBox VDI's free and zero blocks are left out of whole-volume scans (`mlog`, `nonzero-map`,
   `free-search`), from its block map, with a snapshot's parent's stored ranges where it leaves a block to it.

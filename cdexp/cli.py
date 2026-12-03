@@ -31,10 +31,12 @@ LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer
 
 def _app_dir(kind: str, env: str) -> Path:
     """~/.config or ~/.cache folder, unless CDEXP_<env> (or the older AZVHD_<env>) names one."""
+    from .winpath import root       # a deep folder on Windows: in the form that takes long paths below it
+
     for name in (f"CDEXP_{env}", f"AZVHD_{env}"):
         if os.environ.get(name):
-            return Path(os.environ[name])
-    return Path.home() / f".{kind}" / APP_DIR
+            return root(os.environ[name])
+    return root(Path.home() / f".{kind}" / APP_DIR)
 
 
 CACHE = _app_dir("cache", "CACHE")

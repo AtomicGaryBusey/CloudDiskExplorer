@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import os
 import sys
 
 import pytest
@@ -176,6 +177,12 @@ def test_a_long_windows_output_path_is_given_in_its_extended_form():
     emoji = "C:\\" + "e" * 120 + "\\" + "\U0001F600" * 60 + ".txt"
     assert len(emoji) < files.LONG_PATH <= len(emoji.encode("utf-16-le")) // 2
     assert files._extended(emoji, ntpath.abspath) == "\\\\?\\" + emoji
+    # a cache or configuration folder 120 units deep or more is extended from the start (winpath.root's limit)
+    from cdexp import winpath
+
+    middling = "C:\\" + "m" * 130
+    assert files._extended(middling, ntpath.abspath) == middling
+    assert files._extended(middling, ntpath.abspath, limit=winpath.ROOT_LONG) == "\\\\?\\" + middling
     # a short relative path under a deep current folder is long once made absolute
     under = "C:\\" + "\\".join(["d" * 50] * 5)
     assert files._extended("a.txt", lambda p: ntpath.join(under, p)) == "\\\\?\\" + under + "\\a.txt"
@@ -299,3 +306,46 @@ def test_sqlite_is_opened_by_a_quoted_uri_and_a_long_windows_path_in_its_extende
     monkeypatch.setattr(winpath, "io_path", lambda p: long)
     monkeypatch.setattr(winpath, "Path", lambda p: type("P", (), {"resolve": lambda self: p})())
     assert winpath.sqlite_uri("ignored", "mode=ro") == "file:\\\\%3F\\C:\\" + "d" * 250 + "\\a%3Fb.db?mode=ro"
+
+
+def test_a_whole_session_under_deep_cache_and_configuration_folders(tmp_path, fat_image):
+    """CDEXP_CACHE and CDEXP_CONFIG about 230 characters deep, as the environment gives them: add, ls, cp and the
+    GUI's start all work. On Windows such roots are taken in their extended form (winpath.root), so every path made
+    below them is long-path safe; fixed call by call, the per-disk cache folder's mkdir was missed (WinError 206,
+    Windows 11 ARM64, 2026-12-03). Runs everywhere; only Windows can fail it."""
+    import subprocess
+    import urllib.request
+
+    deep = tmp_path.joinpath(*["r" * 38] * 5)
+    env = {**os.environ, "CDEXP_CACHE": str(deep / "cache"), "CDEXP_CONFIG": str(deep / "config"),
+           "PYTHONIOENCODING": "utf-8"}
+    assert len(env["CDEXP_CACHE"]) > 200
+
+    def cdexp(*argv):
+        return subprocess.run([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+                               *argv], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=300)
+
+    for argv in (["add", "t", str(fat_image)], ["ls", "t", "/"], ["cp", "t", "/", "-r", "-o", str(tmp_path / "out")]):
+        done = cdexp(*argv)
+        assert done.returncode == 0, (argv, done.stderr[-2000:])
+    with open(tmp_path / "out" / "cdexp-manifest.csv", encoding="utf-8") as f:
+        assert not [r for r in csv.DictReader(f) if r["notes"].startswith("NOT EXPORTED")]
+    gui = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+                            "gui", "--no-browser", "--port", "0", "--exit-on-stdin-eof"], env=env,
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           encoding="utf-8", errors="replace")
+    try:
+        line = gui.stdout.readline()
+        base, token = line.split()[-1].split("#token=")
+        request = urllib.request.Request(base.rstrip("/") + "/api/disks/t", headers={"X-Cdexp-Token": token})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            assert response.status == 200 and b'"volumes"' in response.read()
+        gui.stdin.close()
+        assert gui.wait(timeout=60) == 0
+    finally:
+        if gui.poll() is None:
+            gui.kill()
+            gui.wait(timeout=20)
+        for pipe in (gui.stdin, gui.stdout, gui.stderr):
+            pipe.close()

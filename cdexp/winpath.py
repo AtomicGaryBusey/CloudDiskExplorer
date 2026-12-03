@@ -9,14 +9,17 @@ from urllib.parse import quote
 LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_PATH less an 8.3 name), CreateFileW's 259
 
 
-def _extended(path: str, abspath=os.path.abspath) -> str:
+ROOT_LONG = 120     # a cache or configuration folder this deep is given extended from the start (root)
+
+
+def _extended(path: str, abspath=os.path.abspath, limit: int = LONG_PATH) -> str:
     r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH
     characters or more: Windows then opens it whatever LongPathsEnabled says (off by default). Such a path is taken
     as given, with no `/` or `..` resolved, so it is made absolute and normalised first."""
     if path.startswith("\\\\?\\"):
         return path
     full = abspath(path)         # a short relative path under a deep current folder is long too
-    if len(full.encode("utf-16-le", "surrogatepass")) // 2 < LONG_PATH:   # Windows counts UTF-16 units: an emoji is 2
+    if len(full.encode("utf-16-le", "surrogatepass")) // 2 < limit:   # Windows counts UTF-16 units: an emoji is 2
         return path
     path = full
     if path.startswith("\\\\"):
@@ -30,6 +33,17 @@ def io_path(path) -> Path:
     if os.name != "nt":
         return Path(path)
     return Path(_extended(str(path)))
+
+
+def root(path) -> Path:
+    """A folder cdexp keeps its own files under (the cache, the configuration): on Windows, one ROOT_LONG characters
+    deep or more in its extended form, so every path made below it is extended too, whoever makes it (mkdir, the
+    page cache, records), without each call having to remember. Folder by folder fixes kept missing one: the
+    per-disk cache folder's mkdir failed under a 223-character CDEXP_CACHE (Windows 11 ARM64, 2026-12-03). A
+    shallower folder, and any folder elsewhere, is returned as it is: messages then show ordinary paths."""
+    if os.name != "nt":
+        return Path(path)
+    return Path(_extended(str(path), limit=ROOT_LONG))
 
 
 def sqlite_path(path) -> str:

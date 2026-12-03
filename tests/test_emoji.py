@@ -111,7 +111,7 @@ def test_cli_cat_find_export_timeline(saved, env, label, capfdbinary):  # noqa: 
     cli.main(["cp", "emoji", "-v", label, "-r", "/", "-o", str(out)])
     capfdbinary.readouterr()
     for path, content in MANIFEST["files"].items():
-        exported = out / path.lstrip("/")
+        exported = files.io_path(out / path.lstrip("/"))    # 60 emoji are 120 UTF-16 units: a long path on Windows
         assert exported.read_text(encoding="utf-8") == content, f"export of {path!r}"
 
     csv_path = env / f"timeline-{label}.csv"

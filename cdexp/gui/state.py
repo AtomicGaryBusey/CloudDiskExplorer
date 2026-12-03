@@ -1323,7 +1323,7 @@ class Library:
                                         f"for one's certificate private key", "not_encrypted") from None
                 key = {"keyfile": keyfile} if keyfile is not None else {"password": password}
                 try:
-                    cli.open_any(source, {IMAGE_LABEL: key}).close()
+                    opened = cli.open_any(source, {IMAGE_LABEL: key})
                 except (QcowLocked, Aff4Locked, Ad1Locked):
                     self._image_failures[name].append(time.monotonic())
                     raise ApiError(422, "the private key does not unlock this container" if keyfile is not None
@@ -1335,8 +1335,20 @@ class Library:
                 except Exception:
                     raise ApiError(502, f"cannot open disk {name!r}", "open_failed") from None
                 self._image_failures.pop(name, None)
-                saved = self.store_key(name, IMAGE_LABEL, key, save)
-                self.forget(name)
+                try:
+                    saved = self.store_key(name, IMAGE_LABEL, key, save)
+                    self.forget(name)
+                except BaseException:
+                    opened.close()
+                    raise
+                # The disk just opened is kept as this disk's: opening it again for the next request would run the
+                # image's key derivation again (LUKS1's PBKDF2: seconds on any machine after the right password, 35 s
+                # where the interpreter's OpenSSL is slow, Windows 11 ARM64, 2026-12-03).
+                with self.lock:
+                    if name in self._disks:
+                        opened.close()
+                    else:
+                        self._disks[name] = DiskState(name, source, opened, self)
                 return {"unlocked": True, "encryption": "image", "saved": saved}
             except (SystemExit, Exception) as exc:
                 secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None
