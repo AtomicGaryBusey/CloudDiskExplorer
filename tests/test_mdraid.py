@@ -157,7 +157,7 @@ def test_every_file_of_an_array_reads_as_linux_reads_it(env, capsys, level):
     assert f"size:     {sizes[level]} " in capsys.readouterr().out
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
-    got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+    got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     assert got == _linux_read()
 
@@ -197,7 +197,7 @@ def test_a_raid5_missing_a_member_is_rebuilt_from_parity(env, capsys, missing):
     assert "2 of 3 members present; a missing member's data rebuilt from parity" in capsys.readouterr().out
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
-    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+    got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     assert got == _linux_read()
 
@@ -216,7 +216,7 @@ def test_a_raid6_missing_a_member_is_rebuilt_from_p(env, capsys, missing):
     spec = _fs_spec(env, "raid6", [n for n in range(4) if n != missing])
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
-    got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+    got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     assert got == _linux_read()
 
@@ -233,7 +233,7 @@ def test_a_raid6_missing_two_members_is_rebuilt_from_p_and_q(env, capsys, missin
     assert "2 of 4 members present; the missing members' data rebuilt from P and Q parity" in capsys.readouterr().out
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
-    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+    got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     assert got == _linux_read()
 
@@ -268,7 +268,7 @@ def test_a_ddf_array_reads_as_linux_reads_it(env, capsys, missing):
     assert ("2 of 3 members present; a missing member's data rebuilt from parity" in said) == (missing is not None)
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
-    got = {str(p.relative_to(out)).replace("\\\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+    got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     linux = {path[2:]: digest for digest, path in
              (line.split(" ", 1) for line in (FIXTURES / "ddf-fs-files.txt").read_text().splitlines())}
