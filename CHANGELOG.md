@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### API: feature `xfs-log-volume`; tests close what they open (2026-12-03)
+- `GET /api/info` declares `xfs-log-volume` for `xfs-log`'s `log_volume` (the option is older and declared no
+  feature, so a client could only infer it; asked for by the MCP server).
+- Seven of the suite's 17 ResourceWarnings: the secreview RAR, archive and terminal tests close the members and
+  the manifest they open. Those three files pass with `-W error::ResourceWarning`.
+
 ### Validation: a test that cannot be collected costs its requirement, not the run (2026-12-03)
 - `cdexp validation --run` reran without the tests pytest could not collect (a test file skipped as a whole where
   an optional package is missing), where before pytest ran nothing and no report was written. The requirement is

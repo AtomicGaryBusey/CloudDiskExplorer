@@ -363,7 +363,8 @@ def test_export_manifest_cells_are_guarded_against_formulas(tmp_path):
     with handle:
         write_row(["src", "0", "/=cmd|' /C calc'!A0", 5, "m", "s1", "s256", 0, "", "", "", "", "t",
                    "=HYPERLINK(\"http://x\")", 7, "cp", "@SUM(1)"])
-    row = list(csv_mod.reader(open(tmp_path / "cdexp-manifest.csv", newline="")))[1]
+    with open(tmp_path / "cdexp-manifest.csv", newline="") as written:
+        row = list(csv_mod.reader(written))[1]
     assert row[2] == "/=cmd|' /C calc'!A0"                  # a path starts with '/': left exact
     assert row[13] == "'=HYPERLINK(\"http://x\")" and row[16] == "'@SUM(1)" and row[3] == "5"
 

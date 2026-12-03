@@ -405,11 +405,13 @@ def test_rar5_key_derivation_budget(monkeypatch):
     fs = RarFS(io.BytesIO(rar5_encrypted_archive([bytes([i]) * 16 for i in range(8)], 10)), password="pw")
     members = [m for m in fs.members() if m.kind == "file"]
     for m in members[:4]:
-        fs.open(m).read()
+        with fs.open(m) as member:          # closed: each holds a temporary file
+            member.read()
     with pytest.raises(ArchiveError, match="key derivation refused"):
         fs.open(members[4]).read()
     # one salt for all (as WinRAR writes them): one derivation
     fs = RarFS(io.BytesIO(rar5_encrypted_archive([b"s" * 16] * 8, 10)), password="pw")
     for m in fs.members():
         if m.kind == "file":
-            assert len(fs.open(m).read()) == 16
+            with fs.open(m) as member:
+                assert len(member.read()) == 16

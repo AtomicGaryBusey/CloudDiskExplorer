@@ -233,7 +233,8 @@ def test_zip_member_through_bsdtar_is_checked_against_the_directory_crc():
     data = _zip([local], [(b"good.txt", 98, 0, zlib.crc32(GOOD_PPMD_PLAIN), len(GOOD_PPMD), len(GOOD_PPMD_PLAIN),
                            0, 0, 63)])
     fs = open_archive(io.BytesIO(data))
-    assert fs.open(fs.lookup("/good.txt")).read() == GOOD_PPMD_PLAIN
+    with fs.open(fs.lookup("/good.txt")) as member:        # closed: it holds a temporary file
+        assert member.read() == GOOD_PPMD_PLAIN
 
 
 @pytest.mark.skipif(BSDTAR is None, reason="needs bsdtar")
@@ -264,7 +265,7 @@ def test_external_tools_run_without_the_terminal(monkeypatch, tmp_path):
     member = Member(stored="a", kind="file", size=0, ref=1)
     for kind in ("zip", "7z", "rar"):
         fs = type("FS", (), {"fh": io.BytesIO(b"x" * 10), "kind": kind, "volumes": None})()
-        external.extract(fs, member)
+        external.extract(fs, member).close()               # what it hands back is a temporary file
     assert seen and all(k.get("start_new_session") for k in seen)
     assert all(k.get("stdin") in (subprocess.DEVNULL, subprocess.PIPE) for k in seen)
 
