@@ -6,6 +6,7 @@ driver (small files embedded in their file entries, a deleted file) and an empty
 virtual partition with a Virtual Allocation Table). Every tree is its own volume.
 """
 
+import contextlib
 import binascii
 import gzip
 import hashlib
@@ -297,7 +298,8 @@ def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypa
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     session = cli.Session(argparse.Namespace(disk=str(tmp_path / "shared.vhd"), volume="auto"))
     try:
-        with sqlite3.connect(owner.build(session.volume, session.index)) as db:
+        # closing: sqlite's own `with` commits and leaves the connection open
+        with contextlib.closing(sqlite3.connect(owner.build(session.volume, session.index))) as db:
             shared = entries["/hello.txt"].structures[0][1]
             assert db.execute("SELECT count(*) FROM extents WHERE stream = 'note (file entry)'").fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM extents WHERE start = ?", (shared,)).fetchone()[0] == 1

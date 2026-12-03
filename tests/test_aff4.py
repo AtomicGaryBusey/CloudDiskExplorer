@@ -334,6 +334,16 @@ def test_pre_standard_names_index_and_symbolic_streams():
     assert aff4._Symbolic(pre + "UnreadableData").read(0, 14) == b"UNREADABLEDATA"
 
 
+def _check_summary(path, label) -> dict:
+    """check-image's summary of the container at `path`, the container closed again (each test here left two or
+    three open to the garbage collector)."""
+    disk = aff4.Aff4Disk(open(path, "rb"), label)
+    try:
+        return ops.run_check_image(disk, None, lambda m: None).summary
+    finally:
+        disk.close()
+
+
 def test_block_hashes_on_a_committed_container(sets, tmp_path):
     """Without the reference images, hash-based imaging on zlib.aff4: MD5 block hashes added as the standard stores
     them (each bevy's `NNNNNNNN.blockHash.md5`, the stream's `blockhash.md5` with a SHA-512 over them, the map's
@@ -374,16 +384,17 @@ def test_block_hashes_on_a_committed_container(sets, tmp_path):
         return path
 
     good = write(tmp_path / "hashed.aff4")
-    summary = ops.run_check_image(aff4.Aff4Disk(open(good, "rb"), "hashed"), None, lambda m: None).summary
+    summary = _check_summary(good, "hashed")
     assert summary[f"{stream.urn} block hashes check"] == f"matches ({total} chunk(s) x 1 algorithm(s))"
     assert summary[f"{stream.urn} md5 block hashes hash check"] == "matches"
     assert summary[f"{map_urn} block-map hash check"] == "matches"
     assert summary[f"{map_urn} mapPointHash check"] == summary[f"{map_urn} mapIdxHash check"] == "matches"
     bad = write(tmp_path / "bad.aff4", lambda name, raw: raw[:16 * 3] + bytes(16) + raw[16 * 4:]
                 if name.endswith("00000000.blockHash.md5") else raw)
-    summary = ops.run_check_image(aff4.Aff4Disk(open(bad, "rb"), "bad"), None, lambda m: None).summary
+    summary = _check_summary(bad, "bad")
     assert summary[f"{stream.urn} block hashes check"].startswith(f"1 of {total} chunk(s) differ")
     assert summary[f"{map_urn} block-map hash check"] == "matches"        # built from the data's digests, not stored
+    src.close()
 
 
 def test_a_map_member_is_hashed_in_pieces_within_its_cap(sets, tmp_path, monkeypatch):
@@ -404,9 +415,10 @@ def test_a_map_member_is_hashed_in_pieces_within_its_cap(sets, tmp_path, monkeyp
                          compress_type=info.compress_type)
         out.writestr(f"{quoted}/mapPath", path_bytes)
         out.comment = src.comment
-    summary = ops.run_check_image(aff4.Aff4Disk(open(out_path, "rb"), "p"), None, lambda m: None).summary
+    summary = _check_summary(out_path, "p")
     assert summary[f"{map_urn} mapPathHash check"] == "matches"
     monkeypatch.setattr(aff4, "MAX_MAP_PATH", 4096)
-    summary = ops.run_check_image(aff4.Aff4Disk(open(out_path, "rb"), "p"), None, lambda m: None).summary
+    summary = _check_summary(out_path, "p")
     assert summary[f"{map_urn} mapPathHash check"].startswith("not checked (") and "more than 4096" in \
         summary[f"{map_urn} mapPathHash check"]
+    src.close()

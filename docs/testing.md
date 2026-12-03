@@ -89,6 +89,21 @@ also skipped when neither bsdtar nor 7-Zip is installed.
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
 
+## Files left open
+
+A test that leaves a file or a SQLite connection open fails. `pyproject.toml` makes `ResourceWarning` an error
+(and pytest's wrapper for one raised while an object is freed), and `tests/conftest.py` collects garbage as each
+test ends, so the failure is that test's own: a file dropped without a reference fails the test where it was
+dropped, one caught in a reference cycle errors at that test's teardown, and what a module's fixture opened is
+reported at the module's last test. On Windows an open file cannot be deleted, so a leak there leaves a test's
+temporary folder behind. Before 2026-12-03 these were warnings, counted, and attributed to whichever test the
+collector happened to run in: the first Windows CI run named two tests that leak nothing.
+
+To see where an object was opened, run the one test with `PYTHONTRACEMALLOC=25`. Things to know when a test fails
+so: sqlite3's `with connect(...) as db:` commits and does not close (use `contextlib.closing`); an archive member
+that an external tool unpacked is a temporary file (close it, or open it in a `with`); a module-scoped fixture is
+outside the per-test `close_opened`, so it closes what it opens after its `yield`.
+
 ## Published datasets read where they are
 
 NIST CFReDS' graphic file carving images are not in this repository, and need not be on the machine either.
@@ -127,8 +142,8 @@ no GitHub CI). One command runs every check a change should pass, and keeps a re
 ```
 
 1. **The suite**, in four parts and the black-box tests: the test files dealt round-robin, the ones that unpack the
-   most one to a part, each part with its own temporary folder deleted after it, with `-W default` so the summary
-   counts unclosed files. A part is stopped when free disk falls under 30 GiB.
+   most one to a part, each part with its own temporary folder deleted after it. A file or connection a test leaves
+   open fails that test (see "Files left open", below). A part is stopped when free disk falls under 30 GiB.
 2. **Every validation report** (`cdexp validation --run`), compared with the last run's (`--compare`).
 3. **The GUI sweep** at both window sizes; its contact sheets are kept with the run.
 

@@ -86,7 +86,8 @@ to CHANGELOG, and its line here says so.
 5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG; VDI, UDIF, sparse images and bundles and
    Parallels 2026-12-03). Left: EWF gives the whole range (EWF 1 stores every chunk, so it has nothing to leave out
    short of decompressing; Ex01's pattern chunks could be); a composite VMDK snapshot has no fixture.
-6. **Files the tests open and leave to the garbage collector.** (Mostly done 2026-11-25, CHANGELOG: four leaks in
+6. (Done 2026-12-03: `ResourceWarning` is an error, collected per test; the last 21 leaks closed, one of them in
+   cdexp's archive listing.) **Files the tests open and leave to the garbage collector.** (Mostly done 2026-11-25, CHANGELOG: four leaks in
    cdexp itself fixed, all archive members' temporary files; the whole suite's 216 warnings are 21.) Left: 11
    SQLite connections and 10 files, reported where the collector ran (test_squashfs 9, test_aff4_encrypted 3, the
    secreview files), so each needs PYTHONTRACEMALLOC on its own file to find its opener; where the warnings land

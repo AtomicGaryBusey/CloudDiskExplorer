@@ -1,5 +1,6 @@
 """Which file's data is at a byte offset (cdexp/owner.py; cdexp owner and the owner analysis)."""
 
+import contextlib
 import argparse
 import json
 from pathlib import Path
@@ -141,7 +142,8 @@ def test_ntfs_directory_index_and_streams(env, tmp_path, capsys):
     session = _session(image)
     table = owner.build(session.volume, session.index)
     session.close()
-    with sqlite3.connect(table) as db:
+    # closing: sqlite's own `with` commits and leaves the connection open
+    with contextlib.closing(sqlite3.connect(table)) as db:
         starts = dict(db.execute("SELECT stream, start FROM extents WHERE stream != ''"))
     rows = _rows(capsys, image, starts["$I30"] + 8, starts["$SDS"])
     assert rows[0]["stream"] == "$I30" and rows[0]["offset_in_file"] == 8

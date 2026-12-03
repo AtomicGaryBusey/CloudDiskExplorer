@@ -171,7 +171,12 @@ class ArchiveFS:
                         continue
                     budget -= 1
                     stream = self._open(m)
-                m.link = stream.read(m.size).decode("utf-8", "surrogateescape")
+                try:
+                    m.link = stream.read(m.size).decode("utf-8", "surrogateescape")
+                finally:
+                    close = getattr(stream, "close", None)      # an external tool's output is a temporary file:
+                    if close is not None:                       # left open, one stayed for each such link read
+                        close()
             except Exception:
                 pass
 

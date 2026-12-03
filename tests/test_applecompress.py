@@ -26,7 +26,8 @@ def volume(tmp_path_factory):
     with lzma.open(FIXTURES / "apfs-compressed.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(out, filter="data")
     disk = cli.open_any(str(out / "apfs-compressed.dmg"))
-    return next(v for v in volumes(disk) if f"'{EXPECTED['volume']}'" in v.description)
+    yield next(v for v in volumes(disk) if f"'{EXPECTED['volume']}'" in v.description)
+    disk.close()            # a module's fixture is outside close_opened: it closes what it opened itself
 
 
 def _read_all(volume) -> dict:

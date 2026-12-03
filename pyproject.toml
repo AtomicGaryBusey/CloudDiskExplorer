@@ -85,3 +85,10 @@ testpaths = ["tests"]
 # A passed test's tmp_path is removed when the test ends, not kept to the end of the run: the Storage Spaces tests
 # alone left 28 GB of pool images on disk in one run (2026-11-12). A failed test's folder is kept for a look.
 tmp_path_retention_policy = "failed"
+# A file or connection a test leaves open fails that test (tests/conftest.py collects garbage as each test ends, so
+# it is reported there): on Windows an open file cannot be deleted. The second line is pytest's wrapper for a
+# warning raised while an object is being freed.
+filterwarnings = [
+    "error::ResourceWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
+]

@@ -11,7 +11,7 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
 `run` does, in order, stopping no step for another's failure:
 
 1. the suite, in four parts (test files dealt round-robin, the heavy ones apart), each with its own temporary
-   folder deleted after it, and -W default so unclosed files are counted; a part is stopped when the disk's free
+   folder deleted after it; a file or connection a test leaves open fails that test (pyproject.toml); a part is stopped when the disk's free
    space falls under 30 GiB (docs/testing.md, "Disk and memory");
 2. every validation report (`cdexp validation --run`), compared with the last run's (`--compare`): repeatability
    when the build is the same, a list of what changed otherwise;
@@ -121,7 +121,7 @@ def run_suite(run: Path) -> dict:
     parts = []
     for n, group in enumerate(deal(files) + [["tests/blackbox"]], 1):
         temp = run / f"suite-temp-{n}"
-        result = step([PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "default",
+        result = step([PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                        f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
         shutil.rmtree(temp, ignore_errors=True)
         result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))

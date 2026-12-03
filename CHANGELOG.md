@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Tests: a file or connection left open fails the test that left it (2026-12-03)
+- `ResourceWarning` is an error in the suite, and garbage is collected as each test ends so the failure is that
+  test's own (docs/testing.md, "Files left open"). A whole-suite run that collected after every test pinned the 21
+  leaks that were left to 15 places: 14 in tests (connections opened with sqlite3's `with`, AFF4 containers and
+  zip files, two module fixtures) and one in cdexp: the listing of an archive read a symlink's target and left
+  the member open, a temporary file where an external tool had unpacked it. All closed. Self-serve item 6, done.
+- `tools/ci.py` no longer passes `-W default`, which would have turned the errors back into warnings.
+
 ### Windows: no text is read in the locale's encoding (2026-12-03)
 - Fifteen subprocess calls in cdexp and its tools read their output in the locale's encoding (git, pytest,
   PhotoRec, gcloud, tar, ssh-keygen): cp1252 on Windows, which turns non-ASCII names into other letters and fails

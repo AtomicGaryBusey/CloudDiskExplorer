@@ -30,8 +30,12 @@ def indexed(tmp_path_factory):
     disk = cli.open_any(str(out / "apfs-times.dmg"))
     volume = next(v for v in volumes(disk) if f"'{TIMES['volume']}'" in v.description)
     db = out / "index.db"
-    index.build_index(volume, disk, db, log=lambda *_: None)
-    return out / "apfs-times.dmg", volume, index.open_index(db)
+    built = index.build_index(volume, disk, db, log=lambda *_: None)
+    opened = index.open_index(db)
+    yield out / "apfs-times.dmg", volume, opened
+    for made in (opened, built):    # a module's fixture is outside close_opened: it closes what it opened itself
+        made.db.close()
+    disk.close()
 
 
 def test_times_are_macos_times_to_the_nanosecond(indexed):

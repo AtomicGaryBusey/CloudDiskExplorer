@@ -97,7 +97,10 @@ def test_set_forms_and_refusals(tmp_path):
     with pytest.raises(hashset.HashSetError, match="letters, digits"):
         hashset.register(tmp_path / "config", "../evil", "known-good", str(nsrl))
     other = tmp_path / "other.db"
-    sqlite3.connect(other).execute("CREATE TABLE t (x TEXT)").connection.commit()
+    made = sqlite3.connect(other)
+    made.execute("CREATE TABLE t (x TEXT)")
+    made.commit()
+    made.close()
     with pytest.raises(hashset.HashSetError, match="no table of md5, sha1 or sha256 columns"):
         hashset.load("o", "known-good", str(other))
     with pytest.raises(hashset.HashSetError, match="no hash set 'nope'"):
@@ -176,6 +179,7 @@ def test_nist_rds_v3_is_looked_up_through_its_sha256_index(tmp_path):
     con = sqlite3.connect(tmp_path / "rds.db")
     plan = con.execute('EXPLAIN QUERY PLAN SELECT 1 FROM (SELECT ? AS h) w CROSS JOIN FILE f ON f.sha256 = w.h',
                        (good.upper(),)).fetchall()
+    con.close()
     assert any("USING COVERING INDEX" in str(step) or "USING INDEX" in str(step) for step in plan)
     loose = hashset.load("loose", "known-good", str(_rds(tmp_path, not_null=False)))    # hashes may be missing
     assert not loose.every_sha256

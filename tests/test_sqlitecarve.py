@@ -292,7 +292,10 @@ def test_no_table_found_says_why(tmp_path):
     import sqlite3
 
     empty = tmp_path / "empty.sqlite3"
-    sqlite3.connect(empty).execute("PRAGMA user_version = 1").connection.commit()
+    made = sqlite3.connect(empty)
+    made.execute("PRAGMA user_version = 1")
+    made.commit()
+    made.close()
     notes = []
     tables, _ = sqlitecarve.read(empty.read_bytes(), None, "empty.sqlite3", notes)
     assert not tables and any("no table found" in n and "page(s) by its header" in n and "schema records: none" in n
@@ -326,6 +329,7 @@ def test_commas_and_parentheses_in_comments_and_quotes_split_no_column():
         con = sqlite3.connect(":memory:")
         con.execute(sql)
         want = [row[1] for row in con.execute("PRAGMA table_info(t)")]
+        con.close()
         assert sqlitecarve.parse_create(sql).columns == want, sql
 
 
@@ -357,4 +361,6 @@ def test_quoted_names_as_sqlite_reads_them():
                 "CREATE TABLE t (a TEXT DEFAULT 'it''s, here', b INT)"):
         con = sqlite3.connect(":memory:")
         con.execute(sql)
-        assert sqlitecarve.parse_create(sql).columns == [row[1] for row in con.execute("PRAGMA table_info(t)")], sql
+        want = [row[1] for row in con.execute("PRAGMA table_info(t)")]
+        con.close()
+        assert sqlitecarve.parse_create(sql).columns == want, sql

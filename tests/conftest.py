@@ -93,3 +93,25 @@ def _close_what_each_test_opened(request):
     if "tmp_path" in request.fixturenames:
         request.getfixturevalue("tmp_path")
     yield request.getfixturevalue("close_opened")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item):
+    """Garbage is collected as each test ends (its fixtures too; a module's after the module's last test), so a
+    file or SQLite connection it left open is reported under its own name: pyproject.toml makes ResourceWarning,
+    and pytest's wrapper for one raised while an object is freed, errors. Without the collection here the warning
+    came whenever the collector next ran, under some later test's name, on one platform and not another (the
+    first Windows CI run named two tests that leak nothing, 2026-12-03). On Windows a file left open cannot be
+    deleted, so these are not cosmetic there. To see where an object was opened: run the test alone with
+    PYTHONTRACEMALLOC=25."""
+    import gc
+
+    # After the test's fixtures have ended (the runner's own teardown). pytest gathers what was raised while objects
+    # were freed in a hook of its own that has already run by now (a hook registered later is called later), so
+    # what this collection frees would be reported at the next test's setup: it is gathered here instead.
+    gc.collect()
+    try:
+        from _pytest.unraisableexception import collect_unraisable
+    except ImportError:         # a pytest that keeps it elsewhere: reported one test late, as before
+        return
+    collect_unraisable(item.config)
