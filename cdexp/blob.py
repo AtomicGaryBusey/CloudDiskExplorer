@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, unquote
 
 import requests
+import requests.adapters
 from defusedxml import ElementTree
 
 from . import seeking, sparse
@@ -181,10 +182,53 @@ def user_agent() -> str:
     return value
 
 
+_TLS = None
+_TLS_LOCK = __import__("threading").Lock()
+
+
+def tls_context():
+    """One SSL context for the process, its CA bundle loaded once. Without one, every new connection had urllib3
+    read requests' CA bundle (certifi's) again: about 0.3 s of CPU a connection with python.org's x64 build
+    (OpenSSL 3.0), 90% of the connection's cost, measured by the Windows x86 session 2026-12-03; with 16 reader
+    threads each opening its own, seconds before the first byte. Verification is unchanged: certificates and
+    host names are checked against the same bundle requests uses (certifi's), loaded once. An SSLContext may be
+    shared between threads."""
+    global _TLS
+    with _TLS_LOCK:
+        if _TLS is None:
+            import ssl
+
+            from requests.utils import DEFAULT_CA_BUNDLE_PATH
+
+            _TLS = ssl.create_default_context(cafile=DEFAULT_CA_BUNDLE_PATH)    # what requests verifies against
+        return _TLS
+
+
+class _SharedTLS(requests.adapters.HTTPAdapter):
+    def cert_verify(self, conn, url, verify, cert):
+        """requests names its CA bundle on every connection, and urllib3 then loads the file into the context each
+        time: with verification as the default, the shared context already holds that bundle. A bundle named by
+        the examiner (REQUESTS_CA_BUNDLE, verify=PATH) is passed on as before."""
+        super().cert_verify(conn, url, verify, cert)
+        if verify is True and url.lower().startswith("https"):
+            conn.ca_certs = None
+            conn.ca_cert_dir = None
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs.setdefault("ssl_context", tls_context())
+        return super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        kwargs.setdefault("ssl_context", tls_context())
+        return super().proxy_manager_for(proxy, **kwargs)
+
+
 def http_session() -> requests.Session:
-    """A requests.Session sending cdexp's User-Agent (one per thread: a Session is not thread-safe)."""
+    """A requests.Session sending cdexp's User-Agent (one per thread: a Session is not thread-safe), whose HTTPS
+    connections share the process's SSL context (tls_context)."""
     session = requests.Session()
     session.headers["User-Agent"] = user_agent()
+    session.mount("https://", _SharedTLS())
     return session
 
 

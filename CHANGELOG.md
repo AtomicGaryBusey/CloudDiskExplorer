@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### HTTPS: the CA bundle is loaded once per process (2026-12-03)
+- Every new HTTPS connection had urllib3 read requests' CA bundle again: about 0.3 s of CPU a connection with
+  python.org's Windows x64 build (OpenSSL 3.0), 90% of a new connection's cost, and remote reads open up to 16 at a
+  time. Sessions now share one SSL context holding the same bundle, so verification is unchanged; a bundle named
+  with `REQUESTS_CA_BUNDLE` is still used as before. Measured and reported by the Windows x86 session.
+
 ### Zstandard files of several frames read by their frames (2026-12-03)
 - A `.zst` of several frames (pzstd's, the seekable format's, concatenated files) of 8 MiB and more is read by its
   frames: each is found by walking its block headers, and a read decodes only its own. Skippable frames are passed
