@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### bzip2 by its blocks: the stream's CRC is checked too (2026-12-03)
+- The block index checked each block's CRC and not the stream's, which says the blocks are these, in this order. A
+  file with a whole block taken out, repeated or moved read as sound through the index, where bzip2 refuses it.
+  The index's build now compares each stream's CRC with its blocks'; a file that fails goes to the one-pass
+  reader, which reports it as corrupt. NIST's 233 MB carving archive (399 blocks) indexes as before.
+
 ### Examination record: a GUI request's line is written before its reply (2026-12-03)
 - The GUI wrote a request's line in the case's examination record after it had sent the reply. A client that had
   its answer and at once closed the case, or read the record, could find the request missing: the line went

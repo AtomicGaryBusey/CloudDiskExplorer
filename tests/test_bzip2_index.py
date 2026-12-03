@@ -216,3 +216,23 @@ def test_decodes_thrown_away_count_against_the_budget_and_the_hook_runs_on_work_
     monkeypatch.setattr(streams, "BZIP2_SPAN_MAX", 1000)
     monkeypatch.setattr(streams.bz2, "BZ2Decompressor", lambda: pytest.fail("a span over the limit was decoded"))
     assert IndexedBzip2(io.BytesIO(packed))._block(honest[0], honest[1], 1) is None
+
+
+def test_a_stream_whose_blocks_are_not_the_ones_its_crc_names_is_refused_as_bzip2_refuses_it():
+    """Every block's own CRC holds, and the stream's does not: a file with its trailer's CRC changed, as it would
+    be with a whole block taken out or put in twice. bzip2 refuses it, and so does the index (which had checked the
+    blocks only and read such a file as sound, 2026-12-03)."""
+    data = _data(91)
+    packed = bytearray(bz2.compress(data, 1))
+    sound = IndexedBzip2(io.BytesIO(bytes(packed)))
+    assert sound.size == len(data) and sound.blocks is not None and len(sound.blocks) >= 2
+    end = sound.blocks[-1][1]                               # the end magic's bit offset: the CRC is 48 bits on
+    at = (end + 48 + 12) // 8
+    packed[at] ^= 0x18                                      # inside the stream's CRC, not in any block
+    with pytest.raises(OSError):
+        bz2.decompress(bytes(packed))
+    wrong = IndexedBzip2(io.BytesIO(bytes(packed)))
+    with pytest.raises(ArchiveError, match="corrupt compressed data"):
+        wrong.seek(0)
+        wrong.read()
+    assert wrong.blocks is None

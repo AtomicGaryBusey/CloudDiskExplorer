@@ -716,6 +716,14 @@ class IndexedBzip2(io.RawIOBase):
             self.fh.seek(start)
             return self.fh.read(count)
 
+    def _word(self, bit: int) -> int | None:
+        """The 32 bits at bit offset `bit` (a block's CRC after its magic, a stream's after its end magic); None
+        past the file's end."""
+        raw = self._bytes(bit // 8, 5)
+        if len(raw) * 8 < bit % 8 + 32:
+            return None
+        return (int.from_bytes(raw, "big") >> (len(raw) * 8 - bit % 8 - 32)) & 0xFFFFFFFF
+
     def _block(self, start: int, end: int, level: int) -> bytes | None:
         """The data of the block whose bits are [start, end), decoded as a stream of its own; None when those bits
         are not one whole block (`end` was not a block's end)."""
@@ -788,6 +796,7 @@ class IndexedBzip2(io.RawIOBase):
                 bit += 32
                 members += 1
                 cursor = bit
+                combined = 0                            # the stream's CRC: its blocks' CRCs, each rotated in
                 while cursor in is_start:
                     run, at = [], cursor                # the next blocks, each taken to end at the next magic
                     while at in is_start and after[at] is not None and len(run) < BZIP2_BATCH:
@@ -816,6 +825,7 @@ class IndexedBzip2(io.RawIOBase):
                         blocks.append((start, end, level, total))
                         total += size
                         cursor = end
+                        combined = (((combined << 1) | (combined >> 31)) ^ (self._word(start + 48) or 0)) & 0xFFFFFFFF
                     failed += len(run) - used           # decoded for nothing: the same budget
                     if failed > allowed:
                         raise ArchiveError("a bzip2 file whose blocks do not decode where its magics stand: "
@@ -828,6 +838,11 @@ class IndexedBzip2(io.RawIOBase):
                         callback(total)                 # may raise: a cancelled job stops here
                 if cursor not in is_end:
                     raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short or has no end")
+                # Each block's own CRC was checked as it was decoded; the stream's says the blocks are these, in
+                # this order. bzip2 refuses a stream whose CRC is wrong (a block taken out, put in twice, or moved,
+                # whole), so the index does too: such a file goes to the one-pass reader, which says so.
+                if self._word(cursor + 48) != combined:
+                    raise ArchiveError("corrupt compressed data: a bzip2 stream's CRC is not its blocks'")
                 bit = -(-(cursor + 48 + 32) // 8) * 8   # the end magic, the stream's CRC, to the next whole byte
         if members == 0:
             raise ArchiveError("corrupt compressed data: not a bzip2 stream")

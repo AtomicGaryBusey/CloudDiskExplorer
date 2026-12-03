@@ -49,19 +49,19 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 - (Done 2026-12-03: `IndexedBzip2`, cdexp/archive/stream.py.) **bzip2 had no restart points**: each member of a
   `.tar.bz2` was decompressed from the archive's start. Now read by its blocks, from a saved index: 40 pictures out
   of NIST's 233 MB archive 259 s to 17 s, one 137 MB image of the 1.5 GB archive 216 s to 32 s, and
-  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a stream's combined CRC is not checked
-  (each block's is); a remote archive is still read whole once for the scan (the index could be built from ranges
+  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a remote archive is still read whole once for the scan (the index could be built from ranges
   as a member is asked for); xz and zstd members still restart from their stream's start.
   The Windows session's idea for the cold run (403 s for one image: the whole 1.5 GB is read for the index's pass):
   an index published beside the data, so only the member's blocks are read. An index from elsewhere must be checked
   as it is used: each block's bits must start where the last ended (or after an end magic and a stream header), and
   each must decode to the size the index gives, so a wrong index is an error, never misplaced data. Not built: the
   carving test reads 1.9 of the archive's 2.4 GB anyway, so it helps single reads only.
+  (Done 2026-12-03.) A stream's combined CRC is checked when the index is built, as bzip2 checks it.
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
   CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
   them are public at a stable URL is to be checked first.
-- **The MCP server asks for a feature of its own for `xfs-log`'s `log_volume`** (caf9494b declared none, so it
-  refuses the option unless `info-build` is declared): low priority.
+- (Done 2026-12-03, 20786464: feature `xfs-log-volume`.) The MCP server asked for a feature of its own for
+  `xfs-log`'s `log_volume` (caf9494b declared none).
 - (Done 2026-12-03.) `validation --run` stopped with pytest's exit status 4 when one cited test could not be
   collected, and every function's report was lost with it. Such tests are taken out with pytest's reason, the rest
   run, and the requirement is "not tested" with the reason among the anomalies.
