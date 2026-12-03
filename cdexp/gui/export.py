@@ -175,6 +175,9 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
+    if private.keeps_access_lists(files.io_path(output)) is False:
+        summary += ("; the folder is on a volume without access lists (FAT or exFAT?), so the files are readable by "
+                    "every user of this computer")
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
     return summary

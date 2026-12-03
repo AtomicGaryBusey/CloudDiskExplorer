@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import sys
 
 import pytest
 
@@ -217,3 +218,16 @@ def test_a_file_that_fails_to_export_has_a_manifest_row_saying_so(env, capsys, f
     checked = casereport._check_export({"manifest": str(out_dir / "cdexp-manifest.csv")}, env)
     assert checked["not_exported"] == 1 and checked["copies_missing"] == 0
     assert checked["copies_matching"] == len(rows) - 1
+
+
+def test_an_export_onto_a_volume_without_access_lists_warns(env, capsys, fat_image, monkeypatch):
+    """Exported files are private to the examiner (Windows: an access list each); an exFAT or FAT stick keeps no
+    access lists, so every user of the computer can read them there: said once, not refused (Windows 11 ARM64,
+    2026-12-02: no warning was given). keeps_access_lists itself asks Windows (GetVolumeInformationW)."""
+    from cdexp import private
+
+    assert private.keeps_access_lists(env) is (None if sys.platform != "win32" else True)
+    run(capsys, "add", "t", str(fat_image))
+    monkeypatch.setattr(private, "keeps_access_lists", lambda path: False)
+    err = run(capsys, "cp", "t", "/", "-r", "-o", str(env / "stick")).err
+    assert "is on a volume without access lists (FAT or exFAT?)" in err

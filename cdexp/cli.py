@@ -4520,6 +4520,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     Returns the number of files that could not be copied.
     """
     files.io_path(out_dir).mkdir(parents=True, exist_ok=True)
+    if private.keeps_access_lists(files.io_path(out_dir)) is False:
+        log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
+            "files are readable by every user of this computer")
     manifest_path = out_dir / "cdexp-manifest.csv"
     manifest, write_row = files.open_manifest(manifest_path)
 

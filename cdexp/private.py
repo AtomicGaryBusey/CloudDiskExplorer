@@ -206,6 +206,25 @@ def create(path):
     return os.fdopen(_create(path, os.O_WRONLY | os.O_EXCL), "wb")
 
 
+def keeps_access_lists(path) -> bool | None:
+    """Whether the volume `path` is on keeps access lists (NTFS, ReFS: FILE_PERSISTENT_ACLS), so an exported file is
+    private to this user there. False on one that keeps none (FAT, exFAT): every user of the computer can read what
+    is written there. None outside Windows (the mode does that job) or when Windows will not say."""
+    if sys.platform != "win32":
+        return None
+    try:
+        ctypes, wintypes, _, kernel32 = _api()
+        root = ctypes.create_unicode_buffer(1024)
+        if not kernel32.GetVolumePathNameW(str(path), root, len(root)):
+            return None
+        flags = wintypes.DWORD()
+        if not kernel32.GetVolumeInformationW(root, None, 0, None, None, ctypes.byref(flags), None, 0):
+            return None
+        return bool(flags.value & 0x00000008)           # FILE_PERSISTENT_ACLS
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 def keep_private(folder: Path) -> bool:
     """The Windows counterpart of the umask cdexp runs with: `folder` (the cache or the configuration) made, and given
     the private access list, which what is made in it inherits, unless it allows nobody else already (setting a

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: an export onto FAT or exFAT says its files are readable by every user (2026-12-02)
+- Exported files are private to the examiner through their access lists; a FAT or exFAT stick keeps none. `cp`
+  and the GUI's Export now say so once (GetVolumeInformationW) rather than writing there silently. The export is
+  not refused: copying evidence onto a stick can be the point.
+
 ### `carve` on Windows: PhotoRec runs as the examiner (2026-12-02)
 - TestDisk's Windows build asks for administrator, so `cdexp carve` failed with WinError 740 from a normal
   process. cdexp now starts it with `__COMPAT_LAYER=RunAsInvoker` and no stdin, and finds `photorec_win.exe` on
