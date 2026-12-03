@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### SquashFS compressed with Zstandard is read (2026-12-03)
+- dissect.squashfs looks for Python 3.14's `compression.zstd` or `backports.zstd`; on 3.13 every Zstandard
+  SquashFS volume (common in recent distributions' images and snaps) was recognised and not read. cdexp gives it
+  its own Zstandard decoder there. LZ4 and LZO were already read; fixtures now cover all five compressors.
+
 ### A disk whose first read fails is closed when the command ends (2026-12-03)
 - A remote source that failed as cdexp probed its format (a server error on the first read) left the opened disk's
   audit log and page store open until garbage collection; on Windows its cache folder could not be removed

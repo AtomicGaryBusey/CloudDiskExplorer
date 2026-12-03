@@ -1,9 +1,11 @@
 """SquashFS (the read-only compressed Linux file system: live CDs and installers, appliances, container base
 layers, and every Ubuntu snap under ``/var/lib/snapd/snaps``), read through ``dissect.squashfs``: its files and
-folders, their modification time, owner and mode, and their contents (gzip, LZO, LZ4, XZ and Zstandard compression,
-all decoded by dissect.squashfs). gzip and XZ use Python's built-in ``zlib`` and ``lzma``; LZO, LZ4 and Zstandard
-need dissect.squashfs's optional backends, so a volume compressed with one those backends are missing for is
-reported as recognised-but-not-read rather than opened.
+folders, their modification time, owner and mode, and their contents (gzip, LZO, LZ4, XZ and Zstandard compression).
+gzip and XZ use Python's built-in ``zlib`` and ``lzma``, LZO and LZ4 dissect.util's decoders (checked with
+mksquashfs 4.7.5's images, 2026-12-03). For Zstandard dissect.squashfs wants Python 3.14's ``compression.zstd`` or
+``backports.zstd``; where neither is there, cdexp gives it its own Zstandard decoder (``zstdframe``: 3.14's module or
+the ``zstandard`` package, each block decoded no further than the block size). Without any, a Zstandard volume is
+reported as recognised-but-not-read.
 
 SquashFS is read-only, so there is nothing to recover: no deleted entries, no slack. cdexp adapts dissect.squashfs
 to the small reader interface that ``index._build_optical`` and ``files.open_entry`` share with the other
@@ -27,6 +29,40 @@ from dissect.squashfs import SquashFS
 from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
+from . import zstdframe
+
+ZSTD_COMPRESSION = 6
+
+
+class _Zstd:
+    """dissect.squashfs's decompressor interface over cdexp's Zstandard decoder: no block decodes past `expected`."""
+
+    def decompress(self, data: bytes, expected: int) -> bytes:
+        return zstdframe.decompress(data, expected)
+
+
+def _with_zstd(initialize):
+    def initialize_or_zstd(id: int, options):
+        try:
+            return initialize(id, options)
+        except ValueError:          # "Compression ID 6 requested but module ... is not available"
+            if id != ZSTD_COMPRESSION:
+                raise
+            return _Zstd()
+    initialize_or_zstd.cdexp = True
+    return initialize_or_zstd
+
+
+def _install_zstd() -> None:
+    """dissect.squashfs looks its decompressor up through `compression.initialize` as each image opens: a fallback
+    for the one it cannot serve on Python 3.13 (found 2026-12-03: every Zstandard SquashFS image was not read)."""
+    from dissect.squashfs import compression
+
+    if not getattr(compression.initialize, "cdexp", False):
+        compression.initialize = _with_zstd(compression.initialize)
+
+
+_install_zstd()
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -52,7 +88,7 @@ def _has_loc(inode) -> bool:
 # directory metadata and file data are compressed); a partial failure lists what it can rather than crashing.
 # NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
 _READ_ERRORS = (_DissectSquashError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
-                KeyError, zlib.error, lzma.LZMAError)
+                KeyError, zlib.error, lzma.LZMAError, zstdframe.ZstdUnavailable)
 
 
 class SquashfsError(Exception):

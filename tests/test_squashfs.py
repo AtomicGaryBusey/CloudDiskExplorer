@@ -1,5 +1,5 @@
 """SquashFS (cdexp/squashfs.py, read through dissect.squashfs), on images mksquashfs (squashfs-tools 4.7) built from
-one tree with gzip and xz compression (tests/fixtures/make-squashfs.sh). The tree holds a small text file, a
+one tree with gzip, xz, Zstandard, LZ4 and LZO compression (tests/fixtures/make-squashfs.sh). The tree holds a small text file, a
 1 MiB file over several blocks, an empty file, nested folders and a symlink; every inode's mtime is pinned to
 1700000000."""
 
@@ -16,7 +16,7 @@ from cdexp.disk import volumes
 from cdexp.squashfs import SquashfsError, SquashFsFS, is_squashfs
 
 FIXTURES = Path(__file__).parent / "fixtures"
-KINDS = ["gzip", "xz"]
+KINDS = ["gzip", "xz", "zstd", "lz4", "lzo"]       # the last three from 2026-12-03 (Zstandard was not read on 3.13)
 WHEN_NS = 1700000000 * 10**9
 
 

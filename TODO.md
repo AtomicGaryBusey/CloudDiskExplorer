@@ -1027,9 +1027,9 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     a separate effort.
 - **SquashFS** — **done 2026-10-29** (`cdexp/squashfs.py`, through `dissect.squashfs`; `tests/test_squashfs.py`,
   `tests/fixtures/make-squashfs.sh`). Adapts dissect.squashfs to the `_build_optical` reader interface; gzip and XZ
-  read with Python's built-in `zlib`/`lzma`. Still open: LZO, LZ4 and Zstandard compression need dissect.squashfs's
-  optional backends (Zstandard wants a `backports`/3.14 `compression.zstd` module not present on 3.13), so a volume
-  using one is reported recognised-but-not-read; and there is no prefetch planner yet (reads are per-block, which is
+  read with Python's built-in `zlib`/`lzma`. (Done 2026-12-03: LZO and LZ4 read through dissect.util; Zstandard
+  through cdexp's own decoder where dissect.squashfs finds neither 3.14's module nor backports.zstd; fixtures of
+  all five compressors.) Still open: there is no prefetch planner yet (reads are per-block, which is
   slower over a ranged remote disk), unlike the ext/XFS/NTFS planners.
 - **VMFS** — **VMFS5 and VMFS6 done 2026-10-29** (`cdexp/vmfs.py`, through `dissect.vmfs`; `tests/test_vmfs.py`).
   Opens VMware's LVM then the datastore, lists its files (VMDKs included) and reads their bytes, with the same

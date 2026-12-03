@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the SquashFS test fixtures (cdexp/squashfs.py, read through dissect.squashfs). Needs squashfs-tools
-# (mksquashfs); runs on Linux or macOS. One tree, three compressors (gzip, zstd, xz), timestamps pinned so the
+# (mksquashfs); runs on Linux or macOS. One tree, five compressors (gzip, xz, zstd, lz4, lzo; the last three added
+# 2026-12-03 with mksquashfs 4.7.5), timestamps pinned so the
 # images are reproducible. Produces squashfs-<comp>.img.gz beside this script, and squashfs-files.txt.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,9 +18,9 @@ printf 'nested\n' > "$tree/dir/nested.txt"
 printf 'deep\n' > "$tree/dir/sub/deep.txt"
 ln -s hello.txt "$tree/link"
 
-for comp in gzip xz; do
+for comp in ${COMPRESSORS:-gzip xz zstd lz4 lzo}; do
     img="$work/squashfs-$comp.img"
-    mksquashfs "$tree" "$img" -comp "$comp" -noappend -no-progress -all-root \
+    mksquashfs "$tree" "$img" -comp "$comp" -noappend -no-progress -all-root -no-xattrs \
         -mkfs-time "$WHEN" -all-time "$WHEN" >/dev/null
     gzip -9 -n -c "$img" > "squashfs-$comp.img.gz"
     echo "built squashfs-$comp.img.gz ($(wc -c < "$img") bytes uncompressed)"
