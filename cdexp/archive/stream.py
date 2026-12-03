@@ -5,7 +5,8 @@ archive) readable at any offset. It decompresses forward from the nearest known 
 (gzip, deflate) a copy of the decompressor is kept every 16 MiB of output on the first pass, so a later read
 restarts close by; bzip2 and LZMA decompressors cannot be copied, so a read behind the current position starts
 again from the beginning. Compressed input is fetched ahead in large batches when the archive is remote.
-A large .bz2 or .xz file is read by its blocks instead (IndexedBzip2, IndexedXz): a read decodes only its own.
+A large .bz2 or .xz file is read by its blocks instead (IndexedBzip2, IndexedXz), and a .zst of several frames by
+its frames (IndexedZstd): a read decodes only its own.
 """
 
 from __future__ import annotations
@@ -1231,6 +1232,212 @@ class IndexedXz(io.RawIOBase):
             if self.pos == offset + plain and dec.read(1):
                 # read to the size the index gives: the block must end there, its check and sizes then hold
                 raise ArchiveError("corrupt compressed data: an xz block holds more than its index says")
+        return b"".join(out)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+# -- Zstandard read by its frames ---------------------------------------------------------------------------
+#
+# A Zstandard file may hold many frames (pzstd writes one per job, the seekable format one per few MiB, and
+# `cat a.zst b.zst` two); a frame is decoded by itself. Frames are found by walking their block headers without
+# decompressing, and each frame's size is the one its header gives, or found once by decoding it. A header that
+# lies is an error, never misplaced data: libzstd refuses a frame that decodes past it, and one that ends short of
+# it gives a read too short. A file of one frame (what
+# `zstd` writes, -T included) gains nothing and is read in one pass, as before. Skippable frames are passed over,
+# as zstd passes over them.
+
+ZSTD_INDEX_MIN = 8 << 20          # smaller files decompress quickly enough without one
+ZSTD_FRAMES_MAX = 1 << 20         # frames taken from one file
+ZSTD_BLOCKS_MAX = 1 << 22         # block headers walked in one file (a block of zeros is 4 bytes: a crafted file could
+                                  # hold hundreds of millions, each one step of the walk)
+ZSTD_BLOCK_MAX = 128 << 10        # the format's largest block
+ZSTD_KEEP = 2                     # frames kept open, each with its decoder
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+class IndexedZstd(io.RawIOBase):
+    """A Zstandard file of several frames, read by its frames. A file that cannot be walked so (cut short, damaged,
+    a frame needing a dictionary, data after the last frame) or holds one frame is read by the one-pass reader."""
+
+    def __init__(self, fh):
+        self.fh = fh
+        fh.seek(0, io.SEEK_END)
+        self.packed = fh.tell()
+        self.frames: list[tuple[int, int, int, int]] | None = None   # (start, length, size, decoded offset)
+        self._offsets: list[int] = []
+        self._size = 0
+        self._plain = None
+        self._open: OrderedDict[int, Decompressed] = OrderedDict()
+        self.pos = 0
+        self._window = (0, b"")
+
+    def _read(self, at: int, count: int) -> bytes:
+        """`count` bytes at `at`, through a 1 MiB window (the walk reads a few bytes per block)."""
+        base, data = self._window
+        if not (base <= at and at + count <= base + len(data)):
+            self.fh.seek(at)
+            data = self.fh.read(max(count, 1 << 20))
+            base = at
+            self._window = (base, data)
+        piece = data[at - base:at - base + count]
+        if len(piece) != count:
+            raise ValueError("a Zstandard frame is cut short")
+        return piece
+
+    def _frame_end(self, at: int) -> tuple[int, int | None, int]:
+        """(the offset after the frame at `at`, the size its header gives or None, the blocks walked)."""
+        head = self._read(at + 4, 1)[0]
+        content_flag, single, checksum, dictionary = head >> 6, head >> 5 & 1, head >> 2 & 1, head & 3
+        if head & 0x08:
+            raise ValueError("a Zstandard frame header with its reserved bit set")
+        pos = at + 5 + (0 if single else 1)
+        dict_size = (0, 1, 2, 4)[dictionary]
+        if dict_size and int.from_bytes(self._read(pos, dict_size), "little"):
+            raise ValueError("a Zstandard frame that needs a dictionary")
+        pos += dict_size
+        size_bytes = (1 if single else 0, 2, 4, 8)[content_flag]
+        size = None
+        if size_bytes:
+            size = int.from_bytes(self._read(pos, size_bytes), "little") + (256 if size_bytes == 2 else 0)
+            pos += size_bytes
+        walked = 0
+        while True:
+            header = int.from_bytes(self._read(pos, 3), "little")
+            last, kind, length = header & 1, header >> 1 & 3, header >> 3
+            if kind == 3 or length > ZSTD_BLOCK_MAX:
+                raise ValueError("a Zstandard block header out of bounds")
+            pos += 3 + (1 if kind == 1 else length)
+            walked += 1
+            if last:
+                break
+            if walked > ZSTD_BLOCKS_MAX:
+                raise ValueError("more Zstandard blocks than cdexp walks")
+        return pos + 4 * checksum, size, walked
+
+    def _build(self) -> None:
+        frames, at, walked = [], 0, 0
+        while at < self.packed:
+            magic = self._read(at, 4)
+            if magic == ZSTD_MAGIC:
+                end, size, steps = self._frame_end(at)
+                walked += steps
+                if walked > ZSTD_BLOCKS_MAX or len(frames) >= ZSTD_FRAMES_MAX:
+                    raise ValueError("more Zstandard frames or blocks than cdexp walks")
+                if end > self.packed:
+                    raise ValueError("a Zstandard frame is cut short")
+                frames.append([at, end - at, size])
+                at = end
+            elif magic[1:] == b"\x2a\x4d\x18" and magic[0] & 0xF0 == 0x50:      # a skippable frame
+                at += 8 + int.from_bytes(self._read(at + 4, 4), "little")
+            else:
+                raise ValueError("data after the last Zstandard frame")
+        if at != self.packed or len(frames) < 2:
+            raise ValueError("one Zstandard frame: nothing to index")
+        callback = getattr(_progress, "callback", None)
+        for frame in frames:
+            if frame[2] is None:      # the header does not give it: decoded once to learn it
+                frame[2] = Decompressed(_Spliced(b"", self.fh, frame[0], frame[1], b""), 0, None,
+                                        FACTORIES["zstd"]).size
+                if callback is not None:
+                    callback(frame[2])
+        table, total = [], 0
+        for start, length, size in frames:
+            if size:
+                table.append((start, length, size, total))
+                total += size
+        self.frames, self._size = table, total
+        self._starts_at = {start for start, _, _ in frames}
+        self._offsets = [f[3] for f in table]
+
+    def _index(self) -> list | None:
+        if self.frames is None and self._plain is None:
+            try:
+                self._build()
+            except ValueError:
+                self.frames = None
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["zstd"], multi="zstd")
+        return self.frames
+
+    @property
+    def size(self) -> int:
+        return self._plain.size if self._index() is None else self._size
+
+    @property
+    def members(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.members
+        return len(self._starts_at)
+
+    @property
+    def trailing(self) -> int:
+        if self._index() is None:
+            self._plain.size
+            return self._plain.trailing
+        return 0
+
+    @property
+    def _starts(self):
+        """The offsets where a frame begins (the archive check reads their flags: one without a checksum)."""
+        return self._plain._starts if self._index() is None else set(self._starts_at)
+
+    def listed(self) -> None:
+        self._index()
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.size if whence == io.SEEK_END else None, offset, whence)
+        return self.pos
+
+    def _frame(self, number: int) -> Decompressed:
+        dec = self._open.get(number)
+        if dec is not None:
+            self._open.move_to_end(number)
+            return dec
+        start, length, _, _ = self.frames[number]
+        dec = self._open[number] = Decompressed(_Spliced(b"", self.fh, start, length, b""), 0, None,
+                                                FACTORIES["zstd"])
+        while len(self._open) > ZSTD_KEEP:
+            self._open.popitem(last=False)
+        return dec
+
+    def read(self, n=-1):
+        from bisect import bisect_right
+
+        frames = self._index()
+        if frames is None:
+            self._plain.seek(self.pos)
+            data = self._plain.read(n)
+            self.pos += len(data)
+            return data
+        if n is None or n < 0:
+            n = max(0, self._size - self.pos)
+        out, want = [], min(n, max(0, self._size - self.pos))
+        while want > 0:
+            number = bisect_right(self._offsets, self.pos) - 1
+            _, _, size, offset = frames[number]
+            dec = self._frame(number)
+            dec.seek(self.pos - offset)
+            piece = dec.read(min(want, offset + size - self.pos))
+            if not piece:
+                raise ArchiveError("corrupt compressed data: a Zstandard frame ends before the size its header gives")
+            out.append(piece)
+            self.pos += len(piece)
+            want -= len(piece)
+            # (no check that the frame ends at that size, as IndexedXz makes: libzstd itself refuses a frame that
+            # decodes past the size its header gives, measured with such a check and without it, 2026-12-03)
         return b"".join(out)
 
     def readinto(self, buffer):

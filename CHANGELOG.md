@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Zstandard files of several frames read by their frames (2026-12-03)
+- A `.zst` of several frames (pzstd's, the seekable format's, concatenated files) of 8 MiB and more is read by its
+  frames: each is found by walking its block headers, and a read decodes only its own. Skippable frames are passed
+  over, as zstd passes over them (the one-pass reader stopped at the first one and called the rest trailing data,
+  so a frame after one was not read). A file of one frame, what `zstd` writes, is read in one pass as before.
+
 ### xz read by its blocks (2026-12-03)
 - A member late in a large `.tar.xz` (8 MiB and more) was reached by decompressing everything before it, every
   time. xz streams end with an index of their blocks; cdexp now reads it from the file's end and decodes only the

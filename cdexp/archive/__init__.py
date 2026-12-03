@@ -479,8 +479,8 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .stream import FACTORIES
         from .tar import SingleFS, TarFS, is_tar
 
-        from .stream import (BZIP2_INDEX_MIN, GZIP_INDEX_MIN, XZ_INDEX_MIN, IndexedBzip2, IndexedGzip, IndexedXz,
-                             indexed_gzip_available)
+        from .stream import (BZIP2_INDEX_MIN, GZIP_INDEX_MIN, XZ_INDEX_MIN, ZSTD_INDEX_MIN, IndexedBzip2, IndexedGzip,
+                             IndexedXz, IndexedZstd, indexed_gzip_available)
 
         fh.seek(0, io.SEEK_END)
         if kind == "gzip" and fh.tell() >= GZIP_INDEX_MIN and indexed_gzip_available():
@@ -489,6 +489,8 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
             stream = IndexedBzip2(fh)  # read by its blocks: a member late in the archive costs its own blocks only
         elif kind == "xz" and fh.tell() >= XZ_INDEX_MIN:
             stream = IndexedXz(fh)     # placed by the streams' own indexes, read by their blocks
+        elif kind == "zstd" and fh.tell() >= ZSTD_INDEX_MIN:
+            stream = IndexedZstd(fh)   # a file of several frames, read by its frames
         else:
             stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
         stream.seek(0)
