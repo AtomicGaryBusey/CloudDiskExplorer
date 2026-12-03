@@ -129,6 +129,8 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 - Again at 8e5943f5 (the UFS planner, case notes and bookmarks, Btrfs compression and subvolumes): suite 4,004
   passed, 0 failed, the same 42 skips; validation the same; sweep 447 of 447, the case-notes checks included.
   `tests/test_btrfs.py` 35 passed with Btrfs Zstandard decoded through 3.14's compression.zstd.
+- bsdtar (Ubuntu 24.04's libarchive-tools: bsdtar and libarchive 3.7.2), installed by the owner: the three tests it
+  gates, in `tests/test_secreview_archives.py`, pass (36 passed, 0 skipped, at 8e5943f5); whole runs skip 39, not 42.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
   images read over HTTPS and graded as on macOS and Windows, with Ubuntu 24.04's PhotoRec 7.1 (`apt install
   testdisk`), older than macOS's 7.2 and Windows' 7.3-WIP.
