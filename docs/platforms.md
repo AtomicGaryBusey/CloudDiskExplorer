@@ -73,6 +73,12 @@ to it, gathered from the rows here:
   (listing-2, the NTFS walk-builder comparison, skipped on every platform); the GUI sweep 437 of 437. With
   PhotoRec, unrar and NanaZip installed and `CDEXP_NETWORK_TESTS=1`, every count that can be compared is the same
   as macOS's.
+- A second whole run, at e992a158 under the rule that a file left open fails its test: no such failure; the suite
+  3,911 passed and 1 failed (a GUI request's line missing from the examination record, fixed in 2ae2b83d); the
+  validation reports the same as the run before (159 outcomes compared, the same in every run); the sweep 437 of
+  437. At 305f1fc0, under load: the record tests three times (138 passed each), the bzip2 index tests, the stall
+  test six times, and a NIST image carved by URL (the index rebuilt once, 50.6 s, then reused, 22.7 s; the 47
+  files' SHA-256s the same as before the index checked each stream's CRC).
 
 ## Windows 11 on x64
 
