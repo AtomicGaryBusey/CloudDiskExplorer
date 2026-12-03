@@ -351,6 +351,15 @@ def recognize(fh) -> str | None:
         return "xz"
     if head.startswith(b"\x28\xb5\x2f\xfd"):
         return "zstd"
+    from .stream import past_skippable, zstd_skippable
+
+    if zstd_skippable(head):            # pzstd writes a skippable frame before every frame, the first one too
+        try:
+            fh.seek(past_skippable(fh, 0))
+            if fh.read(4) == b"\x28\xb5\x2f\xfd":
+                return "zstd"
+        except Exception:
+            pass
     from .tar import is_tar
 
     if len(head) == 512 and is_tar(head):
@@ -480,7 +489,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .tar import SingleFS, TarFS, is_tar
 
         from .stream import (BZIP2_INDEX_MIN, GZIP_INDEX_MIN, XZ_INDEX_MIN, ZSTD_INDEX_MIN, IndexedBzip2, IndexedGzip,
-                             IndexedXz, IndexedZstd, indexed_gzip_available)
+                             IndexedXz, IndexedZstd, indexed_gzip_available, past_skippable)
 
         fh.seek(0, io.SEEK_END)
         if kind == "gzip" and fh.tell() >= GZIP_INDEX_MIN and indexed_gzip_available():
@@ -492,7 +501,8 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         elif kind == "zstd" and fh.tell() >= ZSTD_INDEX_MIN:
             stream = IndexedZstd(fh)   # a file of several frames, read by its frames
         else:
-            stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
+            first = past_skippable(fh, 0) if kind == "zstd" else 0     # pzstd's skippable frames before the first
+            stream = Decompressed(fh, first, None, FACTORIES[kind], multi=kind)
         stream.seek(0)
         head = stream.read(512)
         if len(head) == 512 and is_tar(head):

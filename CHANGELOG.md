@@ -11,6 +11,9 @@
   what it held was hidden; and a read that stopped at a frame's size could leave its checksum unread (where the
   checksum started on a 4 KiB boundary of the input). Such a block or frame is decoded once and must hold nothing,
   and a read reaching a frame's end reads on to it, so the checksum is checked.
+- Skippable frames are passed over everywhere now, found by the Windows ARM64 session: a .zst that starts with one
+  (pzstd writes one before every frame) was not taken for Zstandard at all, and under 8 MiB the one-pass reader
+  still stopped at one between frames.
 
 ### xz read by its blocks (2026-12-03)
 - A member late in a large `.tar.xz` (8 MiB and more) was reached by decompressing everything before it, every

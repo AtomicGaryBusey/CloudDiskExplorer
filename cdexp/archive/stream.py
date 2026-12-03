@@ -306,6 +306,27 @@ def zstd():
 
 # Members that may follow one another (concatenated gzip, bzip2 and xz streams): their first bytes.
 NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bzip2": b"BZh", "xz": b"\xfd7zXZ\x00", "zstd": b"\x28\xb5\x2f\xfd"}
+SKIPPABLE_MAX = 1 << 16     # Zstandard skippable frames passed over in a row (each is one read)
+
+
+def zstd_skippable(head: bytes) -> bool:
+    """Whether `head` starts a Zstandard skippable frame (magic 0x184D2A50 to 0x184D2A5F): pzstd puts one before
+    every frame, the seekable format one after the last."""
+    return len(head) >= 4 and head[1:4] == b"\x2a\x4d\x18" and head[0] & 0xF0 == 0x50
+
+
+def past_skippable(fh, at: int, end: int | None = None) -> int:
+    """The offset after the skippable frames at `at` (`at` itself if there are none, or if they run past `end`)."""
+    start = at
+    for _ in range(SKIPPABLE_MAX):
+        fh.seek(at)
+        head = fh.read(8)
+        if len(head) < 8 or not zstd_skippable(head):
+            break
+        at += 8 + int.from_bytes(head[4:8], "little")
+    if end is not None and at > end:
+        return start
+    return at
 FACTORIES = {"gzip": gzip_member, "bzip2": bzip2, "xz": xz, "zstd": zstd}
 
 
@@ -447,6 +468,17 @@ class Decompressed(io.RawIOBase):
         if self.multi:
             self.fh.seek(state.inp)
             head = self.fh.read(16) if state.inp < self.end else b""
+            if self.multi == "zstd" and zstd_skippable(head):   # passed over, as zstd passes over them
+                skipped = past_skippable(self.fh, state.inp, self.end)
+                if skipped > state.inp:
+                    state.inp = skipped
+                    self.fh.seek(state.inp)
+                    head = self.fh.read(16) if state.inp < self.end else b""
+                    if not head:
+                        state.done = True
+                        if self._size is None:
+                            self._size = state.out
+                        return
             if self.multi == "xz":   # stream padding: zero bytes, a multiple of four
                 skip = len(head) - len(head.lstrip(b"\0"))
                 if skip and skip == len(head):
@@ -1340,8 +1372,11 @@ class IndexedZstd(io.RawIOBase):
                     raise ValueError("a Zstandard frame is cut short")
                 frames.append([at, end - at, size])
                 at = end
-            elif magic[1:] == b"\x2a\x4d\x18" and magic[0] & 0xF0 == 0x50:      # a skippable frame
+            elif zstd_skippable(magic):
                 at += 8 + int.from_bytes(self._read(at + 4, 4), "little")
+                walked += 1
+                if walked > ZSTD_BLOCKS_MAX:
+                    raise ValueError("more Zstandard frames or blocks than cdexp walks")
             else:
                 raise ValueError("data after the last Zstandard frame")
         if at != self.packed or len(frames) < 2:

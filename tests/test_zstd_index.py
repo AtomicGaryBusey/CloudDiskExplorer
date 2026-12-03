@@ -188,3 +188,40 @@ def test_a_read_that_ends_at_a_frames_size_still_checks_its_checksum():
     indexed.seek(0)
     with pytest.raises(ArchiveError, match="corrupt compressed data"):
         indexed.read(len(first) + len(second))
+
+
+def _tar_of(files: dict) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, body in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return raw.getvalue()
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_skippable_frames_first_between_and_last_as_pzstd_and_the_seekable_format_write_them(tmp_path, monkeypatch,
+                                                                                         large):
+    """The Windows ARM64 session, 2026-12-03: a .zst that starts with a skippable frame (pzstd puts one before every
+    frame) was not taken for Zstandard at all, and under the index's threshold the one-pass reader stopped at a
+    skippable frame between frames and called the rest trailing data: a member after it was not found."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    if large:
+        monkeypatch.setattr(streams, "ZSTD_INDEX_MIN", 1 << 16)
+    files = {f"d/f{i}.bin": _data(80 + i, 30) for i in range(5)}
+    tarred = _tar_of(files)
+    pieces = [tarred[i:i + 300_000] for i in range(0, len(tarred), 300_000)]
+    body = b"".join(skippable(struct.pack("<I", len(f))) + f       # pzstd's shape: the frame's size, then it
+                    for f in (zstandard.ZstdCompressor(write_checksum=True).compress(p) for p in pieces))
+    path = tmp_path / "p.tar.zst"
+    path.write_bytes(body + skippable(b"seek table"))
+    with open(path, "rb") as fh:
+        fs = open_archive(fh)
+        assert isinstance(fs.fh, IndexedZstd if large else Decompressed)
+        members = {m.stored: m for m in fs.members()}
+        assert set(files) <= set(members)
+        for name in reversed(list(files)):
+            with fs.open(members[name]) as member:
+                assert member.read() == files[name]
+        assert fs.fh.trailing == 0 and fs.fh.members == len(pieces)
