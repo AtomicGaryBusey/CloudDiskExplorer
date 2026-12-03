@@ -84,12 +84,34 @@ class _Headers(io.RawIOBase):
     def read(self, n=-1):
         if n is None or n < 0 or n > RECORD_MAX:
             raise ArchiveError(f"a tar header record of {n} bytes (more than cdexp reads, {RECORD_MAX})")
-        return self.stream.read(n)
+        data = self.stream.read(n)
+        if n == tarfile.BLOCKSIZE and len(data) == n:
+            _refuse_long_record(data)
+        return data
 
     def readinto(self, buffer):
         data = self.read(len(buffer))
         buffer[:len(data)] = data
         return len(data)
+
+
+LONG_RECORDS = {tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.XHDTYPE, tarfile.XGLTYPE,
+                tarfile.SOLARIS_XHDTYPE}
+
+
+def _refuse_long_record(block: bytes) -> None:
+    """A header block whose record (a GNU long name or link, a pax header) declares more than RECORD_MAX: refused as
+    it is read, before its data. tarfile from Python 3.13.6 and 3.12.12 reads such a record in small pieces and joins
+    them (_safe_read), so the cap on one read no longer met it: an 80 MiB long name took 168 MB (Python 3.13.18,
+    Windows 11 ARM64 and its python.org build, 2026-12-02)."""
+    if block[156:157] not in LONG_RECORDS:
+        return
+    try:
+        size = tarfile.nti(block[124:136])
+    except (tarfile.InvalidHeaderError, ValueError):
+        return                                  # tarfile says what is wrong with it
+    if size > RECORD_MAX:
+        raise ArchiveError(f"a tar long-name or pax record declares {size} bytes, more than cdexp reads ({RECORD_MAX})")
 
 
 def _backwards(info: tarfile.TarInfo, before: int, after: int) -> bool:

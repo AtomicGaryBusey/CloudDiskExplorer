@@ -172,6 +172,13 @@ def test_a_long_windows_output_path_is_given_in_its_extended_form():
     unc = "\\\\server\\share\\" + "\\".join(["d" * 50] * 5)
     assert files._extended(unc, ntpath.abspath) == "\\\\?\\UNC\\server\\share\\" + "\\".join(["d" * 50] * 5)
     assert files._extended("\\\\?\\" + deep, ntpath.abspath) == "\\\\?\\" + deep  # already extended
+    # Windows counts UTF-16 units: 60 emoji are 120 of them, so this path is 248 units in 188 code points
+    emoji = "C:\\" + "e" * 120 + "\\" + "\U0001F600" * 60 + ".txt"
+    assert len(emoji) < files.LONG_PATH <= len(emoji.encode("utf-16-le")) // 2
+    assert files._extended(emoji, ntpath.abspath) == "\\\\?\\" + emoji
+    # a short relative path under a deep current folder is long once made absolute
+    under = "C:\\" + "\\".join(["d" * 50] * 5)
+    assert files._extended("a.txt", lambda p: ntpath.join(under, p)) == "\\\\?\\" + under + "\\a.txt"
 
 
 def test_cp_into_a_folder_deeper_than_260_characters_writes_every_file(env, capsys, fat_image):
@@ -265,3 +272,30 @@ def test_a_shortened_name_is_written_on_this_platforms_file_system(tmp_path):
     with private.create(destination) as f:
         f.write(b"x")
     assert files.io_path(destination).read_bytes() == b"x"
+
+
+def test_sqlite_is_opened_by_a_quoted_uri_and_a_long_windows_path_in_its_extended_form(tmp_path, monkeypatch):
+    """SQLite on Windows refuses a database path of 260 characters or more ("unable to open database file": an index
+    under a deep cache, Windows 11 ARM64, 2026-12-02), so every connect goes through winpath. A read-only URI quotes
+    the path: a ? or # in a folder's name was read as the URI's query before (gui/state built it with an f-string)."""
+    import sqlite3
+
+    from cdexp import winpath
+
+    folder = tmp_path / "odd ?#% name"
+    folder.mkdir()
+    db = folder / "x.db"
+    with sqlite3.connect(winpath.sqlite_path(db)) as made:
+        made.execute("CREATE TABLE t (v)")
+        made.execute("INSERT INTO t VALUES (7)")
+    made.close()
+    opened = sqlite3.connect(winpath.sqlite_uri(db, "mode=ro"), uri=True)
+    try:
+        assert opened.execute("SELECT v FROM t").fetchall() == [(7,)]
+    finally:
+        opened.close()
+    monkeypatch.setattr(winpath.os, "name", "nt")
+    long = "\\\\?\\C:\\" + "d" * 250 + "\\a?b.db"
+    monkeypatch.setattr(winpath, "io_path", lambda p: long)
+    monkeypatch.setattr(winpath, "Path", lambda p: type("P", (), {"resolve": lambda self: p})())
+    assert winpath.sqlite_uri("ignored", "mode=ro") == "file:\\\\%3F\\C:\\" + "d" * 250 + "\\a%3Fb.db?mode=ro"

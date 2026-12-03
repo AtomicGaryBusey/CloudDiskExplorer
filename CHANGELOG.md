@@ -2,6 +2,21 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: long paths counted as Windows counts them, SQLite included; four more from the full run (2026-12-03)
+From the first full suite run on Windows 11 ARM64 (3,760 passed, 22 failed at 767d07f4; 15 still failing after the
+fixes above, all handled here):
+- Long paths are measured in UTF-16 units on the absolute path: a path of emoji under a short-looking relative
+  folder was not extended (test_emoji's export failed). Every SQLite database (the index, the GUI's state, owner
+  tables, hash sets) is opened through the same rule: an index under a deep cache folder could not be opened.
+  The GUI's read-only check of an index quotes its path in the `file:` URI: a `?` or `#` in a folder's name broke
+  it, on any platform.
+- A tar GNU long-name or pax record that declares more than cdexp reads is refused at its header. Python 3.13.6 and
+  3.12.12's tarfile reads such a record in pieces, so the cap no longer held: 168 MB for an 80 MiB name.
+- A Postgres hash set's URL is checked before the driver loads, and a missing psycopg or libpq is said plainly
+  (Windows on Arm gets psycopg without libpq).
+- Tests: the release tests write locks as bytes (CRLF on Windows broke six); the encrypted-qcow2 GUI test waits for
+  a slow PBKDF2. README: use python.org's Python on Windows on Arm, whose OpenSSL is much faster than uv's.
+
 ### Exports: a name too long for the examiner's disk is shortened (2026-12-02)
 - A name longer than the examiner's file system takes (255 UTF-16 units on NTFS, 255 UTF-8 bytes on APFS and
   ext4) is shortened, its extension kept, with `~` and 8 hex digits of its SHA-256 so names that share a beginning

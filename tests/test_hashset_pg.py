@@ -125,3 +125,23 @@ def test_a_source_with_no_hashes_imports_nothing(tmp_path, pg_url):
         hashset_pg.import_set(str(empty), pg_url)
     with psycopg.connect(SERVER) as con:                                   # the table was not left behind
         assert con.execute("SELECT to_regclass(%s)", (pg_url.rsplit("#", 1)[1],)).fetchone()[0] is None
+
+
+def test_a_url_is_checked_before_the_driver_is_loaded_and_a_missing_libpq_is_said(monkeypatch):
+    """Windows on Arm has no psycopg-binary wheel, so psycopg there has no libpq unless PostgreSQL's is on the PATH:
+    importing it raises ImportError ("no pq wrapper available"). A URL holding a password is still refused for that
+    reason first, and otherwise the missing driver is said as a HashSetError, not a traceback."""
+    import builtins
+
+    real = builtins.__import__
+
+    def no_libpq(name, *args, **kwargs):
+        if name == "psycopg" or name.startswith("psycopg."):
+            raise ImportError("no pq wrapper available")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_libpq)
+    with pytest.raises(hashset.HashSetError, match="holds a password"):
+        hashset.load("x", "known-good", "postgresql://cdexp:secret@127.0.0.1:1/h#t")
+    with pytest.raises(hashset.HashSetError, match="need psycopg and libpq.*no pq wrapper available"):
+        hashset.load("x", "known-good", "postgresql://cdexp@127.0.0.1:1/h#t")

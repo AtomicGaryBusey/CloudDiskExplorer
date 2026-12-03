@@ -252,9 +252,12 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
     body = server.json("GET", "/api/disks/gui-luks", expect=423)
     assert body["code"] == "image_locked" and "qcow2" in body["error"]
     assert body["unlock"] == "cdexp unlock gui-luks -v image"
-    wrong = server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": "wrong-guess"}, expect=422)
+    # each try runs LUKS1's PBKDF2 (hashlib, the interpreter's OpenSSL): 35 s on uv's CPython for Windows on Arm,
+    # whose OpenSSL hashes about 3.8 times slower than python.org's (docs/platforms.md); 30 s timed out there
+    wrong = server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": "wrong-guess"}, expect=422,
+                        timeout=180)
     assert wrong["code"] == "bad_key"
-    server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": LUKS["password"]}, expect=200)
+    server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": LUKS["password"]}, expect=200, timeout=180)
     assert server.json("GET", "/api/disks/gui-luks")["size"] == LUKS["size"]
     assert cli.load_keys("gui-luks")["image"] == {"password": LUKS["password"]}
     bodies = b"".join(server.bodies)

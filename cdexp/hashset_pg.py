@@ -41,11 +41,14 @@ def parse(url: str) -> tuple[str, str]:
 
 
 def _connect(url: str):
+    conninfo, table = parse(url)        # a URL holding a password is refused before anything else (no driver needed)
     try:
         import psycopg
-    except ImportError:
-        raise HashSetError('Postgres hash sets need psycopg: pip install "CloudDiskExplorer[postgres]"') from None
-    conninfo, table = parse(url)
+    except ImportError as exc:
+        # psycopg itself, or its libpq: Windows on Arm gets psycopg without psycopg-binary (no wheel there), so it
+        # needs PostgreSQL's libpq on the PATH ("no pq wrapper available", Windows 11 ARM64, 2026-12-02)
+        raise HashSetError('Postgres hash sets need psycopg and libpq: pip install "CloudDiskExplorer[postgres]"'
+                           f" ({' '.join(str(exc).split())[:200]})") from None
     try:
         return psycopg.connect(conninfo, connect_timeout=CONNECT_SECONDS, autocommit=True), table
     except psycopg.Error as exc:
@@ -61,10 +64,10 @@ def _said(exc) -> str:
 
 def load(hash_set: HashSet) -> None:
     """The table's hash columns, and whether every row has a SHA-256 (NIST's rows do)."""
+    connection, table = _connect(hash_set.path)
     import psycopg
     from psycopg import sql
 
-    connection, table = _connect(hash_set.path)
     try:
         columns = {row[0] for row in connection.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = %s AND table_schema = "
@@ -171,10 +174,10 @@ def _bytes(value):
 def import_set(source: str, url: str, replace: bool = False, log=lambda message: None) -> int:
     """Copy the hash set file at `source` into the table `url` names (created; with `replace`, an existing one
     dropped first), then index its hash columns. The number of rows copied."""
+    connection, table = _connect(url)
     import psycopg
     from psycopg import sql
 
-    connection, table = _connect(url)
     name = sql.Identifier(table)
     copied = 0
     try:

@@ -454,6 +454,9 @@ def test_tar_long_name_header_is_not_read_whole_into_memory():
     result, peak = _peak(listing)
     assert isinstance(result, ArchiveError) or result == [], result
     assert peak < 32 << 20, f"{peak} bytes allocated"
+    # refused at its header, before its data, whatever Python's tarfile does: from 3.13.6 and 3.12.12 it reads such
+    # a record in small pieces and joins them, so the cap on one read never met it (168 MB on Python 3.13.18)
+    assert isinstance(result, ArchiveError) and "long-name or pax record declares 83886080 bytes" in str(result), result
 
 
 def test_tar_sparse_map_is_listed_in_linear_time():

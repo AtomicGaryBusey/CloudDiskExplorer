@@ -1,0 +1,49 @@
+"""Paths Windows opens whatever LongPathsEnabled says: a path of 240 UTF-16 units or more in its extended form
+(`\\\\?\\`), for files, folders and SQLite databases. Elsewhere, paths as they are. Kept apart from files.py so the
+index, the GUI's state and the hash sets can use it without importing the file readers."""
+
+import os
+from pathlib import Path
+from urllib.parse import quote
+
+LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_PATH less an 8.3 name), CreateFileW's 259
+
+
+def _extended(path: str, abspath=os.path.abspath) -> str:
+    r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH
+    characters or more: Windows then opens it whatever LongPathsEnabled says (off by default). Such a path is taken
+    as given, with no `/` or `..` resolved, so it is made absolute and normalised first."""
+    if path.startswith("\\\\?\\"):
+        return path
+    full = abspath(path)         # a short relative path under a deep current folder is long too
+    if len(full.encode("utf-16-le", "surrogatepass")) // 2 < LONG_PATH:   # Windows counts UTF-16 units: an emoji is 2
+        return path
+    path = full
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def io_path(path) -> Path:
+    """The path to open, make or remove `path` by: on Windows, a long one in its extended form (_extended); anywhere
+    else, and for a short one, `path` itself. What is shown and recorded (the manifest's `output`) stays `path`."""
+    if os.name != "nt":
+        return Path(path)
+    return Path(_extended(str(path)))
+
+
+def sqlite_path(path) -> str:
+    """What sqlite3.connect takes for the database file `path`: its extended form when long on Windows (SQLite's
+    Windows VFS hands the name to CreateFileW, which refuses 260 characters or more otherwise: "unable to open database
+    file" for an index under a deep cache, Windows 11 ARM64, 2026-12-02)."""
+    return str(io_path(path))
+
+
+def sqlite_uri(path, query: str) -> str:
+    """A `file:` URI for sqlite3.connect(..., uri=True), with `query` (such as "mode=ro"). The path is quoted, so a
+    `?`, `#` or `%` in a folder's name is not read as the URI's query or an escape; on Windows a long path is given
+    in its extended form, its `?` quoted too."""
+    full = str(io_path(Path(path).resolve()))
+    if os.name == "nt" and full.startswith("\\\\?\\"):
+        return "file:" + quote(full, safe="/\\:") + "?" + query
+    return Path(full).as_uri() + "?" + query

@@ -25,6 +25,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .winpath import sqlite_uri
+
 ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
 HEX = re.compile(r"[0-9A-Fa-f]+")
 COLUMN_NAMES = {"md5": "md5", "sha1": "sha1", "sha-1": "sha1", "sha256": "sha256", "sha-256": "sha256"}
@@ -124,7 +126,7 @@ def _quote(identifier: str) -> str:
 
 def _open_sqlite(path: str):
     try:
-        return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        return sqlite3.connect(sqlite_uri(path, "mode=ro&immutable=1"), uri=True)
     except sqlite3.Error as exc:
         raise HashSetError(f"{path}: {exc}") from None
 

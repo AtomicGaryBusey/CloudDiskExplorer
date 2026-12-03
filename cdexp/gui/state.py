@@ -30,6 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volume_at, volumes
 from ..index import SCHEMA, Index
 from .. import seeking
+from ..winpath import sqlite_path, sqlite_uri
 
 
 _ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive",
@@ -465,7 +466,7 @@ class SharedIndex(Index):
 
     def __init__(self, path: Path):
         self.path = path
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db = sqlite3.connect(sqlite_path(path), check_same_thread=False)
         try:
             self.db.executescript(SCHEMA)
         except BaseException:
@@ -486,7 +487,7 @@ def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool
     if not path.exists():
         return False
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)   # quoted: a ? or # in a folder name
         try:
             built_for = db.execute("SELECT value FROM meta WHERE key = 'volume'").fetchone()
             built_at = db.execute("SELECT value FROM meta WHERE key = 'volume_offset'").fetchone()

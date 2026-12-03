@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
 from . import cli, rawread, registry
+from .winpath import sqlite_path
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
@@ -7030,7 +7031,7 @@ def run_nonzero_map(session, opts, log) -> Result:
         table = owner.build(volume, session.index, log)
         import sqlite3
 
-        db = sqlite3.connect(table)
+        db = sqlite3.connect(sqlite_path(table))
         try:
             located = db.execute("SELECT count(*) FROM extents").fetchone()[0]
         finally:
@@ -7100,7 +7101,7 @@ def run_nonzero_map(session, opts, log) -> Result:
         if table is not None:
             import sqlite3
 
-            db = sqlite3.connect(table)
+            db = sqlite3.connect(sqlite_path(table))
             try:
                 unknown = int(dict(db.execute("SELECT key, value FROM meta")).get("unknown") or 0)
             finally:

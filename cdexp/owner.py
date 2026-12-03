@@ -15,6 +15,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+from .winpath import sqlite_path
+
 TABLE_VERSION = "7"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared)
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
@@ -221,7 +223,7 @@ def build(volume, index, log=lambda message: None) -> Path:
     if path.exists():
         try:
             # closed explicitly: sqlite3's context manager only commits, and Windows cannot delete an open file
-            db = sqlite3.connect(path)
+            db = sqlite3.connect(sqlite_path(path))
             try:
                 found = dict(db.execute("SELECT key, value FROM meta"))
             finally:
@@ -233,7 +235,7 @@ def build(volume, index, log=lambda message: None) -> Path:
         path.unlink()
     partial = path.with_suffix(".partial")
     partial.unlink(missing_ok=True)
-    db = sqlite3.connect(partial)
+    db = sqlite3.connect(sqlite_path(partial))
     db.executescript(SCHEMA)
     seen: set = set()     # UDF streams already written
     runs_of = _ntfs_runs if volume.fs_type == "ntfs" else lambda volume, row: _other_runs(volume, row, seen)
@@ -287,7 +289,7 @@ def ready(index) -> Path | None:
     if not path.exists():
         return None
     try:
-        db = sqlite3.connect(path)
+        db = sqlite3.connect(sqlite_path(path))
         try:
             found = dict(db.execute("SELECT key, value FROM meta"))
         finally:
@@ -308,7 +310,7 @@ def shared(index, path: Path, entry: int, limit: int = 5) -> dict:
     order, shared_with_more how many more there are. Clones (APFS, reflinks), a file's other hard links (each name
     is an entry), and cross-linked files all show so. A deleted entry's extents, and a deleted FAT or exFAT entry's
     claimed one, are not counted: nothing reads them with a live file's."""
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(sqlite_path(path))
     try:
         mine = db.execute("SELECT start, end FROM extents WHERE entry = ? AND stream != ?", (entry, CLAIMED)).fetchall()
         spans, looked, cut = [], 0, False
@@ -396,7 +398,7 @@ def _free_space(volume, offset: int) -> str | None:
 
 def lookup(volume, index, path: Path, offset: int) -> dict:
     """What holds volume byte `offset`: {"owners": [...], "note": ...}."""
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(sqlite_path(path))
     try:
         owners = []
         for start, end, entry, stream, file_offset, reach in db.execute(
@@ -451,7 +453,7 @@ def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:
     deleted, by the index), as (start, end) in order, joined where they touch or overlap. A deleted FAT or exFAT
     entry's claimed extent is not one."""
     spans = []
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(sqlite_path(path))
     try:
         for start, end, entry, stream, reach in db.execute(
                 "SELECT start, end, entry, stream, reach FROM extents WHERE start < ? ORDER BY start DESC", (hi,)):
@@ -488,7 +490,7 @@ def live_bytes(index, path: Path, lo: int, hi: int) -> int:
 def overlapping(index, path: Path, lo: int, hi: int, limit: int = 20) -> tuple[list[dict], int]:
     """Entries whose data overlaps volume bytes [lo, hi): up to `limit` of them ({path, stream, deleted, claimed}, one
     per entry and stream), and how many more there are."""
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(sqlite_path(path))
     try:
         seen: dict = {}
         for start, end, entry, stream, reach in db.execute(

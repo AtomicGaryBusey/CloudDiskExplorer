@@ -21,6 +21,7 @@ from pathlib import Path
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
+from .winpath import sqlite_path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -155,7 +156,7 @@ class _Names:
 class Index:
     def __init__(self, path: Path):
         self.path = path
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self.db.executescript(SCHEMA)
         except BaseException:

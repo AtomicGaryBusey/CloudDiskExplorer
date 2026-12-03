@@ -185,7 +185,7 @@ def _create(path, flags: int) -> int:
 def _long(path):
     """A long path in the extended form Windows opens whatever LongPathsEnabled says (files.io_path): every private
     file is made here, so no caller can forget it (a 255-unit name under any folder passes 260)."""
-    from .files import io_path
+    from .winpath import io_path
 
     return io_path(path)
 

@@ -405,7 +405,9 @@ The commands are then in `.venv/bin` (Windows: `.venv\Scripts\cdexp.exe`): activ
 path. Which extras have packages for which platform, Windows on Arm included, is in
 [docs/platforms.md](docs/platforms.md). On Windows run cdexp from PowerShell or cmd: Git Bash rewrites an
 argument such as `/` into a Windows path, so `cdexp ls DISK /` says "not found" there (or set
-`MSYS_NO_PATHCONV=1`).
+`MSYS_NO_PATHCONV=1`). On Windows on Arm, make the venv with python.org's ARM64 Python
+(`uv venv --python C:\path\to\python.exe`) rather than uv's own: uv's hashes about 3.8 times slower there, which
+slows every unlock and hash ([docs/platforms.md](docs/platforms.md)).
 
 ## Usage
 

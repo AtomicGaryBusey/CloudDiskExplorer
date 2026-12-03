@@ -15,6 +15,7 @@ from typing import BinaryIO, Iterator
 
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
+from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
 from . import private, rawread, seeking, sparse
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
@@ -1131,29 +1132,6 @@ def _safe_component(name: str, windows: bool = False) -> str:
         if _WINDOWS_RESERVED.match(name):
             name = "_" + name
     return _fit(name, windows)
-
-
-LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_PATH less an 8.3 name), CreateFileW's 259
-
-
-def _extended(path: str, abspath=os.path.abspath) -> str:
-    r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH
-    characters or more: Windows then opens it whatever LongPathsEnabled says (off by default). Such a path is taken
-    as given, with no `/` or `..` resolved, so it is made absolute and normalised first."""
-    if len(path) < LONG_PATH or path.startswith("\\\\?\\"):
-        return path
-    path = abspath(path)
-    if path.startswith("\\\\"):
-        return "\\\\?\\UNC\\" + path[2:]
-    return "\\\\?\\" + path
-
-
-def io_path(path) -> Path:
-    """The path to open, make or remove `path` by: on Windows, a long one in its extended form (_extended); anywhere
-    else, and for a short one, `path` itself. What is shown and recorded (the manifest's `output`) stays `path`."""
-    if os.name != "nt":
-        return Path(path)
-    return Path(_extended(str(path)))
 
 
 def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None) -> Path:

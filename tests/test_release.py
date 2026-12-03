@@ -331,7 +331,10 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
             entry.size = len(b)
             t.addfile(entry, io.BytesIO(b))
     for lock in (R.LEGACY_LOCKS if legacy else R.LOCKS):
-        (folder / lock).write_text(_git(repo, "show", f"{commit}:{lock}"))
+        # the lock's exact bytes: write_text would make its newlines CRLF on Windows, and release.py compares bytes
+        # with `git show` (Windows 11 ARM64, 2026-12-02: six release checks failed so)
+        (folder / lock).write_bytes(subprocess.run(["git", "show", f"{commit}:{lock}"], cwd=repo, check=True,
+                                                   capture_output=True).stdout)
     reports = []
     for suffix in ("json", "md"):
         path = folder / "validation" / f"validation-f1.{suffix}"

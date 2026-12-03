@@ -35,8 +35,8 @@ class Client:
         self.port, self.token = port, token
         self.bodies = []  # every response body, to check none leaks a SAS token
 
-    def request(self, method, path, body=None, token=True, host=None, headers=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+    def request(self, method, path, body=None, token=True, host=None, headers=None, timeout=30):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         hdrs = {"Host": host or f"127.0.0.1:{self.port}", **(headers or {})}
         if token:
             hdrs["X-Cdexp-Token"] = self.token if token is True else token
