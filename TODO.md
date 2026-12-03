@@ -259,7 +259,10 @@ case), and the messages and docs on private files say what each platform does (p
   - the Windows timing of test_refs_efs with this (the next Windows run).
 - GUI sweep: "menus: Shift+F10 opens the menu, Escape returns the focus to the grid" failed once in a full sweep at
   1400x900 (focus left on a menu item after Escape) and passed on two reruns of the step: a timing-dependent check
-  or a real focus race. Look when it recurs.
+  or a real focus race. Look when it recurs. (Recurred 2026-12-03 on Linux ARM64, 436 of 437 at 3200b643; its
+  focus logs showed the focus back on the grid 5-15 ms after Escape in each of 3 reruns, so the menu had not closed
+  within the fixed 300 ms under a whole run's load. The sweep now waits up to 3 s for the focus to leave the menu,
+  then checks where it went: a real race still fails.)
 
 ## Standards evaluation (planned 2026-11-21)
 

@@ -1224,7 +1224,13 @@ class Sweep:
                         if (performance.now() - t0 < 1200) requestAnimationFrame(tick); };
                     requestAnimationFrame(tick); })()""")
             page.keyboard.press("Escape")
-            page.wait_for_timeout(300)
+            # until the focus has left the menu (a fixed 300 ms was too short under a whole run's load: Linux ARM64,
+            # 2026-12-03), then the check below says where it went
+            try:
+                page.wait_for_function("!(document.activeElement && document.activeElement.closest('[role=menu]'))",
+                                       timeout=3000)
+            except Exception:
+                pass
             if os.environ.get("CDEXP_SWEEP_FOCUS_LOG"):
                 page.wait_for_timeout(1000)
                 print(f"FOCUSLOG {self.tag} {key}:", page.evaluate("window.__focusLog"))
