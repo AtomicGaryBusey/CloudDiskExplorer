@@ -66,11 +66,12 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   each must decode to the size the index gives, so a wrong index is an error, never misplaced data. Not built: the
   carving test reads 1.9 of the archive's 2.4 GB anyway, so it helps single reads only.
   (Done 2026-12-03.) A stream's combined CRC is checked when the index is built, as bzip2 checks it.
-- **Remote reads: one thread pool per disk** (the Windows x86 session's second suggestion, 2026-12-03): a new
-  ThreadPoolExecutor per prefetch call gives new threads, so new thread-local sessions and new connections. With the
-  CA bundle loaded once (ed03563b) what is left is a TCP and TLS handshake per thread per call. To be timed on a real
-  remote read before it is built: a pool that outlives the call changes how a cancelled prefetch waits for the runs
-  already started (the `with` block waited for them before the claims were released).
+- (Not to be built, 2026-12-03, on the Windows x86 session's timing.) **Remote reads: one thread pool per disk**:
+  a new ThreadPoolExecutor per prefetch call gives new threads and connections. Timed on Digital Corpora's
+  nps-2009-canon2-gen1.E01 over HTTPS (`cp -r`, 36 files, 28 MiB): the worker threads opened no connection of
+  their own; the whole cost was 2 CA-bundle loads on the main thread (0.59 s of 4.1 s), which ed03563b makes one.
+  It may matter for an Azure page blob read in many runs: time one there before building it (a pool that outlives
+  the call also changes how a cancelled prefetch waits for runs already started).
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set; the
   owner chose AFF4 and the L01s the same day): CDEXP_AFF4_REFERENCE's 9 tests done 2026-12-03 (fetched at a pinned
   commit of github.com/aff4/ReferenceImages, each file's SHA-256 checked); the Digital Corpora L01s (2) done the same day

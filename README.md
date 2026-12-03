@@ -471,8 +471,12 @@ A tested platform: the suite, the GUI sweep and the MCP server are run on a Wind
 ### Windows 11 on x64
 
 Tested the same way, on a Windows 11 Pro x64 laptop (AMD Ryzen 9 7940HS, 32 GB). Every extra has an x64 wheel, so
-the generic commands work as they are; python.org's CPython 3.13 was used. PhotoRec and TestDisk, unrar and the
-Chromium of the GUI sweep run natively.
+the generic commands work as they are. PhotoRec and TestDisk, unrar and the Chromium of the GUI sweep run natively.
+
+- **Python:** here uv's own CPython is the better build, the opposite of ARM64: python.org's x64 3.13 ships OpenSSL
+  3.0, which loads a CA bundle about 40 times slower (0.29 s against 7 ms with uv's OpenSSL 3.5) and hashes about
+  25% slower (PBKDF2-SHA256, a million rounds: 0.29 s against 0.22 s). Measured 2026-12-03; cdexp now loads the CA
+  bundle once per process whichever build runs it.
 
 ## Usage
 
