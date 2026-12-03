@@ -23,7 +23,8 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 2. **The whole suite passes**, with no Windows-only skip except where a feature truly cannot exist there (and that
    is in docs/platforms.md). ARM64: done 2026-12-03: 3,909 passed, 0 failed at a3a2981a (`tools/ci.py`'s second
    run there; the first, at f483ef64, had one stale assertion). Under the leak rule (e992a158): no file left
-   open; 3,911 passed, the 1 failure a record race fixed in 2ae2b83d. x64: done 2026-12-03: 3,920 passed, 0 failed at 8db8aaef (the Windows x86 session's first whole
+   open; 3,911 passed, the 1 failure a record race fixed in 2ae2b83d. On the head (f3f46170): 3,922 passed, 0 failed,
+   the whole `tools/ci.py run` passed. x64: done 2026-12-03: 3,920 passed, 0 failed at 8db8aaef (the Windows x86 session's first whole
    `tools/ci.py run`; its quick set had found the external tools' deadline, fixed in b5ae1a48). Under the leak rule (488b2004): no file
    left open; 3,921 passed, the 1 failure a test's timing, fixed in 766cc1a7.
 3. **Every "untested on Windows" row of docs/platforms.md tested**, and every "gap on Windows" closed in code rather

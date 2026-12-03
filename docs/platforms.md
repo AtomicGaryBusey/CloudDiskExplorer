@@ -79,6 +79,10 @@ to it, gathered from the rows here:
   437. At 305f1fc0, under load: the record tests three times (138 passed each), the bzip2 index tests, the stall
   test six times, and a NIST image carved by URL (the index rebuilt once, 50.6 s, then reused, 22.7 s; the 47
   files' SHA-256s the same as before the index checked each stream's CRC).
+- **A whole run passed on the head, at f3f46170 (2026-12-03, 82 minutes):** the suite 3,922 passed, 0 failed, 36
+  skipped, no file left open; the validation reports the same as the run before; the sweep 437 of 437. It has
+  the record written before the reply, the bzip2 index's stream CRC, the junction tests and the start with no
+  home folder.
 
 ## Windows 11 on x64
 
