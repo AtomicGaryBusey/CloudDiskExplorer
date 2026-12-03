@@ -7,6 +7,10 @@
   for a folder it had already walked ("a cycle in the image"), so nothing inside it was listed. On a disk laid out
   as Fedora's, with `root` and `home` subvolumes, almost nothing showed. Folders are now told apart by subvolume and
   inode, and every subvolume linked from a folder is listed, read-only ones (as snapshots are) included.
+- Subvolumes no folder leads to are listed too, under `/(subvolume ID)`: the top level when another subvolume is
+  the default, as openSUSE's snapper sets it (its snapshots, earlier states of the system, were not reached at all),
+  and a subvolume deleted and not yet cleaned up, under `/(deleted subvolume ID)`, its entries marked deleted.
+  `info` counts the other subvolumes, the read-only and the deleted ones.
 
 ### Btrfs: Zstandard-compressed files read on Python 3.13; compressed extents bounded (2026-12-03)
 - A Btrfs file compressed with Zstandard was not read on Python 3.13 (dissect.btrfs needs `backports.zstd`

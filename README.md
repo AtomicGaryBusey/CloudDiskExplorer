@@ -44,7 +44,8 @@ optical and Apple images sit inside a container that is read the same way: raw C
 CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
 only when a read needs them.
 
-Also read by a directory walk: Btrfs (through `dissect.btrfs`; the default subvolume), VMFS 5 and 6 (VMware
+Also read by a directory walk: Btrfs (through `dissect.btrfs`; every subvolume and snapshot, those no folder leads to under `/(subvolume ID)`;
+zlib, LZO and Zstandard compression), VMFS 5 and 6 (VMware
 datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), UFS1 and UFS2 (BSD and Solaris
 FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industrial and medical devices: with
 `dissect.qnxfs`'s structures, its extent chains, block trees and directories walked by cdexp with limits; deleted
@@ -1054,8 +1055,8 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   and [attr](https://savannah.nongnu.org/projects/attr). The FAT floppy and Atari ST fixtures were made with
   [dosfstools](https://github.com/dosfstools/dosfstools) and [mtools](https://www.gnu.org/software/mtools/)
   (both GPL-3.0-or-later; Debian and Ubuntu containers), used only to make fixtures. The scripts are next to
-  the images. The Btrfs image is made offline by `mkfs.btrfs --rootdir` (btrfs-progs; **Chris Mason** and others)
-  in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree;
+  the images. The Btrfs images are made offline by `mkfs.btrfs --rootdir` (btrfs-progs; **Chris Mason** and others), with
+  `--compress` and `--subvol`, in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree;
   the JFFS2 images by `mkfs.jffs2` ([mtd-utils](http://www.linux-mtd.infradead.org/); **David Woodhouse** and
   others, GPL-2.0) and the CramFS images by `mkfs.cramfs` ([util-linux](https://github.com/util-linux/util-linux);
   GPL-2.0), in a Debian container; the JFFS2 that Linux wrote and used (`jffs2-kernel.img.xz`) by the Linux kernel

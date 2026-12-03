@@ -332,7 +332,9 @@ is now when it was moved), as is an inode marked deleted that no name reaches, a
 entry not in use that still holds its name and extents. Only one snapshot back is kept, so a file made and deleted
 before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
 the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
-edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (its default subvolume), VMFS 5 and 6, and
+edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is
+the default and snapshots no folder leads to, under `/(subvolume ID)`, or `/(deleted subvolume ID)` with their entries
+marked deleted when one was deleted and not yet cleaned up; `info` counts them, read-only ones too), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
 UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are

@@ -39,6 +39,7 @@ MAGIC = b"_BHRfS_M"           # at offset 0x40 of the superblock (0x10040 on the
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
 MAX_RUNS = 1_000_000          # runs of one file given for its place on the volume; past it, none
+MAX_SUBVOLUMES = 100_000      # subvolumes looked for beyond those a folder leads to
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
 
 # A compressed extent holds at most 128 KiB of a file (BTRFS_MAX_UNCOMPRESSED, fs/btrfs/compression.h), an inline one
@@ -151,6 +152,7 @@ class Entry:
     attributes: int | None = None  # the POSIX mode
     uid: int | None = None
     gid: int | None = None
+    deleted: bool = False         # in a subvolume deleted and not yet cleaned up
 
 
 def is_btrfs(fh: BinaryIO) -> bool:
@@ -189,7 +191,14 @@ class BtrfsFS:
         self._entries: list[Entry] | None = None
 
     def describe(self) -> str:
-        return f"Btrfs file system (default subvolume {self.fs.default_subvolume.objectid})"
+        items = self.subvolume_items()
+        others = [oid for oid, _, _ in items if oid != self.fs.default_subvolume.objectid]
+        said = f"; {len(others)} other subvolume{'s' if len(others) != 1 else ''}" if others else ""
+        readonly = sum(1 for _, ro, _ in items if ro)
+        deleted = sum(1 for _, _, refs in items if refs == 0)
+        said += f", {readonly} read-only" if readonly else ""
+        said += f", {deleted} deleted and not yet cleaned up" if deleted else ""
+        return f"Btrfs file system (default subvolume {self.fs.default_subvolume.objectid}{said})"
 
     @staticmethod
     def _kind(inode: INode) -> str:
@@ -208,15 +217,79 @@ class BtrfsFS:
             return None
         return inode.link
 
+    def subvolume_items(self) -> list[tuple[int, bool, int]]:
+        """Every subvolume the root tree holds a root item for: (object ID, read-only, refs), the top level (5)
+        first. refs 0 is a subvolume deleted and not yet cleaned up. At most MAX_SUBVOLUMES."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        found: dict[int, tuple[bool, int]] = {}
+        if getattr(self.fs, "_root_tree", None) is None:
+            return []
+        try:
+            for item, data in self.fs._root_tree.cursor().walk(type=c_btrfs.BTRFS_ROOT_ITEM_KEY):
+                oid = item.key.objectid
+                if oid != 5 and not 256 <= oid < (1 << 64) - 256:
+                    continue                        # the trees of the file system's own metadata
+                if oid not in found:
+                    root_item = c_btrfs.btrfs_root_item(bytes(data))
+                    found[oid] = (bool(root_item.flags & 1), root_item.refs)   # BTRFS_ROOT_SUBVOL_RDONLY
+                if len(found) >= MAX_SUBVOLUMES:
+                    self.problems.append(f"more than {MAX_SUBVOLUMES} subvolumes: the rest are not listed")
+                    break
+        except _READ_ERRORS as exc:
+            self.problems.append(f"the subvolumes not reached from a folder were not looked for ({exc})")
+        return [(oid, readonly, refs) for oid, (readonly, refs) in sorted(found.items())]
+
     def entries(self) -> list[Entry]:
+        """Every entry: the default subvolume's tree, the subvolumes its folders lead to, and then each subvolume no
+        folder leads to (the top level when another subvolume is the default, as openSUSE's snapper sets it; a
+        snapshot whose folder was removed; one deleted and not yet cleaned up), under `/(subvolume ID)` or
+        `/(deleted subvolume ID)`, whose entries are marked deleted."""
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
         # directories entered, so a cycle is not re-followed: by subvolume and inode number, since each subvolume
         # numbers its own inodes (its root is 256 in every one), and a subvolume is entered from a folder of another
         walked: set[tuple] = {_walk_key(self._root_inode)}
-        stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
-        ref = 0
+        root_subvolume = _walk_key(self._root_inode)[0]
+        self.subvolume_paths: dict[int, str] = {root_subvolume: "/"}
+        self._ref = 0
+        if not self._walk([("", self._root_inode, 0)], out, walked, False):
+            self._entries = out
+            return out
+        self.readonly: set[int] = set()
+        self.deleted_subvolumes: set[int] = set()
+        for oid, readonly, refs in self.subvolume_items():
+            if readonly:
+                self.readonly.add(oid)
+            if refs == 0:
+                self.deleted_subvolumes.add(oid)
+            if oid in self.subvolume_paths:
+                continue
+            name = f"({'deleted ' if refs == 0 else ''}subvolume {oid})"
+            path = f"/{name}"
+            try:
+                node = self.fs.open_subvolume(oid).root
+                self._ref += 1
+                entry = Entry(path, name, "dir", 0, self._ref, btime=_time(node, "otime"), mtime=_time(node, "mtime"),
+                              ctime=_time(node, "ctime"), atime=_time(node, "atime"), attributes=node.mode,
+                              uid=node.uid, gid=node.gid, deleted=refs == 0)
+            except _READ_ERRORS as exc:
+                self.unreadable[path] = str(exc)
+                self.problems.append(f"{path}: not listed ({exc})")
+                continue
+            out.append(entry)
+            self._by_ref[entry.ref] = entry
+            self._inodes[entry.ref] = node
+            self.subvolume_paths[oid] = path
+            walked.add(_walk_key(node))
+            if not self._walk([(path, node, 1)], out, walked, refs == 0):
+                break
+        self._entries = out
+        return out
+
+    def _walk(self, stack: list, out: list[Entry], walked: set[tuple], deleted: bool) -> bool:
+        """List the trees under `stack`'s folders into `out`. False once MAX_ENTRIES is passed."""
         while stack:
             parent_path, node, depth = stack.pop()
             try:
@@ -231,26 +304,30 @@ class BtrfsFS:
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
                 kind = self._kind(child)
-                ref += 1
+                self._ref += 1
+                ref = self._ref
                 try:
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_time(child, "otime"), mtime=_time(child, "mtime"),
                                   ctime=_time(child, "ctime"), atime=_time(child, "atime"),
                                   link=self._link(child, path) if kind == "symlink" else None,
-                                  attributes=child.mode, uid=child.uid, gid=child.gid)
+                                  attributes=child.mode, uid=child.uid, gid=child.gid, deleted=deleted)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    entry = Entry(path, text, "other", 0, ref)
+                    entry = Entry(path, text, "other", 0, ref, deleted=deleted)
                 out.append(entry)
                 self._by_ref[ref] = entry
                 self._inodes[ref] = child
                 if ref > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
-                    self._entries = out
-                    return out
+                    return False
                 if kind == "dir":
                     inum = getattr(child, "inum", None)
                     key = _walk_key(child)
+                    if key[0] != _walk_key(node)[0]:        # a subvolume's root, reached from a folder of another
+                        if key[0] in self.subvolume_paths:
+                            continue                # listed where the walk met it first (the default at /)
+                        self.subvolume_paths[key[0]] = path
                     if key in walked:
                         self.problems.append(f"{path}: a directory (inode {inum}) already walked; listed but not "
                                              f"descended (a cycle in the image)")
@@ -259,8 +336,7 @@ class BtrfsFS:
                     else:
                         walked.add(key)
                         stack.append((path, child, depth + 1))
-        self._entries = out
-        return out
+        return True
 
     def entry(self, ref: int) -> Entry:
         if self._entries is None:

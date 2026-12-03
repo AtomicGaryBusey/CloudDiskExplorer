@@ -36,4 +36,13 @@ printf 'home doc\n' > "$sv/home/docs/b.txt"
 printf 'archived\n' > "$sv/archive/old.txt"
 mkfs.btrfs -f --rootdir "$sv" --subvol rw:home --subvol ro:archive "$img" >/dev/null
 gzip -9 -n -c "$img" > /out/btrfs-subvols.img.gz
-echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz, btrfs-zstd.img.gz and btrfs-subvols.img.gz"
+# As openSUSE's snapper lays a disk out: the default subvolume is @ (not the top level, 5), and an earlier state
+# of it is a read-only snapshot under .snapshots, which no folder of @ leads to.
+sn=$(mktemp -d)
+mkdir -p "$sn/@/etc" "$sn/.snapshots/1/snapshot/etc"
+printf 'now\n' > "$sn/@/etc/hostname"
+printf 'before\n' > "$sn/.snapshots/1/snapshot/etc/hostname"
+printf 'top level\n' > "$sn/top.txt"
+mkfs.btrfs -f --rootdir "$sn" --subvol default:@ --subvol ro:.snapshots/1/snapshot "$img" >/dev/null
+gzip -9 -n -c "$img" > /out/btrfs-snapper.img.gz
+echo "built btrfs-plain.img.gz, btrfs-zlib.img.gz, btrfs-lzo.img.gz, btrfs-zstd.img.gz, btrfs-subvols.img.gz and btrfs-snapper.img.gz"

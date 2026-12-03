@@ -167,6 +167,7 @@ def _fs_over(root):
     fs._by_ref = {0: fs.root_entry}
     fs._inodes = {0: root}
     fs._entries = None
+    fs.fs = None                    # no dissect tree behind it: no other subvolumes to look for
     return fs
 
 
@@ -367,3 +368,31 @@ def test_an_lzo_segment_longer_than_a_sector_compresses_to_is_refused_undecoded(
     with pytest.raises(ValueError, match="longer than one sector compresses to"):
         cdexp_btrfs._lzo_extent(long_segment, 4096)
     assert calls == []
+
+
+def test_subvolumes_no_folder_leads_to_are_listed_as_their_own():
+    """As openSUSE's snapper lays a disk out: the default subvolume is @, so the walk from it never reaches the top
+    level (5), nor the read-only snapshot under the top level's .snapshots, which holds an earlier state. Each
+    subvolume no folder leads to is listed under /(subvolume ID); one met again inside another is listed once."""
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    assert not fs.problems
+    assert fs.open(got["/etc/hostname"]).read() == b"now\n"
+    assert fs.open(got["/(subvolume 5)/top.txt"]).read() == b"top level\n"
+    assert fs.open(got["/(subvolume 5)/.snapshots/1/snapshot/etc/hostname"]).read() == b"before\n"
+    assert got["/(subvolume 5)/@"].kind == "dir" and not any(p.startswith("/(subvolume 5)/@/") for p in got)
+    assert not any(e.deleted for e in got.values())
+    assert fs.subvolume_paths == {256: "/", 5: "/(subvolume 5)", 257: "/(subvolume 5)/.snapshots/1/snapshot"}
+    assert fs.readonly == {257}
+    assert fs.describe() == "Btrfs file system (default subvolume 256; 2 other subvolumes, 1 read-only)"
+
+
+def test_a_subvolume_with_no_references_is_listed_as_deleted(monkeypatch):
+    """A subvolume deleted and not yet cleaned up (its root item's refs 0, no folder leading to it) is listed under
+    /(deleted subvolume ID), its entries marked deleted."""
+    fs = BtrfsFS(io.BytesIO(gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()))
+    real = fs.subvolume_items
+    monkeypatch.setattr(fs, "subvolume_items", lambda: [(oid, ro, 0 if oid == 5 else refs) for oid, ro, refs in real()])
+    got = {e.path: e for e in fs.entries()}
+    assert got["/(deleted subvolume 5)"].deleted and got["/(deleted subvolume 5)/top.txt"].deleted
+    assert not got["/etc/hostname"].deleted and fs.deleted_subvolumes == {5}
