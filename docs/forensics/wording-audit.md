@@ -14,7 +14,10 @@ and what was found. It is not a review of every sentence cdexp writes; the scope
    deleted, used, logged, accessed, installed, connected, sent, received, attached, shared, searched. That gave 78
    columns in 39 sets; some match only by the pattern and name no act (`runs_complete`, `run_level`, `in_copy`,
    `search_terms`).
-2. Each such column was traced to the value it holds.
+2. Each was sorted by its name into the groups below. The ones whose value could be cdexp's own inference
+   (`run_count`, `last_used`, `downloaded`, `shared`, `opened`, and the `deleted` times of XFS and ext) were traced
+   in the code to the field they are read from and to their analysis's note; the rest were judged by name and not
+   each traced.
 3. The string literals of `cdexp/*.py` and `cdexp/gui/*.py` were searched for phrases that state a person's act or
    a conclusion: "the user opened, ran, deleted, visited, copied, installed, executed or accessed", "was executed",
    "proves", "evidence of", "the attacker", "tampered", "wiped by", "deleted by the user", "opened by the user" and
