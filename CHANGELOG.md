@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Apple disk images, sparse images and bundles, Parallels disks: say what the image stored (2026-12-03)
+- Whole-volume scans (`mlog`, `nonzero-map`, `free-search`) leave out what these images never stored: a DMG's zero
+  and ignored chunks (hdiutil writes a volume's free space as one), a sparse image's or sparse bundle's bands never
+  written, and an expanding Parallels disk's clusters no image of its chain holds. Before, they gave their whole
+  range and its zeros were read. On the fixtures every byte left out is read and is zero. Asking a bundle which
+  bands it stores does not count them as bands read as missing.
+
 ### API: feature `xfs-log-volume`; tests close what they open (2026-12-03)
 - `GET /api/info` declares `xfs-log-volume` for `xfs-log`'s `log_volume` (the option is older and declared no
   feature, so a client could only infer it; asked for by the MCP server).

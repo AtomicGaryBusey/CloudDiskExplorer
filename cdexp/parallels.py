@@ -331,6 +331,38 @@ class HddBundleDisk(io.RawIOBase):
                 return data + bytes(limit - len(data))   # a plain file shorter than its storage: unwritten, zeros
         return bytes(limit)
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges): the clusters an image of the chain
+        stores (a plain image stores all of its part). A cluster no image of the chain holds reads as zeros."""
+        import bisect
+
+        from .sparse import joined
+
+        out: list[tuple[int, int]] = []
+        end = min(offset + length, self.size)
+        position = max(0, offset)
+        with self._lock:
+            while position < end:
+                sector, inside = divmod(position, SECTOR)
+                first, last, layers = self._storages[bisect.bisect_right(self._starts, sector) - 1]
+                local = sector - first
+                limit = min(end - position, (last - sector) * SECTOR - inside)
+                stored = False
+                for image in layers:
+                    available, where = image.run(local)
+                    limit = min(limit, available * SECTOR - inside)
+                    if where is not None:
+                        stored = True
+                        break
+                if limit <= 0:
+                    return [(offset, length)]       # a layout this does not follow: all of it may hold data
+                if stored:
+                    joined(out, position, limit)
+                position += limit
+        if offset + length > self.size:             # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
         return 0
 

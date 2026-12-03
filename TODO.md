@@ -77,8 +77,9 @@ to CHANGELOG, and its line here says so.
    `after_case_closed`.)
 4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
    whose stored part is mostly zeros is still read whole where it is stored.
-5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG; VDI 2026-12-03). Left: UDIF, EWF, sparse
-   bundles and Parallels still give the whole range; a composite VMDK snapshot has no fixture.
+5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG; VDI, UDIF, sparse images and bundles and
+   Parallels 2026-12-03). Left: EWF gives the whole range (EWF 1 stores every chunk, so it has nothing to leave out
+   short of decompressing; Ex01's pattern chunks could be); a composite VMDK snapshot has no fixture.
 6. **Files the tests open and leave to the garbage collector.** (Mostly done 2026-11-25, CHANGELOG: four leaks in
    cdexp itself fixed, all archive members' temporary files; the whole suite's 216 warnings are 21.) Left: 11
    SQLite connections and 10 files, reported where the collector ran (test_squashfs 9, test_aff4_encrypted 3, the
@@ -224,7 +225,8 @@ case), and the messages and docs on private files say what each platform does (p
   scans read the zeros of a sparse image's unwritten blocks. Windows at fa88220d: test_refs_efs 363 s, its two
   MLog-reading tests 147 s and 129 s. Left:
   - (Done 2026-11-25.) free-search, reading the zeros beside a skipped range as far as a match and its context;
-  - the other image formats' maps: (qcow2 and VMDK done 2026-11-25, VDI 2026-12-03) UDIF, EWF, sparse bundles and Parallels
+  - the other image formats' maps: (qcow2 and VMDK done 2026-11-25; VDI, UDIF, sparse images and bundles and Parallels
+    2026-12-03) EWF
     give the whole range;
   - a VHD's or VHDX's own file, when it is a sparse local file itself, is not asked in turn;
   - the Windows timing of test_refs_efs with this (the next Windows run).

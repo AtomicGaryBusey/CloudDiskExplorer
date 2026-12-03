@@ -226,3 +226,75 @@ def test_a_vdis_free_and_zero_blocks_are_left_out(tmp_path, monkeypatch, name):
             assert sum(n for _, n in ranges) < disk.size // 2, ranges
     finally:
         disk.close()
+
+
+@pytest.mark.parametrize("name", ["sparse-hfs-4k.sparseimage", "sparse-apfs.sparseimage", "bundle-apfs.sparsebundle",
+                                  "segmented.dmg"])
+def test_apple_sparse_images_bundles_and_dmgs_leave_out_what_they_never_stored(tmp_path, monkeypatch, name):
+    """A sparse image's and a sparse bundle's bands never written, and a DMG's zero and ignored chunks, read as
+    zeros and are left out (before 2026-12-03 these gave their whole range). Every byte left out is read and is
+    zero; what is kept is under the whole disk."""
+    import lzma
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with lzma.open(Path(__file__).parent / "fixtures" / "dmg-sparse.tar.xz") as src, tarfile.open(fileobj=src) as t:
+        t.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(tmp_path / name))
+    try:
+        missing = getattr(disk, "missing", None)
+        ranges = _left_out_reads_as_zeros(disk)
+        assert sum(n for _, n in ranges) < disk.size, ranges
+        if missing is not None:
+            assert sparse.data_ranges(disk, 0, disk.size) == ranges
+    finally:
+        disk.close()
+
+
+def test_asking_a_bundle_which_bands_it_stores_does_not_count_them_as_read_missing(tmp_path, monkeypatch):
+    import lzma
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with lzma.open(Path(__file__).parent / "fixtures" / "dmg-sparse.tar.xz") as src, tarfile.open(fileobj=src) as t:
+        t.extractall(tmp_path, filter="data")
+    disk = cli.open_any(str(tmp_path / "bundle-apfs.sparsebundle"))
+    try:
+        base = disk
+        while not hasattr(base, "missing") and hasattr(base, "fh"):
+            base = base.fh
+        if not hasattr(base, "missing"):
+            pytest.skip("the bundle is wrapped by a layer with no count of its own")
+        before = base.missing
+        sparse.data_ranges(base, 0, base.size)
+        assert base.missing == before
+    finally:
+        disk.close()
+
+
+def test_a_parallels_disks_clusters_no_image_holds_are_left_out(tmp_path, monkeypatch):
+    """An expanding Parallels image's block table says which clusters it stores, through its snapshots' chain."""
+    import json
+    import lzma
+    import tarfile
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    fixtures = Path(__file__).parent / "fixtures"
+    with lzma.open(fixtures / "parallels-bundle.tar.xz") as src, tarfile.open(fileobj=src) as t:
+        t.extractall(tmp_path, filter="data")
+    bundle = tmp_path / json.loads((fixtures / "parallels-bundle.json").read_text())["bundle"]
+    disk = cli.open_any(str(bundle))
+    try:
+        ranges = _left_out_reads_as_zeros(disk)
+        assert sum(n for _, n in ranges) < disk.size // 2, ranges
+    finally:
+        disk.close()

@@ -422,6 +422,31 @@ class UdifDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges), from the chunk tables: stored and
+        compressed chunks. A zero or ignored chunk (hdiutil writes a volume's free space as one) and a gap between
+        the tables read as zeros."""
+        from .sparse import joined
+
+        out: list[tuple[int, int]] = []
+        end = min(offset + length, self.size)
+        position = max(0, offset)
+        while position < end:
+            sector = position // SECTOR
+            i = self._chunk_at(sector)
+            if i is None:                       # a gap in the tables: zeros up to the next chunk
+                nxt = bisect_right(self._starts, sector)
+                position = min(end, self.chunks[nxt].sector * SECTOR if nxt < len(self.chunks) else self.size)
+                continue
+            c = self.chunks[i]
+            stop = min(end, (c.sector + c.sectors) * SECTOR)
+            if c.kind not in (ZERO, IGNORE):
+                joined(out, position, stop - position)
+            position = max(stop, position + 1)
+        if offset + length > self.size:         # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def close(self):
         try:
             self.fh.close()

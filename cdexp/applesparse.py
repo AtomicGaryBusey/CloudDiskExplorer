@@ -100,6 +100,29 @@ class _BandDisk(io.RawIOBase):
     def _read_band(self, n: int, inside: int, length: int) -> bytes:
         raise NotImplementedError
 
+    def _stored(self, n: int) -> bool:
+        """Whether band n is stored (may hold data); True where a subclass cannot say."""
+        return True
+
+    def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """What of [offset, offset + length) may hold data (sparse.data_ranges): the bands stored. A band never
+        written reads as zeros."""
+        from .sparse import joined
+
+        out: list[tuple[int, int]] = []
+        end = min(offset + length, self.size)
+        position = max(0, offset)
+        with self._lock:
+            while position < end:
+                n, inside = divmod(position, self.band)
+                take = min(end - position, self.band - inside)
+                if self._stored(n):
+                    joined(out, position, take)
+                position += take
+        if offset + length > self.size:         # past the disk's end: a read there comes up short, and says so
+            joined(out, max(offset, self.size), offset + length - max(offset, self.size))
+        return out
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Nothing fetched ahead (a sparse bundle's bands are separate files); every disk has this, callers rely
         on it (an HFS+ volume's file reads did not have it before 2026-10-18)."""
@@ -176,6 +199,9 @@ class SparseImageDisk(_BandDisk):
     def describe(self) -> str:
         return (f"Apple sparse image, {self.size / (1 << 30):.2f} GiB, {self.band >> 10} KiB bands, "
                 f"{self.stored} stored")
+
+    def _stored(self, n: int) -> bool:
+        return self._slot(n) is not None
 
     def _read_band(self, n: int, inside: int, length: int) -> bytes:
         start = self._slot(n)
@@ -301,6 +327,13 @@ class SparseBundleDisk(_BandDisk):
     def describe(self) -> str:
         encrypted = f", encrypted (AES-{self._cipher.bits})" if self._cipher else ""
         return f"Apple sparse bundle, {self.size / (1 << 30):.2f} GiB, {self.band >> 20} MiB bands{encrypted}"
+
+    def _stored(self, n: int) -> bool:
+        missing = self.missing
+        try:
+            return self._handle(n) is not None  # a band file that is there (kept open with the others)
+        finally:
+            self.missing = missing              # asking is not reading: the count of bands read as missing stays
 
     def _handle(self, n: int):
         if n in self._open:
