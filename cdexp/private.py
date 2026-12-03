@@ -182,12 +182,21 @@ def _create(path, flags: int) -> int:
     return msvcrt.open_osfhandle(handle, (flags & (os.O_RDWR | os.O_WRONLY | os.O_APPEND)) | os.O_BINARY)
 
 
+def _long(path):
+    """A long path in the extended form Windows opens whatever LongPathsEnabled says (files.io_path): every private
+    file is made here, so no caller can forget it (a 255-unit name under any folder passes 260)."""
+    from .files import io_path
+
+    return io_path(path)
+
+
 def open_new(path, flags: int) -> int:
     """os.open(path, flags | O_CREAT, 0o600) for a secret or a record. On Windows it is created with the private
     access list; where the list cannot be set it is not written: the file is removed and PermissionError raised
     (a FAT or exFAT volume has none: put CDEXP_CONFIG, the cache and custody folders on NTFS)."""
     if sys.platform != "win32":
         return os.open(path, flags | os.O_CREAT, 0o600)
+    path = _long(path)
     fd = _create(path, flags)
     if is_private(access_list(path), user_sid()) or restrict(path):
         return fd
@@ -203,7 +212,7 @@ def create(path):
     volume without access lists (an exFAT drive) takes it as it is, as it takes a mode on macOS."""
     if sys.platform != "win32":
         return open(path, "xb")
-    return os.fdopen(_create(path, os.O_WRONLY | os.O_EXCL), "wb")
+    return os.fdopen(_create(_long(path), os.O_WRONLY | os.O_EXCL), "wb")
 
 
 def keeps_access_lists(path) -> bool | None:

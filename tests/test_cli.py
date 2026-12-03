@@ -260,6 +260,8 @@ def test_a_shortened_name_is_written_on_this_platforms_file_system(tmp_path):
     from cdexp import files, private
 
     destination = files.safe_destination(tmp_path, _entry("/" + "Ж" * 255 + ".txt"), {})
-    with private.create(destination) as f:              # refused (ENAMETOOLONG) before, on macOS and Linux
+    # refused before: ENAMETOOLONG on macOS and Linux; on Windows any folder + 255 units passes 260 characters, which
+    # private.create takes in the extended form itself (Windows 11 ARM64, 2026-12-02: WinError 3 when it did not)
+    with private.create(destination) as f:
         f.write(b"x")
-    assert destination.read_bytes() == b"x"
+    assert files.io_path(destination).read_bytes() == b"x"
