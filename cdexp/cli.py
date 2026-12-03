@@ -252,7 +252,7 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
                         "parents:")) \
             or Path(name).exists():
         return name
@@ -329,7 +329,7 @@ def _open_any(source: str, keys: dict | None = None):
             raise SystemExit("parents:DIR[+DIR...]#CHILD: the folders (paths or URLs) to look for a differencing "
                              "disk's parents in, then the disk")
         source = resolve_source(child)
-        if source.startswith(("parents:", "chain:", "inner:", "parts:", "md:", "vg:", "spaces:", "optical:")):
+        if source.startswith(("parents:", "chain:", "inner:", "parts:", "md:", "ldm:", "vg:", "spaces:", "optical:")):
             raise SystemExit("parents:DIR#CHILD: the child is a VHD, VHDX or VHD Set file or URL (or a saved name "
                              "for one)")
     if source.startswith("inner:"):
@@ -386,6 +386,13 @@ def _open_any(source: str, keys: dict | None = None):
             return mdraid.open_array(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
         except (mdraid.MdError, ContainerError) as exc:
             raise SystemExit(f"md raid: {exc}")
+    if source.startswith("ldm:"):
+        from . import ldm
+
+        try:
+            return ldm.open_volume(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
+        except (ldm.LdmError, ContainerError) as exc:
+            raise SystemExit(f"dynamic disk: {exc}")
     if source.startswith("vg:"):
         from . import lvmvg
 
@@ -947,7 +954,7 @@ def _local_identity(source: str) -> str:
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
-    for prefix in ("chain:", "md:", "vg:", "spaces:", "optical:", "parts:"):
+    for prefix in ("chain:", "md:", "ldm:", "vg:", "spaces:", "optical:", "parts:"):
         if source.startswith(prefix):
             body, _, selector = source[len(prefix):].partition("#")
             parts = body.split("+")
@@ -2155,7 +2162,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "md:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
+    elif not url.startswith(("http://", "https://", "md:", "ldm:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
                              "parents:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
@@ -2180,7 +2187,7 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")
         return "parents:" + "+".join(again(f) for f in folders.split("+")) + (f"#{again(child)}" if sep else "")
-    for prefix in ("chain:", "optical:", "md:", "vg:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
+    for prefix in ("chain:", "optical:", "md:", "ldm:", "vg:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
         if value.startswith(prefix):
             return prefix + "+".join(again(part) for part in value[len(prefix):].split("+"))
     if not value.startswith(("http://", "https://")):
@@ -2435,6 +2442,12 @@ def cmd_info(args):
                     kind = f"storage-spaces member ({exc})"
             elif mdraid.is_md(vol.fh):
                 kind = mdraid.describe_member(vol.fh)
+            elif any(mark in vol.description.lower() for mark in ("type=0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")):
+                from . import ldm
+
+                said = ldm.describe_member(disk)   # its private header is at the disk's own offsets
+                if said:
+                    kind = said
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         if getattr(vol.fs, "cdexp_mirrored", None):
@@ -4841,7 +4854,7 @@ def _unlock_image(args, source: str) -> None:
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
 
     locked_qcow = locked_aff4 = locked_ad1 = False
-    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "md:", "vg:", "spaces:", "optical:")) and not (
+    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "md:", "ldm:", "vg:", "spaces:", "optical:")) and not (
             "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
         try:
             raw = open_source(source, cache_dir=CACHE)
@@ -6560,7 +6573,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -6782,7 +6795,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
                                       "or an encrypted Apple disk image's password (-v image)")
-    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", required=True,
                    help="volume label from `info`; `image` for an encrypted DMG, sparse image or sparse bundle")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
@@ -6806,7 +6819,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")

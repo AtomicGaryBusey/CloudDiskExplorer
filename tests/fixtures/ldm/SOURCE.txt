@@ -1,0 +1,24 @@
+Windows dynamic disk (LDM) test images (ldm-data.tar.xz)
+=========================================================
+
+Windows 11's client builds no longer make dynamic disks (diskpart's `convert dynamic`: "The operation is not
+supported by the object", on Windows 11 Pro ARM64 build 26200), and RAID-5 volumes always needed Windows Server.
+These disks were made by Windows Server 2003 R2 and Windows Server 2008 R2 for libldm, the Linux library and tool
+for dynamic disks, and are reused here, with thanks, to test cdexp's LDM reader (cdexp/ldm.py):
+
+  https://github.com/mdbooth/libldm  test/data/ldm-data.tar.xz
+  by Matthew Booth, Copyright 2012 Red Hat Inc., GPL-3.0 (the repository's test files say "either version 3 of
+  the License, or (at your option) any later version"), compatible with this project's AGPL-3.0-or-later
+  added there in commit 93d29dafc1f7 (2012-09-11, "Update test data"); read from master at 1eafb653ac63
+  SHA-256 981e7e2c39baf7351faf44b88f0b17941cad3e0255f734ce255295e722d2d7d9
+
+19 disks of 50 MiB, two disk groups (one per Windows version), every volume formatted NTFS with test.txt reading
+"Filesystem test", as libldm's test (test/checkmount.pl) checks after mounting each volume:
+
+  2003 R2 (MBR disks): Volume1 simple; Volume2 spanned; Stripe1 striped; Volume4 spanned (on the striped disks);
+                       Volume3 mirrored; Raid1 RAID-5
+  2008 R2 (each set's first disk MBR, the others GPT): Volume1 spanned; Volume2 striped; Volume3 mirrored;
+                       Volume4 RAID-5; Volume5 spanned over three sets' disks
+
+The disk groups' names (Red-nzv8x6obywgDg0, WIN-ERRDJSBDAVF-Dg0) are the names of the machines that made them, as
+Windows names a disk group: test machines of the libldm project, published with the data.

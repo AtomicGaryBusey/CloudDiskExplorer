@@ -611,6 +611,12 @@ the volume (see `cdexp/fvefix.py`).
   arrays (the on-disk format of hardware RAID controllers) are named the same way. Read through `dissect.volume`'s
   MD and DDF readers, with cdexp's corrections. Checked on arrays Linux made under QEMU (`make-mdraid.sh`,
   `make-ddf.sh`). See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
+- **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
+  are assembled from the group's disks, named the same way: `cdexp add db 'ldm:DISK1+DISK2'` (`#VOLUME` picks one
+  volume when the disks hold several). A mirror reads from either disk alone; a RAID-5 one disk short is rebuilt
+  from parity. A member disk named alone is described in a listing with its group's volumes and the disks each one
+  needs. Read by cdexp's own reader of the LDM database (`cdexp/ldm.py`), checked on disks Windows Server 2003 R2 and
+  2008 R2 made.
 - **LVM volume groups spanning several disks.** A single-PV VG on a partition is read automatically; one whose
   extents span physical volumes on different disks is assembled by naming them: `cdexp add db
   'vg:DISK1+DISK2#vgname/lvname'` (`#vg/lv` picks the logical volume; the one obvious volume is picked without it).
@@ -1084,6 +1090,10 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   own, from [dissect.volume](https://github.com/fox-it/dissect.volume) (AGPL-3.0): device-mapper and md need a real
   kernel to build offline, so these are reused to test cdexp's LVM and MD assembly, with thanks. See
   `tests/fixtures/lvm-SOURCE.txt` and `tests/fixtures/md/SOURCE.txt`.
+- The Windows dynamic disk test images (`tests/fixtures/ldm/ldm-data.tar.xz`) are **Matthew Booth**'s, made with
+  Windows Server 2003 R2 and 2008 R2 for [libldm](https://github.com/mdbooth/libldm) (Copyright 2012 Red Hat Inc.,
+  GPL-3.0): Windows 11 no longer makes dynamic disks, and RAID-5 volumes always needed Windows Server, so these are
+  reused to test cdexp's LDM reader, with thanks. See `tests/fixtures/ldm/SOURCE.txt`.
 - Real-disk tests and benchmarks used Azure VMs from the Windows Server 2016, 2019, 2022 and 2025, Ubuntu
   20.04 and 22.04, and Red Hat Enterprise Linux 9 marketplace images, and a Windows Server 2012 R2 guest
   under Hyper-V on an Azure VM (no 2012 R2 cloud image remains). Windows' own tools (`compact`, `fsutil`,

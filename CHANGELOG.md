@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows dynamic disks (LDM) (2026-12-03)
+- New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,
+  spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT dynamic disks. A mirror reads from either disk
+  alone; a RAID-5 one disk short is rebuilt from parity. With no `#VOLUME`, the one volume the disks given hold is
+  opened, or the volumes are listed. A member disk named alone is described in `info` with its group's volumes and
+  the disks each needs. Checked on disks Windows Server 2003 R2 and 2008 R2 made (libldm's test data).
+
 ### MD RAID: arrays holding a file system read right (2026-12-03)
 - New fixtures made by Linux's own md driver (RAID5, RAID1, RAID0, each holding ext4) found three faults, now
   fixed: a RAID4/5/6/10 array was sized as one member (a RAID5 of 3 read as half, the rest of its file system past

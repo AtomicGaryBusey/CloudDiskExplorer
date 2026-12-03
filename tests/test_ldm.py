@@ -1,0 +1,191 @@
+"""Windows dynamic disks (cdexp/ldm.py): the LDM database and its volumes, on disks Windows Server 2003 R2 and 2008 R2
+made (libldm's test data, tests/fixtures/ldm/SOURCE.txt). Every volume holds NTFS with test.txt reading
+"Filesystem test", as libldm's own test (checkmount.pl) checks after mounting it."""
+
+import struct
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, ldm
+
+FIXTURES = Path(__file__).parent / "fixtures" / "ldm"
+
+# (disk group, volume, its kind, the images it is on)
+VOLUMES = [
+    ("2003r2", "Volume1", "simple", ["simple-1"]),
+    ("2003r2", "Volume2", "spanned", ["spanned-1", "spanned-2"]),
+    ("2003r2", "Stripe1", "striped", ["striped-1", "striped-2"]),
+    ("2003r2", "Volume4", "spanned", ["striped-1", "striped-2"]),
+    ("2003r2", "Volume3", "mirrored", ["mirrored-1", "mirrored-2"]),
+    ("2003r2", "Raid1", "RAID-5", ["raid5-1", "raid5-2", "raid5-3"]),
+    ("2008r2", "Volume1", "spanned", ["spanned-1", "spanned-2"]),     # an MBR disk and a GPT disk
+    ("2008r2", "Volume2", "striped", ["striped-1", "striped-2"]),
+    ("2008r2", "Volume3", "mirrored", ["mirrored-1", "mirrored-2"]),
+    ("2008r2", "Volume4", "RAID-5", ["raid5-1", "raid5-2", "raid5-3"]),
+    ("2008r2", "Volume5", "spanned", ["striped-1", "mirrored-1", "raid5-1"]),
+]
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("ldm")
+    with tarfile.open(FIXTURES / "ldm-data.tar.xz") as tar:
+        tar.extractall(folder, filter="data")
+    return folder
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def spec(images, group: str, names, volume: str | None = None) -> str:
+    return "ldm:" + "+".join(str(images / f"ldm-{group}-{n}.img") for n in names) + (f"#{volume}" if volume else "")
+
+
+def run(capsys, *argv):
+    cli.main(list(argv))
+    return capsys.readouterr()
+
+
+@pytest.mark.parametrize(("group", "volume", "kind", "names"), VOLUMES, ids=[f"{g}-{v}" for g, v, _, _ in VOLUMES])
+def test_every_volume_reads_as_windows_wrote_it(images, env, capsys, group, volume, kind, names):
+    """Simple, spanned (an MBR and a GPT disk together on 2008 R2), striped, mirrored and RAID-5 (left-symmetric,
+    as Windows lays it out): each volume's NTFS opens and test.txt reads as Windows wrote it."""
+    source = spec(images, group, names, volume)
+    said = run(capsys, "info", source).out
+    assert f"Windows dynamic volume {volume!r} ({kind}, disk group " in said and " ntfs " in said
+    assert run(capsys, "cat", source, "/test.txt").out == "Filesystem test"
+
+
+@pytest.mark.parametrize(("group", "names", "volume", "absent"), [
+    ("2003r2", ["mirrored-1"], "Volume3", "Disk7"),
+    ("2003r2", ["mirrored-2"], "Volume3", "Disk6"),
+    ("2008r2", ["mirrored-1"], "Volume3", "Disk6"),
+    ("2008r2", ["mirrored-2"], "Volume3", "Disk5"),
+])
+def test_a_mirror_reads_from_either_side_alone(images, env, capsys, group, names, volume, absent):
+    source = spec(images, group, names)
+    said = run(capsys, "info", source).out
+    assert f"'{volume}' (mirrored, " in said and f"{absent} not given: read from the other side of the mirror" in said
+    assert run(capsys, "cat", source, "/test.txt").out == "Filesystem test"
+
+
+@pytest.mark.parametrize("group", ["2003r2", "2008r2"])
+@pytest.mark.parametrize("left_out", [1, 2, 3])
+def test_a_raid5_volume_one_disk_short_is_rebuilt_from_parity(images, env, capsys, group, left_out):
+    """libldm's partial RAID-5 cases: each disk left out in turn; its column is the XOR of the others'."""
+    names = [f"raid5-{n}" for n in (1, 2, 3) if n != left_out]
+    source = spec(images, group, names)
+    said = run(capsys, "info", source).out
+    assert "(RAID-5, " in said and "not given: the missing column rebuilt from parity" in said
+    assert run(capsys, "cat", source, "/test.txt").out == "Filesystem test"
+
+
+def test_the_volume_is_chosen_when_the_disks_hold_more_than_one(images, env, capsys):
+    """2003 R2's two striped disks hold Stripe1 and the spanned Volume4: with no #VOLUME both are named, not one
+    guessed; a name that is not there is said with the group's names."""
+    with pytest.raises(SystemExit, match=r"2 volumes lie wholly on the disks given; choose one with ldm:\.\.\.#VOLUME"):
+        cli.open_any(spec(images, "2003r2", ["striped-1", "striped-2"]))
+    with pytest.raises(SystemExit, match=r"no volume named 'Nope' .*its volumes: Raid1, Stripe1, Volume1"):
+        cli.open_any(spec(images, "2003r2", ["striped-1", "striped-2"], "Nope"))
+    with pytest.raises(SystemExit, match="none of its volumes can be read from the disks given"):
+        cli.open_any(spec(images, "2008r2", ["striped-1"]))        # Volume2 and Volume5 both need others
+
+
+def test_disks_of_two_groups_are_refused(images, env):
+    with pytest.raises(SystemExit, match="different disk groups"):
+        cli.open_any("ldm:" + str(images / "ldm-2003r2-simple-1.img") + "+" + str(images / "ldm-2008r2-spanned-1.img"))
+
+
+def test_a_disk_that_is_not_dynamic_is_said(env, fat_image):
+    with pytest.raises(SystemExit, match="not a dynamic disk"):
+        cli.open_any(f"ldm:{fat_image}")
+
+
+@pytest.mark.parametrize("name", ["2008r2-spanned-1", "2008r2-spanned-2"])
+def test_info_describes_a_dynamic_disk_and_its_group(images, env, capsys, name):
+    """A member disk named alone: its name in the group and every volume with the disks it needs, on an MBR disk
+    (partition type 0x42) and a GPT one (its LDM data partition; once, not on the metadata partition too)."""
+    out = run(capsys, "info", str(images / f"ldm-{name}.img")).out
+    disk = "Disk1" if name.endswith("-1") else "Disk2"
+    line = f"Windows dynamic disk {disk} of disk group 'WIN-ERRDJSBDAVF-Dg0': Volume1 (spanned on Disk1, Disk2)"
+    assert out.count(line) == 1 and "open one with `ldm:DISK[+DISK...][#VOLUME]`" in out
+
+
+# -- a crafted database ---------------------------------------------------------------------------------------------
+
+def _database_parts(images):
+    """A disk's bytes, its PRIVHEAD and where its VBLKs are."""
+    data = bytearray((images / "ldm-2003r2-simple-1.img").read_bytes())
+    import io
+
+    head = ldm.find_privhead(io.BytesIO(bytes(data)))
+    base = head.config_start * ldm.SECTOR
+    toc = next(base + s * 512 for s in (1, 2) if data[base + s * 512: base + s * 512 + 8] == b"TOCBLOCK")
+    vmdb = base + struct.unpack_from(">Q", data, toc + 0x2E)[0] * 512
+    slot, first = struct.unpack_from(">II", data, vmdb + 8)
+    return data, head, vmdb, slot, first
+
+
+def test_a_crafted_number_length_is_refused(images):
+    """A variable-length number says its own length: one of more than 8 bytes is a crafted record."""
+    import io
+
+    data, head, vmdb, slot, first = _database_parts(images)
+    at = vmdb + first
+    while data[at:at + 4] != b"VBLK" or data[at + 0x13] != ldm.VOLUME:
+        at += slot
+    data[at + 0x18] = 9                     # the volume's object ID: a 9-byte number
+    with pytest.raises(ldm.LdmError, match="a database number of 9 bytes"):
+        ldm.read_database(io.BytesIO(bytes(data)), head)
+
+
+def test_a_record_that_runs_past_its_end_is_refused(images):
+    import io
+
+    data, head, vmdb, slot, first = _database_parts(images)
+    at = vmdb + first
+    while data[at:at + 4] != b"VBLK" or data[at + 0x13] != ldm.VOLUME:
+        at += slot
+    data[at + 0x19 + data[at + 0x18]] = 200     # the name's length (after the object ID): past the slot
+    with pytest.raises(ldm.LdmError, match="ends inside a field"):
+        ldm.read_database(io.BytesIO(bytes(data)), head)
+
+
+def test_a_database_size_beyond_the_bound_is_not_read(images):
+    import io
+
+    data, head, *_ = _database_parts(images)
+    head.config_size = ldm.MAX_CONFIG_SECTORS + 1
+    with pytest.raises(ldm.LdmError, match="a database of"):
+        ldm.read_database(io.BytesIO(bytes(data)), head)
+
+
+def test_a_record_split_over_more_slots_than_allowed_is_left_out(images):
+    """A slot claiming a record of more pieces than MAX_FRAGMENTS is not part of a whole record: left out, the rest
+    read."""
+    import io
+
+    data, head, vmdb, slot, first = _database_parts(images)
+    at = vmdb + first
+    while data[at:at + 4] != b"VBLK" or data[at + 0x13] != ldm.VOLUME:
+        at += slot
+    whole = ldm.read_database(io.BytesIO(bytes(data)), head)
+    struct.pack_into(">H", data, at + 0x0E, ldm.MAX_FRAGMENTS + 1)
+    db = ldm.read_database(io.BytesIO(bytes(data)), head)
+    assert len(db.volumes) == len(whole.volumes) - 1 and db.partitions == whole.partitions
+
+
+def test_a_negative_seek_is_refused(images, env):
+    disk = cli.open_any(spec(images, "2003r2", ["simple-1"]))
+    try:
+        with pytest.raises(OSError, match="negative seek position"):
+            disk.seek(-1)
+        assert disk.seek(10) == 10
+    finally:
+        disk.close()
