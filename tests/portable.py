@@ -7,14 +7,21 @@ import pytest
 
 
 def symlink(link, target, directory: bool = False) -> None:
-    """os.symlink(target, link), skipping the test where Windows refuses to make one (WinError 1314: symbolic links
-    need Developer Mode or an administrator there). A Windows machine that allows them still runs the check."""
+    """os.symlink(target, link). Where Windows refuses to make one (WinError 1314: symbolic links need Developer
+    Mode or an administrator there), a link to a folder is made as a junction, which needs no privilege and is
+    followed the same way, so the guards against a linked folder run on every Windows machine (they had never run
+    on Windows before 2026-12-03); a link to a file skips the test. A machine that allows symbolic links makes
+    those."""
     try:
         os.symlink(target, link, target_is_directory=directory)
     except OSError as exc:
-        if getattr(exc, "winerror", None) == 1314:
-            pytest.skip("symbolic links need Developer Mode or an administrator on Windows")
-        raise
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        if not directory:
+            pytest.skip("symbolic links to files need Developer Mode or an administrator on Windows")
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
 
 
 def allocated(path) -> int:
