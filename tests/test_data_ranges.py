@@ -274,8 +274,25 @@ def test_asking_a_bundle_which_bands_it_stores_does_not_count_them_as_read_missi
         before = base.missing
         sparse.data_ranges(base, 0, base.size)
         assert base.missing == before
+        # and a read after the question still finds each missing band itself and counts it: remembering the answer
+        # kept the count at zero, and the count is what the description reports (a review, 2026-12-03)
+        base.seek(0)
+        while base.read(4 << 20):
+            pass
+        asked_first = base.missing
     finally:
         disk.close()
+    fresh = cli.open_any(str(tmp_path / "bundle-apfs.sparsebundle"))
+    try:
+        plain = fresh
+        while not hasattr(plain, "missing") and hasattr(plain, "fh"):
+            plain = plain.fh
+        plain.seek(0)
+        while plain.read(4 << 20):
+            pass
+        assert asked_first == plain.missing > 0
+    finally:
+        fresh.close()
 
 
 def test_a_parallels_disks_clusters_no_image_holds_are_left_out(tmp_path, monkeypatch):
@@ -298,3 +315,44 @@ def test_a_parallels_disks_clusters_no_image_holds_are_left_out(tmp_path, monkey
         assert sum(n for _, n in ranges) < disk.size // 2, ranges
     finally:
         disk.close()
+
+
+def _overlapping_dmg():
+    """A DMG whose tables overlap: a zero chunk over sectors 0-15, and a stored chunk at sectors 4-7 inside it."""
+    import plistlib
+    import struct
+
+    from cdexp import udif
+
+    stored = b"S" * (4 * 512)
+    mish = bytearray(0xCC + 40 * 3)
+    mish[:4] = b"mish"
+    struct.pack_into(">QQQ", mish, 8, 0, 16, 0)
+    struct.pack_into(">I", mish, 0xC8, 3)
+    struct.pack_into(">IIQQQQ", mish, 0xCC, udif.ZERO, 0, 0, 16, 0, 0)
+    struct.pack_into(">IIQQQQ", mish, 0xCC + 40, udif.RAW, 0, 4, 4, 0, len(stored))
+    struct.pack_into(">IIQQQQ", mish, 0xCC + 80, udif.END, 0, 16, 0, len(stored), 0)
+    plist = plistlib.dumps({"resource-fork": {"blkx": [{"Name": "x", "Data": bytes(mish)}]}})
+    koly = bytearray(512)
+    koly[:4] = b"koly"
+    struct.pack_into(">II", koly, 0x38, 1, 1)
+    struct.pack_into(">QQ", koly, 0xD8, len(stored), len(plist))
+    struct.pack_into(">Q", koly, 0x1EC, 16)
+    return udif.UdifDisk(io.BytesIO(stored + plist + bytes(koly)))
+
+
+def test_a_zero_chunk_laid_over_a_stored_one_hides_nothing_from_a_scan_or_a_read():
+    """A commit security review, 2026-12-03: with overlapping tables (an image made by hand), data_ranges skipped
+    the whole zero chunk and so the stored chunk inside it, and a read gave zeros or data for the same sectors
+    depending on where it began. A scan is now told all of such an image may hold data, and every read gives the
+    later chunk from where it starts."""
+    disk = _overlapping_dmg()
+    assert disk.overlapping
+    assert sparse.data_ranges(disk, 0, disk.size) == [(0, disk.size)]
+    want = bytes(4 * 512) + b"S" * (4 * 512) + bytes(8 * 512)
+    disk.seek(0)
+    assert disk.read() == want                          # read from the start: the stored chunk is not skipped
+    for start in (0, 512, 4 * 512 - 1, 4 * 512, 5 * 512, 8 * 512):
+        disk.seek(start)
+        assert disk.read(6 * 512) == want[start:start + 6 * 512], start
+    disk.close()

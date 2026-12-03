@@ -296,6 +296,10 @@ class UdifDisk(io.RawIOBase):
         chunks.sort(key=lambda c: c.sector)
         self.chunks = chunks
         self._starts = [c.sector for c in chunks]
+        # Chunks that overlap (tables hdiutil does not write; an image made by hand can): the chunk that starts
+        # later is read from where it starts, at every position, so what a sector reads as does not depend on where
+        # a read began; and a scan is told all of such an image may hold data (data_ranges), never less.
+        self.overlapping = any(a.sector + a.sectors > b.sector for a, b in zip(chunks, chunks[1:]))
         self.size = max(self.sector_count, chunks[-1].sector + chunks[-1].sectors) * SECTOR
         self.kinds = sorted({NAMES.get(c.kind, hex(c.kind)) for c in chunks})
         self._cache: OrderedDict[int, bytes] = OrderedDict()
@@ -410,13 +414,15 @@ class UdifDisk(io.RawIOBase):
                 continue
             c = self.chunks[i]
             inside = position - c.sector * SECTOR
+            # up to where the next chunk starts, when that is inside this one (overlapping tables)
+            ends = min(c.sectors, self._starts[i + 1] - c.sector if i + 1 < len(self._starts) else c.sectors) * SECTOR
             if c.kind in (ZERO, IGNORE):   # any length: hdiutil writes free space as one such chunk
-                n = min(want - done, c.sectors * SECTOR - inside)
+                n = min(want - done, ends - inside)
                 buffer[done:done + n] = bytes(n)
                 done += n
                 continue
             data = self._chunk_data(i)
-            n = min(want - done, len(data) - inside)
+            n = min(want - done, min(len(data), ends) - inside)
             buffer[done:done + n] = data[inside:inside + n]
             done += n
         self.pos += done
@@ -428,6 +434,8 @@ class UdifDisk(io.RawIOBase):
         the tables read as zeros."""
         from .sparse import joined
 
+        if self.overlapping:                    # tables that overlap: all of it may hold data (a review, 2026-12-03:
+            return [(offset, length)]           # a zero chunk laid over a stored one must not hide the stored one)
         out: list[tuple[int, int]] = []
         end = min(offset + length, self.size)
         position = max(0, offset)

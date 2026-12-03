@@ -329,11 +329,19 @@ class SparseBundleDisk(_BandDisk):
         return f"Apple sparse bundle, {self.size / (1 << 30):.2f} GiB, {self.band >> 20} MiB bands{encrypted}"
 
     def _stored(self, n: int) -> bool:
-        missing = self.missing
-        try:
-            return self._handle(n) is not None  # a band file that is there (kept open with the others)
-        finally:
-            self.missing = missing              # asking is not reading: the count of bands read as missing stays
+        if n in self._open:
+            return self._open[n] is not None
+        fh = self._open_band(self._band_path(n))
+        if fh is None:
+            # Not remembered: a read of this band must still find it missing itself and count it (`missing`, which
+            # the disk's description reports). Remembering it here kept that count at zero (a review, 2026-12-03).
+            return False
+        self._open[n] = fh                      # a band file that is there: kept open with the others
+        while len(self._open) > self._max_open:
+            _, old = self._open.popitem(last=False)
+            if old is not None:
+                old.close()
+        return True
 
     def _handle(self, n: int):
         if n in self._open:

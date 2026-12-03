@@ -7,7 +7,12 @@
   and ignored chunks (hdiutil writes a volume's free space as one), a sparse image's or sparse bundle's bands never
   written, and an expanding Parallels disk's clusters no image of its chain holds. Before, they gave their whole
   range and its zeros were read. On the fixtures every byte left out is read and is zero. Asking a bundle which
-  bands it stores does not count them as bands read as missing.
+  bands it stores neither counts them as bands read as missing nor keeps a later read from counting them.
+- A DMG whose chunk tables overlap (not something hdiutil writes) is read by one rule, the chunk that starts later
+  from where it starts, whatever position a read begins at: before, the same sectors read as zeros or as data
+  depending on where the read began. A scan is told all of such an image may hold data. Both from the commit
+  security review of the first version, which would have let a zero chunk laid over a stored one hide it from a
+  scan.
 
 ### API: feature `xfs-log-volume`; tests close what they open (2026-12-03)
 - `GET /api/info` declares `xfs-log-volume` for `xfs-log`'s `log_volume` (the option is older and declared no
