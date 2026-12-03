@@ -7,6 +7,31 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
+
+"Windows 11 must be a first class platform supported by Cloud Disk Explorer." Worked with Cloud Disk Explorer
+(RTX), an agent on the owner's Windows 11 ARM64 laptop (Surface Laptop Ultra): it runs and reports, fixes land
+here, it retests. First class means each of these holds on Windows 11, x64 and ARM64, with evidence from a real
+Windows machine (a row of docs/platforms.md moves to "handled" only on that evidence):
+
+1. **Install** from the documented steps, from wheels alone. ARM64: done 2026-12-02 (767d07f4; cryptography 51,
+   four extras' packages skipped by marker). x64: not yet run (the x64 laptop's session, or the owner).
+2. **The whole suite passes**, with no Windows-only skip except where a feature truly cannot exist there (and that
+   is in docs/platforms.md). ARM64: the full run of 767d07f4 is in progress on RTX. x64: last full run at 0.1.0.
+3. **Every "untested on Windows" row of docs/platforms.md tested**, and every "gap on Windows" closed in code rather
+   than documented: the machine's memory for RAR 7 (`physical_memory`), sparse local files' stored ranges
+   (FSCTL_QUERY_ALLOCATED_RANGES), the build stamp without git, `stampedFolder`, the bundle symlink guard,
+   `O_BINARY` opens, PhotoRec (`photorec_win.exe`), unrar.exe.
+4. **The MCP server runs on Windows** (its own repo: SIGHUP, `_end`'s SIGINT, `os.statvfs`; sent to its session
+   2026-12-02). cdexp's side, `--exit-on-stdin-eof`, fixed in 9e298b74 and confirmed on ARM64.
+5. **The GUI sweep passes in Edge and Chromium** on Windows (409/409 at 5b5ea5f7 on x64; not yet on ARM64).
+6. **Exports onto NTFS**: reserved names, trailing dots, case-insensitive collisions are handled (files.py);
+   untested: paths over 260 characters with and without LongPathsEnabled, and a destination on exFAT or FAT.
+7. **Validation reports and `cdexp reproduce`** run on Windows and match macOS (ARM64 VM matched at 5e736b3d;
+   x64 not yet).
+8. **Local CI (`tools/ci.py run`) works on Windows**, so a release can be checked there by one command.
+9. **Docs**: the README's Install section covers Windows (767d07f4); docs/platforms.md lists every difference.
+
 ## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
 
 Work that needs nobody else, in the order it is being done. Each item says where it came from, what is done when

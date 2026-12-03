@@ -75,8 +75,8 @@ What a build for each platform must keep, from the rows above:
   - The `ctypes` calls to `advapi32`, `kernel32` and `DeviceIoControl` (`private.py`, `sparse.py`) must work in
     the packaged interpreter.
   - `%SystemRoot%\System32\tar.exe` is found by its full path, not the PATH.
-  - On Windows on Arm, `cryptography` has wheels only up to 46.0.3 (checked 2026-11-22): newer versions need a Rust
-    and OpenSSL build, so pin it there (cdexp needs 42 or later).
+  - On Windows on Arm, `cryptography` has wheels from 51.0.0 (the locks pin it since 2026-12-02); `awscrt`, `lzfse`,
+    `indexed-gzip` and `psycopg-binary` have none, and the locks skip them there by marker (see above).
   - Run the Windows suite on the build before release: code under `sys.platform == "win32"` is never exercised on
     macOS or Linux.
   - A Start menu shortcut can run `CloudDiskExplorer` with no arguments, which opens the GUI.
