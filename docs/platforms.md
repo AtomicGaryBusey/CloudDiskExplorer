@@ -65,6 +65,11 @@ to it, gathered from the rows here:
 - First whole `tools/ci.py run`, at f483ef64 (78 minutes): the suite 3,881 passed, 1 failed (a stale assertion,
   fixed in cec885f8), 45 skipped, 19 ResourceWarnings; 15 validation reports, 13 met and 2 partly; the GUI sweep
   437 of 437, the same as macOS. `cdexp reproduce`'s 29 probes give the same standard output as macOS (5778dac8).
+- **A whole `tools/ci.py run` passed, at a3a2981a (2026-12-03, 81 minutes):** the suite 3,909 passed, 0 failed, 38
+  skipped; 15 validation reports, 14 met (carving among them, its NIST images read over HTTPS) and listing partly
+  (listing-2, the NTFS walk-builder comparison, skipped on every platform); the GUI sweep 437 of 437. With
+  PhotoRec, unrar and NanaZip installed and `CDEXP_NETWORK_TESTS=1`, every count that can be compared is the same
+  as macOS's.
 
 ## Windows 11 on x64
 
