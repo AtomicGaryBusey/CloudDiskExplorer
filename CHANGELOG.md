@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Validation: NIST's carving images are read from NIST's server (2026-12-03)
+- The carving validation (carve-4) no longer needs CFReDS' images downloaded by hand: with `CDEXP_NETWORK_TESTS=1`
+  cdexp itself reads the seven images, their logs and the source pictures out of NIST's archives by URL, checks
+  each against the SHA-256 in `tests/fixtures/cfreds-carving.json`, and keeps them for the next run. The image
+  carved is checked against that SHA-256 in every case, a local folder's too. The owner's instruction: a product
+  that reads disks where they are should not need its validation data fetched by hand (docs/testing.md).
+
 ### Validation: export-6, and the black-box export test follows the manifest's new rows (2026-12-03)
 - The full local CI at 314e1140 (3,896 passed, 1 failed; validation all met or partly met; the GUI sweep 437 of
   437) found one test behind the change of 2026-12-02: the black-box set asserted that a file which failed to

@@ -89,6 +89,25 @@ also skipped when neither bsdtar nor 7-Zip is installed.
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
 
+## Published datasets read where they are
+
+NIST CFReDS' graphic file carving images are not in this repository, and need not be on the machine either.
+`tests/test_carve.py::test_published_graphic_carving_images` (validation's carve-4) takes them:
+
+- from `CDEXP_CARVING_IMAGES`, a folder holding `images/` and `graphic-src/`, when it is set (`tools/ci.py` sets it
+  when `~/.local/share/cdexp-research/cfreds-carving/images-all` is there); or
+- with `CDEXP_NETWORK_TESTS=1`, from NIST's server: `cdexp cp URL MEMBER...` reads the seven images, their logs and
+  the 40 source pictures out of NIST's two bzip2 tar archives, and each is checked against the size and SHA-256
+  in `tests/fixtures/cfreds-carving.json` (taken from copies checked against NIST's published MD5 and SHA-1). They
+  are kept in `CDEXP_CARVING_CACHE` (default: `cdexp-cfreds-carving` in the temporary folder), 2.2 GB, so they
+  are read once per machine; a file there that does not match is read again.
+
+Without either, the seven cases skip and say both ways. The first read is slow: bzip2 has no seek points, so each
+member is decompressed from the archive's start (about four minutes for the pictures' archive on an M3; the images'
+archive is seven times larger). `cdexp carve 'inner:URL#/images/NAME.dd'` reads an image inside the archive with no
+copy kept at all, and works, but took over ten minutes for one 137 MB image for the same reason (TODO: restart
+points for bzip2).
+
 ## Local CI
 
 `tools/ci.py run` is the project's continuous integration, run on this machine (the owner's decision, 2026-11-25:

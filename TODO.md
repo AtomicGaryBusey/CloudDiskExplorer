@@ -32,6 +32,22 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 8. **Local CI (`tools/ci.py run`) works on Windows**, so a release can be checked there by one command.
 9. **Docs**: the README's Install section covers Windows (767d07f4); docs/platforms.md lists every difference.
 
+## Found 2026-12-03 (overnight, with the Windows session)
+
+- **bzip2 has no restart points.** Each member of a `.tar.bz2` is decompressed from the archive's start: 40
+  pictures out of a 233 MB archive took 259 s, one 137 MB member of a 1.5 GB archive 216 s, and
+  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes. bzip2 blocks decode on their own from their 48-bit
+  magic, so restart points (as indexed_gzip gives gzip) would make members of NIST's `.tbz2` sets readable where
+  they are at the speed of a download. Check: the same members' SHA-256, and the time.
+- **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
+  CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
+  them are public at a stable URL is to be checked first.
+- **The MCP server asks for a feature of its own for `xfs-log`'s `log_volume`** (caf9494b declared none, so it
+  refuses the option unless `info-build` is declared): low priority.
+- `validation --run` stops with pytest's exit status 4 when one cited test file cannot be collected (a module-level
+  skip): the other functions' reports are lost with it. test_dmg.py no longer does that; a two-pass run (collect,
+  drop what cannot be collected with its reason, then run) would keep one missing reader from costing the rest.
+
 ## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
 
 Work that needs nobody else, in the order it is being done. Each item says where it came from, what is done when

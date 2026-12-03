@@ -1,0 +1,247 @@
+{
+ "note": "NIST CFReDS' graphic file carving test images (File Carving Test Reports), as NIST publishes them: two bzip2-compressed tar archives. Sizes and SHA-256 of the archives and of each member the carving test reads, taken 2026-12-03 from copies downloaded 2026-11-25 and checked then against NIST's published MD5 and SHA-1. The test reads the members from these URLs with cdexp and checks each against this file. The images are NIST's: not copied into this repository.",
+ "images_archive": {
+  "url": "https://cfreds-archive.nist.gov/FileCarvingTestReport/graphic-images.tbz2",
+  "size": 1546527449,
+  "sha256": "a0416c6247511e2c488f1e7b33ad8bff2fc3e6c3c9c151edec172173fd446eea"
+ },
+ "sources_archive": {
+  "url": "https://cfreds-archive.nist.gov/FileCarvingTestReport/graphic-src.tbz2",
+  "size": 232981536,
+  "sha256": "e3eb8b3fba8e0e1b3577c6dc851a22243e4fb9ad2b7d3552a2f66e5a3090021f"
+ },
+ "images": {
+  "nofill": {
+   "path": "/images/graphic-nofill_1305121236.dd",
+   "size": 332205056,
+   "sha256": "b1a93acb5f6d47c366bd5244117b1eead33dae17fb935ffe8ab65c3abf5619b0",
+   "log": {
+    "path": "/images/graphic-nofill_1305121236-log.txt",
+    "size": 3494,
+    "sha256": "89bf65404b77645fc168fdd6f97d270cbffb206f324160efb37f381c25c9f028"
+   }
+  },
+  "basic": {
+   "path": "/images/graphic-basic_1305121231.dd",
+   "size": 332730880,
+   "sha256": "e910722f14b4d97e91ccb3126360f965a71d0e43869d91c744ce21d3d978db39",
+   "log": {
+    "path": "/images/graphic-basic_1305121231-log.txt",
+    "size": 2925,
+    "sha256": "727e4fb7d87d5b75ef0052446cd878f1a0df95e0ad38c366774181e2ed94ade8"
+   }
+  },
+  "simple-frag": {
+   "path": "/images/graphic-simple-frag_1305121236.dd",
+   "size": 333065216,
+   "sha256": "77be972d245bc3b3b1293e043caa429ab38c09942440d70ffb5caf5b130e5a8c",
+   "log": {
+    "path": "/images/graphic-simple-frag_1305121236-log.txt",
+    "size": 4993,
+    "sha256": "d4605ee532fffa0c8c33e1924938215dc0793585f34123965caf54a55cd760e8"
+   }
+  },
+  "partials": {
+   "path": "/images/graphic-partials_1305121236.dd",
+   "size": 237287936,
+   "sha256": "bf9a91616bd6d9deb90867d26c8eb1a319cc98c2624a0e242e59ccb10e970093",
+   "log": {
+    "path": "/images/graphic-partials_1305121236-log.txt",
+    "size": 6610,
+    "sha256": "49f0209262b40e50345857020af44d414bac413901947d196d82a3a103cb64b3"
+   }
+  },
+  "disorder": {
+   "path": "/images/graphic-disorder_1305121235.dd",
+   "size": 270865920,
+   "sha256": "c7e3256e5873df286c803e2cba1a54e6e7c1bc8dfc0891a98e3b3d38c1981dbb",
+   "log": {
+    "path": "/images/graphic-disorder_1305121235-log.txt",
+    "size": 3761,
+    "sha256": "d346658d0fbd23cd123241b73df815c17a324c580a84ffbc2b73cb189aa837a6"
+   }
+  },
+  "braid": {
+   "path": "/images/graphic-braid_1305121235.dd",
+   "size": 143815680,
+   "sha256": "cbbf4397f5fff97e32ce3952c08b36629a49e3156471d2334a7e30b7de63aa42",
+   "log": {
+    "path": "/images/graphic-braid_1305121235-log.txt",
+    "size": 1808,
+    "sha256": "6ea16a43c746751cb70b8ebbe48c637730e63921bb3a9b0e01d7e4728592eba8"
+   }
+  },
+  "shifted": {
+   "path": "/images/graphic-shifted_1305311317.dd",
+   "size": 332867072,
+   "sha256": "8fcc488dfed0aa44ab507f12a31564ac5f391cfcf4c477861a69dbe4404114d1",
+   "log": {
+    "path": "/images/graphic-shifted_1305311317-log.txt",
+    "size": 3988,
+    "sha256": "45b39f5bb83af1318e5bbeb696e7a831b35bf9893c3b5cc9d8498f1b2739b331"
+   }
+  }
+ },
+ "sources": {
+  "/graphic-src/SPQR.JPG": {
+   "size": 897275,
+   "sha256": "2ab04d354dd137d32aa5647ae24c5d04d3efffb4fb541796e5d5de854ffd1e46"
+  },
+  "/graphic-src/amalfi.bmp": {
+   "size": 921654,
+   "sha256": "18f42fa1b94b7b7d7c11f0016ffbdb3bfb97cdc0b80ddd489ec350ba7f494c11"
+  },
+  "/graphic-src/bamboo-clump-anamated.gif": {
+   "size": 6717692,
+   "sha256": "f5b1e30d815da1ac9c19a1edaaaef561e3021518395c0dc62352825006a69f66"
+  },
+  "/graphic-src/barn.gif": {
+   "size": 3352929,
+   "sha256": "21b185e47c844e2140b290e8c9b835d2c7f98bd2530a0c896243060b36b99186"
+  },
+  "/graphic-src/blini.gif": {
+   "size": 2125114,
+   "sha256": "14c16e3863872b17c83e6cf94e3aaa170693b498417c1676a5049e5370f7065a"
+  },
+  "/graphic-src/boudicca.bmp": {
+   "size": 8798374,
+   "sha256": "2220148730f9e37a05e87f2b29ee4c49391662c2c8c42344d9583596fa73a6ac"
+  },
+  "/graphic-src/cactus.png": {
+   "size": 6164389,
+   "sha256": "f04f71a4bb506a603bc0593fd393b9f09df0b9e171e7f8503eba6df2b1e24351"
+  },
+  "/graphic-src/cave.png": {
+   "size": 8182655,
+   "sha256": "45010a8f2bcb941018eb06c6901b471968b80f130612977506848916670e5a0c"
+  },
+  "/graphic-src/cutty-sark.JPG": {
+   "size": 1625241,
+   "sha256": "ee8b9c17c44e128e9e95d60fe219e95feae53c463b01016a312f8c5b732f21de"
+  },
+  "/graphic-src/eggs.gif": {
+   "size": 2284125,
+   "sha256": "fc2df18e58b7b8dec0ea5514c1f089c4f7e282f5a4a025c348e0407fa48c6995"
+  },
+  "/graphic-src/forsythia.png": {
+   "size": 8107995,
+   "sha256": "6d2d88158f04ed5c03d76d218096fd98ec0b6b1a8c30c91ed3c523041a6ffbb8"
+  },
+  "/graphic-src/gallop.tiff": {
+   "size": 18364670,
+   "sha256": "f029a9fe3e10459b2098cd9d5b8ec2ce1c970f0d222e79671662cbffcb2d1320"
+  },
+  "/graphic-src/injera.gif": {
+   "size": 34480,
+   "sha256": "a7459d55dd4558212a663b6ad2e5ed66318e8116dbb4adaed78dda3729d2db1d"
+  },
+  "/graphic-src/iris-lavender.bmp": {
+   "size": 14953734,
+   "sha256": "734a17fc4781835dde2d38bd457403e2abf32e553dbe9f6780bc772c5c389e46"
+  },
+  "/graphic-src/iris-white.tiff": {
+   "size": 14958628,
+   "sha256": "36652202083ad7d7f3e0ee700904e58d2b8f2754929a7649131d07cacc9a54bc"
+  },
+  "/graphic-src/iris-yellow.bmp": {
+   "size": 9969190,
+   "sha256": "66c9377ddfd1084021abc58ef5caf93acd87c2f5ee3720ffb6e5a9bda5f75b0b"
+  },
+  "/graphic-src/jack-o-lantern.tiff": {
+   "size": 7545856,
+   "sha256": "ddd6a44c8a1c96b21dd6af3ab38c1acc75a1a2fd0d7d4767ff6bf9b1306d86b8"
+  },
+  "/graphic-src/jump.jpg": {
+   "size": 2015880,
+   "sha256": "a7274777fd1953e3725e3a2edc6d4bca0f5b90b9c7c87aba678436b3d3c58267"
+  },
+  "/graphic-src/lavender.png": {
+   "size": 11067334,
+   "sha256": "d5cf4423e99157ccc150129f9fa69e7aadd35d0281c35a3829e13bb976cacfab"
+  },
+  "/graphic-src/leaf.jpg": {
+   "size": 798064,
+   "sha256": "04d70813ded4cff38df92b4e0ba3d22fbf38d4c06bc0bb614b673e772599a411"
+  },
+  "/graphic-src/log.png": {
+   "size": 11592240,
+   "sha256": "c0ddb3a1112d35620c0e30ac377eb5abe8ed19ca2dca474301ac1b83451a7f80"
+  },
+  "/graphic-src/oak-snow.jpg": {
+   "size": 1370140,
+   "sha256": "1c212b6b139e2087aba493a0d3dbea6546c6d22a5cf1629256456c5b3e50d8cf"
+  },
+  "/graphic-src/orchid.png": {
+   "size": 8455527,
+   "sha256": "e1de76b3a7ac0a2e00f479f5661b5e9d3b26260532fcde56e2e03ee00f786494"
+  },
+  "/graphic-src/piazza-dei-miracoli.JPG": {
+   "size": 1267394,
+   "sha256": "c4aeddaaee6176f6318ff4a6bb60ede3692b76a6be4862780cc45c67f0aa5741"
+  },
+  "/graphic-src/pink-rose.bmp": {
+   "size": 14953734,
+   "sha256": "865991d3fdcb6a4c81d18554c73a14ae0fe1f81cfaf45cf02365b98234124abc"
+  },
+  "/graphic-src/pisa.JPG": {
+   "size": 847709,
+   "sha256": "04214f9f9cb78d8c8902b0b4277931b9edd0482a701b4f9c17ad1a4d9b4b8ffd"
+  },
+  "/graphic-src/river.png": {
+   "size": 8761126,
+   "sha256": "209404e951edada0a22916d76586c684900d4aae560535f893c69c0a98a3635f"
+  },
+  "/graphic-src/shoot.bmp": {
+   "size": 9969174,
+   "sha256": "0d5d6e09dacfa01fac2ef0de532f1cbcf76a73dceded145534cb366ce35b2b1f"
+  },
+  "/graphic-src/sliced-tomatoes.tiff": {
+   "size": 14959202,
+   "sha256": "3284848eb23b1a531a1a8a7202bd28278588fdd35f76f65748549134bc6dcd27"
+  },
+  "/graphic-src/slices.tiff": {
+   "size": 14970686,
+   "sha256": "2dbca1a357d0419da11788b2db0b14a979f64257d35733a25122e20e28045394"
+  },
+  "/graphic-src/smoked-chicken.bmp": {
+   "size": 19938310,
+   "sha256": "332002840febf938701957c17096a7e8e8b0a894529dc772df65b96095e936ab"
+  },
+  "/graphic-src/stonehenge.JPG": {
+   "size": 1236401,
+   "sha256": "ef156a7f9d0c1b54430d6aa6d70b7cfb275582118026d2953ef3490f6bc6829e"
+  },
+  "/graphic-src/tapas.gif": {
+   "size": 2242264,
+   "sha256": "c842d2dd2c68521ed01c43c1677fd2d42a2696fba2fafbb04540ec9f8e1f5244"
+  },
+  "/graphic-src/tomatoes.gif": {
+   "size": 2240548,
+   "sha256": "b1fe1aa976ab2dd064b8c423f4769379a91613b449587f82d560168314410628"
+  },
+  "/graphic-src/trail.png": {
+   "size": 8967394,
+   "sha256": "0e2f6ff01539aced81959858c178c7bad93f704e6c65565930a295d571375410"
+  },
+  "/graphic-src/tulip-red.tiff": {
+   "size": 14958628,
+   "sha256": "91f333de26890b3f6255c8cf62e755674a318d837ead4a5ac6856de6b939d6c1"
+  },
+  "/graphic-src/wat.gif": {
+   "size": 32186,
+   "sha256": "345f0b9c7ba4cc413f80708b5e0e8d621d7d01dca6ae251d69013ab3f5019dcb"
+  },
+  "/graphic-src/winter-street.tiff": {
+   "size": 14959202,
+   "sha256": "17fb07e41e53135cac7e162c9161998540597e8f9accc0fa3cb3436d31116cba"
+  },
+  "/graphic-src/yuck.tiff": {
+   "size": 25838702,
+   "sha256": "37a477be78495d670fc74146c8208b5a44227b2c811bbaab6dfac7575e1edbb7"
+  },
+  "/graphic-src/zen.bmp": {
+   "size": 25747254,
+   "sha256": "9a2733c866a016432a60551918d306a67e847250bb99c3d657f521dc3925ee38"
+  }
+ }
+}

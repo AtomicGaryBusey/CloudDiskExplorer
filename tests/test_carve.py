@@ -142,23 +142,87 @@ def test_without_photorec_it_says_how_to_get_it(env, monkeypatch):
 # -- CFReDS' graphic file carving images, against NIST CFTT's published PhotoRec results ---------------------------
 
 CFREDS = os.environ.get("CDEXP_CARVING_IMAGES")
+# What NIST publishes, with the size and SHA-256 of each member the test reads (tests/fixtures/cfreds-carving.json)
+PUBLISHED = json.loads((Path(__file__).parent / "fixtures" / "cfreds-carving.json").read_text(encoding="utf-8"))
 # NIST CFTT, "Test Results for Graphic File Carving Tool: PhotoRec 7.0-WIP" (July 2014), tables 1-7: files carved,
 # viewable-complete and viewable-incomplete per image (the 7 thumbnails counted as files)
 NIST_PHOTOREC_7_0 = {"nofill": (47, 47, 0), "basic": (47, 47, 0), "simple-frag": (27, 22, 5),
                      "partials": (21, 16, 5), "disorder": (15, 6, 9), "braid": (17, 13, 4), "shifted": (0, 0, 0)}
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _fetch(folder: Path, url: str, wanted: dict, args: list[str]) -> None:
+    """The members `wanted` ({path in the archive: {"size", "sha256"}}) of NIST's archive at `url`, read with cdexp
+    itself (`cdexp cp URL ...`, one pass through the bzip2 stream) into `folder`, each checked against the SHA-256
+    on record. A member already there and right is not read again; one that is wrong is removed and read again."""
+    import subprocess
+
+    missing = []
+    for path, known in wanted.items():
+        have = folder / path.lstrip("/")
+        if have.is_file() and have.stat().st_size == known["size"] and _sha256(have) == known["sha256"]:
+            continue
+        have.unlink(missing_ok=True)
+        missing.append(path)
+    if not missing:
+        return
+    state = folder / "cdexp-state"
+    env = {**os.environ, "CDEXP_CACHE": str(state / "cache"), "CDEXP_CONFIG": str(state / "config"),
+           "PYTHONIOENCODING": "utf-8"}
+    try:
+        done = subprocess.run([sys.executable, "-m", "cdexp", "cp", url, *(args or missing), "-o", str(folder)],
+                              env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert done.returncode == 0, done.stderr[-3000:]
+    finally:
+        shutil.rmtree(state, ignore_errors=True)       # the archive's pages (1.5 GB): not kept
+    for path, known in wanted.items():
+        have = folder / path.lstrip("/")
+        assert have.is_file() and _sha256(have) == known["sha256"], f"{path}: not the file NIST published"
+
+
+@pytest.fixture(scope="session")
+def cfreds_images():
+    """The folder holding CFReDS' graphic carving images (`images/`) and their source pictures (`graphic-src/`):
+    CDEXP_CARVING_IMAGES when it names one; else, with CDEXP_NETWORK_TESTS=1, the members read from NIST's server
+    by cdexp (2.2 GB kept in CDEXP_CARVING_CACHE, or cdexp-cfreds-carving in the temporary folder, so they are
+    read once per machine), each checked by its SHA-256. The owner's point, 2026-12-03: a product that reads disks
+    where they are should not need its validation data downloaded by hand."""
+    if CFREDS:
+        return Path(CFREDS)
+    if os.environ.get("CDEXP_NETWORK_TESTS") != "1":
+        pytest.skip("CFReDS' graphic carving images: set CDEXP_NETWORK_TESTS=1 to read them from NIST's server "
+                    "(1.8 GB), or CDEXP_CARVING_IMAGES to a folder holding images/ and graphic-src/")
+    import tempfile
+
+    folder = Path(os.environ.get("CDEXP_CARVING_CACHE") or Path(tempfile.gettempdir()) / "cdexp-cfreds-carving")
+    folder.mkdir(parents=True, exist_ok=True)
+    images = {}
+    for case in PUBLISHED["images"].values():
+        images[case["path"]] = case
+        images[case["log"]["path"]] = case["log"]
+    _fetch(folder, PUBLISHED["images_archive"]["url"], images, [])
+    _fetch(folder, PUBLISHED["sources_archive"]["url"], PUBLISHED["sources"], ["/graphic-src", "-r"])
+    return folder
+
+
 @needs_photorec
-@pytest.mark.skipif(not CFREDS, reason="CDEXP_CARVING_IMAGES (the folder of CFReDS' graphic carving images and "
-                                       "their graphic-src) is not set")
 @pytest.mark.parametrize("case", sorted(NIST_PHOTOREC_7_0))
-def test_published_graphic_carving_images(case, env, capsys, record_property):
+def test_published_graphic_carving_images(case, env, capsys, record_property, cfreds_images):
     """Each carved file graded by its bytes against the 50 source pictures: complete (the source, or the source then
     extra bytes, NIST's "minor alteration"), a thumbnail, incomplete (a prefix of a source), or none of them (a false
     positive). Contiguous files, with filler or none, all come back complete; files not on a sector boundary are
-    not found; no false positive in any image."""
-    root = Path(CFREDS)
+    not found; no false positive in any image. The image carved is the one NIST published: its SHA-256 is checked."""
+    root = cfreds_images
     image = next((root / "images").glob(f"graphic-{case}_*.dd"))
+    assert image.name == Path(PUBLISHED["images"][case]["path"]).name
+    assert _sha256(image) == PUBLISHED["images"][case]["sha256"]
     sources = {p.name: p.read_bytes() for p in (root / "graphic-src").iterdir()
                if p.suffix.lower() in (".jpg", ".png", ".gif", ".bmp", ".tiff", ".tif")}
     cli.main(["carve", str(image), "--out", str(env / case)])
