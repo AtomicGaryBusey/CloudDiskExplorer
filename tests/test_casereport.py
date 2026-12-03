@@ -142,3 +142,34 @@ def test_gui_requests_and_jobs_with_no_end_are_listed(tmp_path):
     text = casereport.markdown(data)
     assert "GUI requests and jobs that started and have no line saying they ended" in text
     assert "the job 4 that POST analysis grep started on d/0" in text
+
+
+def test_bookmarks_are_listed_and_notes_counted_not_copied(tmp_path, monkeypatch):
+    """The draft lists the entries bookmarked in the case (where each is, what it was, its SHA-256 when taken) and
+    says how many notes the record holds, without copying the notes' or bookmarks' text: they are the examiner's
+    own, and a draft may be disclosed. A path from the evidence shows as itself in the table."""
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    with gzip.open(FIXTURES / "ntfs-meta.img.gz") as src, open(tmp_path / "ntfs.img", "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    image = str(tmp_path / "ntfs.img")
+    cli.main(["case", "open", str(tmp_path / "case")])
+    cli.main(["case", "note", "PRIVATE-NOTE theory of the case"])
+    cli.main(["case", "bookmark", image, "/owned.txt", "--hash", "--note", "PRIVATE-MARK"])
+    cli.main(["case", "bookmark", image, "/"])
+    cli.main(["case", "close"])
+
+    data = casereport.draft(tmp_path / "case")
+    assert data["notes"] == 1
+    owned, root = data["bookmarks"]
+    assert owned["path"] == "/owned.txt" and len(owned["sha256"]) == 64 and owned["kind"] == "file"
+    assert root["path"] == "/" and root["sha256"] is None
+    text = casereport.markdown(data)
+    assert "PRIVATE" not in text and "Notes in the record: 1" in text
+    assert f"| /owned.txt | file | {owned['size']} | {owned['sha256']} |" in text
+    assert "| / | dir | 0 | not taken |" in text
+
+
+def test_a_draft_with_no_bookmarks_has_no_table(worked):
+    text = casereport.markdown(casereport.draft(worked / "case"))
+    assert "Bookmarked entries" not in text and "Notes in the record" not in text

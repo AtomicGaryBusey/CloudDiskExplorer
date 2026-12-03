@@ -206,7 +206,22 @@ def draft(directory: Path) -> dict:
         "limits": {"known": register["known"], "not_reported": register["not_reported"]},
         "exports": exports,
         "downloads": _downloads(work),
+        "notes": sum(1 for e in entries if e.get("event") == "note"),
+        "bookmarks": _bookmarks(entries),
     }
+
+
+def _bookmarks(entries: list[dict]) -> list[dict]:
+    """The entries bookmarked in the record (`case bookmark`): where each is and what it was. Their notes are the
+    examiner's own and are not copied into a draft."""
+    out = []
+    for e in entries:
+        item = e.get("item")
+        if e.get("event") != "bookmark" or not isinstance(item, dict):
+            continue
+        out.append({"seq": e.get("seq"), "at": e.get("at"),
+                    **{k: item.get(k) for k in ("disk", "volume", "path", "ref", "kind", "size", "deleted", "sha256")}})
+    return out
 
 
 DOWNLOADS = {"GET download", "GET raw", "GET jobs result download"}
@@ -316,6 +331,19 @@ def markdown(data: dict) -> str:
         lines.append("- GUI requests and jobs that started and have no line saying they ended (the GUI stopped "
                      "while they ran): " + "; ".join(gui_where(e) for e in data["gui_not_ended"])
                      + ".")
+    if data.get("notes"):
+        lines.append(f"- Notes in the record: {data['notes']} (your own, not copied here; `cdexp case notes` lists them).")
+    if data.get("bookmarks"):
+        lines += ["", "### Bookmarked entries", "",
+                  "Entries bookmarked during the examination (`cdexp case bookmark`, or Bookmark in the GUI), as they "
+                  "were when bookmarked. Their notes are not copied here.", "",
+                  "| Line | Bookmarked (UTC) | Source | Volume | Path | Kind | Size | SHA-256 |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for b in data["bookmarks"]:
+            line = b["seq"] + 1 if isinstance(b["seq"], int) else b["seq"]
+            kind = _md(b["kind"]) + (" (deleted)" if b["deleted"] else "")
+            lines.append(f"| {_md(line)} | {_md(b['at'])} | {_md(b['disk'])} | {_md(b['volume'])} | {_md(b['path'])} "
+                         f"| {kind} | {_md(b['size'])} | {_md(b['sha256'] or 'not taken')} |")
     lines.append("")
 
     lines += ["## Tools and their limits (ISO/IEC 27042 9.2)", "",
