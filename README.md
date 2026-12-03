@@ -404,6 +404,18 @@ uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, m
 The commands are then in `.venv/bin`: activate the venv, or give that path. Which extras have packages for which
 platform is in [docs/platforms.md](docs/platforms.md).
 
+To install the exact versions a release was tested with, every package pinned and checked by its SHA-256, use the
+lock files instead (`requirements.lock`, every extra; `requirements-test.lock` adds the test tools). From wheels
+only, so nothing is built on your machine; packages a platform has no wheel for are left out by marker:
+
+```sh
+python -m venv .venv
+.venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock      # Windows: .venv\Scripts\pip
+.venv/bin/pip install --no-deps -e .
+```
+
+(Checked with `requirements-test.lock` on Windows 11 x64 and ARM64, 2026-12-02 and 03.)
+
 ### Windows
 
 Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and the MCP server run there
@@ -413,24 +425,35 @@ Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and t
   Store): the 7-Zip to install on Windows. It puts `7z` on the PATH by itself, which cdexp uses for archive members
   in methods it does not decode itself, and it has a native ARM64 build. Stock 7-Zip installs to
   `C:\Program Files\7-Zip` and does not add itself to the PATH, so cdexp does not find it there.
-- The commands are in `.venv\Scripts` (`.venv\Scripts\cdexp.exe`).
+- **Getting the tools:** `winget install --id Git.Git` and `winget install --id astral-sh.uv` (uv has a native
+  ARM64 build), or Python's own `python -m venv` and pip, which need no uv.
+- The commands are in `.venv\Scripts` (`.venv\Scripts\cdexp.exe`). Call them by that path: PowerShell refuses
+  `.venv\Scripts\Activate.ps1` under its default execution policy on many machines (changing that policy, with
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, is your decision).
+- **Developer Mode is not needed.** Without it Windows refuses to make symbolic links: the test suite then makes a
+  junction where it needs a linked folder, and skips the three tests that need a linked file.
 - Run cdexp from PowerShell or cmd: Git Bash rewrites an argument such as `/` into a Windows path, so
-  `cdexp ls DISK /` says "not found" there (or set `MSYS_NO_PATHCONV=1`).
-- Deep folders work with Windows' LongPathsEnabled setting off (the default): cdexp opens paths of 240 UTF-16
+  `cdexp ls DISK /` says "not found" there (or set `MSYS_NO_PATHCONV=1`, or write the path with a leading `//`).
+- Deep folders work with Windows' LongPathsEnabled setting off (the default) and on (both tested): cdexp opens
+  paths of 240 UTF-16
   units or more in their extended form (an emoji counts as two), and a cache or configuration folder from 120. Keep the cache, the configuration and case folders on NTFS: FAT and exFAT keep
   no access lists, so nothing private is saved there and an export there is readable by every user.
 - Optional, for `cdexp carve`: `winget install CGSecurity.TestDisk` puts `photorec_win` on the PATH, where cdexp
   finds it (or give its path with `--photorec`).
 - Optional, for RAR 7 compression: RARLAB's "UnRAR for Windows" (`unrarw64.exe` from rarlab.com, a self-extractor;
   there is no winget package), extracted to a folder on the PATH. WinRAR's own installer is not needed.
-- The companion MCP server (CloudDiskExplorer-MCP, a separate repository) runs on Windows from its commit
-  3c21019; its README says what differs there.
+- The companion MCP server (CloudDiskExplorer-MCP, a separate repository) runs on Windows, x64 and ARM64, with
+  cdexp 9e298b74 or later; its README says what differs there and which cdexp it needs.
 
 ### Windows 11 on ARM64
 
 A tested platform: the suite, the GUI sweep and the MCP server are run on a Windows 11 Pro ARM64 laptop (build
 28000, 64 GB). What is particular to it:
 
+- **Not the generic commands above:** a plain `uv venv` gives uv's own CPython (below: not that one), and the
+  `aws` and `apple` extras ask for packages with no ARM64 wheel, which pip then tries to build (CMake and the MSVC
+  build tools). Install with `uv pip install -e .` and the extras you need besides those, or from the lock files,
+  which leave them out.
 - **Python:** use python.org's ARM64 build, not uv's own CPython there.
   `winget install --id Python.Python.3.13 --architecture arm64` installs it to
   `%LOCALAPPDATA%\Programs\Python\Python313-arm64\python.exe`; then `uv venv --python` that path, or run it with
@@ -441,6 +464,12 @@ A tested platform: the suite, the GUI sweep and the MCP server are run on a Wind
 - **Helpers that run emulated (x64 builds only):** PhotoRec and TestDisk, RARLAB's unrar, and the Chromium that
   Playwright installs for the GUI sweep. All three work under Windows' x64 emulation.
 - **NanaZip** is native ARM64.
+
+### Windows 11 on x64
+
+Tested the same way, on a Windows 11 Pro x64 laptop (AMD Ryzen 9 7940HS, 32 GB). Every extra has an x64 wheel, so
+the generic commands work as they are; python.org's CPython 3.13 was used. PhotoRec and TestDisk, unrar and the
+Chromium of the GUI sweep run natively.
 
 ## Usage
 
