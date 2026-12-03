@@ -3,7 +3,7 @@ import hashlib
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, files
 
 
 @pytest.fixture
@@ -154,3 +154,66 @@ def test_target_patterns():
     assert rx.fullmatch("/$Extend/$UsnJrnl") and stream == "$J"
     rx, _ = compile_pattern("/var/log/**", False)
     assert rx.fullmatch("/var/log/auth.log") and not rx.fullmatch("/VAR/log/auth.log")
+
+
+def test_a_long_windows_output_path_is_given_in_its_extended_form():
+    r"""Windows opens a path of 260 characters or more only as \\?\ (LongPathsEnabled is off by default): exports
+    into a deep folder failed there with WinError 3 and 206 (Windows 11 ARM64, 2026-12-02). Checked with ntpath."""
+    import ntpath
+
+    from cdexp import files
+
+    short = "C:\\out\\a.txt"
+    assert files._extended(short, ntpath.abspath) == short
+    deep = "C:\\" + "\\".join(["d" * 50] * 5) + "\\a.txt"
+    assert files._extended(deep, ntpath.abspath) == "\\\\?\\" + deep
+    assert files._extended(deep.replace("\\", "/"), ntpath.abspath) == "\\\\?\\" + deep    # / normalised
+    unc = "\\\\server\\share\\" + "\\".join(["d" * 50] * 5)
+    assert files._extended(unc, ntpath.abspath) == "\\\\?\\UNC\\server\\share\\" + "\\".join(["d" * 50] * 5)
+    assert files._extended("\\\\?\\" + deep, ntpath.abspath) == "\\\\?\\" + deep  # already extended
+
+
+def test_cp_into_a_folder_deeper_than_260_characters_writes_every_file(env, capsys, fat_image):
+    """A case folder deep enough that the copies' paths pass 260 characters: on Windows (LongPathsEnabled off, the
+    default) the copies and their folders are made through extended paths (files.io_path); before, test_dedup's
+    ChunkStore exports failed there with WinError 3 and 206. Runs everywhere, so every Windows run checks it."""
+    run(capsys, "add", "t", str(fat_image))
+    out_dir = env.joinpath(*["d" * 40] * 6)                 # 240 characters below the test's own folder
+    run(capsys, "cp", "t", "/", "-r", "-o", str(out_dir))
+    with open(files.io_path(out_dir / "cdexp-manifest.csv"), encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert rows and not [r for r in rows if r["notes"].startswith("NOT EXPORTED")]
+    assert max(len(r["output"]) for r in rows) > 260
+    for row in rows:
+        with open(files.io_path(row["output"]), "rb") as f:
+            assert hashlib.sha256(f.read()).hexdigest() == row["sha256"]
+
+
+def test_a_file_that_fails_to_export_has_a_manifest_row_saying_so(env, capsys, fat_image, monkeypatch):
+    """The manifest alone must show an export is incomplete (Windows 11 ARM64, 2026-12-02: files that failed were in
+    the console only). A failed file's row has no hash and no copy, and notes NOT EXPORTED with the reason."""
+    run(capsys, "add", "t", str(fat_image))
+    real = files.extract
+
+    def extract(volume, disk, entry, out, **k):
+        if entry["path"].lower().endswith("big.bin"):
+            raise OSError("a read failed")
+        return real(volume, disk, entry, out, **k)
+
+    monkeypatch.setattr(files, "extract", extract)
+    out_dir = env / "case"
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["cp", "t", "/", "-r", "-o", str(out_dir)])
+    assert exited.value.code == 1
+    with open(out_dir / "cdexp-manifest.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    (failed,) = [r for r in rows if r["path"].lower().endswith("big.bin")]
+    assert failed["notes"] == "NOT EXPORTED: a read failed (the partial copy was removed)"
+    assert failed["sha256"] == failed["output"] == ""
+    assert all(r["sha256"] for r in rows if r is not failed)
+    assert "the manifest lists each as NOT EXPORTED" in capsys.readouterr().err
+    from cdexp import casereport
+
+    checked = casereport._check_export({"manifest": str(out_dir / "cdexp-manifest.csv")}, env)
+    assert checked["not_exported"] == 1 and checked["copies_missing"] == 0
+    assert checked["copies_matching"] == len(rows) - 1

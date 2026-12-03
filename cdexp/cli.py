@@ -4519,7 +4519,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
 
     Returns the number of files that could not be copied.
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
+    files.io_path(out_dir).mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "cdexp-manifest.csv"
     manifest, write_row = files.open_manifest(manifest_path)
 
@@ -4534,6 +4534,17 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         files.prefetch_entries(session.volume, session.disk, entries)
     copied = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
+
+    def not_exported(entry, shown, reason):
+        """A row for a file that was not copied: the manifest alone must show the export is incomplete."""
+        try:
+            times = manifest_times(entry, fs_type, zone)
+        except Exception:
+            times = ["", "", "", ""]
+        write_row([source, session.volume.label, shown, "", "", "", "", entry["deleted"], *times,
+                   datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "", entry["ref"], note,
+                   f"NOT EXPORTED: {reason}"])
+
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
         try:
@@ -4545,12 +4556,13 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             destination = files.safe_destination(out_dir, target, taken, why=renamed)
             if not stream:
                 placed[str(entry["path"])] = (destination, bool(renamed))
-            destination.parent.mkdir(parents=True, exist_ok=True)
+            files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)
-            out = private.create(destination)  # never overwrite; the umask's 0600, on Windows too
+            out = private.create(files.io_path(destination))  # never overwrite; the umask's 0600, on Windows too
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
+            not_exported(entry, shown, str(exc))
             continue
         try:
             with out:
@@ -4558,10 +4570,11 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         except BaseException as exc:
             # A copy that failed (or was interrupted) part way must not stay at the clean name: nothing in the
             # manifest describes it, and the next export would put the full copy beside it as "name (ref N)".
-            destination.unlink(missing_ok=True)
+            files.io_path(destination).unlink(missing_ok=True)
             if not isinstance(exc, Exception):
                 raise
             log(f"  ! {_printable(shown)}: {_printable(str(exc))} (the partial copy was removed)")
+            not_exported(entry, shown, f"{exc} (the partial copy was removed)")
             continue
         copied += 1
         total += result["size"]
@@ -4591,7 +4604,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
     if copied < len(targets):
-        log(f"warning: {len(targets) - copied} file(s) failed; see the messages above")
+        log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
+            "NOT EXPORTED)")
     log(str(session.disk.stats))
     return len(targets) - copied
 

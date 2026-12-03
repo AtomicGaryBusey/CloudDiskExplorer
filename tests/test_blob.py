@@ -239,8 +239,13 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     assert "warning: 1 file(s) failed" in err
     assert err.rstrip().endswith("read(s) from the disk's source failed after every retry: what they held is missing "
                                  "from this output (the messages above name it); run it again")
-    rows = list(csv.DictReader(open(out / "cdexp-manifest.csv", encoding="utf-8")))
-    assert [r["path"] for r in rows] == ["/Windows/System32/hello.txt"]
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    # the manifest alone shows the export is incomplete: the failed file has a row, with no hash and no copy
+    assert [r["path"] for r in rows] == ["/Windows/System32/hello.txt", "/big.bin"]
+    assert rows[0]["sha256"] and not rows[0]["notes"].startswith("NOT EXPORTED")
+    assert rows[1]["notes"].startswith("NOT EXPORTED: HTTP 500") and "partial copy was removed" in rows[1]["notes"]
+    assert rows[1]["sha256"] == rows[1]["output"] == rows[1]["size"] == ""
     assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
     assert not (out / "big.bin").exists()
 

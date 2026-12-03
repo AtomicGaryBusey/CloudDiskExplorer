@@ -1108,6 +1108,29 @@ def _safe_component(name: str, windows: bool = False) -> str:
     return name
 
 
+LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_PATH less an 8.3 name), CreateFileW's 259
+
+
+def _extended(path: str, abspath=os.path.abspath) -> str:
+    r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH
+    characters or more: Windows then opens it whatever LongPathsEnabled says (off by default). Such a path is taken
+    as given, with no `/` or `..` resolved, so it is made absolute and normalised first."""
+    if len(path) < LONG_PATH or path.startswith("\\\\?\\"):
+        return path
+    path = abspath(path)
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def io_path(path) -> Path:
+    """The path to open, make or remove `path` by: on Windows, a long one in its extended form (_extended); anywhere
+    else, and for a short one, `path` itself. What is shown and recorded (the manifest's `output`) stays `path`."""
+    if os.name != "nt":
+        return Path(path)
+    return Path(_extended(str(path)))
+
+
 def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
 
@@ -1134,7 +1157,7 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
                    for before, after in zip(parts[:-1], placed[:-1]) if before != after)
     parts = placed
     candidate = root.joinpath(*parts)
-    if candidate in taken or candidate.exists():
+    if candidate in taken or io_path(candidate).exists():
         if why is not None:
             why.append(_clash_reason(candidate, str(entry["path"]), taken))
         stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
@@ -1145,7 +1168,7 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         while True:
             name = f"{base}{'' if n == 1 and label else f' {n}'}{dot}{ext}"
             candidate = root.joinpath(*parts[:-1], name)
-            if candidate not in taken and not candidate.exists():
+            if candidate not in taken and not io_path(candidate).exists():
                 break
             n += 1
     if not candidate.resolve().is_relative_to(root):  # defense in depth against symlinked dirs
@@ -1216,7 +1239,7 @@ def _directory_parts(root: Path, parts: list[str]) -> list[str]:
     out = []
     for part in parts[:-1]:
         here, n = root.joinpath(*out, part), 1
-        while here.exists() and not here.is_dir():
+        while io_path(here).exists() and not io_path(here).is_dir():
             here = root.joinpath(*out, f"{part} (dir{f' {n}' if n > 1 else ''})")
             n += 1
         out.append(here.name)
@@ -1243,6 +1266,7 @@ def open_manifest(path):
     from .ops import _cell
 
     columns = MANIFEST_COLUMNS
+    shown, path = path, io_path(path)       # a long export folder on Windows (io_path)
     if path.exists() and path.stat().st_size:
         with open(path, newline="", encoding="utf-8") as existing:
             header = next(csv.reader(existing), None)
@@ -1258,7 +1282,7 @@ def open_manifest(path):
 
     stamp = [build.version()] if "tool_version" in columns else []   # the build that wrote each row (build.py)
 
-    key = str(Path(path).resolve())
+    key = str(Path(shown).resolve())
 
     def write_row(row):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
@@ -1279,8 +1303,8 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     target = dict(entry)
     target["path"] = f"{entry['path']}[$EFS]"
     destination = safe_destination(out_dir, target, taken)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with private.create(destination) as out:     # never overwrite; the umask's 0600, on Windows too
+    io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+    with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
         out.write(data)
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
 

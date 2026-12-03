@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Exports: every file has a manifest row, and deep case folders work on Windows (2026-12-02)
+- A file `cp`, `collect` or the GUI's Export could not copy now has a manifest row, its `notes` beginning
+  `NOT EXPORTED:` with the reason, and no size, hashes or output. Before, it was named on the console only, so the
+  manifest of an incomplete export looked complete. `cdexp case report` counts such rows apart. On every platform.
+- On Windows, copies, their folders and the manifest whose paths reach 240 characters are made through
+  extended-length paths (`\\?\`), so a deep case folder works with LongPathsEnabled off (the default). Before,
+  exporting a Dedup ChunkStore tree into an ordinary case folder failed for 7 of 54 files (Windows 11 ARM64).
+- docs/user-guide/cli.md's manifest table was split by a blank line, so its `tool_version` row did not show.
+
 ### Windows: the machine's memory and a sparse file's holes (2026-12-02)
 - RAR 7 members with a dictionary over 4 GiB are tried on Windows too: the machine's memory comes from
   `GlobalMemoryStatusEx` (there is no sysconf), where before it was unknown and every such member was refused.

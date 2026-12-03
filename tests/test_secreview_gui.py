@@ -1,6 +1,7 @@
 """Security review regressions for the GUI: downloads cut short, the ticket routes, bounded listings,
 index file names, and the frontend's printable() against the CLI's _printable."""
 
+import csv
 import http.client
 import json
 import shutil
@@ -285,6 +286,9 @@ def test_failed_export_copy_leaves_no_partial_file(server, env, fat_image, monke
     done = server.wait_job(job["id"])
     assert "corrupt compression unit" in done["message"] and "partial copy was removed" in done["message"]
     assert not (out / big["path"].lstrip("/")).exists()
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
+        (row,) = list(csv.DictReader(f))          # the manifest alone shows the file was not exported
+    assert row["notes"].startswith("NOT EXPORTED: corrupt compression unit") and row["sha256"] == row["output"] == ""
 
 
 def test_internal_error_log_is_escaped(server, monkeypatch, capsys):

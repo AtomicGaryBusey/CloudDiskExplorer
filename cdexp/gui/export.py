@@ -74,7 +74,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND) -> str:
     disk_state = state.disk_state
-    output.mkdir(parents=True, exist_ok=True)
+    files.io_path(output).mkdir(parents=True, exist_ok=True)
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
     taken = {manifest_path.resolve(): "cdexp's own manifest"}
@@ -122,11 +122,12 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 destination = safe_destination(output, named, taken, why=renamed)
                 if not stream:
                     placed[str(entry["path"])] = (destination, bool(renamed))
-                destination.parent.mkdir(parents=True, exist_ok=True)
+                files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
                 with state.fs_lock:
                     volume = state.open_volume()
-                    with private.create(destination) as out:  # never overwrite, even if raced; private on Windows too
-                        created = destination
+                    # never overwrite, even if raced; private on Windows too
+                    with private.create(files.io_path(destination)) as out:
+                        created = files.io_path(destination)
                         result = files.extract(volume, disk_state.disk, entry, out,
                                                size=size_of(entry) if stream and stream not in
                                                files.EXTRA_TARGETS else None,
@@ -137,7 +138,17 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                     created.unlink(missing_ok=True)
                 if not isinstance(exc, Exception):
                     raise
-                errors.append(scrub(f"{shown}: {exc}" + (" (the partial copy was removed)" if created else "")))
+                reason = f"{exc}" + (" (the partial copy was removed)" if created else "")
+                errors.append(scrub(f"{shown}: {reason}"))
+                # The manifest alone must show the export is incomplete: a row for what was not copied.
+                try:
+                    times = manifest_times(entry, fs_type, zone)
+                except Exception:
+                    times = ["", "", "", ""]
+                write_row([source, state.label, shown, "", "", "", "", entry["deleted"], *times,
+                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "", entry["ref"], command,
+                           f"NOT EXPORTED: {scrub(reason)}"])
+                manifest.flush()
                 continue
             done_bytes += size_of(entry)
             copied += 1

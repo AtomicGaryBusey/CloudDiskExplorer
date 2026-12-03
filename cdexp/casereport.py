@@ -45,7 +45,9 @@ MAX_ROWS_CHECKED = 100_000      # exported copies re-hashed for the certificatio
 def _sha256(path: Path) -> str | None:
     digest = hashlib.sha256()
     try:
-        with open(path, "rb") as fh:
+        from .files import io_path
+
+        with open(io_path(path), "rb") as fh:          # a long path on Windows (files.io_path)
             for block in iter(lambda: fh.read(1 << 20), b""):
                 digest.update(block)
     except OSError:
@@ -112,7 +114,8 @@ def _check_export(export: dict, record_dir: Path) -> dict:
         manifest = record_dir / manifest        # recorded relative to where the command ran
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
-           "rows": [], "copies_checked": 0, "copies_matching": 0, "copies_missing": 0, "copies_differing": 0}
+           "rows": [], "copies_checked": 0, "copies_matching": 0, "copies_missing": 0, "copies_differing": 0,
+           "not_exported": 0}
     current = _sha256(manifest)
     out["current_sha256"] = current
     if current is None:
@@ -126,6 +129,12 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     except (OSError, ValueError, csv.Error):
         return out
     for row in rows[:MAX_ROWS_CHECKED]:
+        if (row.get("notes") or "").startswith("NOT EXPORTED") and not row.get("output"):
+            out["not_exported"] += 1             # a file the export failed to copy: there is no copy to check
+            out["rows"].append({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
+                                "size": row.get("size"), "sha256": row.get("sha256"),
+                                "extracted_at": row.get("extracted_at"), "copy": "not exported"})
+            continue
         found = _sha256(_copy_path(row["output"], manifest.parent)) if row.get("output") else None
         state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
         out["copies_checked"] += 1
@@ -399,7 +408,9 @@ def markdown(data: dict) -> str:
                   f"{_md(x['rows_added'])} row(s) added; manifest SHA-256 recorded {_md(x['recorded_sha256'])}, {state}. "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
-                  + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + ".", ""]
+                  + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."
+                  + (f" **{x['not_exported']} file(s) the export could not copy** (manifest rows marked NOT EXPORTED)."
+                     if x.get("not_exported") else ""), ""]
         if x["rows"]:
             lines += ["| Source | Volume | Path | Size | SHA-256 | Copy now |", "|---|---|---|---|---|---|"]
             lines += [f"| {_md(row['source'])} | {_md(row['volume'])} | {_md(row['path'])} | {_md(row['size'])} | "

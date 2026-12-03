@@ -4046,12 +4046,19 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `output` | Absolute path of the output file |
 | `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
-| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
-
+| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 
 Manifests written by earlier versions have no `notes` or `tool_version` column; Cloud Disk Explorer appends rows
 without them to such files rather than mixing column sets.
+
+Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
+copied (a read error, a destination that refused it) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
+and empty `size`, hashes and `output`. `cdexp case report` counts them apart from copies it could check.
+
+On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
+so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to
+open such a copy yourself on Windows, put `\\?\` in front of it.
 
 `size` is what was actually read. It can differ from the indexed size, for example for a deleted
 file whose clusters were reused or are no longer allocated.
@@ -4061,6 +4068,7 @@ To check extracted files later:
 ```sh
 python3 -c 'import csv,hashlib,sys
 for r in csv.DictReader(open(sys.argv[1])):
+    if r["notes"].startswith("NOT EXPORTED"): print("NOT EXPORTED", r["path"]); continue
     h = hashlib.sha256(open(r["output"],"rb").read()).hexdigest()
     print("OK " if h == r["sha256"] else "BAD", r["output"])' case42/cdexp-manifest.csv
 ```
