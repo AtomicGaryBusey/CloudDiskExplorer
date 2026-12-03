@@ -62,6 +62,14 @@ to it, gathered from the rows here:
 - First full suite, at 767d07f4: 3,760 passed, 22 failed, 48 skipped in 52.5 minutes; every failure since fixed or
   explained (CHANGELOG, 2026-12-02 and 12-03). First GUI sweep, at 540c9533: 416 of 421 checks.
 
+## Windows 11 on x64
+
+Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11 Pro build 26300, AMD Ryzen 9
+7940HS, 32 GB, python.org CPython 3.13.14, LongPathsEnabled on: the ARM64 laptop has it off, so the two cover both).
+
+- Install from the lock, wheels only, with hashes: clean at b45f7f52; every extra has an x64 wheel (`awscrt`,
+  `lzfse`, `indexed_gzip` and `psycopg-binary` included, which Windows on Arm lacks). NanaZip 7.0 (x64) gives `7z`.
+
 ## Python and its libraries
 
 | What | Why it matters | Status |

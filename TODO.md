@@ -10,12 +10,16 @@ and an order.
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 
 "Windows 11 must be a first class platform supported by Cloud Disk Explorer." Worked with Cloud Disk Explorer
-(RTX), an agent on the owner's Windows 11 ARM64 laptop (Surface Laptop Ultra): it runs and reports, fixes land
-here, it retests. First class means each of these holds on Windows 11, x64 and ARM64, with evidence from a real
+(RTX), an agent on the owner's Windows 11 ARM64 laptop (Surface Laptop Ultra), and from 2026-12-03 with Cloud Disk
+Explorer (Windows x86) on an x64 machine (Ryzen 9 7940HS, 32 GB, LongPathsEnabled on, where ARM64's is off): they
+run and report, fixes land here, they retest. First class means each of these holds on Windows 11, x64 and ARM64, with evidence from a real
 Windows machine (a row of docs/platforms.md moves to "handled" only on that evidence):
 
 1. **Install** from the documented steps, from wheels alone. ARM64: done 2026-12-02 (767d07f4; cryptography 51,
-   four extras' packages skipped by marker). x64: not yet run (the x64 laptop's session, or the owner).
+   four extras' packages skipped by marker). x64: done 2026-12-03 (b45f7f52, Windows 11 Pro build 26300, python.org
+   3.13.14: `pip install --only-binary :all: --require-hashes -r requirements-test.lock` clean, `pip check` clean,
+   all four of those extras' packages present as wheels there; by the Cloud Disk Explorer (Windows x86) session,
+   which validates x64 from 2026-12-03).
 2. **The whole suite passes**, with no Windows-only skip except where a feature truly cannot exist there (and that
    is in docs/platforms.md). ARM64: the full run of 767d07f4 is in progress on RTX. x64: last full run at 0.1.0.
 3. **Every "untested on Windows" row of docs/platforms.md tested**, and every "gap on Windows" closed in code rather
