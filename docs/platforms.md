@@ -117,6 +117,11 @@ Tested from 2026-12-03 by a fifth agent session on the ZGX (Ubuntu 24.04.5, aarc
 from uv: every extra installs from aarch64 wheels, and 3.14 brings the standard library's `compression.zstd`, which
 cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 
+- The whole `tools/ci.py run` at bdcce92e (2026-12-03, Python 3.14.6): suite 3,990 passed, 0 failed, 42 skipped,
+  0 ResourceWarnings; validation's 15 reports met or partly met (EWF's three 3.14 failures of 3200b643 now pass);
+  GUI sweep 437 of 437 in headless Chromium. Its skips: Postgres (no server), the AFF4 and L01 network checks (they
+  pass with CDEXP_NETWORK_TESTS=1), bsdtar (not installed), Windows-only, the zstandard package's 4 KiB boundary
+  (3.14 decodes with compression.zstd), an AWS snapshot.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
   images read over HTTPS and graded as on macOS and Windows, with Ubuntu 24.04's PhotoRec 7.1 (`apt install
   testdisk`), older than macOS's 7.2 and Windows' 7.3-WIP.
