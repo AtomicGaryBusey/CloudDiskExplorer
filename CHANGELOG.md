@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Validation: a test that cannot be collected costs its requirement, not the run (2026-12-03)
+- `cdexp validation --run` reran without the tests pytest could not collect (a test file skipped as a whole where
+  an optional package is missing), where before pytest ran nothing and no report was written. The requirement is
+  then "not tested", with pytest's line among the report's anomalies and under `procedure.not_collected`.
+
 ### bzip2 archives are read by their blocks (2026-12-03)
 - A `.bz2` or `.tar.bz2` of 8 MiB or more is read through an index of its blocks (each block's bit offset and
   decoded size, found in one pass on several threads and saved in the cache), so a member costs its own blocks,

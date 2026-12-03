@@ -188,3 +188,34 @@ def test_two_runs_are_compared_for_repeatability_or_reproducibility(tmp_path, ca
         cli.main(["validation", "--compare", str(a)])
     with pytest.raises(SystemExit, match="no validation-"):
         cli.main(["validation", "--compare", str(a), str(tmp_path)])
+
+
+def test_a_test_that_cannot_be_collected_costs_its_requirement_not_the_run(tmp_path, monkeypatch):
+    """pytest runs nothing (exit status 4) when one test named on its command line has no collector: a test file
+    skipped as a whole because an optional package is missing. On Windows on Arm that ended `validation --run` for
+    all 15 functions (test_dmg.py and lzfse, 2026-12-03). The run now takes such tests out, says why in the report,
+    and judges the rest."""
+    from cdexp.validation import Function, Requirement
+
+    skipped_file = Path(validation.source_root()) / "tests" / "test_zz_uncollectable_for_validation.py"
+    skipped_file.write_text('import pytest\n\npytest.importorskip("no_such_package_for_cdexp_tests")\n\n\n'
+                            'def test_never_collected():\n    pass\n', encoding="utf-8")
+    try:
+        function = Function("fake", "A function for this test", "none", "scope", "not validated", "datasets", (
+            Requirement("fake-1", "runs", "passes", ("tests/test_ci.py::test_counts_are_read_from_the_last_summary_line",)),
+            Requirement("fake-2", "needs a package", "skips", (f"tests/{skipped_file.name}::test_never_collected",)),
+        ))
+        monkeypatch.setattr(validation, "select", lambda ids: [function])
+        said = []
+        index = validation.run(["fake"], tmp_path / "out", temp=tmp_path / "temp", log=said.append)
+    finally:
+        skipped_file.unlink()
+    assert index["pytest_exit_status"] == 0
+    (entry,) = [r for r in index["reports"] if r["file"].endswith(".json")]
+    assert entry["verdict"].startswith("partly met: fake-2")
+    report = json.loads((tmp_path / "out" / entry["file"]).read_text(encoding="utf-8"))
+    by_id = {r["id"]: r for r in report["requirements"]}
+    assert by_id["fake-1"]["status"] == "passed" and by_id["fake-2"]["status"] == "not tested"
+    assert any("not collected on this platform" in a and "no collectors" in a for a in report["anomalies"])
+    assert list(report["procedure"]["not_collected"]) == [f"tests/{skipped_file.name}::test_never_collected"]
+    assert any("could not be collected" in line for line in said)

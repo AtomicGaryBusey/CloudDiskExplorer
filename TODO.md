@@ -45,9 +45,9 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   them are public at a stable URL is to be checked first.
 - **The MCP server asks for a feature of its own for `xfs-log`'s `log_volume`** (caf9494b declared none, so it
   refuses the option unless `info-build` is declared): low priority.
-- `validation --run` stops with pytest's exit status 4 when one cited test file cannot be collected (a module-level
-  skip): the other functions' reports are lost with it. test_dmg.py no longer does that; a two-pass run (collect,
-  drop what cannot be collected with its reason, then run) would keep one missing reader from costing the rest.
+- (Done 2026-12-03.) `validation --run` stopped with pytest's exit status 4 when one cited test could not be
+  collected, and every function's report was lost with it. Such tests are taken out with pytest's reason, the rest
+  run, and the requirement is "not tested" with the reason among the anomalies.
 
 ## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
 

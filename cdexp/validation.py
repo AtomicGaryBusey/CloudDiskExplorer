@@ -968,6 +968,24 @@ def compare(runs: list[Path]) -> dict:
             "same": not differences, "differences": differences}
 
 
+MAX_RECOLLECT = 8       # runs tried again after taking out tests pytest could not collect
+
+
+def _uncollectable(output: str, nodes: list[str]) -> dict[str, str]:
+    """{node: pytest's line} for the tests named on the command line that pytest could not collect ("ERROR: found
+    no collectors for PATH::NAME", "ERROR: not found: PATH::NAME"): matched by the node's end, since pytest prints
+    the path as the platform writes it."""
+    found = {}
+    for line in output.splitlines():
+        if not line.startswith("ERROR:") or ("no collectors" not in line and "not found" not in line):
+            continue
+        shown = line.replace("\\", "/")
+        for node in nodes:
+            if node in shown and node not in found:
+                found[node] = " ".join(line.split())[:300]
+    return found
+
+
 def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=print,
         code_map: Path | None = None) -> dict:
     """Run the cited tests and write one report per function into output_dir; returns the index.
@@ -994,9 +1012,29 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
         if ids else "cdexp validation --run --output-dir DIR"
     started = _now()
     log(f"running {len(nodes)} test(s) for {len(chosen)} function(s)")
+    uncollected: dict[str, str] = {}
     try:
         done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
+        # pytest runs nothing (exit status 4) when one test named on its command line cannot be collected: a test
+        # file skipped as a whole where an optional reader has no package (test_dmg.py did, for lzfse on Windows
+        # on Arm, and every function's report was lost with it). Such tests are taken out, with pytest's own line
+        # as the reason, and the rest run: one missing reader costs its own requirement, not the run.
+        for _ in range(MAX_RECOLLECT):
+            if done.returncode != 4:
+                break
+            gone = _uncollectable(done.stdout + done.stderr, nodes)
+            if not gone:
+                break
+            uncollected.update(gone)
+            nodes = [n for n in nodes if n not in gone]
+            command = command[:command.index(str(work / "t")) + 1] + nodes
+            if not nodes:
+                break
+            log(f"{len(gone)} test(s) could not be collected on this platform: run without them")
+            done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
         results = json.loads(results_file.read_text(encoding="utf-8")) if results_file.is_file() else []
+        results += [{"node": node, "outcome": "skipped", "when": "collect", "properties": {},
+                     "message": f"not collected on this platform: {why}"} for node, why in uncollected.items()]
         traced = json.loads(code_file.read_text(encoding="utf-8")) if code_file.is_file() else None
     finally:
         from .winpath import tree_path
@@ -1007,7 +1045,8 @@ def run(ids: list[str] | None, output_dir: Path, temp: Path | None = None, log=p
     (output_dir / "pytest.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     context = {"build": build.stamp(), "platform": _platform(), "started": started, "finished": finished,
                "procedure": {"rerun": rerun, "pytest": " ".join(["python", *command[1:9], "TEMP", "TESTS..."]),
-                             "tests": nodes, "pytest_exit_status": done.returncode, "source": str(root)}}
+                             "tests": nodes, "not_collected": uncollected,
+                             "pytest_exit_status": done.returncode, "source": str(root)}}
     index = {"build": context["build"], "platform": context["platform"], "started": started, "finished": finished,
              "pytest_exit_status": done.returncode, "reports": [],
              "not_covered": [{"function": n, "why": w} for n, w in NOT_COVERED]}
