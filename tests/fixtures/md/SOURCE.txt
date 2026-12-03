@@ -14,10 +14,11 @@ The images hold a known raw pattern, not a file system (they verify the array is
 reconstructed). Credited in the README. A first-party fixture (QEMU-built with a file system on the array) is a
 follow-up; see docs/forensics/volume-layer-coverage.md.
 
-Arrays holding a file system (fs-raid{5,1,0}-N.img.gz, md-fs-files.txt), 2026-12-03
+Arrays holding a file system (fs-raid{5,1,0,6,10}-N.img.gz, md-fs-files.txt), 2026-12-03
 -------------------------------------------------------------------------------------
 
 Made here after all, by Linux 6.1's own md driver under QEMU in a Debian container (make-mdraid.sh, beside
-these files): RAID5 of 3 members, RAID1 of 2 and RAID0 of 2 (mdadm, metadata 1.2, 64 KiB chunks), each holding
+these files): RAID5 of 3 members, RAID1 of 2, RAID0 of 2, RAID6 of 4 and RAID10 of 4 (near 2 copies) (mdadm, metadata 1.2,
+64 KiB chunks), each holding
 the same ext4 file system copied block for block onto the array. md-fs-files.txt is what Linux's ext4 read back
 from each array: every file's SHA-256. First-party (the project's own), under the project's licence.

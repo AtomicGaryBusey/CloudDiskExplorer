@@ -1090,7 +1090,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     `info` and `cat` stopping on any array (MdDisk lacked stats, allocated and prefetch_ranges): all fixed in
     cdexp.) (Done the same day: a RAID4/5/6 with one member missing is read, its chunks rebuilt from parity as
     the XOR of the others'; with any of the RAID5's members missing, every file reads as Linux read it. Two missing
-    are refused when opened.) Still open: RAID6 with two members missing (Q's Reed-Solomon), not tested.
+    are refused when opened. RAID6 of 4 and RAID10 of 4 added to the fixtures, both read as Linux reads them, and
+    a RAID6 one member short rebuilt from P.) Still open: RAID6 with two members missing (Q's Reed-Solomon).
   - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
     stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
     parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5

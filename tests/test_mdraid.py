@@ -124,7 +124,7 @@ def test_a_raid1_member_lists_its_array_beside_it(env):
         other.close()
 
 
-FS_ARRAYS = {"raid5": 3, "raid1": 2, "raid0": 2}
+FS_ARRAYS = {"raid5": 3, "raid1": 2, "raid0": 2, "raid6": 4, "raid10": 4}
 
 
 def _fs_spec(tmp_path, level: str, members=None) -> str:
@@ -153,7 +153,8 @@ def test_every_file_of_an_array_reads_as_linux_reads_it(env, capsys, level):
 
     spec = _fs_spec(env, level)
     cli.main(["info", spec])
-    assert "size:     14680064" in capsys.readouterr().out if level != "raid1" else True
+    sizes = {"raid5": 14680064, "raid0": 14680064, "raid1": 13631488, "raid6": 14680064, "raid10": 14680064}
+    assert f"size:     {sizes[level]} " in capsys.readouterr().out
     out = env / "out"
     cli.main(["cp", spec, "/", "-r", "-o", str(out)])
     got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -205,3 +206,16 @@ def test_two_members_missing_are_said_not_guessed(env):
     """Parity rebuilds one member, not two: an array two members short is refused when opened, saying so."""
     with pytest.raises(SystemExit, match="Missing disks"):
         cli.open_any(_fs_spec(env, "raid5", [0]))
+
+
+@pytest.mark.parametrize("missing", [0, 3])
+def test_a_raid6_missing_a_member_is_rebuilt_from_p(env, capsys, missing):
+    """A RAID6 one member short: the missing chunks rebuilt from P (Q left out), every file as Linux read it."""
+    import hashlib
+
+    spec = _fs_spec(env, "raid6", [n for n in range(4) if n != missing])
+    out = env / "out"
+    cli.main(["cp", spec, "/", "-r", "-o", str(out)])
+    got = {str(p.relative_to(out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+           for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
+    assert got == _linux_read()

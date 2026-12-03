@@ -1,5 +1,6 @@
 #!/bin/sh
-# Makes tests/fixtures/md/fs-raid5-{0,1,2}.img.gz, fs-raid1-{0,1}.img.gz and fs-raid0-{0,1}.img.gz: Linux MD
+# Makes tests/fixtures/md/fs-raid5-{0,1,2}.img.gz, fs-raid1-{0,1}.img.gz, fs-raid0-{0,1}.img.gz,
+# fs-raid6-{0,1,2,3}.img.gz and fs-raid10-{0,1,2,3}.img.gz (near 2 copies): Linux MD
 # arrays (mdadm, metadata 1.2) made by Linux 6.1's md driver, each holding the same ext4 file system, and
 # md-fs-files.txt, what Linux's ext4 reads back from each array (every file's SHA-256). Docker Desktop's kernel has
 # no md driver, so the arrays are made under QEMU in a Debian container, as make-erofs.sh does:
@@ -31,6 +32,7 @@ mkfs.ext4 -q -F -L mdtest -U 6d64666c-6578-7470-6c6f-726572303031 -E root_owner=
 # as one member, so its 2 members are 14 MiB. The 12 MiB file system is copied block for block onto each.
 for n in 0 1 2; do truncate -s 8M r5-$n; done
 for n in 0 1; do truncate -s 14M r1-$n; truncate -s 8M r0-$n; done
+for n in 0 1 2 3; do truncate -s 8M r6-$n; truncate -s 8M r10-$n; done
 
 # The initramfs: busybox, mdadm with its libraries, the modules, and /init making each array, copying the file
 # system onto it, then mounting it read-only and listing it
@@ -42,7 +44,7 @@ for lib in $(ldd /sbin/mdadm | awk '/=>/ {print $3} /ld-linux/ {print $1}'); do
 done
 cp fs.img root/fs.img
 : > root/lib/modules/order
-for m in virtio_mmio virtio_pci virtio_blk md_mod raid0 raid1 raid456 ext4; do
+for m in virtio_mmio virtio_pci virtio_blk md_mod raid0 raid1 raid10 raid456 ext4; do
   modprobe -S "$KVER" --show-depends "$m" 2>/dev/null | awk '$1 == "insmod" {print $2}' | while read f; do
     b=$(basename "$f")
     grep -qx "$b" root/lib/modules/order || { cp "$f" root/lib/modules/; echo "$b" >> root/lib/modules/order; }
@@ -74,6 +76,8 @@ make() {   # NAME LEVEL DEVICES...
 make raid5 5 /dev/vda /dev/vdb /dev/vdc
 make raid1 1 /dev/vdd /dev/vde
 make raid0 0 /dev/vdf /dev/vdg
+make raid6 6 /dev/vdh /dev/vdi /dev/vdj /dev/vdk
+make raid10 10 /dev/vdl /dev/vdm /dev/vdn /dev/vdo
 sync
 echo WRITTEN
 poweroff -f
@@ -82,15 +86,16 @@ chmod +x root/init
 (cd root && find . | cpio -o -H newc 2>/dev/null | gzip -9) > initrd.gz
 
 drives=""
-for f in r5-0 r5-1 r5-2 r1-0 r1-1 r0-0 r0-1; do drives="$drives -drive file=$f,format=raw,if=virtio"; done
+for f in r5-0 r5-1 r5-2 r1-0 r1-1 r0-0 r0-1 r6-0 r6-1 r6-2 r6-3 r10-0 r10-1 r10-2 r10-3; do drives="$drives -drive file=$f,format=raw,if=virtio"; done
 timeout 2400 $QEMU -m 512 -nographic -no-reboot -nic none -kernel /boot/vmlinuz-$KVER -initrd initrd.gz \
   -append "console=$CON panic=1 quiet" $drives > boot.log 2>&1 || true
 grep -q WRITTEN boot.log || { tail -40 boot.log; exit 1; }
 tr -d '\r' < boot.log > clean.log
-for a in raid5 raid1 raid0; do sed -n "/^FILES-BEGIN $a\$/,/^FILES-END\$/p" clean.log | sed '1d;$d' > files-$a.txt; done
-cmp -s files-raid5.txt files-raid1.txt && cmp -s files-raid5.txt files-raid0.txt || { echo "the arrays read differently"; exit 1; }
+for a in raid5 raid1 raid0 raid6 raid10; do sed -n "/^FILES-BEGIN $a\$/,/^FILES-END\$/p" clean.log | sed '1d;$d' > files-$a.txt; done
+for a in raid1 raid0 raid6 raid10; do cmp -s files-raid5.txt files-$a.txt || { echo "$a reads differently"; exit 1; }; done
 [ -s files-raid5.txt ] || { echo "no files listed"; exit 1; }
 cp files-raid5.txt /out/md/md-fs-files.txt
 for n in 0 1 2; do gzip -9 -n -c r5-$n > /out/md/fs-raid5-$n.img.gz; done
 for n in 0 1; do gzip -9 -n -c r1-$n > /out/md/fs-raid1-$n.img.gz; gzip -9 -n -c r0-$n > /out/md/fs-raid0-$n.img.gz; done
-echo "made fs-raid5 (3 members), fs-raid1 (2) and fs-raid0 (2): $(wc -l < /out/md/md-fs-files.txt) files each, read the same by Linux"
+for n in 0 1 2 3; do gzip -9 -n -c r6-$n > /out/md/fs-raid6-$n.img.gz; gzip -9 -n -c r10-$n > /out/md/fs-raid10-$n.img.gz; done
+echo "made fs-raid5 (3 members), fs-raid1 (2), fs-raid0 (2), fs-raid6 (4) and fs-raid10 (4): $(wc -l < /out/md/md-fs-files.txt) files each, read the same by Linux"
