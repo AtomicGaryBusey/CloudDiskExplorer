@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -157,7 +158,26 @@ SEVEN_ZIP_DEFAULT = 4 << 30        # the memory 7-Zip lets an extraction use wit
 
 
 def physical_memory() -> int | None:
-    """This machine's memory in bytes, or None where it cannot be asked (Windows has no such sysconf)."""
+    """This machine's memory in bytes, or None where it cannot be asked. Windows has no such sysconf: there
+    GlobalMemoryStatusEx's ullTotalPhys."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD), ("total_phys", ctypes.c_ulonglong),
+                            ("avail_phys", ctypes.c_ulonglong), ("total_page_file", ctypes.c_ulonglong),
+                            ("avail_page_file", ctypes.c_ulonglong), ("total_virtual", ctypes.c_ulonglong),
+                            ("avail_virtual", ctypes.c_ulonglong), ("avail_extended_virtual", ctypes.c_ulonglong)]
+
+            status = MEMORYSTATUSEX()
+            status.length = ctypes.sizeof(MEMORYSTATUSEX)
+            if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return int(status.total_phys) or None
+        except (OSError, AttributeError, ValueError):
+            return None
     try:
         return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     except (AttributeError, ValueError, OSError):

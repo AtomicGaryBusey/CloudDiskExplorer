@@ -104,13 +104,80 @@ def holds_data(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
     return i + 1 < len(ranges) and ranges[i + 1][0] < end
 
 
+FSCTL_QUERY_ALLOCATED_RANGES = 0x000940CF
+ERROR_MORE_DATA = 234
+QUERY_RANGES = 512          # FILE_ALLOCATED_RANGE_BUFFERs asked for at a time
+
+
+def allocated_ranges(query, offset: int, length: int) -> list[tuple[int, int]] | None:
+    """The allocated ranges of [offset, offset + length), asked of `query(start, length)` -> (ranges, more) a page at
+    a time, as FSCTL_QUERY_ALLOCATED_RANGES answers (`more`: ERROR_MORE_DATA, the output buffer was full). Each next
+    page is asked from the end of the last range given. None when a page answers nothing new (no progress)."""
+    end = offset + length
+    out: list[tuple[int, int]] = []
+    pos = offset
+    while pos < end:
+        found, more = query(pos, end - pos)
+        for start, n in found:
+            start, stop = max(start, pos), min(start + n, end)
+            if stop > start:
+                joined(out, start, stop - start)
+        if not more:
+            break
+        last = found[-1][0] + found[-1][1] if found else pos
+        if last <= pos:
+            return None
+        pos = last
+    return out
+
+
+def _windows_allocated(path, offset: int, length: int) -> list[tuple[int, int]] | None:
+    """FSCTL_QUERY_ALLOCATED_RANGES on a handle of its own. A file not marked sparse is answered as allocated
+    throughout, which is right: its zeros are stored. None when the call fails (a volume or share that does not
+    answer it)."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class RANGE(ctypes.Structure):
+        _fields_ = [("offset", ctypes.c_longlong), ("length", ctypes.c_longlong)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    control = kernel32.DeviceIoControl
+    control.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
+                        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    control.restype = wintypes.BOOL
+    with open(path, "rb") as f:
+        handle = msvcrt.get_osfhandle(f.fileno())
+
+        def query(start, n):
+            asked = RANGE(start, n)
+            pages = (RANGE * QUERY_RANGES)()
+            returned = wintypes.DWORD()
+            ok = control(handle, FSCTL_QUERY_ALLOCATED_RANGES, ctypes.byref(asked), ctypes.sizeof(asked), pages,
+                         ctypes.sizeof(pages), ctypes.byref(returned), None)
+            more = not ok and ctypes.get_last_error() == ERROR_MORE_DATA
+            if not ok and not more:
+                raise OSError(ctypes.get_last_error(), "FSCTL_QUERY_ALLOCATED_RANGES failed")
+            count = returned.value // ctypes.sizeof(RANGE)
+            return [(pages[i].offset, pages[i].length) for i in range(count)], more
+
+        return allocated_ranges(query, offset, length)
+
+
 def file_data_ranges(path, offset: int, length: int) -> list[tuple[int, int]]:
     """A local file's data and its holes, by SEEK_DATA and SEEK_HOLE on a descriptor of its own (the file's own
-    position is not moved, which another thread may be reading at). The whole range where the platform has no
-    SEEK_DATA (Windows) or the volume refuses it."""
+    position is not moved, which another thread may be reading at); on Windows by FSCTL_QUERY_ALLOCATED_RANGES. The
+    whole range where the platform has neither or the volume refuses it."""
     import errno
     import os
 
+    if sys.platform == "win32":
+        try:
+            found = _windows_allocated(path, offset, length)
+        except (OSError, AttributeError, ValueError):
+            found = None
+        return [(offset, length)] if found is None else found
     if not hasattr(os, "SEEK_DATA"):
         return [(offset, length)]
     end = offset + length

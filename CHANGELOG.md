@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: the machine's memory and a sparse file's holes (2026-12-02)
+- RAR 7 members with a dictionary over 4 GiB are tried on Windows too: the machine's memory comes from
+  `GlobalMemoryStatusEx` (there is no sysconf), where before it was unknown and every such member was refused.
+- A sparse local image's holes are skipped on Windows too (`mlog`, `nonzero-map`, `free-search`): asked of NTFS
+  with `FSCTL_QUERY_ALLOCATED_RANGES`, a page at a time; a file not marked sparse, or a volume that does not
+  answer, is read whole as before. The paging is tested with a stand-in on any platform; the call itself on Windows.
+  Part of making Windows 11 a first-class platform (TODO.md).
+
 ### README: how to install (2026-12-02)
 - An Install section: not on PyPI, so from a checkout; the Python versions; a venv; the extras; where the commands
   are on Windows; that the GUI comes built; PowerShell or cmd rather than Git Bash. The extras' install lines

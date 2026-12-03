@@ -1371,3 +1371,11 @@ def test_a_member_whose_read_fails_closes_its_temporary_file(tmp_path, monkeypat
     with pytest.raises(OSError, match="could not be read"):
         b"".join(files.stream(volume, disk, row))
     assert made and all(f.closed for f in made)
+
+
+def test_physical_memory_is_known_on_every_platform():
+    """RAR 7's large dictionaries are tried only within half the machine's memory: a machine that cannot say refuses
+    them all. On Windows it is asked of GlobalMemoryStatusEx (there is no sysconf); before 2026-12-02 Windows
+    answered None."""
+    memory = external.physical_memory()
+    assert memory is not None and 256 << 20 < memory < 1 << 50

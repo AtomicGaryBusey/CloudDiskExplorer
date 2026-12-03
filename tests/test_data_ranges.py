@@ -71,7 +71,10 @@ def test_a_window_gives_its_parents_ranges_in_its_own_offsets():
 
 def test_a_local_sparse_files_holes_are_left_out(tmp_path):
     path = tmp_path / "sparse.img"
+    marked = True
     with open(path, "wb") as f:
+        if sys.platform == "win32":
+            marked = sparse.mark_sparse(f)                    # NTFS stores a seek's gap as zeros unless marked
         f.seek(64 << 20)
         f.write(b"x" * 4096)
         f.seek(128 << 20)
@@ -79,8 +82,8 @@ def test_a_local_sparse_files_holes_are_left_out(tmp_path):
     disk = LocalDisk(str(path))
     try:
         ranges = sparse.data_ranges(disk, 0, disk.size)
-        if not hasattr(os, "SEEK_DATA") or sys.platform == "win32":
-            assert ranges == [(0, disk.size)]                 # no SEEK_DATA: all of it may hold data
+        if not marked or (sys.platform != "win32" and not hasattr(os, "SEEK_DATA")):
+            assert ranges == [(0, disk.size)]                 # not sparse, or no way to ask: all of it may hold data
             return
         assert sum(n for _, n in ranges) < 16 << 20, ranges   # the file system's allocation unit, not 128 MiB
         for start, length in [(0, 64 << 20), (64 << 20, 4096), (128 << 20, 4096)]:
@@ -167,3 +170,37 @@ def test_a_vmdks_unwritten_grains_are_left_out(tmp_path, monkeypatch, name):
         assert stored < disk.size // 2 if name != "flat" else stored >= 0, ranges
     finally:
         disk.close()
+
+
+def _pages(ranges, size):
+    """A fake FSCTL_QUERY_ALLOCATED_RANGES that answers at most `size` ranges a call, as a full buffer does."""
+    asked = []
+
+    def query(start, length):
+        asked.append(start)
+        inside = [(a, n) for a, n in ranges if a + n > start and a < start + length]
+        return inside[:size], len(inside) > size
+    return query, asked
+
+
+def test_allocated_ranges_are_asked_again_from_the_last_one_while_the_buffer_was_full():
+    ranges = [(i * 1000, 10) for i in range(7)]
+    query, asked = _pages(ranges, 3)
+    assert sparse.allocated_ranges(query, 0, 7000) == ranges
+    assert asked == [0, 2010, 5010]                           # three pages, each from where the last ended
+
+
+def test_allocated_ranges_are_cut_to_the_range_asked_and_a_page_that_moves_nothing_gives_up():
+    query, _ = _pages([(0, 100), (500, 100)], 5)
+    assert sparse.allocated_ranges(query, 50, 500) == [(50, 50), (500, 50)]
+    assert sparse.allocated_ranges(lambda start, n: ([], True), 0, 100) is None
+
+
+def test_a_file_whose_ranges_cannot_be_asked_is_read_whole(tmp_path, monkeypatch):
+    path = tmp_path / "f.img"
+    path.write_bytes(b"x" * 100)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sparse, "_windows_allocated", lambda *a: (_ for _ in ()).throw(OSError(1, "refused")))
+    assert sparse.file_data_ranges(str(path), 0, 100) == [(0, 100)]
+    monkeypatch.setattr(sparse, "_windows_allocated", lambda path, offset, length: [(10, 5)])
+    assert sparse.file_data_ranges(str(path), 0, 100) == [(10, 5)]
