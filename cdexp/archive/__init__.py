@@ -474,11 +474,13 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .stream import FACTORIES
         from .tar import SingleFS, TarFS, is_tar
 
-        from .stream import GZIP_INDEX_MIN, IndexedGzip, indexed_gzip_available
+        from .stream import BZIP2_INDEX_MIN, GZIP_INDEX_MIN, IndexedBzip2, IndexedGzip, indexed_gzip_available
 
         fh.seek(0, io.SEEK_END)
         if kind == "gzip" and fh.tell() >= GZIP_INDEX_MIN and indexed_gzip_available():
             stream = IndexedGzip(fh)   # its seek points are saved, so reopening does not decompress it all again
+        elif kind == "bzip2" and fh.tell() >= BZIP2_INDEX_MIN:
+            stream = IndexedBzip2(fh)  # read by its blocks: a member late in the archive costs its own blocks only
         else:
             stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
         stream.seek(0)

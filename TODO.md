@@ -34,11 +34,12 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
 
 ## Found 2026-12-03 (overnight, with the Windows session)
 
-- **bzip2 has no restart points.** Each member of a `.tar.bz2` is decompressed from the archive's start: 40
-  pictures out of a 233 MB archive took 259 s, one 137 MB member of a 1.5 GB archive 216 s, and
-  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes. bzip2 blocks decode on their own from their 48-bit
-  magic, so restart points (as indexed_gzip gives gzip) would make members of NIST's `.tbz2` sets readable where
-  they are at the speed of a download. Check: the same members' SHA-256, and the time.
+- (Done 2026-12-03: `IndexedBzip2`, cdexp/archive/stream.py.) **bzip2 had no restart points**: each member of a
+  `.tar.bz2` was decompressed from the archive's start. Now read by its blocks, from a saved index: 40 pictures out
+  of NIST's 233 MB archive 259 s to 17 s, one 137 MB image of the 1.5 GB archive 216 s to 32 s, and
+  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` over ten minutes to 5 s. Left: a stream's combined CRC is not checked
+  (each block's is); a remote archive is still read whole once for the scan (the index could be built from ranges
+  as a member is asked for); xz and zstd members still restart from their stream's start.
 - **The other dataset skips could read by URL too** (the owner's point, 2026-12-03, done for the carving set):
   CDEXP_AFF4_REFERENCE (9 tests), CDEXP_AD1_LOCAL (2), CDEXP_FTK_LOCAL (2), the Digital Corpora L01s (2). Which of
   them are public at a stable URL is to be checked first.

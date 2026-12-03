@@ -85,7 +85,7 @@ which runs only with `CDEXP_NETWORK_TESTS=1`; and `test_extract_never_writes_out
 `test_refs_reader.py` for two of its three volumes (one is enough). `ppmd.7z` in `test_archives.py` is
 also skipped when neither bsdtar nor 7-Zip is installed.
 
-`tests/test_dmg.py` is skipped as a whole when `libfshfs-python`, `dissect.apfs` or `lzfse` is missing
+`tests/test_dmg.py` is skipped as a whole when `libfshfs-python` or `dissect.apfs` is missing (without `lzfse`, LZFSE is decoded in Python and three tests that need the package itself skip)
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.
 
@@ -102,11 +102,12 @@ NIST CFReDS' graphic file carving images are not in this repository, and need no
   are kept in `CDEXP_CARVING_CACHE` (default: `cdexp-cfreds-carving` in the temporary folder), 2.2 GB, so they
   are read once per machine; a file there that does not match is read again.
 
-Without either, the seven cases skip and say both ways. The first read is slow: bzip2 has no seek points, so each
-member is decompressed from the archive's start (about four minutes for the pictures' archive on an M3; the images'
-archive is seven times larger). `cdexp carve 'inner:URL#/images/NAME.dd'` reads an image inside the archive with no
-copy kept at all, and works, but took over ten minutes for one 137 MB image for the same reason (TODO: restart
-points for bzip2).
+Without either, the seven cases skip and say both ways. The archives are bzip2, which cdexp reads by its blocks
+(an index of each block's bit offset and decoded size, built in one pass and saved in the cache): the 40 pictures
+come out of their 233 MB archive in 17 s on an M3 (259 s before the index, when every member was decompressed from
+the archive's start), and one 137 MB image out of the 1.5 GB archive in 32 s, the index's own pass included.
+`cdexp carve 'inner:URL#/images/NAME.dd'` reads an image inside the archive with no copy kept at all: 5 s once the
+index is there (over ten minutes before).
 
 ## Local CI
 

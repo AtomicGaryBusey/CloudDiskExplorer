@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### bzip2 archives are read by their blocks (2026-12-03)
+- A `.bz2` or `.tar.bz2` of 8 MiB or more is read through an index of its blocks (each block's bit offset and
+  decoded size, found in one pass on several threads and saved in the cache), so a member costs its own blocks,
+  not everything before it, and reopening the archive decompresses nothing again. On NIST's carving archives: 40
+  pictures out of 233 MB in 17 s (259 s before), one 137 MB image out of 1.5 GB in 32 s (216 s), and
+  `cdexp carve 'inner:ARCHIVE#/images/X.dd'` in 5 s (over ten minutes). Each block's CRC is checked by libbz2 as
+  before; a stream's combined CRC is not. A place where the block magic occurs inside a block's data is passed
+  over; a file cut short or damaged is an error, as before.
+
 ### Validation: NIST's carving images are read from NIST's server (2026-12-03)
 - The carving validation (carve-4) no longer needs CFReDS' images downloaded by hand: with `CDEXP_NETWORK_TESTS=1`
   cdexp itself reads the seven images, their logs and the source pictures out of NIST's archives by URL, checks

@@ -10,6 +10,7 @@ again from the beginning. Compressed input is fetched ahead in large batches whe
 from __future__ import annotations
 
 import bz2
+from collections import OrderedDict
 import contextlib
 import io
 import os
@@ -605,6 +606,274 @@ class IndexedGzip(io.RawIOBase):
             self._size = self.pos
         self._save(at_least=1 if len(data) < n else 8)   # every 8 new points (128 MiB), and at the end
         return data
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+# -- bzip2 with a block index ---------------------------------------------------------------------------------
+#
+# Python's bz2 cannot save its state, so a member late in a .tar.bz2 meant decompressing everything before it,
+# again for every member read (40 pictures out of a 233 MB archive: 259 s; NIST publishes its carving images only
+# so). But a bzip2 stream is a row of blocks that decode on their own: each starts with the 48-bit number
+# 0x314159265359 at whatever bit the last one ended, holds at most 900 kB, and carries its own CRC, which libbz2
+# checks. So the blocks' bit offsets and decoded sizes are found once (the same work as one full pass, on several
+# threads) and saved beside the disk's other cached data; a read then decodes only the blocks it covers.
+# Not checked this way: a stream's combined CRC (it is computed from the blocks' CRCs, each of which is checked).
+
+BZIP2_INDEX_MIN = 8 << 20       # smaller files decompress quickly enough without one
+BLOCK_MAGIC, END_MAGIC = 0x314159265359, 0x177245385090
+BZIP2_BLOCK_MAX = 16 << 20      # bytes of one block's compressed data read at once (a 900 kB block cannot need more)
+BZIP2_BLOCKS_MAX = 1 << 22      # magics taken from one file (a block of zeros is 40 bytes: a crafted file could hold
+                                # hundreds of millions; past this the file is refused, with the reason)
+BZIP2_KEEP = 4                  # decoded blocks kept (one decodes to 900 kB as a rule, 46 MB at the format's most)
+
+
+def _magic_offsets(data: bytes, base_bit: int, magic: int) -> list[int]:
+    """The bit offsets (plus `base_bit`) in `data` where the 48-bit `magic` stands, at any of the 8 bit positions."""
+    found = []
+    for shift in range(8):
+        value = magic << (8 - shift) if shift else magic << 8        # 56 bits: the magic `shift` bits into 7 bytes
+        whole = value.to_bytes(7, "big")
+        middle = whole[1:6] if shift else whole[:6]                   # the bytes the magic fills completely
+        mask_first, mask_last = (0xFF >> shift), (0xFF << (8 - shift)) & 0xFF
+        at = data.find(middle)
+        while at >= 0:
+            start = at - 1 if shift else at
+            if shift == 0:
+                found.append(base_bit + start * 8)
+            elif start >= 0 and at + 5 < len(data) and data[start] & mask_first == whole[0] & mask_first \
+                    and data[at + 5] & mask_last == whole[6] & mask_last:
+                found.append(base_bit + start * 8 + shift)
+            at = data.find(middle, at + 1)
+    return found
+
+
+class IndexedBzip2(io.RawIOBase):
+    """A bzip2 file (one stream or several) read by its blocks: (bit offset, decoded offset) of each, found once and
+    saved. Reads decode only the blocks they cover."""
+
+    def __init__(self, fh):
+        import threading
+
+        self.fh = fh
+        self.lock = threading.Lock()
+        fh.seek(0, io.SEEK_END)
+        self.packed = fh.tell()
+        directory, offset = _index_dir(fh)
+        self.index_path = (directory / f"bzip2-index-{offset}-{self.packed}.json") if directory is not None else None
+        self.blocks: list[tuple[int, int, int, int]] | None = None    # (bit start, bit end, level, decoded offset)
+        self._size = None
+        self.members, self.trailing = 1, 0
+        self.reused = False
+        self.pos = 0
+        self._decoded: OrderedDict[int, bytes] = OrderedDict()
+        self._load()
+
+    # -- the index ----------------------------------------------------------------------------------------------
+
+    def _load(self) -> None:
+        import json
+
+        if self.index_path is None or not self.index_path.exists():
+            return
+        try:
+            saved = json.loads(self.index_path.read_text(encoding="utf-8"))
+            if saved.get("version") != 1 or saved.get("packed") != self.packed:
+                return
+            blocks = [tuple(int(v) for v in b) for b in saved["blocks"]]
+            if any(len(b) != 4 for b in blocks) or len(blocks) > BZIP2_BLOCKS_MAX:
+                return
+            self.blocks, self._size = blocks, int(saved["size"])
+            self._offsets = [b[3] for b in blocks]
+            self.members, self.trailing = int(saved["members"]), int(saved["trailing"])
+            self.reused = True
+        except (OSError, ValueError, KeyError, TypeError):
+            self.blocks = None          # an index from another version, or damaged: built again
+
+    def _save(self) -> None:
+        import json
+
+        if self.index_path is None or self.blocks is None:
+            return
+        try:
+            self.index_path.parent.mkdir(parents=True, exist_ok=True)
+            self.index_path.write_text(json.dumps({"version": 1, "packed": self.packed, "size": self._size,
+                                                   "members": self.members, "trailing": self.trailing,
+                                                   "blocks": self.blocks}), encoding="utf-8")
+        except OSError:
+            pass                        # an index that cannot be saved costs only time
+
+    def _bytes(self, start: int, count: int) -> bytes:
+        with self.lock:
+            self.fh.seek(start)
+            return self.fh.read(count)
+
+    def _block(self, start: int, end: int, level: int) -> bytes | None:
+        """The data of the block whose bits are [start, end), decoded as a stream of its own; None when those bits
+        are not one whole block (`end` was not a block's end)."""
+        first, last = start // 8, -(-end // 8)
+        if last - first > BZIP2_BLOCK_MAX:
+            return None
+        raw = self._bytes(first, last - first)
+        bits = (end - start)
+        value = int.from_bytes(raw, "big") >> (len(raw) * 8 - (start % 8) - bits)
+        value &= (1 << bits) - 1
+        padded = -(-bits // 8)
+        body = (value << (padded * 8 - bits)).to_bytes(padded, "big")
+        engine = bz2.BZ2Decompressor()
+        parts = []
+        try:
+            piece = engine.decompress(b"BZh" + bytes([0x30 + level]) + body)
+            while piece:                # the block's output comes a buffer at a time: asked for until none is left
+                parts.append(piece)
+                piece = engine.decompress(b"")
+        except (OSError, EOFError, ValueError):
+            return None
+        return b"".join(parts) or None  # nothing out: the bits ended inside the block
+
+    def _build(self) -> None:
+        """Find every block: the magics' offsets from one scan of the compressed bytes, then each block decoded for
+        its size (several at once). A magic that is not a block's start (those 48 bits can occur in a block's data)
+        makes its block fail to decode, and the walk then tries the next magic as that block's end instead."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        starts, ends = [], []
+        step, overlap = 8 << 20, 8
+        at = 0
+        while at < self.packed:
+            piece = self._bytes(max(0, at - overlap), step + overlap)
+            base = max(0, at - overlap) * 8
+            starts.extend(_magic_offsets(piece, base, BLOCK_MAGIC))
+            ends.extend(_magic_offsets(piece, base, END_MAGIC))
+            at += step
+        starts, ends = sorted(set(starts)), sorted(set(ends))
+        marks = sorted({*starts, *ends})
+        if len(marks) > BZIP2_BLOCKS_MAX:
+            raise ArchiveError("more bzip2 blocks than cdexp indexes")
+        is_start, is_end = set(starts), set(ends)
+        after = {m: marks[i + 1] if i + 1 < len(marks) else None for i, m in enumerate(marks)}
+        blocks: list[tuple[int, int, int, int]] = []
+
+        def size_of(job):
+            start, end, level = job
+            data = self._block(start, end, level)
+            return None if data is None else len(data)
+
+        bit, total, members = 0, 0, 0
+        workers = min(8, os.cpu_count() or 1)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            while bit + 32 <= self.packed * 8:
+                head = self._bytes(bit // 8, 4)
+                if bit % 8 or head[:3] != b"BZh" or not 0x31 <= head[3] <= 0x39:
+                    break                               # not a stream: what is left is trailing data
+                level = head[3] - 0x30
+                bit += 32
+                members += 1
+                # this stream's blocks, each taken to end at the next magic; sized together
+                run, cursor = [], bit
+                while cursor in is_start and after[cursor] is not None:
+                    run.append((cursor, after[cursor], level))
+                    cursor = after[cursor]
+                found = list(pool.map(size_of, run))
+                cursor = bit
+                for (start, end, _), size in zip(run, found):
+                    if start != cursor:
+                        break                           # an earlier block took a later magic as its end
+                    while size is None:                 # `end` was inside the block: try the magics after it
+                        end = after.get(end)
+                        if end is None:
+                            raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
+                        size = size_of((start, end, level))
+                    blocks.append((start, end, level, total))
+                    total += size
+                    cursor = end
+                while cursor in is_start:               # blocks after one whose end was moved: one at a time
+                    end, size = after[cursor], None
+                    while end is not None and size is None:
+                        size = size_of((cursor, end, level))
+                        if size is None:
+                            end = after.get(end)
+                    if size is None:
+                        raise ArchiveError("corrupt compressed data: a bzip2 block does not decode")
+                    blocks.append((cursor, end, level, total))
+                    total += size
+                    cursor = end
+                if cursor not in is_end:
+                    raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short or has no end")
+                bit = -(-(cursor + 48 + 32) // 8) * 8   # the end magic, the stream's CRC, to the next whole byte
+                if len(blocks) > BZIP2_BLOCKS_MAX:
+                    raise ArchiveError("more bzip2 blocks than cdexp indexes")
+        if members == 0:
+            raise ArchiveError("corrupt compressed data: not a bzip2 stream")
+        self.blocks, self._size = blocks, total
+        self._offsets = [b[3] for b in blocks]
+        self.members, self.trailing = members, max(0, self.packed - bit // 8)
+        self._save()
+
+    def _index(self) -> list:
+        if self.blocks is None:
+            self._build()
+        return self.blocks
+
+    @property
+    def size(self) -> int:
+        self._index()
+        return self._size
+
+    def listed(self) -> None:
+        self._index()
+
+    # -- reading ------------------------------------------------------------------------------------------------
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.size if whence == io.SEEK_END else None, offset, whence)
+        return self.pos
+
+    def _data(self, number: int) -> bytes:
+        data = self._decoded.get(number)
+        if data is not None:
+            self._decoded.move_to_end(number)
+            return data
+        start, end, level, _ = self.blocks[number]
+        data = self._block(start, end, level)
+        if data is None:
+            raise ArchiveError("corrupt compressed data: a bzip2 block no longer decodes")
+        self._decoded[number] = data
+        while len(self._decoded) > BZIP2_KEEP:
+            self._decoded.popitem(last=False)
+        return data
+
+    def read(self, n=-1):
+        from bisect import bisect_right
+
+        blocks = self._index()
+        if n is None or n < 0:
+            n = max(0, self._size - self.pos)
+        out = []
+        want = min(n, max(0, self._size - self.pos))
+        while want > 0:
+            number = bisect_right(self._offsets, self.pos) - 1
+            data = self._data(number)
+            inside = self.pos - blocks[number][3]
+            piece = data[inside:inside + want]
+            if not piece:
+                break
+            out.append(piece)
+            self.pos += len(piece)
+            want -= len(piece)
+        return b"".join(out)
 
     def readinto(self, buffer):
         data = self.read(len(buffer))
