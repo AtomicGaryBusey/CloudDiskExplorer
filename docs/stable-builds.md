@@ -138,7 +138,7 @@ and the MCP repository's `docs/deployment.md`, both tags verified first:
 |---|---|---|
 | Windows 11 x64 | 2026-12-04 | `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registered at local scope by the owner's choice; `cdexp_server_info` and `cdexp_list_disks` answered over stdio, showing both commits and the MCP tag. The check from a reconnected session is still to do |
 | Windows 11 ARM64 | 2026-12-04 | `doctor` 17 ok, 4 missing as meant, 3 not on this platform; registration moved off the test checkouts; `cdexp_server_info`, `cdexp_list_disks` and an export of two files answered over stdio. The check from a reconnected session is still to do |
-| Linux ARM64 | 2026-12-04 | both stable checkouts built, `doctor` 22 ok, 2 missing as meant, registration moved; the `cdexp_server_info` check waits for the session to reconnect |
+| Linux ARM64 | 2026-12-04 | `doctor` 22 ok, 2 missing as meant (the AWS and Google Cloud CLIs); registered at local scope by the owner's choice; from the reconnected session `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers. The reconnect did not end the old server's processes on Linux: they were stopped by hand afterwards |
 | macOS | not yet | the owner's own registration moves with the owner's approval |
 
 **Open at this build, known when it was named** (the owner's decision of 2026-12-04: a stable build is a tested
