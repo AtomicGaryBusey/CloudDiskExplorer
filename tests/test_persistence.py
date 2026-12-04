@@ -899,3 +899,18 @@ def test_a_wide_array_reached_at_many_depths_is_bounded_work_and_the_next_record
     flat = ["$null", {"NS.objects": [U(2)] * (P.MAX_ARCHIVE_WORK + 10)}, "x"]
     with pytest.raises(ValueError, match=f"more than {P.MAX_ARCHIVE_WORK} references to follow"):
         P.unarchive(plistlib.dumps({"$objects": flat, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))
+
+
+def test_members_that_are_not_records_count_toward_the_stores_bound():
+    """The commit security review: a member that resolved to something else was never counted, and one written in
+    place had no reference to count, so the minimum of work each record gets was handed out without bound."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)},
+               {"NS.objects": [U(3 + n) for n in range(P.MAX_BTM_RECORDS + 5)] + [{"type": 9}, "in place"]}]
+    objects += ["not a record"] * (P.MAX_BTM_RECORDS - 1) + [{"type": 2, "identifier": U(0)}] + ["x"] * 5
+    notes: list = []
+    kept = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
+    assert [r["type"] for r in kept] == [2]                 # the one record among the first MAX_BTM_RECORDS members
+    assert any(n.startswith(f"{P.MAX_BTM_RECORDS - 1 + 2} member(s) of the store's records are not records")
+               for n in notes)
+    assert any(n.startswith("5 more different record(s) NOT GIVEN") for n in notes)

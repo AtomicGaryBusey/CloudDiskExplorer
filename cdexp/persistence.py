@@ -414,22 +414,29 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
 
     seen: set = set()       # records already given: an archive can name one record any number of times
     repeats = left_out = 0
+    not_records = 0
     for member in members:
-        key = member.data if isinstance(member, plistlib.UID) else None
-        if key is not None and key in seen:
+        if not isinstance(member, plistlib.UID):
+            not_records += 1    # macOS archives a record by reference: a member written in place is not one
+            continue
+        key = member.data
+        if key in seen:
             repeats += 1    # the same record again: counted, so padding with one record hides no other
             continue
         if len(seen) >= MAX_BTM_RECORDS:
             left_out += 1
             continue
+        # Counted before it is resolved, whatever it turns out to be: the minimum of work below is handed out to
+        # MAX_BTM_RECORDS members at most (the commit security review: members that were no records were never
+        # counted, so the minimum had no bound).
+        seen.add(key)
         # Each record is resolved by itself, with at least MIN_RECORD_WORK references to follow whatever the
         # records before it used: one record cannot use up what the next needs to be shown at all.
         work[0] = max(work[0], MIN_RECORD_WORK)
         r = get(member)
         if not isinstance(r, dict):
+            not_records += 1
             continue
-        if key is not None:
-            seen.add(key)
         url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
         path = url[len("file://"):] if url and url.startswith("file://") else None
         args = r.get("programArguments")
@@ -448,6 +455,9 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             # each item against the budget, as every other field (the commit security review of 0185255d: items,
             # url and path were given outside it, and a record without text cost nothing)
             "items": _items(r.get("items"), _text, budget), "uuid": _text(r.get("uuid"))})
+    if not_records and notes is not None:
+        notes.append(f"{not_records} member(s) of the store's records are not records (not a dictionary, or not "
+                     f"archived by reference): not given")
     if repeats and notes is not None:
         notes.append(f"{repeats} record(s) are one already given, named again by the store: each is given once")
     if left_out and notes is not None:
