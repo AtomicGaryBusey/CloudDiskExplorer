@@ -129,6 +129,11 @@ def test_the_command_reads_a_deleted_account_folder(tmp_path, monkeypatch):
     assert cloud["state"] == "older copy" and cloud["doc_id"] == "0Bz0ye6gXtiZaVl8yVU5mWHlGbWc"
     assert any("deleted, read where their data still is" in n for n in result.notes)
     assert any("only its -wal is read" in n for n in result.notes)
+    # every event of the folder, the log's and the databases', goes through the lost-ino match (round r1204)
+    seen = []
+    monkeypatch.setattr(gdrive, "match_lost_inos", lambda events: seen.append({e.get("source") for e in events}))
+    list(ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert seen and {"sync_log.log", "snapshot.db"} <= seen[0]
 
 
 def test_the_api_and_cli_take_it():
@@ -189,3 +194,28 @@ def test_a_drive_for_desktop_folder_is_named_as_not_read(tmp_path):
     assert "Drive for desktop (DriveFS) is not read, and its folder is here: /Users/u/AppData/Local/Google/DriveFS" \
         in result.notes and result.summary["drivefs_folders"] == 1
     assert not any("DriveFS" in n for n in run(False).notes)
+
+
+def test_a_deleted_local_entry_with_its_ino_lost_is_matched_by_content():
+    """The MCP server's round r1204, ask 1 (the Data Leakage PC's 1@vss1, happy_holiday.jpg): a deleted local_entry
+    record whose rowid was written over has no ino; the one file with its name, checksum and size elsewhere gives
+    it, and the doc_id logged for that file, said as matched. Two such files: not matched, and said."""
+    from cdexp import gdrive
+
+    lost = {"event": "local entry", "name": "happy_holiday.jpg", "ino": None, "checksum": "0C77D6A2", "size": 440517,
+            "state": "deleted", "note": None}
+    log_local = {"event": "snapshot: local entry", "name": "happy_holiday.jpg", "ino": 4503599627374809,
+                 "checksum": "0c77d6a2", "size": 440517}
+    log_change = {"event": "download change_acl", "name": "happy_holiday.jpg", "ino": 4503599627374809,
+                  "doc_id": "0Bz0ye6gXtiZaakx6d3R3c0JmM1U"}
+    events = [lost, log_local, log_change]
+    gdrive.match_lost_inos(events)
+    assert (lost["ino"], lost["doc_id"]) == (4503599627374809, "0Bz0ye6gXtiZaakx6d3R3c0JmM1U")
+    assert lost["note"].startswith("ino and doc_id matched, not read")
+    twice = dict(lost, ino=None, doc_id=None, note=None)
+    other = dict(log_local, ino=1125899906846942)
+    gdrive.match_lost_inos([twice, log_local, other])
+    assert twice["ino"] is None and "2 files have its name, checksum and size: not matched" in twice["note"]
+    kept = dict(log_local)                                   # a row with its own ino is left as it is
+    gdrive.match_lost_inos([kept, other])
+    assert kept["ino"] == 4503599627374809 and "note" not in kept

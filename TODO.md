@@ -520,7 +520,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
 - **The MCP server's eval round r1204 (2026-12-03, 18 runs, MCP 85bae39 on cdexp d5e4b5e4; asked 98.1%, 0 leaks, 0
   invented facts; evidence in the server's private eval data, scores/r1204/score-r1204.md section 4b).** `launched` was
-  used in 4 runs and `lifecycle_reason` in every Windows 10 run; no NetHood friction. Asks, by runs: 1. google-drive:
+  used in 4 runs and `lifecycle_reason` in every Windows 10 run; no NetHood friction. Asks, by runs: 1. (done 2026-12-03: matched by name, checksum and size; the record's header is local_entry's
+  five columns, not cloud_entry's) google-drive:
   on the DL PC's 1@vss1, happy_holiday.jpg's deleted cloud_entry record has its first bytes overwritten and is given
   only as a deleted local entry with no doc ID: read a record as cloud_entry where its payload fits that table.
   2. (done 2026-12-03: queued_detail; burn 4's folders were new files 74756-8 and others, renamed in at 20:41 and

@@ -7649,6 +7649,7 @@ def run_google_drive(session, opts, log) -> Result:
                         data = read(files.get(name, (None, False))[0])
                         wal = read(files.get(name + "-wal", (None, False))[0])
                         events += list(gdrive.database_rows(name, data, wal, notes))
+                gdrive.match_lost_inos(events)
             except Exception as exc:
                 problems.append(f"{cli._printable(folder)}: {cli._printable(str(exc))[:300]}")
                 continue

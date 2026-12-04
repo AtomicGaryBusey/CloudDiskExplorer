@@ -172,3 +172,37 @@ def database_rows(name: str, data: bytes | None, wal: bytes | None, notes: list)
             if key in SECRET_KEYS:
                 value = f"(not shown: {len(str(value or ''))} characters the client keeps its credentials or switches in)"
             yield {**base, "event": "setting", "name": key, "value": value}
+
+
+def match_lost_inos(events: list) -> None:
+    """A deleted local_entry record whose rowid (its inode_number) is lost, the bytes before its header written over:
+    given the ino of the other rows (the log's, or the databases') with the same name, checksum and size, where
+    exactly one ino has them, and the doc_id logged for that ino; said in its note as a match, not a reading. (The
+    MCP server's round r1204, ask 1: on the Data Leakage PC's 1@vss1, happy_holiday.jpg's deleted record read as a
+    local entry with no ino and no doc ID; its header is local_entry's five columns, so it is not a cloud_entry
+    record, and the log names its file, 4313-16, and doc ID.)"""
+    by_content: dict = {}
+    doc_of: dict = {}
+    for e in events:
+        ino = e.get("ino")
+        if ino is None:
+            continue
+        if e.get("doc_id"):
+            doc_of.setdefault(ino, e["doc_id"])
+        if e.get("name") and e.get("checksum") and e.get("size") is not None:
+            by_content.setdefault((e["name"], str(e["checksum"]).lower(), e["size"]), set()).add(ino)
+    for e in events:
+        if e.get("event") != "local entry" or e.get("ino") is not None or not e.get("checksum"):
+            continue
+        inos = by_content.get((e.get("name"), str(e["checksum"]).lower(), e.get("size")), set())
+        if len(inos) != 1:
+            if len(inos) > 1:
+                e["note"] = "; ".join(filter(None, [e.get("note"), f"its ino is lost; {len(inos)} files have its "
+                                                                     f"name, checksum and size: not matched"]))
+            continue
+        ino = next(iter(inos))
+        e["ino"], e["doc_id"] = ino, e.get("doc_id") or doc_of.get(ino)
+        e["note"] = "; ".join(filter(None, [e.get("note"), "ino" + (" and doc_id" if e["doc_id"] else "")
+                                            + " matched, not read: its own ino (the record's rowid) is lost, and the "
+                                              "one file with its name, checksum and size elsewhere in these rows "
+                                              "has them"]))

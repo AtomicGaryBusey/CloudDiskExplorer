@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `google-drive`: a deleted local entry whose ino (its rowid) is lost gets the ino and doc ID of the one file with
+  its name, checksum and size, said as matched (the DL PC's happy_holiday.jpg on 1@vss1).
 - `burns`: `queued_detail`, each queued file's deletion time, file (segment and sequence) and whether a folder: a
   name used again by another file is told apart (on the DL PC, burn 4's folders, not their namesakes of 19:46).
 - `evtx`'s Defender decoding checked on a real log (the Africa DFIR CTF 2021 Windows 10 image): it now says what

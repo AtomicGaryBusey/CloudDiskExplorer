@@ -2966,6 +2966,9 @@ One row per event or database row: `user`, `folder`, `source`, `time`, `event`, 
 The databases are read without SQLite, from their pages and their `-wal` file's frames (`sqlitecarve.py`):
 `state` is `live`, an `older copy` (in an earlier version of its page, which the log holds), or `deleted` (carved
 from a page's free space, or in a page no table reaches any more), and `where` names the page or frame. A deleted
+`local entry` whose rowid (its `ino`) is lost, the bytes before its header written over, is given the `ino` of the
+one file with its name, checksum and size elsewhere in these rows, and that file's logged `doc_id`, its `note` saying
+they are matched, not read (on the Data Leakage PC's 1@vss1, `happy_holiday.jpg`: 4313-16 and its doc ID). A deleted
 row whose cell began with a small rowid has lost its record header (SQLite writes a 4-byte free-block header over a
 freed cell's start) and is not found; one with a large rowid, as Drive's file IDs are, keeps it. A deleted row of a
 table of about 60 columns or more (a record header over 127 bytes) is not looked for. On NTFS, `ino` is
