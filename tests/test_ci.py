@@ -81,3 +81,38 @@ def test_each_suite_part_keeps_its_test_times(tmp_path, monkeypatch):
     assert all("--durations=30" in c and "--durations-min=1.0" in c for c in commands)
     assert [next(a for a in c if a.startswith("--junitxml=")) for c in commands] == [
         f"--junitxml={tmp_path / 'suite-1.xml'}", f"--junitxml={tmp_path / 'suite-2.xml'}"]
+
+
+def test_the_sweep_runs_one_whole_sweep_per_size_at_once(tmp_path, monkeypatch):
+    """The owner's choice (2026-12-03): the sweep's two window sizes as two whole sweeps at once, each with its own
+    output folder (and, inside sweep.py, its own disks, GUI server, config and cache); the counts summed, the run
+    failed if either fails. CDEXP_SWEEP_SERIAL=1 runs them one after the other."""
+    import threading
+    import time
+
+    running, peak, commands = [0], [0], []
+    lock = threading.Lock()
+
+    def step(command, log, watch=False):
+        command = [str(c) for c in command]
+        commands.append(command)
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        time.sleep(0.3)
+        with lock:
+            running[0] -= 1
+        size = command[command.index("--sizes") + 1]
+        passed = 228 if size == "1400x900" else 227
+        log.write_text(f"\n{passed} of 229 checks passed; sheets in x\n", encoding="utf-8")
+        return {"exit": 0 if passed == 229 else 1, "seconds": 0.3}
+    monkeypatch.setattr(ci, "step", step)
+    found = ci.run_sweep(tmp_path)
+    assert peak[0] == 2 and sorted(c[c.index("--sizes") + 1] for c in commands) == ["1100x750", "1400x900"]
+    assert all(c[c.index("--out") + 1].endswith(c[c.index("--sizes") + 1]) for c in commands)   # an own folder each
+    assert (found["passed"], found["checks"], found["ok"], found["exit"]) == (455, 458, False, 1)
+    assert set(found["sizes"]) == {"1400x900", "1100x750"}
+    peak[0] = 0
+    monkeypatch.setenv("CDEXP_SWEEP_SERIAL", "1")
+    ci.run_sweep(tmp_path)
+    assert peak[0] == 1                                                 # one after the other

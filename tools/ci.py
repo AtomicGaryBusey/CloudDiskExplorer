@@ -163,15 +163,43 @@ def run_validation(run: Path, runs: Path) -> dict:
     return result
 
 
+SWEEP_SIZES = ("1400x900", "1100x750")
+
+
 def run_sweep(run: Path) -> dict:
-    result = step([PYTHON, "tests/gui/sweep.py", "--out", run / "sweep"], run / "sweep.log")
-    text = (run / "sweep.log").read_text(encoding="utf-8", errors="replace")
-    found = re.findall(r"(\d+) of (\d+) checks passed", text)
-    if found:
-        result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])
-    remove_tree(run / "sweep" / "shots")     # the sheets show every shot, smaller
-    result["ok"] = result["exit"] == 0 and bool(found) and found[-1][0] == found[-1][1]
-    return result
+    """The GUI sweep, one whole sweep per window size, both at once (the owner's choice, 2026-12-03: the sweep was 37%
+    of a whole run, its sizes one after the other). Each sweep has its own test disks, GUI server, configuration,
+    cache and output folder (sweep.py makes them), so they share nothing; the checks are the same. CDEXP_SWEEP_SERIAL=1
+    runs them one after the other, for a machine short of memory."""
+    import os
+
+    def one(size: str) -> dict:
+        log = run / f"sweep-{size}.log"
+        result = step([PYTHON, "tests/gui/sweep.py", "--sizes", size, "--out", run / "sweep" / size], log)
+        found = re.findall(r"(\d+) of (\d+) checks passed", log.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])
+        remove_tree(run / "sweep" / size / "shots")     # the sheets show every shot, smaller
+        result["ok"] = result["exit"] == 0 and bool(found) and found[-1][0] == found[-1][1]
+        return result
+
+    started = time.time()
+    if os.environ.get("CDEXP_SWEEP_SERIAL") == "1":
+        sizes = {size: one(size) for size in SWEEP_SIZES}
+    else:
+        results: dict = {}
+        threads = [threading.Thread(target=lambda size=size: results.__setitem__(size, one(size))) for size in SWEEP_SIZES]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        sizes = {size: results.get(size, {"exit": None, "ok": False}) for size in SWEEP_SIZES}
+    exits = [r.get("exit") for r in sizes.values()]
+    return {"exit": next((1 if e is None else e for e in exits if e != 0), 0),
+            "seconds": round(time.time() - started, 1),
+            "passed": sum(r.get("passed", 0) for r in sizes.values()),
+            "checks": sum(r.get("checks", 0) for r in sizes.values()),
+            "ok": all(r.get("ok") for r in sizes.values()), "sizes": sizes}
 
 
 def run(runs: Path, skip: set[str], keep: int) -> int:
