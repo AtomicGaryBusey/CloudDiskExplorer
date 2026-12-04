@@ -94,9 +94,12 @@ wanted anyway.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 
-## Decisions for the owner
+## The owner's decisions (2026-12-04)
 
-- Windows signing: Azure Artifact Signing (recommended), a certificate, or unsigned at first.
-- Attestation: route 1 now (recommended); whether the repository will become public (route 2's cost depends on it).
-- The macOS package's form: a `.pkg` (recommended: it can put `cdexp` on the PATH) or a drag-to-install `.app`.
-- Linux: a `.tar.gz` (recommended) or distribution packages too.
+- **Windows signing:** Azure Artifact Signing. The owner checks eligibility and passes its identity check.
+- **Attestation:** route 1 now, verified tags with the release key; real attestations are revisited if the repository
+  becomes public. The owner adds `release/release-key.pub` to their GitHub account as a *signing* key (Settings >
+  SSH and GPG keys > New SSH key > Key type "Signing Key"; fingerprint
+  `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU`), as docs/releasing.md describes.
+- **macOS:** a `.pkg` installer, signed and notarized with the owner's Developer ID.
+- **Linux:** a `.tar.gz`.
