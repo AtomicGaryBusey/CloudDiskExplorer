@@ -2051,12 +2051,12 @@ class Handler(BaseHTTPRequestHandler):
         """One request, its headers whole within HEADER_SECONDS of the connection waiting for them: before they are,
         nothing has been checked (not the Host, not the token), so a connection that sent part of a request, a byte
         now and then, or nothing at all, held a thread for as long as it liked. The server's watch closes it at the
-        deadline, counted from here and not from its last byte. A connection that has shown the token before may
-        wait KEEPALIVE_SECONDS for its next request (a client keeping its connection). Once the headers are read
-        (parse_request), each socket operation of the request has REQUEST_SECONDS: a long download goes on, and a
-        client that stops reading does not hold it for ever."""
+        deadline, counted from here and not from its last byte. (The server answers in HTTP/1.0: a connection
+        carries one request, so none waits here between two.) Once the headers are read (parse_request), each
+        socket operation of the request has REQUEST_SECONDS: a long download goes on, and a client that stops
+        reading does not hold it for ever."""
         watch = getattr(self.server, "watch", None)
-        wait = KEEPALIVE_SECONDS if getattr(self, "_shown_token", False) else HEADER_SECONDS
+        wait = HEADER_SECONDS
         try:
             self.connection.settimeout(wait)
         except OSError:
@@ -2255,8 +2255,6 @@ class Handler(BaseHTTPRequestHandler):
         # The only API requests without the header are the two download routes carrying a single-use
         # ticket (checked in _download and _result_download). The session token is never read from a URL.
         public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
-        if not public and self._token_ok():
-            self._shown_token = True        # this connection may keep waiting between its requests
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
         self._request_body = {}
@@ -2826,7 +2824,6 @@ def _js_exact(value):
 
 
 HEADER_SECONDS = 10         # a request's headers must arrive whole within this, or the connection is closed
-KEEPALIVE_SECONDS = 120     # a connection that has shown the token may wait this long for its next request
 REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
 MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
 

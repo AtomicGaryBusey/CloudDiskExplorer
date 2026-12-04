@@ -551,10 +551,11 @@ def test_connections_past_the_cap_are_closed_at_once(monkeypatch, tmp_path):
 def test_the_servers_limits_are_the_documented_ones():
     from cdexp.gui import server as gui
 
-    assert (gui.HEADER_SECONDS, gui.KEEPALIVE_SECONDS, gui.REQUEST_SECONDS, gui.MAX_CONNECTIONS) == (10, 120, 600, 64)
+    assert (gui.HEADER_SECONDS, gui.REQUEST_SECONDS, gui.MAX_CONNECTIONS) == (10, 600, 64)
     policy = (Path(__file__).resolve().parent.parent / "SECURITY.md").read_text(encoding="utf-8")
-    assert "within 10 seconds of the server beginning to wait" in policy and "may wait 120 seconds" in policy
+    assert "within 10 seconds of the server beginning to wait" in policy
     assert "each socket operation has 600 seconds. At most 64 connections" in policy
+    assert gui.Handler.protocol_version == "HTTP/1.0"      # one request a connection: nothing waits between two
 
 
 def test_headers_sent_a_byte_at_a_time_meet_the_same_deadline(monkeypatch, tmp_path):
@@ -581,24 +582,4 @@ def test_headers_sent_a_byte_at_a_time_meet_the_same_deadline(monkeypatch, tmp_p
         assert _info(httpd, app) == 200
     finally:
         client.close()
-        _stop(httpd, app, worker)
-
-
-def test_a_connection_that_showed_the_token_may_wait_for_its_next_request(monkeypatch, tmp_path):
-    """A client keeping its connection between requests is not cut at the header deadline once it has shown the
-    token: it has KEEPALIVE_SECONDS. One that never showed it has only HEADER_SECONDS."""
-    import http.client
-    import time
-
-    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=1)
-    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=10)
-    try:
-        conn.request("GET", "/api/info", headers={"X-Cdexp-Token": app.token})
-        assert conn.getresponse().read() and True
-        time.sleep(2)                                       # twice the header deadline, idle
-        conn.request("GET", "/api/info", headers={"X-Cdexp-Token": app.token})
-        assert conn.getresponse().status == 200             # the same connection, still served
-        assert gui.KEEPALIVE_SECONDS == 120
-    finally:
-        conn.close()
         _stop(httpd, app, worker)
