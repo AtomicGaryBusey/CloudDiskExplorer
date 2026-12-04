@@ -706,3 +706,53 @@ def test_prefetch_list_names_the_programs_and_reads_no_file(tmp_path, monkeypatc
         analysis.Analyses._options("prefetch", {"run_counts": True})
     with pytest.raises(SystemExit, match="--run-counts adds"):
         cli.cmd_prefetch(cli.build_parser().parse_args(["prefetch", "disk", "--run-counts"]))
+
+
+def test_launched_joins_the_sources_by_program(monkeypatch):
+    """The MCP server's round r1203, ask 6: one row per program across Prefetch, UserAssist, BAM, the Shimcache,
+    Amcache and jump lists. Joined by file name cut at 29 characters (Prefetch's cut); the Shimcache and Amcache
+    alone are not a run; jump lists are rows of their own."""
+    def ex(source, path, time=None, run_count=None, user=None):
+        return {"source": source, "path": path, "time": time, "run_count": run_count, "user": user}
+    long_exe = "AVeryLongProgramNameIndeed12345.exe"                      # 35 characters: Prefetch keeps 29
+    execution = [ex("userassist", "{6D809377-6AF0-444B-8957-A3773F02200E}\\Eraser\\Eraser.exe",
+                    "2015-03-25T15:10:00.0000000Z", 3, "informant"),
+                 ex("bam", "\\Device\\HarddiskVolume2\\Program Files\\Eraser\\Eraser.exe", "2015-03-25T15:12:00.0000000Z",
+                    user="S-1-5-21-1-2-3-1000"),
+                 ex("shimcache", "C:\\Tools\\seen.exe", "2010-01-01T00:00:00.0000000Z"),
+                 ex("amcache", "c:\\tools\\SEEN.EXE"),
+                 ex("userassist", "Microsoft.Windows.Explorer", "2015-03-25T09:00:00.0000000Z", 9),   # not an .exe
+                 ex("userassist", f"C:\\Apps\\{long_exe}", "2015-03-20T00:00:00.0000000Z", 1),
+                 ex("shimcache", "\\??\\C:\\Program Files\\CCleaner\\CCleaner64.exe", "2014-01-01T00:00:00.0000000Z")]
+    prefetch = [{"executable": "ERASER.EXE", "run_count": 2, "last_run": "2015-03-25T15:14:00.0000000Z",
+                 "file_created": "2015-03-24T10:00:00.0000000Z"},
+                {"executable": "ERASER.EXE", "run_count": 1, "last_run": "2015-03-01T00:00:00.0000000Z",
+                 "file_created": "2015-03-01T00:00:00.0000000Z"},                # a second prefetch file: summed
+                {"executable": long_exe.upper()[:29], "run_count": 4, "last_run": None, "file_created": None}]
+    jumps = [{"application": "Notepad (64-bit)", "app_id": "9b9cdc69c1c24e2b", "user": "informant",
+              "last_access": "2015-03-23T00:00:00.0000000Z"},
+             # an AppID computed from an executable's path: joined to that program (as on the DL PC's CCleaner64)
+             {"application": "CCleaner (64-bit) (computed from {6D809377-6AF0-444B-8957-A3773F02200E}\\CCleaner\\"
+                             "CCleaner64.exe)", "app_id": "x", "user": "informant", "last_access": None}]
+    monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=execution, notes=[]))
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+    monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=jumps))
+    result = ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    rows = {r["program"]: r for r in result.rows}
+    eraser = rows["Eraser.exe"]
+    assert (eraser["ran"], eraser["last_run"], eraser["last_run_from"]) == ("yes", "2015-03-25T15:14:00.0000000Z", "prefetch")
+    assert (eraser["prefetch_runs"], eraser["prefetch_files"], eraser["prefetch_first"]) == (3, 2, "2015-03-01T00:00:00.0000000Z")
+    assert (eraser["userassist_runs"], eraser["bam_last"]) == (3, "2015-03-25T15:12:00.0000000Z")
+    assert eraser["sources"] == "bam prefetch userassist" and eraser["users"] == "S-1-5-21-1-2-3-1000 | informant"
+    seen = rows["seen.exe"]
+    assert (seen["ran"], seen["shimcache"], seen["amcache"]) == ("not shown", 1, 1) and "not a run" in seen["note"]
+    joined = rows[long_exe]                                          # the whole name, joined to Prefetch's cut one
+    assert (joined["prefetch_runs"], joined["userassist_runs"]) == (4, 1)
+    notepad = rows["Notepad (64-bit)"]
+    assert notepad["sources"] == "jumplists" and notepad["ran"] == "yes" and "AppID" in notepad["note"]
+    assert list(rows)[0] == "Eraser.exe"                                          # latest first
+    cleaner = rows["CCleaner64.exe"]
+    assert (cleaner["ran"], cleaner["note"], cleaner["sources"]) == ("yes", None, "jumplists shimcache")
+    assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "1 entries" in cleaner["jump_list"]
+    assert not any(r["program"].startswith("CCleaner (64-bit)") for r in rows.values())     # not a row of its own
+    assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1}}

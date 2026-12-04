@@ -5909,6 +5909,178 @@ EXECUTION_COLUMNS = ["source", "path", "time", "time_is", "run_count", "focus_co
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
 
 
+LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
+                    "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "sources", "paths",
+                    "note"]
+MAX_LAUNCHED_PATHS = 8          # paths listed for one program
+
+
+def _program_key(path: str | None, cut: bool = False) -> tuple[str, str] | None:
+    """(key, name) of an executable's path, any separator: the file name upper-cased and cut at 29 characters, as a
+    prefetch file's name is; None where it is not an .exe. `cut`: a prefetch file's name, which at 29 characters has
+    lost its end, .EXE included."""
+    name = (path or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    if not name.lower().endswith(".exe") and not (cut and len(name) == 29):
+        return None
+    return name.upper()[:29], name
+
+
+def run_launched(session, opts, log) -> Result:
+    """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
+    user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
+    not a run), and jump lists (programs that opened files). The MCP server's round r1203, ask 6: an "ever launched"
+    summary, put together by hand from five analyses before. Executables are joined by file name, cut at 29
+    characters as Prefetch cuts them, so two programs of one name in different folders are one row (paths lists
+    them); jump lists name a program by its AppID, not its file, and are rows of their own."""
+    import types as _types
+
+    from .gui.analysis import KINDS
+
+    programs: dict = {}
+    notes: list = []
+    left_out = Counter()
+
+    def entry(key, name):
+        got = programs.get(key)
+        if got is None:
+            got = programs[key] = {"program": name, "sources": set(), "paths": [], "prefetch_runs": None,
+                                   "prefetch_files": 0, "prefetch_first": None, "prefetch_last": None,
+                                   "userassist_runs": None, "userassist_last": None, "bam_last": None,
+                                   "users": set(), "shimcache": 0, "amcache": 0, "jumplist": False}
+        if len(name) > len(got["program"]):
+            got["program"] = name            # the whole name, where Prefetch gave it cut
+        return got
+
+    def later(a, b):
+        return b if a is None or (b is not None and b > a) else a
+
+    def add_path(got, path):
+        if path and path not in got["paths"] and len(got["paths"]) < MAX_LAUNCHED_PATHS:
+            got["paths"].append(path)
+
+    log("reading execution evidence in the registry (UserAssist, Shimcache, Amcache, BAM)")
+    try:
+        execution = run_execution(session, _types.SimpleNamespace(**KINDS["execution"][1]), lambda m: None)
+        for row in execution.rows:
+            known = _program_key(row["path"])
+            if known is None:
+                left_out[row["source"]] += 1
+                continue
+            got = entry(*known)
+            got["sources"].add(row["source"])
+            add_path(got, row["path"])
+            if row["source"] == "userassist":
+                got["userassist_runs"] = (got["userassist_runs"] or 0) + (row["run_count"] or 0)
+                got["userassist_last"] = later(got["userassist_last"], row["time"])
+                if row["user"]:
+                    got["users"].add(row["user"])
+            elif row["source"] == "bam":
+                got["bam_last"] = later(got["bam_last"], row["time"])
+                if row["user"]:
+                    got["users"].add(row["user"])
+            elif row["source"] in ("shimcache", "amcache"):
+                got[row["source"]] += 1
+        notes.extend(f"execution: {n}" for n in execution.notes if "not found" in n or "not read" in n)
+    except SystemExit as exc:
+        notes.append(f"the registry's execution evidence not read: {exc}")
+    log("reading Prefetch's run counts")
+    try:
+        prefetch_opts = _types.SimpleNamespace(**{**KINDS["prefetch"][1], "list_only": True, "run_counts": True})
+        for row in run_prefetch(session, prefetch_opts, lambda m: None).rows:
+            known = _program_key(row["executable"], cut=True)
+            if known is None:
+                left_out["prefetch"] += 1
+                continue
+            got = entry(*known)
+            got["sources"].add("prefetch")
+            got["prefetch_files"] += 1
+            if row["run_count"] is not None:
+                got["prefetch_runs"] = (got["prefetch_runs"] or 0) + row["run_count"]
+            got["prefetch_last"] = later(got["prefetch_last"], row["last_run"])
+            if row["file_created"] and (got["prefetch_first"] is None or row["file_created"] < got["prefetch_first"]):
+                got["prefetch_first"] = row["file_created"]
+    except SystemExit as exc:
+        notes.append(f"Prefetch not read: {exc}")
+    log("reading jump lists")
+    apps: dict = {}
+    try:
+        for row in run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None).rows:
+            app = row.get("application") or "unknown AppID"
+            if app == "unknown AppID":
+                app = f"unknown AppID {row.get('app_id')}"
+            got = apps.setdefault(app, {"last": None, "entries": 0, "users": set()})
+            got["entries"] += 1
+            got["last"] = later(got["last"], row.get("last_access"))
+            if row.get("user"):
+                got["users"].add(row["user"])
+    except SystemExit as exc:
+        notes.append(f"jump lists not read: {exc}")
+
+    def rows():
+        made = []
+        for got in programs.values():
+            ran = bool(got["sources"] & {"prefetch", "userassist", "bam"})
+            last, came = None, None
+            for value, where in ((got["prefetch_last"], "prefetch"), (got["userassist_last"], "userassist"),
+                                 (got["bam_last"], "bam")):
+                if value is not None and (last is None or value > last):
+                    last, came = value, where
+            made.append({"program": got["program"], "ran": "yes" if ran else "not shown",
+                         "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
+                         "prefetch_files": got["prefetch_files"] or None, "prefetch_first": got["prefetch_first"],
+                         "userassist_runs": got["userassist_runs"], "bam_last": got["bam_last"],
+                         "users": " | ".join(sorted(got["users"])) or None, "shimcache": got["shimcache"] or None,
+                         "amcache": got["amcache"] or None, "sources": " ".join(sorted(got["sources"])),
+                         "paths": " | ".join(got["paths"]) or None,
+                         "jump_list": None,
+                         "note": None if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
+                                                  "a run"})
+        for app, got in apps.items():
+            # an AppID cdexp computed from an executable's path names that executable: joined to its row (the
+            # AppID is the hash of that path, so the match is exact, not by name alone)
+            computed = re.search(r"\(computed from (.+\.exe)\)$", app, re.IGNORECASE)
+            known = _program_key(computed.group(1)) if computed else None
+            row = next((r for r in made if known and _program_key(r["program"]) and
+                        _program_key(r["program"])[0] == known[0] and r["sources"] != "jumplists"), None)
+            if row is not None:
+                row["sources"] = " ".join(sorted(set(row["sources"].split()) | {"jumplists"}))
+                row["ran"] = "yes"
+                row["jump_list"] = f"{app}: {got['entries']} entries" + (
+                    f", last {got['last']}" if got["last"] else "")
+                if row["note"] and row["note"].startswith("only the Shimcache"):
+                    row["note"] = None
+                continue
+            made.append({"program": app, "ran": "yes", "last_run": got["last"], "last_run_from": "jumplists",
+                         "prefetch_runs": None, "prefetch_files": None, "prefetch_first": None,
+                         "userassist_runs": None, "bam_last": None, "users": " | ".join(sorted(got["users"])) or None,
+                         "shimcache": None, "amcache": None, "sources": "jumplists", "paths": None, "jump_list": None,
+                         "note": f"a jump list's program, named by its AppID ({got['entries']} entries): it opened "
+                                 f"files; not joined to an executable: its AppID was not computed from one's path"})
+        made.sort(key=lambda r: r["last_run"] or "", reverse=True)     # latest run first; none last
+        yield from made
+        result.summary.update(programs=len(programs), ran=sum(1 for r in made if r["ran"] == "yes"),
+                              jump_list_programs=len(apps), **({"left_out": dict(left_out)} if left_out else {}))
+        result.notes.append(
+            "one row per program: executables joined by file name (upper-cased and cut at 29 characters, as Prefetch "
+            "cuts it), so programs of one name in different folders are one row (paths lists up to "
+            f"{MAX_LAUNCHED_PATHS}); ran is yes where Prefetch, UserAssist or BAM records a run, or a jump list shows "
+            "the program opened files (a jump list whose AppID cdexp computed from an executable's path is joined to "
+            "it, in jump_list; the others are rows of their own); the Shimcache and Amcache list files Windows saw, which is not a run (on "
+            "Windows 8 and later the Shimcache's entries are not executions). last_run is the latest of Prefetch's "
+            "last run, UserAssist's and BAM's; prefetch_first is the earliest prefetch file's creation, as a rule "
+            "the first run Prefetch kept. Times are UTC. A program run and since cleared from all five leaves no "
+            "row: this is what they hold, not every program ever run"
+            + (f"; left out, not .exe files: {dict(left_out)} (shortcuts, folders, GUIDs in UserAssist)"
+               if left_out else ""))
+        result.notes.extend(notes)
+
+    result = Result("launched", [(c, c.replace("_", " ")) for c in LAUNCHED_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [LAUNCHED_COLUMNS] + [
+        [x[c] if x[c] is not None else "" for c in LAUNCHED_COLUMNS] for x in rows]), "json": _jsonl}
+    return result
+
+
 def run_execution(session, opts, log) -> Result:
     """Program execution evidence in the registry (execution.py): UserAssist from every NTUSER.DAT, the Shimcache
     from every SYSTEM hive (in its order), Amcache.hve's files, and the BAM and DAM of every SYSTEM hive; hives are read

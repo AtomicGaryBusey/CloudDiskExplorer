@@ -4264,6 +4264,16 @@ def cmd_hashsets(args):
         raise SystemExit(str(exc))
 
 
+def cmd_launched(args):
+    """Every program Windows recorded as run, one row each, across Prefetch, the registry and jump lists (see
+    ops.run_launched)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_launched(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_burns(args):
     """Disc burns that left staging files, with the cdrom driver's events (see ops.run_burns)."""
     from . import ops
@@ -7183,6 +7193,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("burns", cmd_burns, "disc burns that left staging files (DAT, FIL and POST#####.tmp, written "
                                          "and deleted), from the change journal, grouped into burns, with the cdrom "
                                          "driver's events (133, 113); the burn type is not inferred")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("launched", cmd_launched, "every program Windows recorded as run, one row each: Prefetch's run "
+                                               "counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) "
+                                               "and jump lists, joined by file name")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

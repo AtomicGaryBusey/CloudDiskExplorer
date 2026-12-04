@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `cdexp launched` (API analysis `launched`): every program Windows recorded as run, one row each, across
+  Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists; `ran` tells a run from a file Windows only saw.
 - `journal --lifecycles`: a recycled file that kept another name outside the bin (a hard link) says so in
   `deleted_as` (`but one name only`), naming it; only that one name was recycled.
 - GUI: a job finished before its start reply was written (a second or less) now opens its results; it was

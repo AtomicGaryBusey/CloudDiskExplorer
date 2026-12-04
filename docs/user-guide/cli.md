@@ -3945,6 +3945,28 @@ with run counts that match the prefetch files) and its XP Shimcache (74 entries,
 Windows' own registry API, at the same times except five programs that ran again between the two reads. DAM was not
 seen on a machine here (none is Modern Standby); it is read the same way.
 
+### launched
+
+```
+cdexp launched [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
+(UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
+29 characters as Prefetch cuts it, so programs of one name in different folders are one row (`paths` lists up to 8).
+Columns: `program`, `ran` (`yes` where Prefetch, UserAssist or BAM records a run, or a jump list shows the program
+opened files; `not shown` where only the Shimcache or Amcache has it: a file Windows saw, which is not a run),
+`last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
+its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
+Prefetch kept), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
+`paths`. A jump list names its program by an AppID: where cdexp computed that AppID from an executable's path, the jump
+list joins that executable's row (`jump_list`); the others are rows of their own, named as `jumplists` names them. Rows
+come latest run first. Times are UTC. A program run and since cleared from all of them leaves no row.
+
+On the CFReDS Data Leakage PC (Windows 7): 173 rows, among them `Eraser.exe` (Prefetch: 2 runs, the last at
+2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list) and `CCleaner.exe` (`not shown`:
+the Shimcache only).
+
 ### owner
 
 Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving
