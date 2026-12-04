@@ -546,7 +546,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read
   "no delete record"; lnk "not a shortcut" with no type; jump list duplicates; programs installed and removed
   between the shadow copy and the image. 12. well-known shell CLSIDs and a MAC vendor lookup. 13. pcap: the
-  names the summary counts as rows.
+  names the summary counts as rows (done 2026-12-03: they were rows already; summary.rows_by_kind and a note say which).
 - **The MCP server's eval round r1204 (2026-12-03, 18 runs, MCP 85bae39 on cdexp d5e4b5e4; asked 98.1%, 0 leaks, 0
   invented facts; evidence in the server's private eval data, scores/r1204/score-r1204.md section 4b).** `launched` was
   used in 4 runs and `lifecycle_reason` in every Windows 10 run; no NetHood friction. Asks, by runs: 1. (done 2026-12-03: matched by name, checksum and size; the record's header is local_entry's

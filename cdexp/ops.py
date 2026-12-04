@@ -1706,6 +1706,12 @@ def run_pcap(session, opts, log) -> Result:
     problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0,
                             "requests_with_bodies": 0}
     posted: list = []           # requests that carry a body (a form POST): named in a note
+    by_kind: Counter = Counter()    # the rows given, by kind (the MCP server's round r1205, item 13: the summary said
+    #                                 40 names, the rows showed 37 flows, and nothing said which rows the names were)
+
+    def counted(row: dict) -> dict:
+        by_kind[row["kind"]] += 1
+        return row
 
     def ns_text(ns):
         return cli._time_full(ns) if ns is not None else None
@@ -1844,12 +1850,12 @@ def run_pcap(session, opts, log) -> Result:
             for flow in sorted(capture.flows.values(), key=lambda f: (f.first is None, f.first or 0)):
                 side, why = sides(known, flow.a, flow.b, flow.a_mac, flow.b_mac)
                 marked += side is not None
-                yield {"local_side": side, "local_from": why, "file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
+                yield counted({"local_side": side, "local_from": why, "file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
                        "user_agents": "; ".join(flow.user_agents) or None, "http": None, "request": None,
-                       "status": None}
+                       "status": None})
             try:
                 exchanges = pcap.http_exchanges(capture)
             except Exception as exc:          # never at the cost of the capture's other rows
@@ -1865,13 +1871,13 @@ def run_pcap(session, opts, log) -> Result:
                     continue
                 (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
                 side, why = sides(known, src, dst)
-                yield {"local_side": side, "local_from": why, "file": path, "kind": kind, "first": ns_text(when), "last": None,
+                yield counted({"local_side": side, "local_from": why, "file": path, "kind": kind, "first": ns_text(when), "last": None,
                        "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
                        "destination_mac": None, "user_agents": agent, "http": None,
                        # an HTTP request's own METHOD path, in a column of its own (the cdexp MCP server's round 31)
-                       "request": detail if kind == "http request" else None, "status": None}
+                       "request": detail if kind == "http request" else None, "status": None})
             counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
             for when, client, server, host, line, agent, bodies in exchanges:
                 if bodies["request"].get("size") and len(posted) < 50:
@@ -1882,14 +1888,14 @@ def run_pcap(session, opts, log) -> Result:
                     bodies["request"].get("size"))
                 (src, _, sport), (dst, _, dport) = client.rpartition(":"), server.rpartition(":")
                 side, why = sides(known, src, dst)
-                yield {"local_side": side, "local_from": why, "file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
+                yield counted({"local_side": side, "local_from": why, "file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
                        "protocol": "TCP", "source": src, "source_port": int(sport), "destination": dst,
                        "destination_port": int(dport), "packets": None, "bytes": None, "name": host, "detail": line,
                        "source_mac": None, "destination_mac": None, "user_agents": agent,
                        "http": json.dumps(bodies, separators=(",", ":"), ensure_ascii=False),
                        "request": line.split(" -> ", 1)[0],
                        "status": (line.split(" -> ", 1) + [None])[1] if not line.endswith("(no response captured)")
-                       else None}
+                       else None})
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
             counts["flows_local"] = counts.get("flows_local", 0) + marked
             told.append(f"{marked} of {len(capture.flows)} conversations have an end that is this machine's"
@@ -1920,6 +1926,7 @@ def run_pcap(session, opts, log) -> Result:
                 told.append(f"names past the first {pcap.MAX_NAMES} not listed")
             problems.append(f"{cli._printable(path)}: " + "; ".join(told + capture.problems))
         result.summary.update(counts)
+        result.summary["rows_by_kind"] = dict(sorted(by_kind.items()))
         if len(found) > MAX_PCAP_FILES:
             problems.append(f"more than {MAX_PCAP_FILES} capture files: the first {MAX_PCAP_FILES} by path read")
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
@@ -1934,6 +1941,11 @@ def run_pcap(session, opts, log) -> Result:
                             f"this volume's Windows recorded for an adapter (current, or an earlier lease: an address "
                             f"can have been another machine's at another time). It is never guessed from which address "
                             f"is busiest: a capture can hold only other machines' traffic")
+        if by_kind:
+            result.notes.append("rows by kind: " + ", ".join(f"{n} {kind}" for kind, n in sorted(by_kind.items()))
+                                + "; the names are the rows of every kind but flow and http exchange"
+                                + (f", less {counts['requests_in_exchanges']} http request(s) kept in their exchange "
+                                   f"rows" if counts.get("requests_in_exchanges") else ""))
         if counts.get("requests_in_exchanges"):
             result.notes.append(f"{counts['requests_in_exchanges']} HTTP request row(s) left out: their exchange rows "
                                 f"carry them (request, host, agent) with the bodies; an http request row is kept only "

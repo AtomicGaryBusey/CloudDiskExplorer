@@ -96,6 +96,14 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     # its request's own row is left out: the exchange row carries it (the cdexp MCP server's round 32)
     assert "HTTP request row(s) left out" in captured.err
     assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s), 3 HTTP exchange(s)" in captured.err
+    # r1205, item 13: the rows by kind, so the names counted can be found among them (18 names: every kind but flow
+    # and http exchange, plus the http requests kept in their exchange rows)
+    kinds = __import__("collections").Counter(r["kind"] for r in rows)
+    said = captured.err.split("rows by kind: ")[1].split("\n")[0]
+    assert said.startswith(", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) + "; the names are the rows")
+    inside = int(captured.err.split(" HTTP request row(s) left out")[0].rsplit("\n", 1)[-1])
+    assert sum(n for k, n in kinds.items() if k not in ("flow", "http exchange")) + inside == 18
+    assert kinds["flow"] == 12
     assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
         captured.err.split("found by their contents")[1].split("\n")[0]
     assert {r["source_mac"] for r in one if r["kind"] == "flow"} == {"00:00:00:00:00:00"}

@@ -33,6 +33,7 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `pcap`: `summary.rows_by_kind` and a note give the rows by kind, so the names counted can be found among them.
 - `info` on an EnCase or FTK image: a `media flags` line (a physical device or a logical one; a FastBloc or Tableau
   write blocker recorded), and an unnamed media type says removable or fixed is not recorded and the model and serial
   number name the device.
