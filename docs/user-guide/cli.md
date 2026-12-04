@@ -2471,8 +2471,9 @@ A background items store's fields are shown within bounds: each field to 65,536 
 8 MiB of text in all, and 1 MiB for the text its URL references join into (a URL past that is given as `[cut: ...]`).
 Every record is still given: its numbers and dates whole, and at least 256 characters of each text field, whatever
 the records before it hold. A field cut short ends `[cut: ...]`, a record's arguments and items past 1,000 are
-counted (or all of them, once the store's 8 MiB is spent), records past the first 10,000 of a store are counted,
-and a note names the file each time. The stores
+counted (or all of them, once the store's 8 MiB is spent), a record the store names again is given once and
+the repeats counted, different records past the first 10,000 of a store are counted as NOT GIVEN, and a note names
+the file each time. The stores
 after it are still read.
 
 ```

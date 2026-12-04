@@ -538,11 +538,12 @@ def test_one_large_record_never_hides_the_records_after_it():
     record could hide every one after it. Every record is given, each text field with at least MIN_FIELD_TEXT
     characters whatever came before; the store's text is still bounded."""
     U = plistlib.UID
-    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 300 + [U(4)]},
-               {"name": U(5), "identifier": U(5)}, {"name": U(36), "identifier": U(37), "type": 0x10008}]
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(38 + n) for n in range(300)] + [U(4)]},
+               "unused", {"name": U(36), "identifier": U(37), "type": 0x10008}]
     for i in range(30):                                   # objects 5..34: each names the next twice
         objects.append({"NS.objects": [U(6 + i), U(6 + i)]})
-    objects += ["x", "the later one", "16.org.example.later"]
+    objects += ["x", "the later one", "16.org.example.later"]      # 35, 36, 37
+    objects += [{"name": U(5), "identifier": U(5), "type": n} for n in range(300)]    # 300 different large records
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
     notes: list = []
     records = P.btm_records(raw, notes)
@@ -555,12 +556,36 @@ def test_one_large_record_never_hides_the_records_after_it():
     assert records[299]["name"].startswith("x, x") and "field(s) cut" in notes[-1]
 
 
-def test_a_store_of_very_many_records_gives_the_first_and_counts_the_rest():
+def test_a_record_named_again_is_given_once_and_never_crowds_out_another():
+    """The commit security review: a cap by position let padding hide a later record. The same record named again is
+    counted, not given again; only different records count toward the store's cap, and past it the note says so."""
     U = plistlib.UID
-    many = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * (P.MAX_BTM_RECORDS + 7)}, {"type": 2}]
+    padded = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 50_000 + [U(4)]}, {"type": 2, "identifier": U(5)},
+              {"type": 0x10008, "identifier": U(6)}, "0.pad", "16.org.example.later"]
     notes: list = []
+    kept = P.btm_records(plistlib.dumps({"$objects": padded, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
+    assert [r["identifier"] for r in kept] == ["0.pad", "16.org.example.later"]
+    assert notes == ["49999 record(s) are one already given, named again by the store: each is given once"]
+    many = ["$null", {"records": U(2)}, {"NS.objects": [U(3 + n) for n in range(P.MAX_BTM_RECORDS + 7)]}]
+    many += [{"type": n} for n in range(P.MAX_BTM_RECORDS + 7)]
+    notes = []
     kept = P.btm_records(plistlib.dumps({"$objects": many, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
-    assert len(kept) == P.MAX_BTM_RECORDS and notes[0].startswith("7 more record(s) not given: only the first")
+    assert len(kept) == P.MAX_BTM_RECORDS and notes[0].startswith("7 more different record(s) NOT GIVEN")
+
+
+def test_ordinary_urls_past_the_archives_allowance_have_an_allowance_of_their_own():
+    U = plistlib.UID
+    count = 9_000                                         # 9,000 different URLs of 250 characters: 2.2 MB joined
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(4 + 2 * n) for n in range(count)]}, "file:///" + "p" * 242]
+    for n in range(count):
+        objects += [{"url": U(5 + 2 * n), "type": 2}, {"NS.relative": U(3), "NS.base": U(0)}]
+    notes: list = []
+    records = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY),
+                            notes)
+    given = sum(r["url"] != P.CUT_URL for r in records)
+    assert len(records) == count and records[0]["url"].startswith("file:///ppp")
+    assert 2 * (1 << 20) // 250 - 2 <= given <= 2 * (1 << 20) // 250 + 2          # two allowances of 1 MiB, no more
+    assert any(" URL(s) not given" in n for n in notes)
 
 
 def test_a_fields_bytes_are_not_converted_past_what_is_shown():
@@ -626,9 +651,10 @@ def test_items_url_and_arguments_count_against_the_files_budget():
     U = plistlib.UID
     long = "i" * 40_000
     # one long string, named 1,500 times by one items array, and that record named 50 times: about 40 KB of file
-    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 50},
-               {"identifier": U(6), "items": U(4), "url": U(7), "programArguments": U(4)},
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(9 + n) for n in range(50)]}, "unused",
                {"NS.objects": [U(5)] * 1500}, long, "x", {"NS.relative": U(5), "NS.base": U(8)}, "file:///"]
+    objects += [{"identifier": U(6), "items": U(4), "url": U(7), "programArguments": U(4), "type": n}
+                for n in range(50)]
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
     assert len(raw) < 100_000
     notes: list = []
@@ -651,7 +677,14 @@ def test_a_list_named_by_every_record_does_not_get_a_minimum_for_each_member():
                {"identifier": U(5), "name": U(5), "items": U(4), "programArguments": U(4)},
                {"NS.objects": [U(5)] * 1000}, "m" * 300]
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
-    records = P.btm_records(raw)
+    notes: list = []
+    records = P.btm_records(raw, notes)
+    assert len(records) == 1 and notes[0].startswith(f"{P.MAX_BTM_RECORDS - 1} record(s) are one already given")
+    different = ["$null", {"records": U(2)}, {"NS.objects": [U(5 + n) for n in range(P.MAX_BTM_RECORDS)]},
+                 {"NS.objects": [U(4)] * 1000}, "m" * 300]
+    different += [{"identifier": U(4), "name": U(4), "items": U(3), "programArguments": U(3), "type": n}
+                  for n in range(P.MAX_BTM_RECORDS)]
+    records = P.btm_records(plistlib.dumps({"$objects": different, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))
     assert len(records) == P.MAX_BTM_RECORDS
     total = sum(len(r["name"] or "") + len(r["identifier"] or "") + len(r["arguments"] or "")
                 + sum(len(i) for i in r["items"]) for r in records)

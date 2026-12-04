@@ -175,6 +175,7 @@ def unarchive(raw: bytes, cut: list | None = None):
         return None
     objects, done, busy = archive["$objects"], {}, set()
     joined = [0]        # characters of the strings NS.base and NS.relative were joined into, in all
+    after = [0]         # and of the ordinary-length ones still given once that allowance is spent
 
     def get(ref):
         if not isinstance(ref, plistlib.UID):
@@ -216,12 +217,16 @@ def unarchive(raw: bytes, cut: list | None = None):
             if CUT_URL in (base, rel):
                 return CUT_URL              # built on a URL that was cut: cut too, not joined to the marker
             joined[0] += len(base) + len(rel)
-            if joined[0] > MAX_ARCHIVE_TEXT and len(base) + len(rel) > MIN_FIELD_TEXT:
-                # this URL alone, and only a long one: once the archive's allowance is spent a URL of ordinary
-                # length is still given, so the URLs before it cannot take it away
-                if cut is not None:
-                    cut.append(1)
-                return CUT_URL
+            if joined[0] > MAX_ARCHIVE_TEXT:
+                # Once the archive's allowance is spent, a URL of ordinary length is still given, so the URLs
+                # before it cannot take it away; but only within a second allowance of the same size, so these
+                # cannot pile up without limit either. Past both, every URL is cut, and counted.
+                size = len(base) + len(rel)
+                if size > MIN_FIELD_TEXT or after[0] + size > MAX_ARCHIVE_TEXT:
+                    if cut is not None:
+                        cut.append(1)
+                    return CUT_URL
+                after[0] += size
             return base + rel
         if "NS.string" in obj:
             return get(obj["NS.string"])
@@ -313,14 +318,18 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
     def _text(value):                       # every field of this file against the one budget
         return _render(value, budget)
 
-    for n, r in enumerate(store["records"]):
-        if n >= MAX_BTM_RECORDS:
-            if notes is not None:
-                notes.append(f"{len(store['records']) - n} more record(s) not given: only the first "
-                             f"{MAX_BTM_RECORDS} of a store are (macOS writes a few hundred; crafted or damaged)")
-            break
+    seen: set = set()       # records already given: an archive can name one record any number of times
+    repeats = left_out = 0
+    for r in store["records"]:
         if not isinstance(r, dict):
             continue
+        if id(r) in seen:
+            repeats += 1    # the same record again: counted, so padding with one record hides no other
+            continue
+        if len(seen) >= MAX_BTM_RECORDS:
+            left_out += 1
+            continue
+        seen.add(id(r))
         url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
         path = url[len("file://"):] if url and url.startswith("file://") else None
         args = r.get("programArguments")
@@ -339,6 +348,12 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             # each item against the budget, as every other field (the commit security review of 0185255d: items,
             # url and path were given outside it, and a record without text cost nothing)
             "items": _listed(r.get("items"), _text, budget), "uuid": _text(r.get("uuid"))})
+    if repeats and notes is not None:
+        notes.append(f"{repeats} record(s) are one already given, named again by the store: each is given once")
+    if left_out and notes is not None:
+        notes.append(f"{left_out} more different record(s) NOT GIVEN: only the first {MAX_BTM_RECORDS} of a store "
+                     f"are, and macOS writes a few hundred. Take this store as crafted or damaged, and read it with "
+                     f"another tool as well")
     if cut_urls and notes is not None:
         notes.append(f"{len(cut_urls)} URL(s) not given: the store's URL references join into more than "
                      f"{MAX_ARCHIVE_TEXT} characters (crafted or damaged); the records' other fields are")
