@@ -356,7 +356,8 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
     and whether it was deleted from the bin after."""
     from cdexp import ops
 
-    where = {(5, 5): "/Users/alice/Documents", (9, 9): "/$Recycle.Bin/S-1-5-21-1-2-3-1001", (7, 7): "/RECYCLER/S-1"}
+    where = {(5, 5): "/Users/alice/Documents", (9, 9): "/$Recycle.Bin/S-1-5-21-1-2-3-1001", (7, 7): "/RECYCLER/S-1",
+             (6, 6): "/Users/alice/AppData/Local/Microsoft/Windows/Burn/Burn"}
 
     class Paths:
         def __init__(self, fs, live):
@@ -384,7 +385,17 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
                rec(7, 0x2000, (41, 1), (7, 7), "Dc1.txt", 80),                            # XP's bin
                rec(8, 0x200 | 0x80000000, (41, 1), (7, 7), "Dc1.txt", 90),                # FILE_DELETE: emptied
                rec(9, 0x100, (42, 1), (5, 5), "other.txt", 95),
-               rec(10, 0x200, (42, 1), (5, 5), "other.txt", 99)]
+               rec(10, 0x200, (42, 1), (5, 5), "other.txt", 99),
+               # The MCP server's round r1203, ask 7, as on the Data Leakage PC's file 74620-285: one file, two names
+               # (a hard link in the Burn folder); the Burn name recycled, the Documents name wiped the next day
+               rec(11, 0x100, (43, 1), (5, 5), "pic.jpg", 100),
+               rec(12, 0x10000, (43, 1), (5, 5), "pic.jpg", 101),                         # HARD_LINK_CHANGE
+               rec(13, 0x1000, (43, 1), (6, 6), "pic.jpg", 110),
+               rec(14, 0x2000, (43, 1), (9, 9), "$RKXD1U3.jpg", 110),
+               rec(15, 0x1000, (43, 1), (5, 5), "pic.jpg", 200),                          # the other name, renamed
+               rec(16, 0x2000, (43, 1), (5, 5), "S9wQm9ff", 200),
+               rec(17, 0x10000 | 0x80000000, (43, 1), (9, 9), "$RKXD1U3.jpg", 200),      # that name removed
+               rec(18, 0x200 | 0x80000000, (43, 1), (9, 9), "$RKXD1U3.jpg", 260)]
     monkeypatch.setattr(journal, "Paths", Paths)
     monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
     session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
@@ -401,7 +412,13 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
         assert lives["41-1"]["deleted_as"].endswith("Z (the bin emptied, or the item deleted there)")
         assert "then deleted from it at 2026-" in lives["41-1"]["deleted_as"]
         assert lives["42-1"]["deleted_as"] == "deleted"
-        assert result.summary["deleted_as"] == {"recycled": 2, "deleted": 1}
+        assert "one name only" not in lives["41-1"]["deleted_as"]
+        linked = lives["43-1"]["deleted_as"]
+        assert linked.startswith("recycled: moved into the Recycle Bin as /$Recycle.Bin/S-1-5-21-1-2-3-1001/"
+                                 "$RKXD1U3.jpg at ") and "then deleted from it at " in linked
+        assert "one name only: the file had another, a hard link outside the bin" in linked
+        assert "/Users/alice/Documents/pic.jpg, last seen " in linked and "/Users/alice/Documents/S9wQm9ff" in linked
+        assert result.summary["deleted_as"] == {"recycled": 3, "deleted": 1}
 
 
 def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsys):

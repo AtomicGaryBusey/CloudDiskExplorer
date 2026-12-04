@@ -242,7 +242,7 @@ def run_journal(session, opts, log) -> Result:
                             (len(recycled) < MAX_LIFECYCLES or show(record.ref) in recycled):
                         # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
                         # file recycled again after a restore starts afresh
-                        recycled[show(record.ref)] = [into, when, None, None, None]
+                        recycled[show(record.ref)] = [into, when, None, None, None, {}]
                     elif from_bin and not RECYCLE_BIN.match(into):
                         # moved out of the bin (restored, or dragged out): it is not in it any more, and a delete
                         # of it later, wherever it is, is not one from the bin (the adversarial review of
@@ -250,6 +250,17 @@ def run_journal(session, opts, log) -> Result:
                         back = recycled.get(show(record.ref))
                         if back is not None and back[2] is None:
                             back[3], back[4] = into, when
+                # A name of a recycled file outside the bin, while it lies there (after a move out, deleted_as does not
+                # read these: the file is not "recycled" then): another name of
+                # the same file, a hard link (the MCP server's round r1203, ask 7: on the Data Leakage PC, file
+                # 74620-285's Burn/Burn name was recycled on 03-24 while its Desktop/temp name stayed, to be
+                # wiped the next day; deleted_as read "recycled" alone)
+                if recycled:
+                    held = recycled.get(show(record.ref))
+                    elsewhere = paths.path(record) if held is not None and held[2] is None else None
+                    if elsewhere and not RECYCLE_BIN.match(elsewhere) and \
+                            (elsewhere in held[5] or len(held[5]) < MAX_OTHER_NAMES):
+                        held[5][elsewhere] = cli._time_full(record.time) if record.time is not None else None
                 if record.reason & 0x200 and recycled:      # FILE_DELETE: one of those deleted from the bin after
                     gone = recycled.get(show(record.ref))
                     if gone is not None and gone[2] is None and gone[3] is None and \
@@ -381,6 +392,7 @@ DOWNLOAD_SUFFIXES = {".crdownload": "Chromium (Chrome, Edge, Brave, Opera, Vival
                      ".partial": "Internet Explorer and the old Edge", ".download": "Safari"}
 MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
+MAX_OTHER_NAMES = 16                # names outside the bin kept for one recycled file
 # A Recycle Bin at a volume's root: Vista and later ($Recycle.Bin), NT to XP (RECYCLER), Windows 9x (RECYCLED)
 RECYCLE_BIN = re.compile(r"/(?:\$recycle\.bin|recycler|recycled)/", re.IGNORECASE)
 
@@ -537,10 +549,16 @@ def _deleted_as(life, recycled=None) -> str | None:
     not hide it."""
     if recycled and recycled[3] is None:
         into, when, emptied = recycled[:3]
+        others = recycled[5] if len(recycled) > 5 else {}
+        also = "" if not others else (
+            "; but one name only: the file had another, a hard link outside the bin, while it lay there ("
+            + ", ".join(f"{path}, last seen {seen}" for path, seen in others.items())
+            + "), so it was not wholly recycled, and that name's own end (renamed, removed) is in its records")
         if emptied:
             return (f"recycled: moved into the Recycle Bin as {into} at {when}, then deleted from it at {emptied} (the "
-                    f"bin emptied, or the item deleted there)")
-        return f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
+                    f"bin emptied, or the item deleted there)" + also)
+        return (f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
+                + also)
     if recycled and life["deleted"]:        # moved out of the bin again, then deleted where it was
         return (f"deleted: not from the Recycle Bin; it had been in the bin as {recycled[0]} from {recycled[1]}, and "
                 f"was moved out of it to {recycled[3]} at {recycled[4]} (restored, or moved out) before this deletion")
