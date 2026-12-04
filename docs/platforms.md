@@ -154,6 +154,11 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   GUI sweep 437 of 437 in headless Chromium. Its skips: Postgres (no server), the AFF4 and L01 network checks (they
   pass with CDEXP_NETWORK_TESTS=1), bsdtar (not installed), Windows-only, the zstandard package's 4 KiB boundary
   (3.14 decodes with compression.zstd), an AWS snapshot.
+- The suite's parts at once (9c19dfce, 2026-12-04; six suite-only runs, alternately `--jobs 1` and `--jobs 5`, all
+  dealt by the run before's test times): 353 s against 1,499 s on average (4.2 times shorter), the same 4,123
+  passed, 0 failed and 38 skipped in all six, no test failing in one arm only. The four main parts took 334 to
+  363 s each either way (20 cores: no contention), and free disk fell no lower with five at once. `--jobs 5` is the
+  ZGX's setting; a whole run there is about 17 minutes, from about 47.
 - At 7d783f58 (2026-12-03, Python 3.14.6): suite 4,118 passed, 0 failed, 38 skipped, 0 ResourceWarnings (parts 655,
   190, 190, 321 and 95 s, one after the other, dealt by name); validation's 159 outcomes as at 2cfa5609; the GUI
   sweep's two sizes at once, 488 of 488 (542 s against 1,050 one after the other), no flaky check.

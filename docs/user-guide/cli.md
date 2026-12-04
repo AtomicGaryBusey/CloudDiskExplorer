@@ -1080,7 +1080,7 @@ cdexp doctor [--format text|json]
 |---|---|
 | `python` | The version (3.12.12 or later, or 3.13.6 or later, is better: their `tarfile` ends a damaged header's listing), the OpenSSL it was built with, and how fast it hashes (SHA-256 over 32 MiB). Under 250 MB/s is a warning: every hash, unlock and export check takes longer. On Windows ARM64 it says to use python.org's ARM64 build (uv's hashes 3.4 to 3.8 times slower there) |
 | `libraries` | Every library cdexp requires, from its installed metadata: one line when all are there |
-| `extras` | Each optional extra, and what is lost without it (`aws`, its `aws login` part, `apple`, its LZFSE part, `yara`, `mail`, `zstd`, `gzip`, `postgres`). On Windows ARM64 the four with no build there say "not on this platform" |
+| `extras` | Each optional extra, and what is lost without it (`aws`, its `aws login` part, `apple`, its LZFSE part, `yara`, `mail`, `zstd`, `gzip`, `postgres`). On Python 3.14 or later `zstd` is the standard library's own decoder, never missing. On Windows ARM64 the four with no build there say "not on this platform" |
 | `programs` | bsdtar, 7-Zip (`7zz` or `7z`, NanaZip on Windows), unrar, PhotoRec, git and the cloud CLIs (`az`, `aws`, `gcloud`): where each is, the version it reports, what cdexp uses it for, and the versions the test runs used ("tested with": not a minimum, as no older version is known to fail) |
 | `folders` | The cache and configuration folders, the space free under the cache (a warning under 30 GiB), and on Windows whether their volume keeps access lists (FAT and exFAT do not: nothing private is saved there) |
 

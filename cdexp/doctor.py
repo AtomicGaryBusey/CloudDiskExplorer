@@ -48,10 +48,12 @@ NO_WINDOWS_ARM64 = {"aws (CRT)", "apple (LZFSE)", "gzip"}
 
 # program -> (what cdexp uses it for, the versions the test runs used)
 TESTED = {
-    "bsdtar": ("archive members in methods cdexp does not decode (part of macOS and Windows 10+)", "3.7.7"),
-    "7-Zip": ("the fallback for those members (NanaZip on Windows)", "7-Zip 26.05; NanaZip 7.0"),
-    "unrar": ("RAR 7 compression, which the two above refuse", "7.23, 7.30"),
-    "PhotoRec": ("`cdexp carve`", "7.2; 7.3-WIP on Windows"),
+    "bsdtar": ("archive members in methods cdexp does not decode (part of macOS and Windows 10+)",
+               "3.7.2 (Ubuntu 24.04), 3.7.7, 3.8.9 (Windows 11)"),
+    "7-Zip": ("the fallback for those members (NanaZip on Windows)",
+              "7-Zip 23.01 (Ubuntu 24.04), 26.05; NanaZip 7.0"),
+    "unrar": ("RAR 7 compression, which the two above refuse", "7.00 (Ubuntu 24.04), 7.23, 7.30"),
+    "PhotoRec": ("`cdexp carve`", "7.1 (Ubuntu 24.04), 7.2; 7.3-WIP on Windows"),
     "git": ("the exact build (`--version` says whether the checkout has changes)", None),
     "az": ("Azure disks and snapshots", None),
     "aws": ("Amazon EBS snapshots (signing in)", None),
@@ -114,7 +116,8 @@ def _core_requirements() -> list[str]:
     return names
 
 
-def library_findings(importer=importlib.import_module, arm64: bool | None = None) -> list[dict]:
+def library_findings(importer=importlib.import_module, arm64: bool | None = None,
+                     stdlib_zstd: bool | None = None) -> list[dict]:
     """The core libraries (each must be installed) and the extras (each optional, with what is lost without it)."""
     found = []
     core = _core_requirements()
@@ -128,6 +131,7 @@ def library_findings(importer=importlib.import_module, arm64: bool | None = None
         except importlib.metadata.PackageNotFoundError:
             found.append(_finding("libraries", name, MISSING, None, "required: reinstall cdexp (pip install -e .)"))
     arm64 = _windows_arm64() if arm64 is None else arm64
+    stdlib_zstd = sys.version_info >= (3, 14) if stdlib_zstd is None else stdlib_zstd
     for extra, (modules, loses) in EXTRAS.items():
         missing, reasons = [], []
         for module in modules:
@@ -136,6 +140,12 @@ def library_findings(importer=importlib.import_module, arm64: bool | None = None
             except Exception as exc:  # an ImportError, or a native library that will not load (libpq for psycopg)
                 missing.append(module)
                 reasons.append(str(exc))
+        if extra == "zstd" and stdlib_zstd:
+            # Python 3.14 decodes with its own compression.zstd, which cdexp prefers: the package is never needed
+            # there, installed or not (the Linux ARM64 session's doctor run, 2026-12-04)
+            found.append(_finding("extras", extra, OK, "compression.zstd (standard library, Python 3.14 or later)"
+                                  + ("" if missing else "; zstandard also installed")))
+            continue
         if extra == "postgres" and missing and any("libpq" in r or "pq wrapper" in r for r in reasons):
             # psycopg itself is there, its C library is not (Windows ARM64: no psycopg-binary build): pip cannot help
             found.append(_finding("extras", extra, MISSING, "psycopg (without libpq)",

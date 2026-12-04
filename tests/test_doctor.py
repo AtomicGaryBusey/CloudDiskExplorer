@@ -56,7 +56,7 @@ def test_programs_found_or_missing_with_what_they_are_for(monkeypatch):
     found = {f["item"]: f for f in doctor.program_findings(which=lambda p: None,
                                                            first_line=lambda c: "bsdtar 3.7.7 - libarchive 3.7.7")}
     assert found["bsdtar"]["status"] == doctor.OK and found["bsdtar"]["found"].startswith("bsdtar 3.7.7")
-    assert found["bsdtar"]["means"] == "tested with 3.7.7"
+    assert found["bsdtar"]["means"] == "tested with 3.7.2 (Ubuntu 24.04), 3.7.7, 3.8.9 (Windows 11)"
     assert found["7-Zip"]["status"] == doctor.MISSING and "fallback" in found["7-Zip"]["means"]
     assert found["unrar"]["means"] == "without it: RAR 7 compression, which the two above refuse"
     assert found["PhotoRec"]["status"] == doctor.MISSING and found["gcloud"]["status"] == doctor.MISSING
@@ -123,3 +123,17 @@ def test_a_batch_file_cli_is_listed_never_run(monkeypatch):
         first_line=lambda c: ran.append(c) or "x")}
     assert ran == [] and found["az"]["status"] == doctor.WARNING and "cmd.exe" in found["az"]["means"]
     assert found["aws"]["found"] == "C:/CLI/aws.CMD"                     # listed, not run
+
+
+def test_zstd_on_python_314_is_the_standard_librarys_whether_or_not_the_package_is_there():
+    """The Linux ARM64 session (Python 3.14.6, 2026-12-04): cdexp decodes with compression.zstd there, so the zstd
+    extra is never missing, and the line names the decoder in use."""
+    def absent(module):
+        if module == "zstandard":
+            raise ImportError(module)
+    new = {f["item"]: f for f in doctor.library_findings(absent, arm64=False, stdlib_zstd=True)}["zstd"]
+    assert new["status"] == doctor.OK and new["found"] == "compression.zstd (standard library, Python 3.14 or later)"
+    both = {f["item"]: f for f in doctor.library_findings(lambda m: None, arm64=False, stdlib_zstd=True)}["zstd"]
+    assert both["found"].endswith("; zstandard also installed")
+    old = {f["item"]: f for f in doctor.library_findings(absent, arm64=False, stdlib_zstd=False)}["zstd"]
+    assert old["status"] == doctor.MISSING
