@@ -1056,6 +1056,7 @@ class DiskState:
                     "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)],
                     "written_bytes": written,
                     "page_ranges": len(disk.allocated) if disk.allocated is not None else None,
+                    "partition_table": _partition_table(disk),
                     "volumes": vols,
                 }
             return dict(self._layout)
@@ -1421,3 +1422,13 @@ class Library:
             names = list(self._disks)
         for name in names:
             self.forget(name)
+
+
+def _partition_table(disk) -> dict | None:
+    """The partition table's own entries (parttable.py): the MCP server's round r1203, ask 13."""
+    from ..parttable import read
+
+    try:
+        return read(disk)
+    except Exception:
+        return None

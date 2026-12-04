@@ -1,0 +1,123 @@
+"""A disk's partition table as it is written: every MBR entry (the extended partition's container and each EBR down
+its chain included) or every GPT entry, before cdexp decides which are volumes. The volume list shows what was
+found; this shows what the table says, so a container, an empty slot with a type, or an entry past the disk's end is
+seen (the MCP server's round r1203, ask 13).
+
+Every count and offset comes from the disk: the EBR chain is followed with a record of where it has been and at most
+MAX_EBRS links; GPT entries are read up to MAX_GPT_ENTRIES.
+"""
+
+from __future__ import annotations
+
+import struct
+import uuid
+
+SECTOR = 512
+MAX_EBRS = 256
+MAX_GPT_ENTRIES = 1024
+EXTENDED = (0x05, 0x0F, 0x85)
+
+
+def _mbr_entries(raw: bytes) -> list[tuple[int, int, int, int]]:
+    """(boot flag, type, first sector, sectors) of the four entries."""
+    return [struct.unpack_from("<B3xB3xII", raw, 446 + 16 * i) for i in range(4)]
+
+
+def read(disk) -> dict:
+    """{"scheme": "mbr", "gpt" or None, "entries": [...], "notes": [...]}: each entry as the table writes it."""
+    out: dict = {"scheme": None, "entries": [], "notes": []}
+    try:
+        size = disk.size
+        disk.seek(0)
+        mbr = disk.read(SECTOR * 2)
+    except Exception as exc:                      # the table itself not read: said, never raised
+        out["notes"].append(f"not read: {type(exc).__name__}")
+        return out
+    if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
+        return out
+    if mbr[SECTOR:SECTOR + 8] == b"EFI PART" and any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
+        return _gpt(disk, mbr[SECTOR:2 * SECTOR], size, out)
+    out["scheme"] = "mbr"
+    extended_base = None
+    for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
+        if not kind and not first and not count:
+            continue
+        out["entries"].append(_entry("MBR", slot, boot, kind, first * SECTOR, count * SECTOR, size))
+        if kind in EXTENDED and extended_base is None:
+            extended_base = first
+    if extended_base is not None:
+        _ebrs(disk, extended_base, size, out)
+    return out
+
+
+def _entry(where: str, slot: int, boot: int, kind: int, start: int, length: int, size: int) -> dict:
+    entry = {"in": where, "slot": slot, "type": f"0x{kind:02x}", "boot": boot == 0x80, "start": start, "size": length,
+             "extended": kind in EXTENDED}
+    if boot not in (0, 0x80):
+        entry["boot_flag"] = f"0x{boot:02x}"      # neither inactive nor active: written by something else
+    if start + length > size:
+        entry["past_end"] = True                  # the table says more than the disk holds
+    return entry
+
+
+def _ebrs(disk, base: int, size: int, out: dict) -> None:
+    """Each EBR down the extended partition's chain: its logical partition's entry (relative to that EBR) and its
+    link to the next (relative to the extended partition's start)."""
+    seen: set[int] = set()
+    here = base
+    for n in range(MAX_EBRS):
+        if here in seen:
+            out["notes"].append(f"the extended partition's chain comes back to sector {here}: followed once")
+            return
+        seen.add(here)
+        try:
+            disk.seek(here * SECTOR)
+            raw = disk.read(SECTOR)
+        except Exception as exc:
+            out["notes"].append(f"EBR at sector {here} not read: {type(exc).__name__}")
+            return
+        if len(raw) < SECTOR or raw[510:512] != b"\x55\xaa":
+            out["notes"].append(f"no EBR signature at sector {here}")
+            return
+        entries = _mbr_entries(raw)
+        boot, kind, first, count = entries[0]
+        if kind or first or count:
+            out["entries"].append(_entry(f"EBR at sector {here}", 0, boot, kind, (here + first) * SECTOR,
+                                         count * SECTOR, size))
+        _, link_kind, link_first, link_count = entries[1]
+        if link_kind not in EXTENDED or not link_first:
+            return
+        out["entries"].append(_entry(f"EBR at sector {here}", 1, 0, link_kind, (base + link_first) * SECTOR,
+                                     link_count * SECTOR, size))
+        here = base + link_first
+    out["notes"].append(f"more than {MAX_EBRS} EBRs: the rest are not listed")
+
+
+def _gpt(disk, header: bytes, size: int, out: dict) -> dict:
+    out["scheme"] = "gpt"
+    lba, count, entry_size = struct.unpack_from("<QII", header, 72)
+    if not 128 <= entry_size <= 4096 or count == 0:
+        out["notes"].append(f"GPT entries of {entry_size} bytes, {count} of them: not read")
+        return out
+    if count > MAX_GPT_ENTRIES:
+        out["notes"].append(f"{count} GPT entries: the first {MAX_GPT_ENTRIES} read")
+        count = MAX_GPT_ENTRIES
+    try:
+        disk.seek(lba * SECTOR)
+        table = disk.read(count * entry_size)
+    except Exception as exc:
+        out["notes"].append(f"GPT entries not read: {type(exc).__name__}")
+        return out
+    for i in range(len(table) // entry_size):
+        raw = table[i * entry_size:(i + 1) * entry_size]
+        if not any(raw[:16]):
+            continue
+        first, last, attributes = struct.unpack_from("<QQQ", raw, 32)
+        name = raw[56:128].decode("utf-16-le", errors="replace").split("\0", 1)[0]
+        entry = {"in": "GPT", "slot": i, "type": str(uuid.UUID(bytes_le=raw[:16])),
+                 "guid": str(uuid.UUID(bytes_le=raw[16:32])), "name": "".join(c if c.isprintable() else "?" for c in name),
+                 "start": first * SECTOR, "size": max(0, last - first + 1) * SECTOR, "attributes": f"0x{attributes:016x}"}
+        if (last + 1) * SECTOR > size:
+            entry["past_end"] = True
+        out["entries"].append(entry)
+    return out

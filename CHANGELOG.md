@@ -17,6 +17,8 @@
 - `prefetch`: `executable_volume`, `executable_volume_serial` and `executable_relative` split the device
   (`\VOLUME{...}`, `\DEVICE\HARDDISKVOLUMEn`) from the program's path and give its serial, to match a volume;
   `executable_path` stays as recorded.
+- The API's disk answer gives `partition_table`: the MBR's entries (the extended container and each EBR down its
+  chain included) or the GPT's, as written, beside the volumes found (feature `partition-table`).
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

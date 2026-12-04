@@ -1,0 +1,103 @@
+"""cdexp/parttable.py: a partition table's own entries, the extended container and its EBR chain included (the MCP
+server's round r1203, ask 13)."""
+
+import io
+import struct
+import tarfile
+from pathlib import Path
+
+from cdexp import parttable
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+class Disk(io.BytesIO):
+    @property
+    def size(self):
+        return len(self.getvalue())
+
+
+def _entry(boot, kind, first, count):
+    return struct.pack("<B3xB3xII", boot, kind, first, count)
+
+
+def _mbr(entries) -> bytes:
+    raw = bytearray(512)
+    for i, e in enumerate(entries):
+        raw[446 + 16 * i:446 + 16 * (i + 1)] = e
+    raw[510:512] = b"\x55\xaa"
+    return bytes(raw)
+
+
+def _disk(sectors=4096, ebr_link_back=False) -> Disk:
+    data = bytearray(sectors * 512)
+    data[0:512] = _mbr([_entry(0x80, 0x07, 63, 937), _entry(0, 0x0F, 1000, 2000)])
+    # EBR 1 at 1000: a logical partition 63 sectors in, then the link to EBR 2 at 1000 + 1000
+    data[1000 * 512:1001 * 512] = _mbr([_entry(0, 0x83, 63, 500), _entry(0, 0x05, 1000, 600)])
+    # EBR 2 at 2000: its logical partition, and either the end or a link back to EBR 1 (crafted)
+    data[2000 * 512:2001 * 512] = _mbr([_entry(0, 0x0B, 63, 400)] + ([_entry(0, 0x05, 1000, 600)] if ebr_link_back
+                                                                        else []))     # back to itself: a loop
+    return Disk(bytes(data))
+
+
+def test_mbr_entries_with_the_extended_container_and_each_ebr():
+    table = parttable.read(_disk())
+    assert table["scheme"] == "mbr" and table["notes"] == []
+    got = [(e["in"], e["slot"], e["type"], e["start"] // 512, e["size"] // 512, e["extended"], e["boot"])
+           for e in table["entries"]]
+    assert got == [("MBR", 0, "0x07", 63, 937, False, True),
+                   ("MBR", 1, "0x0f", 1000, 2000, True, False),            # the container itself
+                   ("EBR at sector 1000", 0, "0x83", 1063, 500, False, False),
+                   ("EBR at sector 1000", 1, "0x05", 2000, 600, True, False),   # the link down the chain
+                   ("EBR at sector 2000", 0, "0x0b", 2063, 400, False, False)]
+
+
+def test_an_ebr_chain_that_comes_back_is_followed_once():
+    table = parttable.read(_disk(ebr_link_back=True))
+    assert "the extended partition's chain comes back to sector 2000: followed once" in table["notes"]
+    assert [e["in"] for e in table["entries"]].count("EBR at sector 2000") == 2
+
+
+def test_an_entry_past_the_disks_end_is_marked():
+    disk = bytearray(_disk().getvalue())
+    disk[0:512] = _mbr([_entry(0, 0x07, 63, 10_000)])
+    assert parttable.read(Disk(bytes(disk)))["entries"][0]["past_end"] is True
+
+
+def test_gpt_entries_of_a_real_disk():
+    """A GPT dynamic disk Windows Server 2008 R2 made (libldm's test data): its three entries, as written."""
+    with tarfile.open(FIXTURES / "ldm" / "ldm-data.tar.xz") as tar:
+        data = tar.extractfile("ldm-2008r2-spanned-2.img").read()
+    table = parttable.read(Disk(data))
+    assert table["scheme"] == "gpt"
+    assert [(e["type"], e["name"], e["start"] // 512) for e in table["entries"]] == [
+        ("5808c8aa-7e8f-42e0-85d2-e1e90434cfb3", "LDM metadata partition", 34),
+        ("e3c9e316-0b5c-4db8-817d-f92df00215ae", "Microsoft reserved partition", 2082),
+        ("af9b60a0-1431-4f62-bc68-3311714a69ad", "LDM data partition", 65570)]
+
+
+def test_no_table_is_none():
+    assert parttable.read(Disk(b"\0" * 4096)) == {"scheme": None, "entries": [], "notes": []}
+
+
+def test_the_api_gives_the_table(tmp_path, monkeypatch, fat_image):
+    import threading
+
+    from cdexp import cli
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        client = Client(app.port, app.token)
+        client.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+        info = client.json("GET", "/api/disks/t")
+        assert info["partition_table"]["scheme"] == "mbr" and info["partition_table"]["entries"][0]["in"] == "MBR"
+        assert "partition-table" in client.json("GET", "/api/info")["features"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.library.close()
