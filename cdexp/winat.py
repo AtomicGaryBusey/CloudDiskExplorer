@@ -380,11 +380,15 @@ def _one_name(fd: int, name: str) -> int:
     return fd
 
 
-_append_at = open_append_at
-
-
-def open_append_at(parent: Dir, name: str) -> int:  # noqa: F811 (the ported one, and then the one-name check)
-    return _one_name(_append_at(parent, name), name)
+def open_append_at(parent: Dir, name: str) -> int:  # noqa: F811 (in place of the ported one)
+    """As the ported open_append_at, with two things more. A file it has to make is made with the private access
+    list, as create_file_at's is: the ported one leaves a new file to inherit its folder's list, which is private in
+    the MCP server's own root but need not be in a folder a caller names (the commit security review). And a file of
+    more than one name is refused."""
+    handle = _nt_create(parent, name, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN_IF,
+                        FILE_NON_DIRECTORY_FILE | OPTIONS, _descriptor(folder=False))
+    _no_link(handle, name, folder=False)
+    return _one_name(_fd(handle, os.O_WRONLY | os.O_APPEND), name)
 
 
 def size_at(parent: Dir, name: str) -> int | None:

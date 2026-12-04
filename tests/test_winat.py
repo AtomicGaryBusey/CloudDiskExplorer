@@ -157,8 +157,11 @@ def test_what_it_makes_is_private(tmp_path):
     with outdir.OutputDir(out, _identity(out)) as held:
         with held.create(["d", "f.bin"]) as f:
             f.write(b"x")
+        with held.append(["manifest.csv"]) as m:                 # made by the append, in the folder itself
+            m.write("a\n")
     me = private.user_sid()
     if private.keeps_access_lists(out) is False:
         pytest.skip("this volume keeps no access lists")
-    for made in (out / "d", out / "d" / "f.bin"):
+    # tmp_path's own list is not the private one, so a file that merely inherited would fail here
+    for made in (out / "d", out / "d" / "f.bin", out / "manifest.csv"):
         assert private.is_private(private.access_list(made), me), private.access_list(made)
