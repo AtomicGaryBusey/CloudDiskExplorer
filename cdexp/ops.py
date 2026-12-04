@@ -6372,9 +6372,9 @@ def run_forte_agent(session, opts, log) -> Result:
             f"{len(folders)} Forté Agent Data folder(s): {counts['subscribed']} subscribed group(s) of "
             f"{counts['groups_listed']} listed, {counts['articles']} full article(s) kept, "
             f"{counts['from_this_account']} from the account's own address. Agent's formats are not published "
-            f"(forteagent.py says what was worked out, from the CFReDS Hacking Case's Agent): subscribed is GROUPS.IDX's "
-            f"flag 0x80, an inference (on that laptop its 18 groups include every group with a store, and 16 are in "
-            f"NIST's answer); a store of overview records only is counted, not read; posted articles are kept only "
+            f"(forteagent.py says what was worked out, from one real Agent 1.93 Data folder): subscribed is GROUPS.IDX's "
+            f"flag 0x80, an inference (in that folder the flagged groups include every group with an article store, and "
+            f"agree with a published answer for that machine); a store of overview records only is counted, not read; posted articles are kept only "
             f"where Agent kept them (a Sent or Outbox folder, or a group's own store), and from_this_account marks "
             f"those whose From is the account's address. Dates are as each article's Date header gives them")
         result.notes.extend(notes)
