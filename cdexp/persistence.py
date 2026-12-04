@@ -56,7 +56,10 @@ def load_plist(raw: bytes):
 
 MAX_FIELD_TEXT = 64 << 10      # characters one field is rendered to
 MAX_FILE_TEXT = 8 << 20        # characters all the fields of one file are rendered to
-RECORD_COST = 64               # characters of the file's budget each record costs, whatever its fields hold
+MIN_FIELD_TEXT = 256           # characters every field is given even when the file's budget is spent
+MAX_BTM_RECORDS = 100_000      # records of one store given (macOS writes a few hundred); more are counted in a note
+MAX_LISTED = 1000              # program arguments, and items, of one record given; more are counted
+CUT_URL = "[cut: its URL references join into more than 1 MiB of text]"
 MAX_ARCHIVE_TEXT = 1 << 20     # characters of the strings one keyed archive's references are joined into
 CUT = " [cut: more than {limit} characters; the rest is not shown]"
 
@@ -71,8 +74,6 @@ class Budget:
     def __init__(self, text: int = MAX_FILE_TEXT):
         self.text, self.cut = text, 0
 
-    def spent(self) -> bool:
-        return self.text <= 0
 
 
 def _text(value, budget: Budget | None = None) -> str | None:
@@ -83,7 +84,10 @@ def _text(value, budget: Budget | None = None) -> str | None:
     if isinstance(value, bool):
         return "true" if value else "false"
     budget = budget if budget is not None else Budget()
-    left = [min(MAX_FIELD_TEXT, max(budget.text, 0))]
+    # never less than MIN_FIELD_TEXT: a store's earlier records cannot take a later record's fields away (the commit
+    # security review of bbc8239c: records past a spent budget were not given at all, so one crafted record could
+    # hide the ones after it)
+    left = [min(MAX_FIELD_TEXT, max(budget.text, MIN_FIELD_TEXT))]
     parts: list = []
 
     class _Full(Exception):
@@ -111,8 +115,10 @@ def _text(value, budget: Budget | None = None) -> str | None:
             put("None")
         elif isinstance(v, bool):
             put("true" if v else "false")
+        elif isinstance(v, (bytes, bytearray)):
+            put(str(bytes(v[:left[0] + 1])))        # no more of it converted than can be shown
         else:
-            put(str(v) if not isinstance(v, str) else v)
+            put(v if isinstance(v, str) else str(v))
 
     cut = False
     try:
@@ -159,7 +165,7 @@ def overrides(raw: bytes) -> dict[str, bool]:
     return {k: v for k, v in p.items() if isinstance(k, str) and isinstance(v, bool)} if isinstance(p, dict) else {}
 
 
-def unarchive(raw: bytes):
+def unarchive(raw: bytes, cut: list | None = None):
     """An NSKeyedArchiver plist's root object, its references resolved: dictionaries carry "$class"; arrays,
     dictionaries, dates (Cocoa seconds, as ("date", s)), UUIDs (text) and URLs (text) are made plain. Each object is
     resolved once; a reference back to an object being resolved is None."""
@@ -207,10 +213,15 @@ def unarchive(raw: bytes):
             base = base if isinstance(base, str) else ""
             # counted before the two are joined: a chain of URLs each based on the one before, and relative to
             # it too, doubles at every link
+            if CUT_URL in (base, rel):
+                return CUT_URL              # built on a URL that was cut: cut too, not joined to the marker
             joined[0] += len(base) + len(rel)
-            if joined[0] > MAX_ARCHIVE_TEXT:
-                raise ValueError(f"its URL references join into more than {MAX_ARCHIVE_TEXT} characters: not a "
-                                 f"store macOS wrote (crafted or damaged)")
+            if joined[0] > MAX_ARCHIVE_TEXT and len(base) + len(rel) > MIN_FIELD_TEXT:
+                # this URL alone, and only a long one: once the archive's allowance is spent a URL of ordinary
+                # length is still given, so the URLs before it cannot take it away
+                if cut is not None:
+                    cut.append(1)
+                return CUT_URL
             return base + rel
         if "NS.string" in obj:
             return get(obj["NS.string"])
@@ -268,11 +279,20 @@ def store_uuid(name: str) -> str | None:
     return parts[2].upper() if len(parts) == 3 else None
 
 
+def _items(value, text) -> list[str]:
+    """A record's items, each against the budget; past MAX_LISTED, how many more."""
+    listed = [i for i in value if isinstance(i, str)] if isinstance(value, list) else []
+    out = [t for t in (text(i) for i in listed[:MAX_LISTED]) if t]
+    return out + ([f"[and {len(listed) - MAX_LISTED} more]"] if len(listed) > MAX_LISTED else [])
+
+
 def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
     """The ItemRecords of a BTMUserStore archive, each with its fields as archived (dates as ns since 1970). The
-    fields' text is rendered within one Budget for the file: a field past it is cut and says so, records past a spent
-    budget are not given, and `notes` (when a list) is told either."""
-    store = unarchive(raw)
+    fields' text is rendered within one Budget for the file: a field past it is cut and says so, and `notes` (when a
+    list) is told. Every record is given, with its numbers and dates whole and at least MIN_FIELD_TEXT characters of
+    each text field, whatever the records before it hold; only past MAX_BTM_RECORDS are records counted, not given."""
+    cut_urls: list = []
+    store = unarchive(raw, cut_urls)
     if not isinstance(store, dict) or not isinstance(store.get("records"), list):
         raise ValueError("not a background items store (no BTMUserStore records)")
     out = []
@@ -282,14 +302,13 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
         return _render(value, budget)
 
     for n, r in enumerate(store["records"]):
-        if budget.spent():
+        if n >= MAX_BTM_RECORDS:
             if notes is not None:
-                notes.append(f"{len(store['records']) - n} more record(s) not given: the file's text is past "
-                             f"{MAX_FILE_TEXT} characters (crafted or damaged)")
+                notes.append(f"{len(store['records']) - n} more record(s) not given: only the first "
+                             f"{MAX_BTM_RECORDS} of a store are (macOS writes a few hundred; crafted or damaged)")
             break
         if not isinstance(r, dict):
             continue
-        budget.text -= RECORD_COST          # a record with no text at all still costs: their number is bounded
         url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
         path = url[len("file://"):] if url and url.startswith("file://") else None
         args = r.get("programArguments")
@@ -300,17 +319,19 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             "bundle_id": _text(r.get("bundleIdentifier")), "container": _text(r.get("container")),
             "url": url, "path": path.rstrip("/") if path and path != "/" else path,
             "executable": _text(r.get("executablePath")),
-            "arguments": shlex.join(_text(a) or "" for a in args[:1000]) if isinstance(args, list) and args
-            else None,
+            "arguments": shlex.join([_text(a) or "" for a in args[:MAX_LISTED]]
+                                    + ([f"[and {len(args) - MAX_LISTED} more]"] if len(args) > MAX_LISTED else []))
+            if isinstance(args, list) and args else None,
             "requirement": _text(r.get("designatedRequirement")),
             "last_used": cocoa_ns(r.get("lastUseDate")), "modified": cocoa_ns(r.get("modificationDate")),
             "executable_modified": cocoa_ns(r.get("executableModificationDate")),
             "generation": r.get("generation") if isinstance(r.get("generation"), int) else None,
             # each item against the budget, as every other field (the commit security review of 0185255d: items,
             # url and path were given outside it, and a record without text cost nothing)
-            "items": [text for text in (_text(i) for i in (r.get("items") if isinstance(r.get("items"), list)
-                                                           else [])[:1000] if isinstance(i, str)) if text],
-            "uuid": _text(r.get("uuid"))})
+            "items": _items(r.get("items"), _text), "uuid": _text(r.get("uuid"))})
+    if cut_urls and notes is not None:
+        notes.append(f"{len(cut_urls)} URL(s) not given: the store's URL references join into more than "
+                     f"{MAX_ARCHIVE_TEXT} characters (crafted or damaged); the records' other fields are")
     if budget.cut and notes is not None:
         notes.append(f"{budget.cut} field(s) cut: each is given to {MAX_FIELD_TEXT} characters at most, and the "
                      f"file's fields to {MAX_FILE_TEXT} in all (a crafted or damaged store names the same values "

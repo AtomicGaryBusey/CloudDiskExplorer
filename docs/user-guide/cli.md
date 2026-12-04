@@ -2468,8 +2468,11 @@ it boots); on a Linux root, its cron jobs, systemd units, init scripts and the l
 (below).
 
 A background items store's fields are shown within bounds: each field to 65,536 characters, a store's fields to
-8 MiB of text in all, and a store whose URL references join into more than 1 MiB of text is not read. A field cut
-short ends `[cut: ...]`, and a note names the file. The stores after it are still read.
+8 MiB of text in all, and 1 MiB for the text its URL references join into (a URL past that is given as `[cut: ...]`).
+Every record is still given: its numbers and dates whole, and at least 256 characters of each text field, whatever
+the records before it hold. A field cut short ends `[cut: ...]`, a record's arguments and items past 1,000 are
+counted, records past the first 100,000 of a store are counted, and a note names the file each time. The stores
+after it are still read.
 
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK

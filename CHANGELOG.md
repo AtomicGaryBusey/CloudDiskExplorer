@@ -36,7 +36,8 @@
 - `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
   link. `doctor` says a program that is found but does not run, and psycopg without libpq.
 - `persistence`: a background items store's fields are shown within bounds (65,536 characters a field, 8 MiB a
-  store); a field cut short says so, a note names the file, and the stores after it are still read.
+  store); a field cut short says so and a note names the file. Every record is still given, with at least 256
+  characters of each text field, and the stores after it are still read.
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.

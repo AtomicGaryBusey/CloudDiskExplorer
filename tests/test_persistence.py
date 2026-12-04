@@ -533,20 +533,71 @@ def test_values_with_no_text_are_bounded_by_their_separators():
     assert len(record["name"]) == P.MAX_FIELD_TEXT + len(P.CUT.format(limit=P.MAX_FIELD_TEXT))
 
 
-def test_many_records_of_one_large_value_stop_at_the_files_budget():
+def test_one_large_record_never_hides_the_records_after_it():
+    """The commit security review of the first fix: records past a spent budget were not given, so a store's first
+    record could hide every one after it. Every record is given, each text field with at least MIN_FIELD_TEXT
+    characters whatever came before; the store's text is still bounded."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 300 + [U(4)]},
+               {"name": U(5), "identifier": U(5)}, {"name": U(36), "identifier": U(37), "type": 0x10008}]
+    for i in range(30):                                   # objects 5..34: each names the next twice
+        objects.append({"NS.objects": [U(6 + i), U(6 + i)]})
+    objects += ["x", "the later one", "16.org.example.later"]
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
     notes: list = []
-    records = P.btm_records(_shared(30, records=2000), notes)
-    assert 0 < len(records) < 2000
-    assert sum(len(r["name"] or "") + len(r["identifier"] or "") for r in records) <= P.MAX_FILE_TEXT + 2 * (
-        P.MAX_FIELD_TEXT + 200)
-    assert any(n.startswith(f"{2000 - len(records)} more record(s) not given: the file's text is past") for n in notes)
+    records = P.btm_records(raw, notes)
+    assert len(records) == 301                                              # none dropped
+    last = records[-1]
+    assert (last["name"], last["identifier"], last["type"]) == ("the later one", "16.org.example.later", 0x10008)
+    total = sum(len(r["name"] or "") + len(r["identifier"] or "") for r in records)
+    assert total <= P.MAX_FILE_TEXT + 602 * (P.MIN_FIELD_TEXT + 100)        # bounded all the same
+    assert len(records[299]["name"]) < P.MIN_FIELD_TEXT + 100                # once spent: the minimum, and cut
+    assert records[299]["name"].startswith("x, x") and "field(s) cut" in notes[-1]
 
 
-def test_urls_joined_past_the_archives_bound_refuse_the_file():
-    """Each URL based on, and relative to, the one before doubles at every link: counted before the join."""
+def test_a_store_of_very_many_records_gives_the_first_and_counts_the_rest():
+    U = plistlib.UID
+    many = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * (P.MAX_BTM_RECORDS + 7)}, {"type": 2}]
+    notes: list = []
+    kept = P.btm_records(plistlib.dumps({"$objects": many, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
+    assert len(kept) == P.MAX_BTM_RECORDS and notes[0].startswith("7 more record(s) not given: only the first")
+
+
+def test_a_fields_bytes_are_not_converted_past_what_is_shown():
+    """A data value is shown from its start: no more of it is converted than the field can hold."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)]}, {"name": U(4)}, b"\x00" * (4 << 20)]
+    import tracemalloc
+
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+    store = P.unarchive(raw)
+    tracemalloc.start()
+    name = P._text(store["records"][0]["name"])
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 2 << 20, peak                     # 4 MiB of data would be 16 MiB as text: not converted whole
+    record = P.btm_records(raw)[0]
+    assert record["name"] == name
+    assert record["name"].startswith("b'\\x00\\x00") and record["name"].endswith("the rest is not shown]")
+    assert len(record["name"]) == P.MAX_FIELD_TEXT + len(P.CUT.format(limit=P.MAX_FIELD_TEXT))
+
+
+def test_urls_joined_past_the_archives_bound_are_cut_and_the_record_kept():
+    """Each URL based on, and relative to, the one before doubles at every link: counted before the join. That URL is
+    not given; the record's other fields, and the other records, are."""
     assert P.btm_records(_shared(10, leaf="u", relative=True))[0]["name"] == "u" * 1024     # within the bound
-    with pytest.raises(ValueError, match="URL references join into more than"):
-        P.btm_records(_shared(22, leaf="u", relative=True))
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]},
+               {"identifier": U(29), "url": U(5), "type": 2}, {"identifier": U(30), "url": U(31)}]
+    for i in range(22):                                   # objects 5..26
+        objects.append({"NS.relative": U(6 + i), "NS.base": U(6 + i)})
+    objects += ["u", "pad", "1.first", "2.second", {"NS.relative": U(32), "NS.base": U(0)}, "file:///Applications/A.app"]
+    notes: list = []
+    first, second = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}},
+                                                 fmt=plistlib.FMT_BINARY), notes)
+    assert (first["identifier"], first["url"], first["type"]) == ("1.first", P.CUT_URL, 2)
+    assert (second["identifier"], second["path"]) == ("2.second", "/Applications/A.app")
+    assert " URL(s) not given: the store's URL references join into more than" in notes[0]
 
 
 def test_a_cut_store_is_noted_and_the_stores_after_it_are_still_read(tmp_path, monkeypatch):
@@ -565,38 +616,35 @@ def test_a_cut_store_is_noted_and_the_stores_after_it_are_still_read(tmp_path, m
     rows = list(result.rows)
     said = "\n".join(result.notes)
     assert f"{first}.btm: 2 field(s) cut" in said                                   # cut, and said per file
-    assert "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFD.btm: not read: its URL references join into more than" in said
+    assert "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFD.btm: " in said and " URL(s) not given" in said   # cut, record given
     assert any(r["label"] == "com.apple.calculator" for r in rows)                  # the store after them: read
     assert all(len(str(v)) < P.MAX_FIELD_TEXT + 300 for r in rows for v in r.values())
 
 
-def test_every_field_and_every_record_counts_against_the_files_budget():
-    """The commit security review of the first fix: items, url and path were given outside the budget, and a record
-    with no text cost nothing, so a store of very many records, or of one long string named by every record's items,
-    was not bounded."""
+def test_items_url_and_arguments_count_against_the_files_budget():
+    """The commit security review of the first fix: items, url and path were given outside the budget."""
     U = plistlib.UID
     long = "i" * 40_000
-    # one long string, named 1,000 times by one items array, and that record named 50 times: about 40 KB of file
+    # one long string, named 1,500 times by one items array, and that record named 50 times: about 40 KB of file
     objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 50},
-               {"identifier": U(6), "items": U(4), "url": U(7)}, {"NS.objects": [U(5)] * 1000}, long, "x",
-               {"NS.relative": U(5), "NS.base": U(8)}, "file:///"]
+               {"identifier": U(6), "items": U(4), "url": U(7), "programArguments": U(4)},
+               {"NS.objects": [U(5)] * 1500}, long, "x", {"NS.relative": U(5), "NS.base": U(8)}, "file:///"]
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
     assert len(raw) < 100_000
     notes: list = []
     records = P.btm_records(raw, notes)
-    total = sum(len(i) for r in records for i in r["items"]) + sum(len(r["url"] or "") + len(r["path"] or "")
-                                                                   for r in records)
-    assert total <= P.MAX_FILE_TEXT + 2 * P.MAX_FIELD_TEXT + 1000 and 0 < len(records) < 50
-    assert records[0]["url"].startswith("file:///iii") and records[0]["items"][0] == long
-    assert any("more record(s) not given" in n for n in notes)
-    empty = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 200_000}, {}]     # records with no text at all
-    notes = []
-    kept = P.btm_records(plistlib.dumps({"$objects": empty, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
-    assert len(kept) == P.MAX_FILE_TEXT // P.RECORD_COST and any("more record(s) not given" in n for n in notes)
+    assert len(records) == 50
+    total = sum(len(i) for r in records for i in r["items"]) + sum(
+        len(r["url"] or "") + len(r["path"] or "") + len(r["arguments"] or "") for r in records)
+    assert total <= P.MAX_FILE_TEXT + 50 * 2010 * (P.MIN_FIELD_TEXT + 100)
+    assert records[0]["url"].startswith("file:///iii") and records[0]["items"][0].startswith("iiii")
+    assert records[0]["items"][-1] == "[and 500 more]" and records[0]["arguments"].endswith("'[and 500 more]'")
+    assert len(records[0]["items"]) == P.MAX_LISTED + 1 and any("field(s) cut" in n for n in notes)
 
 
 def test_the_bounds_are_the_documented_ones():
     """docs/user-guide/cli.md, "persistence", states them: a change here is a change there."""
     assert (P.MAX_FIELD_TEXT, P.MAX_FILE_TEXT, P.MAX_ARCHIVE_TEXT) == (65_536, 8 << 20, 1 << 20)
+    assert (P.MIN_FIELD_TEXT, P.MAX_BTM_RECORDS, P.MAX_LISTED) == (256, 100_000, 1000)
     guide = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
     assert "each field to 65,536 characters, a store's fields to\n8 MiB of text in all" in guide
