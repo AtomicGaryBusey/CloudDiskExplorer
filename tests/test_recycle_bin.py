@@ -103,7 +103,10 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
              (f"{folder}/a.txt", folder, "a.txt", "file", 7, 93, 0),
              (f"{folder}/sub", folder, "sub", "dir", 0, 94, 0),
              (f"{folder}/sub/b.bin", f"{folder}/sub", "b.bin", "file", 9, 95, 0),
-             (f"{folder}/gone.txt", folder, "gone.txt", "file", 3, 96, 1)]
+             (f"{folder}/gone.txt", folder, "gone.txt", "file", 3, 96, 1),
+             # a sibling differing only in case (a case-sensitive file system can hold both): not this folder's
+             (f"/RECYCLER/{sid}/DC3.EXE", f"/RECYCLER/{sid}", "DC3.EXE", "dir", 0, 97, 0),
+             (f"/RECYCLER/{sid}/DC3.EXE/other.txt", f"/RECYCLER/{sid}/DC3.EXE", "other.txt", "file", 5, 98, 0)]
     ix = Index(tmp_path / "i")
     ix._reset()
     ix._insert(rows)

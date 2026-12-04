@@ -1083,10 +1083,12 @@ def run_recycle_bin(session, opts, log) -> Result:
         if not contents or not (kind or "").startswith("dir") or "(deleted)" in kind:
             return None, None
         prefix = contents.rstrip("/") + "/"
-        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        # the exact prefix, as the index stores the folder's path (its files' paths are built from it): LIKE would
+        # fold ASCII case and match a sibling folder differing only in case on a case-sensitive file system (the
+        # commit security review of e095ee8f)
         rows = session.index.db.execute(
-            "SELECT path, size FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ? ESCAPE '\\' "
-            "ORDER BY path", (like,)).fetchall()
+            "SELECT path, size FROM entries WHERE kind = 'file' AND deleted = 0 AND substr(path, 1, ?) = ? "
+            "ORDER BY path", (len(prefix), prefix)).fetchall()
         return ([{"path": r["path"][len(prefix):], "size": r["size"]} for r in rows[:MAX_BIN_MEMBERS]],
                 len(rows))
 
