@@ -35,6 +35,7 @@ import secrets
 import socket
 import sqlite3
 import struct
+import contextlib
 import sys
 import threading
 import time
@@ -2046,6 +2047,38 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # request paths can name evidence files; keep the console quiet
 
+    def handle_one_request(self):
+        """One request, its headers whole within HEADER_SECONDS of the connection waiting for them: before they are,
+        nothing has been checked (not the Host, not the token), so a connection that sent part of a request, a byte
+        now and then, or nothing at all, held a thread for as long as it liked. The server's watch closes it at the
+        deadline, counted from here and not from its last byte. A connection that has shown the token before may
+        wait KEEPALIVE_SECONDS for its next request (a client keeping its connection). Once the headers are read
+        (parse_request), each socket operation of the request has REQUEST_SECONDS: a long download goes on, and a
+        client that stops reading does not hold it for ever."""
+        watch = getattr(self.server, "watch", None)
+        wait = KEEPALIVE_SECONDS if getattr(self, "_shown_token", False) else HEADER_SECONDS
+        try:
+            self.connection.settimeout(wait)
+        except OSError:
+            self.close_connection = True
+            return
+        if watch is not None:
+            watch(self.connection, wait)
+        try:
+            super().handle_one_request()
+        finally:
+            if watch is not None:
+                self.server.unwatch(self.connection)
+
+    def parse_request(self):
+        parsed = super().parse_request()
+        if getattr(self.server, "unwatch", None) is not None:
+            self.server.unwatch(self.connection)        # the headers came whole, or the request is refused now
+        if parsed:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(REQUEST_SECONDS)
+        return parsed
+
     # -- plumbing ----------------------------------------------------------------------------
 
     def _headers(self, status, content_type, extra=None, length=None):
@@ -2222,6 +2255,8 @@ class Handler(BaseHTTPRequestHandler):
         # The only API requests without the header are the two download routes carrying a single-use
         # ticket (checked in _download and _result_download). The session token is never read from a URL.
         public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
+        if not public and self._token_ok():
+            self._shown_token = True        # this connection may keep waiting between its requests
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
         self._request_body = {}
@@ -2790,10 +2825,79 @@ def _js_exact(value):
     return value
 
 
+HEADER_SECONDS = 10         # a request's headers must arrive whole within this, or the connection is closed
+KEEPALIVE_SECONDS = 120     # a connection that has shown the token may wait this long for its next request
+REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
+MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """The GUI's server, serving at most MAX_CONNECTIONS connections at once: one more is closed at once, without a
+    thread, so connections that send nothing cannot use up the process's threads. A client that goes away, or is
+    closed for sending no headers in time, is not a fault to print."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._open = 0
+        self._open_lock = threading.Lock()
+        self.refused = 0            # connections closed for the cap, for the tests
+        self._watched: dict = {}    # connection -> the time (monotonic) its headers must be whole by
+        self._watch_lock = threading.Lock()
+        self._watcher = None
+
+    def watch(self, connection, seconds: float) -> None:
+        """Close `connection` unless unwatch is called within `seconds`: one thread for all of them, started with
+        the first. A socket timeout alone is per read, so a byte now and then would never reach it."""
+        with self._watch_lock:
+            self._watched[connection] = time.monotonic() + seconds
+            if self._watcher is None:
+                self._watcher = threading.Thread(target=self._close_late, name="cdexp-gui-watch", daemon=True)
+                self._watcher.start()
+
+    def unwatch(self, connection) -> None:
+        with self._watch_lock:
+            self._watched.pop(connection, None)
+
+    def _close_late(self) -> None:
+        import socket
+
+        while True:
+            time.sleep(min(0.25, HEADER_SECONDS / 4))
+            now = time.monotonic()
+            with self._watch_lock:
+                late = [c for c, by in self._watched.items() if by <= now]
+                for connection in late:
+                    del self._watched[connection]
+            for connection in late:
+                with contextlib.suppress(OSError):
+                    connection.shutdown(socket.SHUT_RDWR)       # its handler's read ends, and its thread with it
+
+    def process_request(self, request, client_address):
+        with self._open_lock:
+            if self._open >= MAX_CONNECTIONS:
+                self.refused += 1
+                self.shutdown_request(request)
+                return
+            self._open += 1
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._open_lock:
+                self._open -= 1
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (TimeoutError, ConnectionError, BrokenPipeError)):
+            return                  # expected: a client that left, or one closed at the header deadline
+        super().handle_error(request, client_address)
+
+
 def make_server(port: int = 0, app: App | None = None) -> tuple[ThreadingHTTPServer, App]:
     app = app or App()
     handler = type("BoundHandler", (Handler,), {"app": app})
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = BoundedServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
     app.port = server.server_port
     return server, app

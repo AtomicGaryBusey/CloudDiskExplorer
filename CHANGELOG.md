@@ -35,6 +35,8 @@
   staying a list's.
 - `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
   link. `doctor` says a program that is found but does not run, and psycopg without libpq.
+- The GUI's server closes a connection whose request headers do not arrive within 10 seconds, and serves at most
+  64 connections at once.
 - A web source that gives no strong ETag is marked weakly versioned or unversioned wherever its bytes go (`info`,
   warnings, manifests, provenance, the GUI); its cache lasts one session; a weak ETag or modified time that changes
   stops the read; `--strict-source` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source.

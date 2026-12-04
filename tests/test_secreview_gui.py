@@ -436,3 +436,169 @@ def test_every_password_of_a_list_held_in_memory_is_redacted():
     finally:
         release_secret(*key.values())
     assert not {"first-secret", "second-secret"} & set(held_secrets())
+
+
+# -- connections that send no whole request (the security review of 2026-12-04, finding F3) -------------------------
+
+def _serving(monkeypatch, tmp_path, header_seconds=None, cap=None):
+    import threading
+
+    from cdexp.gui import server as gui
+
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    if header_seconds is not None:
+        monkeypatch.setattr(gui, "HEADER_SECONDS", header_seconds)
+    if cap is not None:
+        monkeypatch.setattr(gui, "MAX_CONNECTIONS", cap)
+    httpd, app = gui.make_server()
+    worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+    worker.start()
+    return gui, httpd, app, worker
+
+
+def _stop(httpd, app, worker):
+    httpd.shutdown()
+    httpd.server_close()
+    worker.join(timeout=5)
+    app.analyses.close()
+    app.library.close()
+
+
+def _info(httpd, app):
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=10)
+    try:
+        conn.request("GET", "/api/info", headers={"X-Cdexp-Token": app.token})
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+def test_a_request_whose_headers_do_not_come_is_closed_at_the_deadline(monkeypatch, tmp_path, capsys):
+    """Before its headers are whole, nothing of a request has been checked: connections that sent part of one and
+    waited each held a thread for as long as they liked. They are closed at the header deadline, the threads end,
+    a real request is answered meanwhile and after, and nothing is printed for the closed ones."""
+    import socket
+    import threading
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=1)
+    clients = []
+
+    def handlers():                                         # threads, the server's one watch thread aside
+        return sum(1 for t in threading.enumerate() if t.name != "cdexp-gui-watch")
+
+    try:
+        before = handlers()
+        for _ in range(8):
+            client = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+            client.sendall(b"GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:")
+            clients.append(client)
+        time.sleep(0.3)
+        assert handlers() >= before + 8          # held, for now
+        assert _info(httpd, app) == 200                        # and a whole request is answered beside them
+        started = time.monotonic()
+        for client in clients:                                 # each is closed by the server: its read ends
+            assert client.recv(1) in (b"", b"H")               # closed (or a 408 line): not left waiting
+        assert time.monotonic() - started < 5
+        deadline = time.monotonic() + 5
+        while handlers() > before and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert handlers() <= before              # the threads are gone
+        assert _info(httpd, app) == 200
+        assert "Traceback" not in capsys.readouterr().err      # a closed client is not a fault to print
+        assert (gui.HEADER_SECONDS, gui.REQUEST_SECONDS) == (1, 600)
+    finally:
+        for client in clients:
+            client.close()
+        _stop(httpd, app, worker)
+
+
+def test_connections_past_the_cap_are_closed_at_once(monkeypatch, tmp_path):
+    import socket
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=30, cap=4)
+    clients = []
+    try:
+        for _ in range(4):                                     # four that send nothing: the cap is reached
+            clients.append(socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5))
+        time.sleep(0.3)
+        extra = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+        clients.append(extra)
+        try:
+            closed = extra.recv(1) == b""                      # closed at once: no thread, no waiting
+        except ConnectionError:
+            closed = True
+        assert closed and httpd.refused == 1
+        clients.pop(0).close()                                 # one leaves: its place is free again
+        deadline = time.monotonic() + 5
+        status = None
+        while status != 200 and time.monotonic() < deadline:
+            try:
+                status = _info(httpd, app)
+            except (ConnectionError, OSError):
+                time.sleep(0.1)
+        assert status == 200
+    finally:
+        for client in clients:
+            client.close()
+        _stop(httpd, app, worker)
+
+
+def test_the_servers_limits_are_the_documented_ones():
+    from cdexp.gui import server as gui
+
+    assert (gui.HEADER_SECONDS, gui.KEEPALIVE_SECONDS, gui.REQUEST_SECONDS, gui.MAX_CONNECTIONS) == (10, 120, 600, 64)
+    policy = (Path(__file__).resolve().parent.parent / "SECURITY.md").read_text(encoding="utf-8")
+    assert "within 10 seconds of the server beginning to wait" in policy and "may wait 120 seconds" in policy
+    assert "each socket operation has 600 seconds. At most 64 connections" in policy
+
+
+def test_headers_sent_a_byte_at_a_time_meet_the_same_deadline(monkeypatch, tmp_path):
+    """A socket's timeout is per read: a connection sending a byte now and then would never reach it. The deadline
+    counts from when the server began to wait for the request."""
+    import socket
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=1)
+    client = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+    try:
+        started = time.monotonic()
+        closed = False
+        for byte in b"GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:" * 3:
+            try:
+                client.sendall(bytes([byte]))
+            except OSError:
+                closed = True
+                break
+            time.sleep(0.2)                                 # well inside any per-read timeout
+            if time.monotonic() - started > 6:
+                break
+        assert closed and time.monotonic() - started < 4     # closed near the deadline, not kept by its bytes
+        assert _info(httpd, app) == 200
+    finally:
+        client.close()
+        _stop(httpd, app, worker)
+
+
+def test_a_connection_that_showed_the_token_may_wait_for_its_next_request(monkeypatch, tmp_path):
+    """A client keeping its connection between requests is not cut at the header deadline once it has shown the
+    token: it has KEEPALIVE_SECONDS. One that never showed it has only HEADER_SECONDS."""
+    import http.client
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=1)
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=10)
+    try:
+        conn.request("GET", "/api/info", headers={"X-Cdexp-Token": app.token})
+        assert conn.getresponse().read() and True
+        time.sleep(2)                                       # twice the header deadline, idle
+        conn.request("GET", "/api/info", headers={"X-Cdexp-Token": app.token})
+        assert conn.getresponse().status == 200             # the same connection, still served
+        assert gui.KEEPALIVE_SECONDS == 120
+    finally:
+        conn.close()
+        _stop(httpd, app, worker)
