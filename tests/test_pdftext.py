@@ -140,3 +140,27 @@ def test_the_commit_security_reviews_three_cases():
     started = time.perf_counter()
     mapped = pdftext._cmap(b"200 beginbfrange " + ranges + b"endbfrange")
     assert time.perf_counter() - started < 2 and len(mapped) <= 200
+
+
+def test_cmap_work_is_counted_per_document_and_codes_are_short(monkeypatch):
+    """The commit security review of d9276322: CMap work was capped per font, so many fonts multiplied it, and a code
+    of any length made every decode try long slices. Codes are 1 to 4 bytes (9.7.6.2); every map draws on one
+    allowance; a ToUnicode stream several fonts name is parsed once; fonts past MAX_FONTS are not read."""
+    assert pdftext._cmap(b"1 beginbfchar <0102030405> <0041> endbfchar") == {}
+    assert pdftext._cmap(b"1 beginbfrange <0000000000> <0000000005> <0041> endbfrange") == {}
+    allowance = [5]
+    assert len(pdftext._cmap(b"1 beginbfrange <00> <09> <0041> endbfrange", allowance)) == 5 and allowance[0] == 0
+    assert pdftext._cmap(b"1 beginbfchar <01> <0041> endbfchar", allowance) == {}          # nothing left
+    parsed = []
+    real = pdftext._cmap
+    monkeypatch.setattr(pdftext, "_cmap", lambda data, allowance=None: parsed.append(1) or real(data, allowance))
+    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               3: b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /A 5 0 R /B 6 0 R /C 8 0 R >> >> >>",
+               4: _stream(b"BT /A 9 Tf <01> Tj /B 9 Tf <01> Tj /C 9 Tf <41> Tj ET"),
+               5: b"<< /Subtype /Type0 /ToUnicode 7 0 R >>", 6: b"<< /Subtype /Type0 /ToUnicode 7 0 R >>",
+               7: _stream(b"1 beginbfchar <01> <0058> endbfchar"),
+               8: b"<< /Subtype /Type1 /BaseFont /Helvetica >>"}
+    assert pdfmeta.read(_pdf(objects))["text_preview"] == "XXA" and parsed == [1]       # 7 parsed once
+    monkeypatch.setattr(pdftext, "MAX_FONTS", 2)
+    meta = pdfmeta.read(_pdf(objects))
+    assert meta["text_preview"] == "XX" and "more than 2 fonts" in meta["text_note"]

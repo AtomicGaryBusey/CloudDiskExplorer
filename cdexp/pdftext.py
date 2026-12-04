@@ -28,6 +28,9 @@ MAX_TOKENS = 2_000_000          # content-stream tokens read in all
 MAX_FORM_DEPTH = 8              # form XObjects inside form XObjects
 MAX_CONTENTS = 1_000            # content streams one page lists (each once)
 MAX_MAPPED = 64                 # characters one code may map to (a ligature's few, in practice)
+MAX_CODE = 4                    # bytes in one CMap code (9.7.6.2: one to four)
+MAX_CMAP_TOTAL = 1_000_000      # CMap entries looked at in one document, all its fonts' maps together
+MAX_FONTS = 1_000               # distinct fonts read in one document
 MAX_FORMS = 10_000              # form XObjects read in all
 
 WHITE = b" \t\r\n\f\x00"
@@ -217,63 +220,80 @@ def _stream(ref, body_of, budget: list, notes: set) -> bytes | None:
     return out
 
 
-def _cmap(data: bytes) -> dict:
-    """A ToUnicode CMap's code -> text map: bfchar pairs and bfrange runs (at most MAX_CMAP entries)."""
+def _cmap(data: bytes, allowance: list | None = None) -> dict:
+    """A ToUnicode CMap's code -> text map: bfchar pairs and bfrange runs, codes of one to MAX_CODE bytes. Every
+    entry looked at counts, stored or not, against MAX_CMAP and against `allowance` ([entries left], shared by the
+    document's fonts), which it draws down (the commit security reviews of c6a82b24 and d9276322)."""
     out: dict = {}
+    allowance = allowance if allowance is not None else [MAX_CMAP]
+    limit = max(0, min(MAX_CMAP, allowance[0]))
+    steps = 0
+    try:
+        def text(raw: bytes) -> str:
+            raw = raw[:2 * MAX_MAPPED]
+            return raw.decode("utf-16-be", "replace") if len(raw) % 2 == 0 else raw.decode("latin-1")
 
-    steps = 0                       # every entry looked at counts, stored or not (the commit security review)
-
-    def text(raw: bytes) -> str:
-        raw = raw[:2 * MAX_MAPPED]
-        return raw.decode("utf-16-be", "replace") if len(raw) % 2 == 0 else raw.decode("latin-1")
-
-    for block in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
-        pairs = re.findall(rb"<([0-9A-Fa-f\s]*)>\s*<([0-9A-Fa-f\s]*)>", block)
-        for src, dst in pairs[:MAX_CMAP]:
-            steps += 1
-            if len(out) >= MAX_CMAP or steps > MAX_CMAP:
-                return out
-            code = _hex(src + b">", 0)[0]
-            if code:                # an empty code would match without moving on (the commit security review)
-                out[code] = text(_hex(dst + b">", 0)[0])
-    for block in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
-        i = 0
-        while len(out) < MAX_CMAP and steps < MAX_CMAP:
-            lo, i = _token(block, i)
-            hi, i = _token(block, i)
-            if not isinstance(lo, bytes) or not isinstance(hi, bytes) or len(lo) != len(hi) or not lo:
-                break
-            first, last = int.from_bytes(lo, "big"), int.from_bytes(hi, "big")
-            dst, i = parse(block, i)
-            count = min(max(0, last - first + 1), MAX_CMAP - len(out), MAX_CMAP - steps)
-            if isinstance(dst, list):
-                count = min(count, len(dst))            # past the list, nothing is mapped: not walked
-            steps += max(1, count)
-            for n in range(count):
-                code = (first + n).to_bytes(len(lo), "big")
+        for block in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
+            pairs = re.findall(rb"<([0-9A-Fa-f\s]*)>\s*<([0-9A-Fa-f\s]*)>", block)
+            for src, dst in pairs[:limit]:
+                steps += 1
+                if len(out) >= limit or steps > limit:
+                    return out
+                code = _hex(src + b">", 0)[0]
+                # an empty code would match without moving on; a long one makes every decode try long slices
+                if code and len(code) <= MAX_CODE:
+                    out[code] = text(_hex(dst + b">", 0)[0])
+        for block in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
+            i = 0
+            while len(out) < limit and steps < limit:
+                lo, i = _token(block, i)
+                hi, i = _token(block, i)
+                if not isinstance(lo, bytes) or not isinstance(hi, bytes) or len(lo) != len(hi) or not lo \
+                        or len(lo) > MAX_CODE:
+                    break
+                first, last = int.from_bytes(lo, "big"), int.from_bytes(hi, "big")
+                dst, i = parse(block, i)
+                count = min(max(0, last - first + 1), limit - len(out), limit - steps)
                 if isinstance(dst, list):
-                    if n < len(dst) and isinstance(dst[n], bytes):
-                        out[code] = text(dst[n])
-                elif isinstance(dst, bytes) and dst:
-                    # the value counts on, as 9.10.3 says, within its own width (a crafted range past it wraps)
-                    value = (int.from_bytes(dst, "big") + n) % (1 << (8 * len(dst)))
-                    out[code] = text(value.to_bytes(len(dst), "big"))
-    return out
+                    count = min(count, len(dst))            # past the list, nothing is mapped: not walked
+                steps += max(1, count)
+                for n in range(count):
+                    code = (first + n).to_bytes(len(lo), "big")
+                    if isinstance(dst, list):
+                        if n < len(dst) and isinstance(dst[n], bytes):
+                            out[code] = text(dst[n])
+                    elif isinstance(dst, bytes) and dst:
+                        # the value counts on, as 9.10.3 says, within its own width (a crafted range past it wraps)
+                        value = (int.from_bytes(dst, "big") + n) % (1 << (8 * len(dst)))
+                        out[code] = text(value.to_bytes(len(dst), "big"))
+        return out
+    finally:
+        allowance[0] -= steps
 
 
 class _Font:
     """How one font's string bytes become text."""
 
-    def __init__(self, font, body_of, budget: list, notes: set):
+    def __init__(self, font, body_of, budget: list, notes: set, shared: dict | None = None):
         self.map, self.widths, self.single, self.unreadable = None, (), "cp1252", False
         font = _resolve(font, body_of)
         if not isinstance(font, dict):
             return
-        if "ToUnicode" in font:
-            data = _stream(font["ToUnicode"], body_of, budget, notes)
+        shared = shared if shared is not None else {"maps": {}, "allowance": [MAX_CMAP_TOTAL]}
+        source = font.get("ToUnicode")
+        key = tuple(source) if isinstance(source, Ref) else None
+        if key is not None and key in shared["maps"]:
+            self.map = shared["maps"][key]             # one stream, parsed once for every font naming it
+        elif "ToUnicode" in font:
+            data = _stream(source, body_of, budget, notes)
             if data:
-                self.map = _cmap(data)
-                self.widths = sorted({len(k) for k in self.map})    # never 0: _cmap drops empty codes
+                if shared["allowance"][0] <= 0:
+                    notes.add(f"more than {MAX_CMAP_TOTAL} ToUnicode entries in all: later fonts' maps not read")
+                self.map = _cmap(data, shared["allowance"])
+                if key is not None:
+                    shared["maps"][key] = self.map
+        if self.map:
+            self.widths = sorted({len(k) for k in self.map})    # 1 to MAX_CODE: _cmap keeps no other
         if not self.map and font.get("Subtype") == "Type0":
             self.unreadable = True                     # two-byte glyph codes, and nothing naming their characters
         encoding = _resolve(font.get("Encoding"), body_of)
@@ -341,6 +361,7 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
             out.append("\n")
 
     state = {"length": 0, "tokens": 0, "unreadable": 0, "forms": 0}
+    shared = {"maps": {}, "allowance": [MAX_CMAP_TOTAL]}     # ToUnicode maps by stream, and the work left for them
 
     def font_of(font_dict: dict, name: str):
         """A font by the resource name a content stream gives it, cached by its object (a name means a different
@@ -348,7 +369,12 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
         value = font_dict.get(name)
         key = tuple(value) if isinstance(value, Ref) else ("inline", id(font_dict), name)
         if key not in fonts:
-            fonts[key] = _Font(value, body_of, budget, notes)
+            if len(fonts) >= MAX_FONTS:
+                notes.add(f"more than {MAX_FONTS} fonts: the text of the rest is not read")
+                blank = _Font(None, body_of, budget, notes)
+                blank.unreadable = True
+                return blank
+            fonts[key] = _Font(value, body_of, budget, notes, shared)
             state["unreadable"] += fonts[key].unreadable
         return fonts[key]
 
