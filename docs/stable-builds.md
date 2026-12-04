@@ -83,7 +83,9 @@ platform engineer on each machine does it (`TEAM.md`): one session for both prod
 5. **Check it**: `cdexp doctor`, run by the full path of this checkout's own `cdexp`, exits 0, and what it lists as
    missing is what that machine is meant to lack. `cdexp --version` names the tagged commit.
 6. **Point the MCP server at it** and check the pair, by the MCP repository's `docs/deployment.md` (its steps 4 to
-   7): `CDEXP_MCP_CDEXP` is the absolute path of this checkout's `cdexp`.
+   7): `CDEXP_MCP_CDEXP` is the absolute path of this checkout's `cdexp`. After a first registration a running session
+   must be restarted (`claude --continue` keeps its conversation): `/mcp` reconnects only the servers the session
+   knew when it started (found on Windows x64, 2026-12-04).
 7. **Report** to both principals: the two tags, doctor's summary line, and any failure by name.
 
 **A machine that already runs the MCP server from its test checkouts** (the Windows ARM64 laptop and the ZGX, on
@@ -136,7 +138,7 @@ and the MCP repository's `docs/deployment.md`, both tags verified first:
 
 | Machine | Date | Checks |
 |---|---|---|
-| Windows 11 x64 | 2026-12-04 | `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registered at local scope by the owner's choice; `cdexp_server_info` and `cdexp_list_disks` answered over stdio, showing both commits and the MCP tag. The check from a reconnected session is still to do |
+| Windows 11 x64 | 2026-12-04 | `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registered at local scope by the owner's choice; `cdexp_server_info` and `cdexp_list_disks` answered over stdio, showing both commits and the MCP tag, and again from a restarted session, neither tree dirty |
 | Windows 11 ARM64 | 2026-12-04 | `doctor` 17 ok, 4 missing as meant, 3 not on this platform; registration moved off the test checkouts; `cdexp_server_info`, `cdexp_list_disks` and an export of two files answered over stdio. From the reconnected session `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers |
 | Linux ARM64 | 2026-12-04 | `doctor` 22 ok, 2 missing as meant (the AWS and Google Cloud CLIs); registered at local scope by the owner's choice; from the reconnected session `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers. The reconnect did not end the old server's processes on Linux: they were stopped by hand afterwards |
 | macOS | not yet | the owner's own registration moves with the owner's approval |
