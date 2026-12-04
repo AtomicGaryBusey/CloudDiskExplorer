@@ -1,0 +1,102 @@
+# Packaged builds: a plan
+
+A plan only (the owner's choice of 2026-12-04): nothing here is built yet, and the decisions it needs are listed at
+the end. It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
+from the sources listed; check them again before buying.
+
+## What a packaged build is
+
+One download per platform, made from a named stable build (docs/stable-builds.md), that installs cdexp with its own
+Python and its own locked libraries. The user needs no Python, no venv, no pip and no reading about OpenSSL.
+
+| Platform | Python inside | Package | Signed with |
+|---|---|---|---|
+| macOS (arm64; x86_64 if wanted) | python-build-standalone | a `.pkg` installing an app folder, with `cdexp` on the PATH | the owner's Apple Developer ID (Installer and Application), notarized and stapled |
+| Windows x64 | python-build-standalone (its OpenSSL is the faster one on x64) | an MSI (WiX) or MSIX | see "Windows signing", below |
+| Windows ARM64 | python.org's embeddable package (the fast OpenSSL on ARM64: SHA-256 423 against 125 MB/s) | as x64 | as x64 |
+| Linux (x86_64, aarch64) | python-build-standalone | a `.tar.gz` to unpack anywhere; a distribution package later if asked for | the release's SSH signature, as today |
+
+Inside each: the interpreter; the wheels `requirements.lock` pins, installed from wheels only with their hashes
+checked (`--only-binary :all: --require-hashes`), as the README's lock-file install does now; and the cdexp wheel of
+the named build. The four extras with no Windows ARM64 build stay out of that package, and `cdexp doctor` says so.
+
+**Not inside:** 7-Zip, unrar and PhotoRec. They come later, through the install wizard, from their publishers with the
+user's consent (Track 1, step 4). Bundling them would make us responsible for patching programs that read hostile
+archives.
+
+## How it is built
+
+1. A named stable build exists (tier 1 passed).
+2. `tools/release.py` gains a `package PLATFORM` step. It:
+   - unpacks the pinned interpreter, whose SHA-256 is pinned in the repository like a lock file;
+   - installs the locked wheels into it, then the release's cdexp wheel;
+   - runs `cdexp doctor` and the black-box tests against the installed copy;
+   - signs it and wraps it in the platform's package.
+3. Each platform's package is built on that platform: the Mac for macOS, the Windows sessions for Windows (ARM64 on
+   RTX, x64 on the x64 laptop), the ZGX for Linux. Each is a tier-1 or tier-2 machine already.
+4. The packages go into the release folder, so `SHA256SUMS` and its signature cover them, and onto the release pages.
+
+## Windows signing
+
+Without a signature, SmartScreen warns about every download, and some organizations block unsigned programs. The
+options, as of 2026-12-04:
+
+| Option | Price | Notes |
+|---|---|---|
+| **Azure Artifact Signing** (formerly Trusted Signing), Basic | about $9.99 a month, 5,000 signatures included | Individual developers: USA and Canada only, with identity checked against a government ID; needs a pay-as-you-go Azure subscription (not free or trial). The key lives in Azure, so no hardware token. Builds SmartScreen reputation like any certificate ([Microsoft Learn](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options); [itwriting.com](https://www.itwriting.com/blog/12462-getting-started-with-azure-artifact-signing.html); [licenseseat.com](https://licenseseat.com/azure-trusted-signing)) |
+| An OV code-signing certificate | about $129 to $530 a year, plus a hardware token or a cloud signing fee | Since June 2023 the key must be on hardware or in a cloud service. Reputation builds with downloads ([shattered.io](https://shattered.io/code-signing-certificate-azure-artifact-signing-vs-ssl-com-digicert-sectigo-2026/); [dawloom.com](https://dawloom.com/blog/code-signing-certificate-cost/)) |
+| An EV certificate | about $349 a year and up, often with a token | It no longer skips SmartScreen's reputation check (Microsoft's 2024 change, per [shattered.io](https://shattered.io/code-signing-certificate-azure-artifact-signing-vs-ssl-com-digicert-sectigo-2026/)); vendor pages still claim it does, so this is disputed |
+
+**Recommendation:** Azure Artifact Signing. It's the cheapest, needs no token, the owner already works in Azure, and
+signing can run from each Windows machine with its own credentials. The owner must check eligibility on Microsoft's
+page and pass its identity check, and that is the owner's to do.
+
+## Attestation on GitHub
+
+The owner asked for GitHub releases to carry an attestation or validation there. What GitHub offers, as of
+2026-12-04 ([actions/attest](https://github.com/actions/attest);
+[GitHub Docs](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds)):
+
+- **GitHub artifact attestations** are made by a GitHub Actions workflow: the workflow's OIDC identity gets a
+  short-lived Sigstore certificate. The docs describe no other way to make one.
+- They are free on public repositories. **On a private repository they need GitHub Enterprise Cloud.** This
+  repository is private (checked 2026-12-04).
+- A workflow can attest a file by its digest alone, but such an attestation shows only that the workflow vouched for
+  that digest, not that it built the file.
+- Users verify with `gh attestation verify FILE -R AtomicGaryBusey/CloudDiskExplorer`, offline too, from a downloaded
+  bundle and trusted root.
+
+So there are three routes, from cheapest:
+
+1. **What already works, made visible on GitHub (no cost):** releases already carry `SHA256SUMS` signed with the
+   release SSH key, and a signed tag. If that key's public half is added to the owner's GitHub account as a signing
+   key, GitHub shows the tag as **Verified**. A user can check the files with `ssh-keygen -Y verify` (docs/releasing.md,
+   "Checking a release yourself"). This is a validation on GitHub, but not an attestation.
+2. **Attestations by rebuilding (needs a public repository, or GitHub Enterprise Cloud if it stays private):** a
+   release-only workflow, started by hand like `ci.yml`. It rebuilds the wheel and sdist from the signed tag with
+   the pinned build backend and compares them, byte for byte, with the signed release; our build is already
+   reproducible (`release.py build` checks a wheel rebuilt from the sdist). Only if they match does it attest them.
+   That gives real build provenance plus an independent reproduction. The platform packages (signed by Apple and
+   Microsoft) would be attested by digest only: weaker, and said so.
+3. **Sigstore signing from the Mac (cosign, keyless):** possible without GitHub Actions, but each signature is
+   logged publicly in Sigstore's transparency log with the signer's identity (an email address). Not recommended
+   while the repository is private.
+
+**Recommendation:** route 1 now, at no cost. Route 2 when the repository becomes public, or if Enterprise Cloud is
+wanted anyway.
+
+## Order and effort
+
+1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
+2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
+   where it can be built and checked end to end.
+3. The Windows packages, after the Windows signing decision.
+4. The Linux archive.
+5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
+
+## Decisions for the owner
+
+- Windows signing: Azure Artifact Signing (recommended), a certificate, or unsigned at first.
+- Attestation: route 1 now (recommended); whether the repository will become public (route 2's cost depends on it).
+- The macOS package's form: a `.pkg` (recommended: it can put `cdexp` on the PATH) or a drag-to-install `.app`.
+- Linux: a `.tar.gz` (recommended) or distribution packages too.
