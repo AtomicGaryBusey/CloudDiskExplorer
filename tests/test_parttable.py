@@ -101,3 +101,21 @@ def test_the_api_gives_the_table(tmp_path, monkeypatch, fat_image):
         httpd.shutdown()
         httpd.server_close()
         app.library.close()
+
+
+def test_a_file_system_on_the_whole_disk_is_no_partition_table():
+    """The MCP server's round r1204: a whole-disk exFAT USB drive (Digital Corpora's tracy-external, 2012-07-03) read
+    as four MBR partitions of type 0xF4, all past the disk's end: its boot sector ends in 55 AA too, and exFAT fills
+    the boot code with F4. Sector 0 as an exFAT, NTFS or FAT boot sector is no table; a real MBR still is one."""
+    def boot(oem: bytes, at: int = 3) -> bytes:
+        sector = bytearray(b"\xf4" * 512)
+        sector[0:3] = b"\xeb\x76\x90"
+        sector[at:at + len(oem)] = oem
+        sector[510:512] = b"\x55\xaa"
+        return bytes(sector) + bytes(4096)
+    for sector, what in ((boot(b"EXFAT   "), "an exFAT"), (boot(b"NTFS    "), "an NTFS"),
+                         (boot(b"FAT32   ", 0x52), "a FAT"), (boot(b"FAT16", 0x36), "a FAT")):
+        found = parttable.read(Disk(sector))
+        assert found["scheme"] is None and found["entries"] == []
+        assert found["notes"] == [f"no partition table: sector 0 is {what} boot sector (a file system on the whole disk)"]
+    assert parttable.read(_disk())["scheme"] == "mbr"                    # an MBR's boot code is none of these

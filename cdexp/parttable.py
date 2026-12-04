@@ -35,6 +35,13 @@ def read(disk) -> dict:
         return out
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
         return out
+    whole = _volume_boot_sector(mbr)
+    if whole:
+        # a file system on the whole disk: its boot sector ends in 55 AA too, and its boot code (exFAT fills it with
+        # F4) is no partition table (the MCP server's round r1204: a whole-disk exFAT USB drive read as four
+        # partitions of type 0xF4, all past the disk's end)
+        out["notes"].append(f"no partition table: sector 0 is {whole} boot sector (a file system on the whole disk)")
+        return out
     if mbr[SECTOR:SECTOR + 8] == b"EFI PART" and any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
         return _gpt(disk, mbr[SECTOR:2 * SECTOR], size, out)
     out["scheme"] = "mbr"
@@ -48,6 +55,20 @@ def read(disk) -> dict:
     if extended_base is not None:
         _ebrs(disk, extended_base, size, out)
     return out
+
+
+def _volume_boot_sector(sector: bytes) -> str | None:
+    """Which file system's boot sector this is, where sector 0 is one (a jump instruction, then its OEM name or, for
+    FAT, its file system type), else None. An MBR's first bytes are boot code, never these names at these places."""
+    if sector[:1] not in (b"\xeb", b"\xe9"):
+        return None
+    if sector[3:11] == b"EXFAT   ":
+        return "an exFAT"
+    if sector[3:11] == b"NTFS    ":
+        return "an NTFS"
+    if sector[0x52:0x5A] == b"FAT32   " or sector[0x36:0x3B] in (b"FAT12", b"FAT16"):
+        return "a FAT"
+    return None
 
 
 def _entry(where: str, slot: int, boot: int, kind: int, start: int, length: int, size: int) -> dict:
