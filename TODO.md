@@ -534,7 +534,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall
   key). 10. mail: a per-row body read. 11. explorer LastVisitedMRU shell item type 0x3a; exif GPS edited by an editor;
   PowerShell history with neighbouring run times. 12. lnk's default and Desktop subfolders; launched's "not shown"
-  wording; journal deleted_as counts counting rows `under` filtered out (done 2026-12-03: it was lifecycle_reason's filter,
+  wording (done 2026-12-03: `no run recorded`); journal deleted_as counts counting rows `under` filtered out (done 2026-12-03: it was lifecycle_reason's filter,
   counted before it). 13. FAT/UDF recovery: fat-orphans missing a
   directory of an earlier geometry, earlier FAT32 chains, UDF per-version times; file_types for ASF and MP4 with a
   `skip` box. 14. layout notes: a whole-disk exFAT read as four 0xf4 MBR slots; media type 0x11. 15. Linux

@@ -3980,7 +3980,8 @@ Every program Windows recorded as run, one row each, put together from `prefetch
 (UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
 29 characters as Prefetch cuts it, so programs of one name in different folders are one row (`paths` lists up to 8).
 Columns: `program`, `ran` (`yes` where Prefetch, UserAssist or BAM records a run, or a jump list shows the program
-opened files; `not shown` where only the Shimcache or Amcache has it: a file Windows saw, which is not a run),
+opened files; `no run recorded` where only the Shimcache or Amcache has it: a file Windows saw, which is not a
+run, and none of the others records one),
 `last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
 its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
 Prefetch kept), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
@@ -3989,8 +3990,7 @@ list joins that executable's row (`jump_list`); the others are rows of their own
 come latest run first. Times are UTC. A program run and since cleared from all of them leaves no row.
 
 On the CFReDS Data Leakage PC (Windows 7): 173 rows, among them `Eraser.exe` (Prefetch: 2 runs, the last at
-2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list) and `CCleaner.exe` (`not shown`:
-the Shimcache only).
+2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list) and `CCleaner.exe` (`no run recorded`).
 
 ### owner
 

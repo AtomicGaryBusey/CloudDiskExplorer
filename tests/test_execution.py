@@ -745,7 +745,7 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert (eraser["userassist_runs"], eraser["bam_last"]) == (3, "2015-03-25T15:12:00.0000000Z")
     assert eraser["sources"] == "bam prefetch userassist" and eraser["users"] == "S-1-5-21-1-2-3-1000 | informant"
     seen = rows["seen.exe"]
-    assert (seen["ran"], seen["shimcache"], seen["amcache"]) == ("not shown", 1, 1) and "not a run" in seen["note"]
+    assert (seen["ran"], seen["shimcache"], seen["amcache"]) == ("no run recorded", 1, 1) and "not a run" in seen["note"]
     joined = rows[long_exe]                                          # the whole name, joined to Prefetch's cut one
     assert (joined["prefetch_runs"], joined["userassist_runs"]) == (4, 1)
     notepad = rows["Notepad (64-bit)"]

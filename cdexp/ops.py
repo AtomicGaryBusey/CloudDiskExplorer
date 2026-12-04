@@ -6039,7 +6039,7 @@ def run_launched(session, opts, log) -> Result:
                                  (got["bam_last"], "bam")):
                 if value is not None and (last is None or value > last):
                     last, came = value, where
-            made.append({"program": got["program"], "ran": "yes" if ran else "not shown",
+            made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
                          "prefetch_files": got["prefetch_files"] or None, "prefetch_first": got["prefetch_first"],
                          "userassist_runs": got["userassist_runs"], "bam_last": got["bam_last"],
