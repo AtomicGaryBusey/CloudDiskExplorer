@@ -89,7 +89,8 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   as written. No compressed data: the client's dedup-compress job fails within milliseconds on real data
   (0x80070015), as Server 2025's left nothing compressed; compressed ReFS extents stay untested. Open:
   refs-lostwrite.vhdx, files with their sizes and zero contents (detached before a flush), their data loose in the
-  volume: a valid-data-length and residue case to read.
+  volume: a valid-data-length and residue case to read. (Done 2026-12-03, part: the files' one extent is sparse,
+  and stat's `data` now says so; finding their text in free space is left.)
 
 ## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
 

@@ -595,3 +595,29 @@ def test_a_volume_that_can_compress_says_compression_is_not_decoded(volume):
     else:
         assert fs.problems == []
     disk.close()
+
+
+def test_stat_says_why_a_refs_file_reads_as_zeros():
+    """The RTX laptop's Dev Drive ReFS 3.14 image of 2026-12-03, detached before a flush: every file kept its size
+    and read as zeros, its one extent sparse, its text in the volume's free space. stat says so; a file whose data
+    is allocated whole says nothing more."""
+    import types
+
+    from cdexp import cli
+
+    def fs(stream):
+        return types.SimpleNamespace(lookup=lambda path, ref=None: object(), streams=lambda entry: [stream])
+
+    def extent(sparse=False, unwritten=False, length=10):
+        return types.SimpleNamespace(sparse=sparse, unwritten=unwritten, length=length)
+
+    row = {"path": "/data/text.txt", "ref": 1}
+    lost = types.SimpleNamespace(name="", size=5748890, valid=5748890, inline=None, extents=[extent(True, length=1404)])
+    assert cli.refs_data_note(fs(lost), row).startswith("not allocated: its 1404 cluster(s) are all sparse")
+    short = types.SimpleNamespace(name="", size=100, valid=40, inline=None, extents=[extent()])
+    assert cli.refs_data_note(fs(short), row) == ("valid data length 40 of 100 bytes: the 60 after it read as zeros "
+                                                  "(written past it, or never written)")
+    whole = types.SimpleNamespace(name="", size=100, valid=100, inline=None, extents=[extent(), extent(True)])
+    assert cli.refs_data_note(fs(whole), row) is None              # partly sparse: a sparse file's holes, said nowhere
+    inline = types.SimpleNamespace(name="", size=10, valid=10, inline=b"x" * 10, extents=[])
+    assert cli.refs_data_note(fs(inline), row) is None

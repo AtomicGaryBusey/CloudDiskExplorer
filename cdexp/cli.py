@@ -2728,6 +2728,29 @@ def _exif_fields(session, row, file_type: str | None = None, opened=None) -> lis
     return fields
 
 
+def refs_data_note(fs, row) -> str | None:
+    """ReFS: why a file's bytes read as zeros where its data stream says so: every extent sparse or unwritten (no
+    clusters behind its size), or a valid data length short of its size. None where its data is allocated whole. (On
+    a Windows 11 Dev Drive volume detached before a flush, every file kept its size and read as zeros, its one extent
+    sparse, while its text lay in the volume's free space: the RTX laptop's ReFS image of 2026-12-03.)"""
+    try:
+        entry = fs.lookup(row["path"], row["ref"])
+        data = next((st for st in fs.streams(entry) if st.name == ""), None) if entry is not None else None
+    except Exception:
+        return None
+    if data is None or data.inline is not None or not data.size:
+        return None
+    if data.extents and all(e.sparse or e.unwritten for e in data.extents):
+        clusters = sum(e.length for e in data.extents)
+        return (f"not allocated: its {clusters} cluster(s) are all sparse or unwritten, with no disk space behind "
+                f"them, so its {data.size} bytes read as zeros though its size was recorded: a sparse file, or a "
+                f"write the volume never committed (its contents, if written, may lie in free space)")
+    if data.valid < data.size:
+        return (f"valid data length {data.valid} of {data.size} bytes: the {data.size - data.valid} after it read "
+                f"as zeros (written past it, or never written)")
+    return None
+
+
 def cmd_stat(args):
     session = Session(args)
     row = session.entry(args.path)
@@ -2737,6 +2760,10 @@ def cmd_stat(args):
         # Windows' 128-bit ID puts the directory in the high 64 bits on ReFS 3.x and in the low 64 bits on 1.x;
         # shown here the same way on both.
         fields.insert(4, ("file id", f"0x{row['ref'] >> 32:x}:0x{row['ref'] & 0xFFFFFFFF:x} (directory:file)"))
+    if session.volume.fs_type == "refs" and row["kind"] == "file" and (row["size"] or 0) > 0:
+        said = refs_data_note(session.volume.fs, row)
+        if said:
+            fields.append(("data", said))
     origin = getattr(session.volume.fs, "origin", None)   # the Mac as it boots: which volume holds this entry
     found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
     if found:

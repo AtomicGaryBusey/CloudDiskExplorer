@@ -2000,6 +2000,11 @@ On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit ui
 it, the octal permissions with setuid, setgid and sticky, and the file type), `links`, and `deleted at` (the inode's
 `i_dtime`, when set). For a deleted entry the inode is read as it is now, which may hold another file since.
 
+On ReFS, `data` says why a file's bytes read as zeros where its data stream says so: every extent sparse or
+unwritten, with no clusters behind its recorded size (a sparse file, or a write the volume never committed: a
+Windows 11 Dev Drive volume detached before a flush kept every file's size and read them as zeros, their text in
+free space), or a valid data length short of the size. A file whose data is allocated whole has no `data` line.
+
 #### File types
 
 Hiding a file under another extension (a Word document named `winter_storm.amr`, a spreadsheet named
