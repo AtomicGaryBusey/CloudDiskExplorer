@@ -184,7 +184,9 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
 - Again at 2cfa5609: suite 4,114 passed, 0 failed, 38 skipped; validation the same in all 159 outcomes; sweep 457 of
   457.
 - At 2cfa5609 (71.7 minutes, the first whole run with Defender folder exclusions for the checkouts and run folders):
-  4,135 passed, 0 failed, 12 skipped, 0 ResourceWarnings; validation 15 of 15 met; sweep 457 of 457. The suite took
+  4,135 passed, 0 failed, 17 skipped, 0 ResourceWarnings; validation 15 of 15 met; sweep 457 of 457. The four
+  suite parts at once (a measurement at the same commit): 28.9 minutes against 49.5, the same results, part 1 alone
+  setting the time (25.0 minutes, its Dedup and Spaces parity tests slowed 25 to 40% by the others). The suite took
   49.5 minutes against c008732d's 59.0 (parts 2 to 5 16 to 25% shorter, part 1 8%: compute-bound by Dedup and Spaces
   parity); the commits differ slightly, so this indicates rather than proves the exclusions' gain. On ARM64 the same
   exclusions gave none (above).
