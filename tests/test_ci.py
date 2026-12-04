@@ -60,3 +60,24 @@ def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(
     assert steps["suite"] == {"ok": False, "did_not_run": "FileNotFoundError: no interpreter"}
     assert steps["validation"]["ok"] and steps["sweep"]["ok"]
     assert "suite: DID NOT RUN (FileNotFoundError: no interpreter)" in ci.describe(folder)
+
+
+def test_each_suite_part_keeps_its_test_times(tmp_path, monkeypatch):
+    """Asked by the Windows ARM64 and x64 sessions (2026-12-03): part 1 took 27 minutes there and nothing said why.
+    Each part's pytest writes every test's time (suite-N.xml) and lists the slowest in its log; the counts still come
+    from the summary line after that list."""
+    commands = []
+
+    def step(command, log, watch=False):
+        commands.append(command)
+        log.write_text("============ slowest 30 durations ============\n12.30s call tests/test_x.py::test_a_failed_case\n"
+                       "== 5 passed in 14.00s ==\n", encoding="utf-8")
+        return {"exit": 0, "seconds": 1.0}
+    monkeypatch.setattr(ci, "step", step)
+    monkeypatch.setattr(ci, "deal", lambda files: [files[:1]])
+    found = ci.run_suite(tmp_path)
+    assert found["passed"] == 10 and found["failed"] == 0
+    commands = [[str(a) for a in c] for c in commands]
+    assert all("--durations=30" in c and "--durations-min=1.0" in c for c in commands)
+    assert [next(a for a in c if a.startswith("--junitxml=")) for c in commands] == [
+        f"--junitxml={tmp_path / 'suite-1.xml'}", f"--junitxml={tmp_path / 'suite-2.xml'}"]

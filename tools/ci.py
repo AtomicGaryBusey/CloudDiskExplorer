@@ -123,7 +123,11 @@ def run_suite(run: Path) -> dict:
     parts = []
     for n, group in enumerate(deal(files) + [["tests/blackbox"]], 1):
         temp = run / f"suite-temp-{n}"
+        # every test's time kept in the run (suite-N.xml) and the slowest in the log, so where a part's time goes is
+        # seen on every platform (asked by the Windows ARM64 and x64 sessions, 2026-12-03: part 1 took 27 minutes
+        # there, the others 5 to 11, and nothing said why)
         result = step([PYTHON, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",    # -rs: why each skip
+                       "--durations=30", "--durations-min=1.0", f"--junitxml={run / f'suite-{n}.xml'}",
                        f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
         remove_tree(temp)
         result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
