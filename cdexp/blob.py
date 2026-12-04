@@ -329,6 +329,7 @@ def not_pinned_lines() -> list[str]:
 
 SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
 _SESSION_CACHES: set = set()
+_SESSION_DISKS = __import__("weakref").WeakSet()    # the open disks whose cache is a session's own
 
 
 def _forget_at_exit(directory: Path) -> None:
@@ -344,6 +345,15 @@ def _forget_at_exit(directory: Path) -> None:
 def forget_session_caches() -> None:
     from .winpath import remove_tree
 
+    # A disk still open holds its page file open, and Windows deletes no open file: the pages of a session that
+    # ended with a disk open stayed in the cache (found by the Windows x64 run of this fix). Their stores are closed
+    # first; a read after this goes to the source.
+    for disk in list(_SESSION_DISKS):
+        store, disk.store = disk.store, None
+        with contextlib.suppress(Exception):
+            if store is not None:
+                store.close()
+    kept = set()
     for directory in sorted(_SESSION_CACHES):
         try:
             entries = list(Path(directory).iterdir())
@@ -355,9 +365,12 @@ def forget_session_caches() -> None:
             if entry.is_dir() and not entry.is_symlink():
                 remove_tree(entry)
             else:
-                with contextlib.suppress(OSError):
+                try:
                     entry.unlink()
+                except OSError:
+                    kept.add(directory)     # still held by something: tried again at the next call
     _SESSION_CACHES.clear()
+    _SESSION_CACHES.update(kept)
 
 
 def strict_source() -> bool:
@@ -620,6 +633,7 @@ class RemoteDisk(io.RawIOBase):
             self.cache_path = directory
             if self.version != STRONG:
                 _forget_at_exit(directory)
+                _SESSION_DISKS.add(self)
 
         self.allocated: list[tuple[int, int]] | None = None
         if use_page_ranges and self.blob_type == "PageBlob":

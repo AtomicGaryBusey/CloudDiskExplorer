@@ -713,3 +713,25 @@ def test_an_unversioned_source_is_said_wherever_its_bytes_go(tmp_path, monkeypat
         blob.NOT_PINNED.clear()
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_sessions_cache_is_emptied_even_with_its_disk_still_open(tmp_path):
+    """The Windows x64 run of the fix: a disk still open holds its page file open, and Windows deletes no open file,
+    so a session that ended with a disk open left its pages in the cache. The session's open stores are closed
+    first; the disk then reads from the source."""
+    state = {"byte": b"A"}
+    httpd = _source({}, state)
+    try:
+        disk = _open(httpd, tmp_path)
+        assert disk.read(4) == b"AAAA" and (disk.cache_path / "chunks.bin").exists()
+        blob.forget_session_caches()                        # the session ends, the disk not closed
+        assert disk.store is None                           # its store was closed, so its files could go
+        assert sorted(p.name for p in disk.cache_path.iterdir()) == ["audit.jsonl", "source.json"]
+        disk._memory.clear()
+        disk.seek(0)
+        assert disk.read(4) == b"AAAA"                      # still readable: from the source, kept nowhere
+        assert sorted(p.name for p in disk.cache_path.iterdir()) == ["audit.jsonl", "source.json"]
+        disk.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
