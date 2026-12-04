@@ -33,6 +33,9 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `doc-meta`: a PDF's `text_preview`, from its pages' text and the form XObjects they draw, through each font's
+  ToUnicode map (`cdexp/pdftext.py`); why there is none in `text_note` (a two-byte font with no map, another
+  filter, encryption).
 - `ext-deleted --name GLOB` (API `name`): names searchable. `likely_name` is now given from a live directory's
   slack (`likely_basis` `only-name-in-slack-now`) where the journal heard no name and the slack holds one.
 

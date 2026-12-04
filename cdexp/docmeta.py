@@ -415,5 +415,5 @@ def read(data: bytes, preview_chars: int | None = None) -> dict:
     from . import pdfmeta
 
     if pdfmeta.is_pdf(data[:1024]):
-        return pdfmeta.read(data)
+        return pdfmeta.read(data, preview_chars)
     raise ValueError("not an OLE compound file, an OOXML package or a PDF")

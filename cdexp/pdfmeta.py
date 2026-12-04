@@ -229,8 +229,9 @@ def _when(value) -> str:
     return repr(value)
 
 
-def read(data: bytes) -> dict:
-    """The metadata of a PDF; raises ValueError for anything else."""
+def read(data: bytes, preview_chars: int | None = None) -> dict:
+    """The metadata of a PDF, and the start of its text as text_preview (pdftext.py; why none, as text_note); raises
+    ValueError for anything else."""
     if not is_pdf(data):
         raise ValueError("not a PDF")
     data = data[:MAX_FILE]
@@ -314,6 +315,7 @@ def read(data: bytes) -> dict:
         count = COUNT.search(tree) if tree is not None else None
         if count:
             found["pages"] = int(count.group(1))
+    _text_preview(found, catalog, body_of, budget, encrypted, preview_chars)
     found["revision"] = revisions
     if version:
         notes.insert(0, f"PDF {version.group(1).decode()}, {revisions} revision(s)")
@@ -322,3 +324,29 @@ def read(data: bytes) -> dict:
     if notes:
         found["pdf_note"] = "; ".join(notes)[:2000]
     return found
+
+
+def _text_preview(found: dict, catalog, body_of, budget: list, encrypted: bool, preview_chars: int | None) -> None:
+    """text_preview from the pages' text (the MCP server's round r1203), or text_note saying why there is none."""
+    from . import pdftext
+    from .mailstore import PREVIEW, preview
+
+    if encrypted:
+        found["text_note"] = "no text preview: the document is encrypted"
+        return
+    if catalog is None:
+        found["text_note"] = "no text preview: the catalog the trailer names was not found"
+        return
+    chars = preview_chars or PREVIEW
+    try:
+        text, notes = pdftext.text(catalog, body_of, budget, chars + 64)
+    except (ValueError, TypeError, IndexError, KeyError, RecursionError, OverflowError) as exc:
+        found["text_note"] = f"no text preview: its pages could not be read ({type(exc).__name__})"
+        return
+    if text:
+        found["text_preview"] = preview(text, chars)
+        if notes:
+            found["text_note"] = "; ".join(notes)
+    else:
+        found["text_note"] = "no text preview: " + ("; ".join(notes) or "its pages show no text (a scan, or text "
+                                                    "drawn as images or outlines)")
