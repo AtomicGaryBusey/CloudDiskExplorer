@@ -18,6 +18,7 @@ refused at every component (cdexp/winat.py, ported from the MCP server's winfs.p
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import sys
@@ -84,6 +85,10 @@ class OutputDir:
             raise Changed(f"the output folder is not there: {self.path} (no part of its path is created)") from None
         except (NotADirectoryError, Changed) as exc:
             raise Changed(f"the output folder is a link or not a folder: {self.path} ({exc})") from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise Changed(f"the output folder is a link or not a folder: {self.path} ({exc})") from None
         self._open[()] = root
         found = self._os.identity(root)
         if found != tuple(identity):
@@ -104,6 +109,10 @@ class OutputDir:
             held = self._os.open_dir_at(above, parts[-1])
         except (NotADirectoryError, Changed) as exc:
             raise Changed(f"{'/'.join(parts)} under the output folder is a link or not a folder ({exc})") from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise Changed(f"{'/'.join(parts)} under the output folder is a link or not a folder ({exc})") from None
         self._open[parts] = held
         return held
 
@@ -120,7 +129,14 @@ class OutputDir:
         """A file opened for appending (made if it is not there), never through a link: the manifest."""
         parts = tuple(parts)
         folder = self._folder(parts[:-1], make=True)
-        fd = self._os.open_append_at(folder, _component(parts[-1]))
+        try:
+            fd = self._os.open_append_at(folder, _component(parts[-1]))
+        except IsADirectoryError as exc:
+            raise Changed(f"{'/'.join(parts)} is not a regular file ({exc})") from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise Changed(f"{'/'.join(parts)} is a link or not a regular file of one name ({exc})") from None
         return os.fdopen(fd, "a", newline="", encoding="utf-8") if text else os.fdopen(fd, "ab")
 
     def size(self, parts) -> int | None:
@@ -130,7 +146,14 @@ class OutputDir:
             folder = self._folder(parts[:-1], make=False)
         except FileNotFoundError:
             return None
-        return self._os.size_at(folder, _component(parts[-1]))
+        try:
+            return self._os.size_at(folder, _component(parts[-1]))
+        except IsADirectoryError as exc:
+            raise Changed(f"{'/'.join(parts)} is a link or not a regular file ({exc})") from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise Changed(f"{'/'.join(parts)} is a link or not a regular file ({exc})") from None
 
     def remove(self, parts) -> None:
         """Remove a file this export made (a copy cut short); a missing one is not an error."""
