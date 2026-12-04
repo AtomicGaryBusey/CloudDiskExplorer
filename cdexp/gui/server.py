@@ -57,7 +57,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -1823,9 +1823,42 @@ class App:
         targets = collect_targets(state, paths, bool(body.get("recursive", True)), bool(body.get("streams", True)))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
-        job = self.jobs.start("export", title, lambda job: export(job, state, targets, output_path, deleted),
-                              disk=name, volume=label, output=str(output_path))
+        anchor = self._output_anchor(output_path, body)
+        try:
+            job = self.jobs.start("export", title,
+                                  lambda job: export(job, state, targets, output_path, deleted, anchor=anchor),
+                                  disk=name, volume=label, output=str(output_path))
+        except BaseException:
+            if anchor is not None:
+                anchor.close()
+            raise
         return {"job": job.to_json()}
+
+    @staticmethod
+    def _output_anchor(output_path, body):
+        """`output_identity` (feature export-output-identity): the caller has checked the output folder and names the
+        object it checked. The folder must exist and be that object; it is opened here, before any work, and the
+        export writes relative to it. Anything else is refused with 409 output_changed and nothing is written: no
+        part of the path is created. Without the field the export is by path, as before."""
+        if "output_identity" not in body:
+            return None
+        from .. import outdir
+
+        try:
+            identity = outdir.parse_identity(body["output_identity"])
+        except ValueError as exc:
+            raise ApiError(400, str(exc), "bad_output_identity") from None
+        try:
+            return outdir.OutputDir(output_path, identity)
+        except outdir.Changed as exc:
+            raise ApiError(409, scrub(str(exc)), "output_changed") from None
+        except outdir.Unsupported as exc:
+            raise ApiError(501, scrub(str(exc)), "output_identity_unsupported") from None
+        except OSError as exc:
+            # a folder that cannot be opened or identified (no rights, a file system that gives no identity): the
+            # custody of what would be written is unproven, so it is refused, as a changed folder is
+            raise ApiError(409, scrub(f"the output folder could not be opened and identified: {exc}"),
+                           "output_changed") from None
 
 
 def _azure_module():

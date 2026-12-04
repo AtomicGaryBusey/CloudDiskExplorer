@@ -1264,8 +1264,9 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
                     "tool_version"]
 
 
-def open_manifest(path):
-    """Open cdexp-manifest.csv for appending. Returns (file, write_row).
+def open_manifest(path, anchor=None):
+    """Open cdexp-manifest.csv for appending. Returns (file, write_row). With `anchor` (outdir.OutputDir, the output
+    folder held open) it is read and appended relative to that folder, never by its path.
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
@@ -1278,13 +1279,23 @@ def open_manifest(path):
 
     columns = MANIFEST_COLUMNS
     shown, path = path, io_path(path)       # a long export folder on Windows (io_path)
-    if path.exists() and path.stat().st_size:
-        with open(path, newline="", encoding="utf-8") as existing:
-            header = next(csv.reader(existing), None)
-        if header and header == MANIFEST_COLUMNS[:len(header)]:
-            columns = header
-    new = not path.exists() or not path.stat().st_size
-    handle = open(path, "a", newline="", encoding="utf-8")
+    if anchor is not None:
+        name = [Path(shown).name]
+        began = anchor.head(name) or b""
+        if began:
+            header = next(csv.reader([began.decode("utf-8", "replace").split("\n", 1)[0].rstrip("\r")]), None)
+            if header and header == MANIFEST_COLUMNS[:len(header)]:
+                columns = header
+        new = not began
+        handle = anchor.append(name)
+    else:
+        if path.exists() and path.stat().st_size:
+            with open(path, newline="", encoding="utf-8") as existing:
+                header = next(csv.reader(existing), None)
+            if header and header == MANIFEST_COLUMNS[:len(header)]:
+                columns = header
+        new = not path.exists() or not path.stat().st_size
+        handle = open(path, "a", newline="", encoding="utf-8")
     writer = csv.writer(handle)
     if new:
         writer.writerow(columns)
@@ -1311,8 +1322,9 @@ def open_manifest(path):
     return handle, write_row
 
 
-def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
-    """Write an EFS file's $EFS attribute next to it as NAME[$EFS]. Returns (path, size, hashes) or None."""
+def export_efs_metadata(volume: Volume, entry, out_dir, taken: set, anchor=None):
+    """Write an EFS file's $EFS attribute next to it as NAME[$EFS]. Returns (path, size, hashes) or None. With
+    `anchor` (outdir.OutputDir) it is made relative to the open output folder."""
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if not (attributes and attributes & 0x4000) or volume.fs_type not in ("ntfs", "refs"):   # elsewhere 0x4000 is not EFS
         return None
@@ -1322,9 +1334,13 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     target = dict(entry)
     target["path"] = f"{entry['path']}[$EFS]"
     destination = safe_destination(out_dir, target, taken)
-    io_path(destination.parent).mkdir(parents=True, exist_ok=True)
-    with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
-        out.write(data)
+    if anchor is not None:
+        with anchor.create(destination.relative_to(Path(out_dir).resolve()).parts) as out:
+            out.write(data)
+    else:
+        io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+        with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
+            out.write(data)
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
 
 

@@ -72,9 +72,23 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
     return targets
 
 
-def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND) -> str:
+def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
+           anchor=None) -> str:
+    """`anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+    file is then made relative to it, and no part of the output path is created or followed (the security review's
+    H2/H3). It is closed when the export ends."""
+    try:
+        return _export(job, state, targets, output, deleted, command, anchor)
+    finally:
+        if anchor is not None:
+            anchor.close()
+
+
+def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor) -> str:
     disk_state = state.disk_state
-    files.io_path(output).mkdir(parents=True, exist_ok=True)
+    if anchor is None:
+        files.io_path(output).mkdir(parents=True, exist_ok=True)
+    root = Path(output).resolve()       # safe_destination's own root: a destination's names below the folder
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
     taken = {manifest_path.resolve(): "cdexp's own manifest"}
@@ -96,7 +110,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []
-    manifest, write_row = files.open_manifest(manifest_path)
+    manifest, write_row = files.open_manifest(manifest_path, anchor)
     with state.fs_lock:
         fs_type = state.open_volume().fs_type
     zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)
@@ -122,11 +136,14 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 destination = safe_destination(output, named, taken, why=renamed)
                 if not stream:
                     placed[str(entry["path"])] = (destination, bool(renamed))
-                files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+                below = destination.relative_to(root).parts
+                if anchor is None:
+                    files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
                 with state.fs_lock:
                     volume = state.open_volume()
                     # never overwrite, even if raced; private on Windows too
-                    with private.create(files.io_path(destination)) as out:
+                    with (anchor.create(below) if anchor is not None
+                          else private.create(files.io_path(destination))) as out:
                         created = files.io_path(destination)
                         result = files.extract(volume, disk_state.disk, entry, out,
                                                size=size_of(entry) if stream and stream not in
@@ -134,7 +151,9 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                                                ads=stream)
             except BaseException as exc:
                 # A copy cut short (a read error, a cancel) must not stay behind looking like the file.
-                if created is not None:
+                if created is not None and anchor is not None:
+                    anchor.remove(below)
+                elif created is not None:
                     created.unlink(missing_ok=True)
                 if not isinstance(exc, Exception):
                     raise
@@ -162,7 +181,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 continue
             try:
                 with state.fs_lock:
-                    efs = files.export_efs_metadata(state.open_volume(), entry, output, taken)
+                    efs = files.export_efs_metadata(state.open_volume(), entry, output, taken, anchor)
             except Exception as exc:
                 errors.append(scrub(f"{entry['path']}:$EFS: {exc}"))
                 efs = None

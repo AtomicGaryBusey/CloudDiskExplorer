@@ -48,6 +48,9 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- The GUI API's `export` takes `output_identity` (feature `export-output-identity`): the output folder must exist
+  and be the object the caller names, is opened once, and everything is written relative to it; anything else is
+  `409 output_changed` with nothing written. Without the field an export is by path, as before.
 - `jumplists`: entries of one file that are the same in every column are one row, with `times` (how many the file
   holds).
 - `lnk`: a `.lnk` file that is not a shortcut says what its bytes are instead (empty, zeros, a known type, or how

@@ -139,6 +139,23 @@ class OutputDir:
             raise Changed(f"{'/'.join(parts)} is a link or not a regular file of one name ({exc})") from None
         return os.fdopen(fd, "a", newline="", encoding="utf-8") if text else os.fdopen(fd, "ab")
 
+    def head(self, parts, limit: int = 1 << 16) -> bytes | None:
+        """The first `limit` bytes of a file, or None when nothing of that name is there; a link is refused."""
+        parts = tuple(parts)
+        try:
+            folder = self._folder(parts[:-1], make=False)
+            fd = self._os.open_read_at(folder, _component(parts[-1]))
+        except FileNotFoundError:
+            return None
+        except IsADirectoryError as exc:
+            raise Changed(f"{'/'.join(parts)} is not a regular file ({exc})") from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise Changed(f"{'/'.join(parts)} is a link or not a regular file ({exc})") from None
+        with os.fdopen(fd, "rb") as handle:
+            return handle.read(limit)
+
     def size(self, parts) -> int | None:
         """A file's size, or None when nothing of that name is there; a link is refused."""
         parts = tuple(parts)
@@ -251,6 +268,14 @@ class _Posix:
             raise Changed(f"{name} is not a regular file of one name (a link, a device or a pipe is refused)")
         if nonblock:
             os.set_blocking(opened, True)
+        return opened
+
+    @classmethod
+    def open_read_at(cls, fd: int, name: str) -> int:
+        opened = os.open(name, os.O_RDONLY | cls.FILE | getattr(os, "O_NONBLOCK", 0), dir_fd=fd)
+        if not stat.S_ISREG(os.fstat(opened).st_mode):
+            os.close(opened)
+            raise OSError(errno.ELOOP, "not a regular file", name)
         return opened
 
     @staticmethod

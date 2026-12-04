@@ -558,3 +558,11 @@ These are known weaknesses in the current version:
   restarts or the disk is reopened.
 - **Directories that already exist** (`CDEXP_CONFIG`, `CDEXP_CACHE`, an export folder) keep their
   permissions; only what Cloud Disk Explorer creates is made private.
+- **An export into a folder a caller checked** (the GUI API's `output_identity`): an export by path writes
+  wherever the path leads when each file is made, creating missing folders on the way. A caller that vetted the
+  folder first (the MCP server, of its private export root) could have its export land in another tree if the folder
+  was renamed and replaced in between. With `output_identity` the folder must exist and be the object named; it is
+  opened once, and every folder and file is made relative to it, one name at a time, with links refused (`dir_fd`
+  and `O_NOFOLLOW`; on Windows, opens relative to the held handle with reparse points refused). A mismatch is
+  `409 output_changed` before any work. What it does not do: it does not check who may write in the folder (the
+  caller's job), and the `cp` command and the GUI's own exports still write by path.
