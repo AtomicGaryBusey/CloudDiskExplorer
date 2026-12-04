@@ -709,11 +709,15 @@ def test_every_program_argument_keeps_its_place():
                {"NS.objects": [U(5), U(6), U(7), U(8), U(9)]}, "/bin/sh", "", {"NS.objects": [U(10), U(10)]}, 7,
                "-c", "x"]
     record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
-    assert record["arguments"] == "/bin/sh '' <array: x, x> <int: 7> -c"
+    assert record["arguments"] == "/bin/sh '' <array:'x, x'> <int:7> -c"
     # a text argument that copies a marker is quoted, so it cannot be taken for one
     objects[8] = "<int: 7>"
     record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
-    assert record["arguments"] == "/bin/sh '' <array: x, x> '<int: 7>' -c"
+    assert record["arguments"] == "/bin/sh '' <array:'x, x'> '<int: 7>' -c"
+    # and the text inside a marker cannot end it or pass for the arguments beside it
+    objects[10] = "> 'a' <int:7"
+    record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
+    assert record["arguments"] == "/bin/sh '' <array:'> '\"'\"'a'\"'\"' <int:7, > '\"'\"'a'\"'\"' <int:7'> '<int: 7>' -c"
 
 
 def test_items_that_are_not_text_are_counted():

@@ -306,7 +306,7 @@ def _items(value, text, budget: Budget) -> list[str]:
 
 def _arguments(args: list, text, budget: Budget) -> str:
     """A record's program arguments as one command line, every member in its place. A text member is quoted as a
-    shell would need it. A member that is not text (a number, data, an array) is given as <kind: its text>, outside
+    shell would need it. A member that is not text (a number, data, an array) is given as <kind:'its text'>, its text quoted, outside
     any quoting: a text member holding the same characters is quoted, so the two cannot be taken for each other (the
     commit security review of 4a8fcfdb). Each member costs the budget at least its separator."""
     out = []
@@ -320,7 +320,9 @@ def _arguments(args: list, text, budget: Budget) -> str:
         else:
             kind = "none" if item is None else "array" if isinstance(item, list) else "dictionary" \
                 if isinstance(item, dict) else type(item).__name__
-            out.append(f"<{kind}: {text(item) or ''}>" if item is not None else "<none>")
+            # its text quoted, so nothing inside it can end the marker or pass for a neighbour's (the commit
+            # security review of 05f1459d)
+            out.append(f"<{kind}:{shlex.quote(text(item) or '')}>" if item is not None else "<none>")
     return " ".join(out)
 
 
