@@ -478,6 +478,36 @@ def test_a_file_that_is_not_a_shortcut_says_what_it_holds(tmp_path, monkeypatch)
     assert result.summary["unreadable"] == 5
 
 
+def test_a_custom_lists_repeated_shortcuts_are_one_row_with_their_count(tmp_path, monkeypatch):
+    """The MCP server's eval round r1205: a browser's and Getting Started's custom lists repeat the same task many
+    times, and the rows filled the page. The same entry of one file is one row, `times` says how many the file
+    holds, and nothing is dropped unsaid; the same entry in another file is that file's own row, and execution's
+    count of a program's entries is of the entries, not the rows."""
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent/CustomDestinations"
+    one, other = make_lnk(), make_lnk(local=False)
+
+    def custom(*links):
+        return struct.pack("<4i", 2, 0, 0, len(links)) + struct.pack("<i", len(links)) \
+            + b"".join(shortcuts.LINK_CLSID + link for link in links) + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+
+    contents = {f"{recent}/5d696d521de238c3.customDestinations-ms": custom(one, other, one, one),
+                f"{recent}/0123456789abcdef.customDestinations-ms": custom(one)}
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_jumplists(session, types.SimpleNamespace(path=None), lambda m: None)
+    rows = list(result.rows)
+    chrome = [r for r in rows if r["app_id"] == "5d696d521de238c3"]
+    assert [r["times"] for r in chrome] == [3, 1] and len(rows) == 3            # in the file's order, first seen
+    assert chrome[0]["target_path"] != chrome[1]["target_path"] or chrome[0]["machine_id"] != chrome[1]["machine_id"]
+    assert [r["times"] for r in rows if r["app_id"] == "0123456789abcdef"] == [1]
+    assert result.summary["repeated"] == 2 and result.summary["files"] == 2
+    assert any(n.startswith("2 entry(ies) the same in every column") for n in result.notes)
+    assert "times" in ops.JUMPLIST_COLUMNS and ops.JUMPLIST_COLUMNS[-1] == "note"
+    alone = ops.run_jumplists(session, types.SimpleNamespace(path=[f"{recent}/0123456789abcdef.customDestinations-ms"]),
+                              lambda m: None)
+    assert [r["times"] for r in alone.rows] == [1] and alone.summary["repeated"] == 0
+    assert not any("the same in every column" in n for n in alone.notes)
+
+
 def test_gui_kinds_and_features():
     from cdexp.gui import analysis, server
 

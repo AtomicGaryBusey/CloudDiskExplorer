@@ -3731,7 +3731,9 @@ vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11), `stream` (the 
 `last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
 shortcut's columns as [`lnk`](#lnk) gives them, and `note`. A stream no DestList entry names, and an entry whose stream
 is missing, are listed too, with a note. A customDestinations-ms file (pinned items and application tasks) is a run of
-shortcuts: one row each, with no DestList columns.
+shortcuts: one row each, with no DestList columns. Such a file often holds the same shortcut many times over (a
+browser's tasks). Entries of one file that are the same in every column are one row, and `times` says how many the
+file holds; the summary's `repeated` counts the entries that are not rows of their own.
 
 The compound file is read by [dissect.ole](https://github.com/fox-it/dissect.ole), with its directory walked without
 recursion and sector numbers past the end of the file refused. The DestList parser follows Joachim Metz's

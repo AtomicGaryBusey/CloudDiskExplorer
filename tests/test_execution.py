@@ -733,7 +733,7 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
               "last_access": "2015-03-23T00:00:00.0000000Z"},
              # an AppID computed from an executable's path: joined to that program (as on the DL PC's CCleaner64)
              {"application": "CCleaner (64-bit) (computed from {6D809377-6AF0-444B-8957-A3773F02200E}\\CCleaner\\"
-                             "CCleaner64.exe)", "app_id": "x", "user": "informant", "last_access": None}]
+                             "CCleaner64.exe)", "app_id": "x", "user": "informant", "last_access": None, "times": 4}]
     monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=execution, notes=[]))
     monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
     monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=jumps))
@@ -753,7 +753,7 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert list(rows)[0] == "Eraser.exe"                                          # latest first
     cleaner = rows["CCleaner64.exe"]
     assert (cleaner["ran"], cleaner["note"], cleaner["sources"]) == ("yes", None, "jumplists shimcache")
-    assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "1 entries" in cleaner["jump_list"]
+    assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "4 entries" in cleaner["jump_list"]     # a row that stands for 4 the same
     assert not any(r["program"].startswith("CCleaner (64-bit)") for r in rows.values())     # not a row of its own
     assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1}}
 

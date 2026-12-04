@@ -6147,7 +6147,7 @@ def run_launched(session, opts, log) -> Result:
             if app == "unknown AppID":
                 app = f"unknown AppID {row.get('app_id')}"
             got = apps.setdefault(app, {"last": None, "entries": 0, "users": set()})
-            got["entries"] += 1
+            got["entries"] += row.get("times") or 1
             got["last"] = later(got["last"], row.get("last_access"))
             if row.get("user"):
                 got["users"].add(row["user"])
@@ -6336,7 +6336,8 @@ LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "ta
                 "droid_mac", "description", "relative_path", "id_list_path"]
 LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_accessed"] + LINK_COLUMNS + ["note"]
 JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position",
-                    "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS + ["note"]
+                    "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS \
+    + ["times", "note"]
 SHELLBAG_COLUMNS = ["hive", "user", "key", "slot", "mru_position", "path", "item_type", "key_written",
                     "folder_written", "item_modified", "item_created", "item_accessed", "mft_entry", "mft_sequence",
                     "device", "note"]
@@ -7116,6 +7117,7 @@ def run_jumplists(session, opts, log) -> Result:
                                      lambda name: shortcuts.jumplist_kind(name) is not None)
     log(f"reading {len(found)} jump list file(s)")
     problems = []
+    repeated = [0]
 
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
@@ -7133,10 +7135,11 @@ def run_jumplists(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            made: dict = {}         # a file's rows, the same ones once: a custom list repeats its tasks
             for item in items:
                 dest = item.dest
                 notes = ([item.problem] if item.problem else []) + (item.link.problems if item.link else [])
-                yield {"jumplist": path, "user": shortcuts.user_of(path), "app_id": app_id,
+                one = {"jumplist": path, "user": shortcuts.user_of(path), "app_id": app_id,
                        "application": shortcuts.app_name(app_id),
                        "kind": kind if version is None else f"{kind} (DestList v{version})", "stream": item.stream,
                        "entry": dest.entry if dest else None, "mru_position": dest.position if dest else None,
@@ -7144,8 +7147,21 @@ def run_jumplists(session, opts, log) -> Result:
                        "pinned": (dest.pin is not None) if dest else None,
                        "access_count": dest.access_count if dest else None,
                        "netbios_name": dest.netbios if dest else None, "destlist_path": dest.path if dest else None,
-                       **_link_row(item.link), "note": "; ".join(notes) or None}
-        result.summary.update(files=len(found), problems=len(problems))
+                       **_link_row(item.link), "times": 1, "note": "; ".join(notes) or None}
+                # A customDestinations-ms file holds the same shortcut many times over (a browser's tasks, Getting
+                # Started's: the MCP server's eval round r1205, where they filled the page). Rows of one file that
+                # are the same in every column are one row, and `times` says how many the file holds.
+                key = json.dumps(one, sort_keys=True, default=str)
+                if key in made:
+                    made[key]["times"] += 1
+                    repeated[0] += 1
+                else:
+                    made[key] = one
+            yield from made.values()
+        result.summary.update(files=len(found), problems=len(problems), repeated=repeated[0])
+        if repeated[0]:
+            result.notes.append(f"{repeated[0]} entry(ies) the same in every column as an earlier one of the same "
+                                f"file are not rows of their own: `times` says how many of each the file holds")
         result.notes.append(f"{len(found)} jump list file(s); times are UTC; mru_position is the entry's place in "
                             f"DestList (0 first); access_count is recorded from DestList version 2 (Windows 10) on; "
                             f"application is from a short table of common AppIDs")

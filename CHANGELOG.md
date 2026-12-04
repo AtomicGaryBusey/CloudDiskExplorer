@@ -38,6 +38,8 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- `jumplists`: entries of one file that are the same in every column are one row, with `times` (how many the file
+  holds).
 - `lnk`: a `.lnk` file that is not a shortcut says what its bytes are instead (empty, zeros, a known type, or how
   they begin), and a deleted one that they may not be its own.
 - `reg` under a `JavaSoft\Prefs` key: `java_name` and `java_data`, a Java program's preference names and text values
