@@ -5,8 +5,9 @@ a folder is opened as itself (FILE_FLAG_OPEN_REPARSE_POINT: a junction or symbol
 then refused), held without FILE_SHARE_DELETE, and each child is made or opened by NtCreateFile relative to its
 parent's handle, by its one name. Nothing here opens a child by a path.
 
-The part between the two marked lines is taken, unchanged but for one function's name and the removal of a function
-that opens by path, from the cdexp MCP server's `winfs.py` (CloudDiskExplorer-MCP, commit b93e377a74b4a5ddfcf6e693a6c7a65d4216e4b7),
+The part between the two marked lines is taken from the MCP server's code with three changes, each marked where it
+is made: one function's name, the removal of a function that opens by path, and a name's length counted in UTF-16
+code units (a fix). It is the cdexp MCP server's `winfs.py` (CloudDiskExplorer-MCP, commit b93e377a74b4a5ddfcf6e693a6c7a65d4216e4b7),
 which the security review's Codex reviewers have read, and whose tests run on both Windows machines:
 
     MIT License. Copyright (c) 2026 Alex Harmon.
@@ -240,7 +241,14 @@ def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: i
     the security a new file or folder is created with (an existing one keeps its own)."""
     name = _single(name)
     buffer = ctypes.create_unicode_buffer(name)
-    text = UNICODE_STRING(len(name) * 2, (len(name) + 1) * 2, ctypes.cast(buffer, wintypes.LPWSTR))
+    # Changed from the MCP server's code (the commit security review): the length is in UTF-16 code units, not
+    # Python characters. A character outside the Basic Multilingual Plane (an emoji in an evidence file's name) is
+    # two units, and counted as one the name was cut short: another name than the one asked for. And a name too
+    # long for the 16-bit length is refused, not wrapped.
+    units = len(name.encode("utf-16-le", "surrogatepass")) // 2
+    if units > 255:
+        raise OSError(errno.ENAMETOOLONG, "a name of more than 255 UTF-16 code units", name[:64])
+    text = UNICODE_STRING(units * 2, (units + 1) * 2, ctypes.cast(buffer, wintypes.LPWSTR))
     attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), parent.handle, ctypes.pointer(text),
                                    OBJ_CASE_INSENSITIVE, descriptor, None)
     handle = wintypes.HANDLE()

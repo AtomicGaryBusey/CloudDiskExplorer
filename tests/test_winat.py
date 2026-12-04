@@ -165,3 +165,24 @@ def test_what_it_makes_is_private(tmp_path):
     # tmp_path's own list is not the private one, so a file that merely inherited would fail here
     for made in (out / "d", out / "d" / "f.bin", out / "manifest.csv"):
         assert private.is_private(private.access_list(made), me), private.access_list(made)
+
+
+def test_a_name_is_measured_in_utf16_units(tmp_path):
+    """The commit security review: a character outside the Basic Multilingual Plane is two UTF-16 units. Counted as
+    one, the name handed to Windows was cut short, so the file made was not the one named. Too long a name is
+    refused, never wrapped."""
+    out = tmp_path / "export"
+    out.mkdir()
+    name = "report \U0001F600 final \U0001F4C4.txt"
+    with outdir.OutputDir(out, _identity(out)) as held:
+        with held.create(["\U0001F4C1 folder", name]) as f:
+            f.write(b"x")
+        assert held.size(["\U0001F4C1 folder", name]) == 1
+        with pytest.raises(OSError):
+            held.create(["a" * 256])
+        with pytest.raises(OSError):
+            held.create(["\U0001F600" * 128])                    # 256 units in 128 characters
+        with held.create(["b" * 255]) as f:
+            f.write(b"y")
+    assert sorted(p.name for p in out.iterdir()) == ["b" * 255, "\U0001F4C1 folder"]
+    assert [p.name for p in (out / "\U0001F4C1 folder").iterdir()] == [name]
