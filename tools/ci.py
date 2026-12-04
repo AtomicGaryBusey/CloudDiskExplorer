@@ -175,7 +175,9 @@ def run_sweep(run: Path) -> dict:
 
     def one(size: str) -> dict:
         log = run / f"sweep-{size}.log"
-        result = step([PYTHON, "tests/gui/sweep.py", "--sizes", size, "--out", run / "sweep" / size], log)
+        # -u: each line written as it happens, so a log's lines carry their own times (the Linux ARM64 profile,
+        # 2026-12-03: block-buffered, every line came at the end and the sweep's steps could not be timed)
+        result = step([PYTHON, "-u", "tests/gui/sweep.py", "--sizes", size, "--out", run / "sweep" / size], log)
         found = re.findall(r"(\d+) of (\d+) checks passed", log.read_text(encoding="utf-8", errors="replace"))
         if found:
             result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])

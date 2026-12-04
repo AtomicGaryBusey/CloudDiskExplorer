@@ -110,6 +110,7 @@ def test_the_sweep_runs_one_whole_sweep_per_size_at_once(tmp_path, monkeypatch):
     found = ci.run_sweep(tmp_path)
     assert peak[0] == 2 and sorted(c[c.index("--sizes") + 1] for c in commands) == ["1100x750", "1400x900"]
     assert all(c[c.index("--out") + 1].endswith(c[c.index("--sizes") + 1]) for c in commands)   # an own folder each
+    assert all(c[1] == "-u" for c in commands)                          # unbuffered: its lines timed as they come
     assert (found["passed"], found["checks"], found["ok"], found["exit"]) == (455, 458, False, 1)
     assert set(found["sizes"]) == {"1400x900", "1100x750"}
     peak[0] = 0
