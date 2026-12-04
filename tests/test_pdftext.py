@@ -116,3 +116,27 @@ def test_form_xobjects_are_read_and_a_name_is_a_font_per_page():
                10: _stream(b"BT /F1 9 Tf <01> Tj ET"),
                11: b"<< /Type /Font /Subtype /Type0 /ToUnicode 12 0 R >>", 12: _stream(cmap)}
     assert pdfmeta.read(_pdf(objects))["text_preview"] == "in a form X"
+
+
+def test_the_commit_security_reviews_three_cases():
+    """An empty code in a CMap matched without moving on (a hang); one content stream listed thousands of times was
+    joined thousands of times; ranges with short destination arrays were walked in full."""
+    import threading
+    import time
+
+    cmap = _stream(b"2 beginbfchar <> <0041> <01> <0042> endbfchar")
+    font = b"<< /Subtype /Type0 /ToUnicode 6 0 R >>"
+    done = {}
+    worker = threading.Thread(target=lambda: done.setdefault(
+        "meta", pdfmeta.read(_doc(b"BT /F1 9 Tf <0101> Tj ET", font, {6: cmap}))), daemon=True)
+    worker.start()
+    worker.join(10)
+    assert done.get("meta", {}).get("text_preview") == "BB"           # finished, the empty code ignored
+    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               3: b"<< /Type /Page /Contents [" + b"4 0 R " * 5000 + b"] >>",
+               4: _stream(b"BT (once) Tj ET " + b"%" * 200_000, flate=False)}
+    assert pdfmeta.read(_pdf(objects))["text_preview"] == "once"     # read once, not 5,000 times
+    ranges = b"".join(b"<%04x> <%04x> [<0041>] " % (n, n + 0xFFFE) for n in range(200))
+    started = time.perf_counter()
+    mapped = pdftext._cmap(b"200 beginbfrange " + ranges + b"endbfrange")
+    assert time.perf_counter() - started < 2 and len(mapped) <= 200

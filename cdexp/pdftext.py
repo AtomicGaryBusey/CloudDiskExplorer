@@ -26,6 +26,8 @@ MAX_CMAP = 65_536               # code -> text entries in one font's map
 MAX_STRING = 64 << 10           # bytes of one string kept
 MAX_TOKENS = 2_000_000          # content-stream tokens read in all
 MAX_FORM_DEPTH = 8              # form XObjects inside form XObjects
+MAX_CONTENTS = 1_000            # content streams one page lists (each once)
+MAX_MAPPED = 64                 # characters one code may map to (a ligature's few, in practice)
 MAX_FORMS = 10_000              # form XObjects read in all
 
 WHITE = b" \t\r\n\f\x00"
@@ -194,7 +196,12 @@ def _stream(ref, body_of, budget: list, notes: set) -> bytes | None:
     filters = head.get("Filter")
     filters = [filters] if isinstance(filters, Name) else filters if isinstance(filters, list) else []
     if not filters:
-        return raw[:MAX_CONTENT]
+        if budget[0] <= 0:
+            notes.add("the inflation budget was used up: later pages' text not read")
+            return None
+        raw = raw[:min(MAX_CONTENT, budget[0])]
+        budget[0] -= len(raw)               # stored streams count too (the commit security review)
+        return raw
     if [str(f) for f in filters] != ["FlateDecode"]:
         notes.add("a content stream under " + "+".join(str(f) for f in filters) + " is not read")
         return None
@@ -214,25 +221,34 @@ def _cmap(data: bytes) -> dict:
     """A ToUnicode CMap's code -> text map: bfchar pairs and bfrange runs (at most MAX_CMAP entries)."""
     out: dict = {}
 
+    steps = 0                       # every entry looked at counts, stored or not (the commit security review)
+
     def text(raw: bytes) -> str:
+        raw = raw[:2 * MAX_MAPPED]
         return raw.decode("utf-16-be", "replace") if len(raw) % 2 == 0 else raw.decode("latin-1")
 
     for block in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
         pairs = re.findall(rb"<([0-9A-Fa-f\s]*)>\s*<([0-9A-Fa-f\s]*)>", block)
         for src, dst in pairs[:MAX_CMAP]:
-            if len(out) >= MAX_CMAP:
+            steps += 1
+            if len(out) >= MAX_CMAP or steps > MAX_CMAP:
                 return out
-            out[_hex(src + b">", 0)[0]] = text(_hex(dst + b">", 0)[0])
+            code = _hex(src + b">", 0)[0]
+            if code:                # an empty code would match without moving on (the commit security review)
+                out[code] = text(_hex(dst + b">", 0)[0])
     for block in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
         i = 0
-        while len(out) < MAX_CMAP:
+        while len(out) < MAX_CMAP and steps < MAX_CMAP:
             lo, i = _token(block, i)
             hi, i = _token(block, i)
             if not isinstance(lo, bytes) or not isinstance(hi, bytes) or len(lo) != len(hi) or not lo:
                 break
             first, last = int.from_bytes(lo, "big"), int.from_bytes(hi, "big")
             dst, i = parse(block, i)
-            count = min(max(0, last - first + 1), MAX_CMAP - len(out))
+            count = min(max(0, last - first + 1), MAX_CMAP - len(out), MAX_CMAP - steps)
+            if isinstance(dst, list):
+                count = min(count, len(dst))            # past the list, nothing is mapped: not walked
+            steps += max(1, count)
             for n in range(count):
                 code = (first + n).to_bytes(len(lo), "big")
                 if isinstance(dst, list):
@@ -257,7 +273,7 @@ class _Font:
             data = _stream(font["ToUnicode"], body_of, budget, notes)
             if data:
                 self.map = _cmap(data)
-                self.widths = sorted({len(k) for k in self.map})
+                self.widths = sorted({len(k) for k in self.map})    # never 0: _cmap drops empty codes
         if not self.map and font.get("Subtype") == "Type0":
             self.unreadable = True                     # two-byte glyph codes, and nothing naming their characters
         encoding = _resolve(font.get("Encoding"), body_of)
@@ -271,16 +287,18 @@ class _Font:
             return ""
         if not self.map:
             return raw.decode(self.single, "replace")
-        out, i = [], 0
-        while i < len(raw):
+        out, i, size = [], 0, 0
+        while i < len(raw) and size < MAX_STRING:
             for width in self.widths:
                 code = raw[i:i + width]
                 if code in self.map:
                     out.append(self.map[code])
+                    size += len(self.map[code])
                     i += width
                     break
             else:                                      # a code the map does not give: said, not dropped
-                out.append("�")
+                out.append("\ufffd")
+                size += 1
                 i += self.widths[0] if self.widths else 1
         return "".join(out)
 
@@ -406,7 +424,14 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
             refs = head if isinstance(head, list) else [contents]
         else:
             refs = contents if isinstance(contents, list) else []
-        run(b"\n".join(d for d in (_stream(r, body_of, budget, notes) for r in refs) if d), resources, 0, set())
+        # each stream once, and at most MAX_CONTENTS (the commit security review: one stream listed thousands of
+        # times was joined thousands of times)
+        refs = list(dict.fromkeys(tuple(r) for r in refs if isinstance(r, Ref)))
+        if len(refs) > MAX_CONTENTS:
+            notes.add(f"a page lists more than {MAX_CONTENTS} content streams: the first {MAX_CONTENTS} read")
+            refs = refs[:MAX_CONTENTS]
+        run(b"\n".join(d for d in (_stream(Ref(r), body_of, budget, notes) for r in refs) if d), resources, 0,
+            set())
         newline()
     tokens, unreadable_fonts = state["tokens"], state["unreadable"]
     if tokens >= MAX_TOKENS:
