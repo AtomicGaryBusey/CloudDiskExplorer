@@ -722,6 +722,10 @@ class Analyses:
             if not isinstance(depth, int) or isinstance(depth, bool) or not 1 <= depth <= 64:
                 raise ApiError(400, "folder_depth must be a whole number from 1 to 64", "bad_request")
             opts["folder_depth"] = depth
+            cap = body.get("hash_max_size")          # files larger than this not read for hash (r1205, item 1)
+            if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
+                raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
+            opts["hash_max_size"] = cap
             opts["into_images"] = body.get("into_images") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
         return argparse.Namespace(**opts)

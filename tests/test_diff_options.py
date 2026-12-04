@@ -791,3 +791,16 @@ def test_hash_max_size_leaves_large_files_unread_and_says_so(tmp_path, monkeypat
     status = {r["path"]: (r["change"], r["hash"]) for r in rows}
     assert status["/old/big.iso"] == ("moved", "same")                   # without the cap: read as before
     assert status["/old/copy.bin"] == ("moved", "same")                  # and moved by its contents
+
+
+def test_the_api_takes_hash_max_size():
+    """The MCP server, reading 9eab2a64: hash_max_size was among the defaults but never read from a request, so a
+    POST with it hashed every file. Read as folder_depth is: a whole number of at least 1, else a 400; declared."""
+    from cdexp.gui import analysis, server
+
+    assert analysis.Analyses._options("diff", {"hash": True, "hash_max_size": 1 << 20}).hash_max_size == 1 << 20
+    assert analysis.Analyses._options("diff", {}).hash_max_size is None
+    assert "diff-hash-max-size" in server.FEATURES
+    for bad in (0, -5, True, "100", 1.5):
+        with pytest.raises(Exception, match="hash_max_size must be"):
+            analysis.Analyses._options("diff", {"hash_max_size": bad})
