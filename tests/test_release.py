@@ -880,3 +880,24 @@ def test_a_junction_in_a_release_folder_is_a_link_not_a_folder(tmp_path):
     _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(folder / "dir"))
     (folder / R.SUMS).write_text(f"{R.sha256(tmp_path / 'elsewhere' / 'f')}  dir/f\n", encoding="utf-8")
     assert "dir/f: a symbolic link" in R.check_sums(folder)
+
+
+@needs_ssh
+def test_a_stable_builds_tag_is_signed_checked_and_named_by_the_rule(tmp_path):
+    """Named stable builds (docs/stable-builds.md; the owner's decision of 2026-12-04 to sign them with the release
+    key): the tag is made signed and checked; one a stranger's key signed is deleted again; a name that is not
+    stable-YYYYMMDD is refused before anything is made."""
+    repo = _repo(tmp_path, {"cdexp/m.py": SOURCE})
+    commit = _git(repo, "rev-parse", "HEAD").strip()
+    key, signers = _key(tmp_path, "release")
+    _, stranger = _key(tmp_path, "stranger")
+    R.sign_stable_tag(repo, "stable-20261204", commit[:8], "stable-20261204\n", key, signers)
+    assert R.tag_problems(repo, "stable-20261204", commit, signers, None) == []
+    assert any("signature" in p.lower() or "principal" in p.lower() or "sign" in p.lower()
+               for p in R.tag_problems(repo, "stable-20261204", commit, stranger, None))    # not theirs
+    with pytest.raises(RuntimeError, match="does not check, so it was deleted"):
+        R.sign_stable_tag(repo, "stable-20261204b", commit, "m\n", key, stranger)
+    assert _git(repo, "tag", "--list").split() == ["stable-20261204"]
+    for bad in ("stable-2026", "v1.0.0", "stable-20261204-x", "mcp-stable-20261204"):
+        with pytest.raises(RuntimeError, match="is not a stable build's name"):
+            R.sign_stable_tag(repo, bad, commit, "m\n", key, signers)

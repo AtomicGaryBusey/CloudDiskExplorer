@@ -478,6 +478,33 @@ def publish(version: str, folder: Path, signers: Path, forgejo_token: str | None
     return 0
 
 
+def stable(tag: str, commit: str | None, key: str | None, verify_only: bool, signers: Path) -> int:
+    """Name a stable build, or check one. The record in docs/stable-builds.md is written first, by hand: the tag's
+    message points to it."""
+    if verify_only:
+        try:
+            peeled = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}", capture=True).strip()
+        except subprocess.CalledProcessError:
+            print(f"tag {tag}: not in the repository")
+            return 1
+        problems = R.tag_problems(ROOT, tag, peeled, signers, None)
+        print("\n".join(problems) if problems else f"{tag}: a good signature by {R.PRINCIPAL}, on {peeled}")
+        return 1 if problems else 0
+    if not commit or not key:
+        raise SystemExit("stable TAG COMMIT --key op://VAULT/ITEM (or --verify TAG)")
+    record = (ROOT / "docs" / "stable-builds.md").read_text(encoding="utf-8")
+    if f"### {tag}:" not in record:
+        raise SystemExit(f"docs/stable-builds.md has no record of {tag}: write it first (what passed, on which platform)")
+    message = f"{tag}\n\nA named stable build: its record is in docs/stable-builds.md.\n"
+    with Agent(key) as env:
+        try:
+            R.sign_stable_tag(ROOT, tag, commit, message, PUBLIC_KEY, signers, env)
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from None
+    print(f"{tag} made and checked; push it: git push origin {tag} && git push hobby {tag}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -500,7 +527,16 @@ def main() -> int:
     pub.add_argument("--dir", type=Path, required=True, help="the release's folder (as build wrote it)")
     pub.add_argument("--signers", type=Path, default=SIGNERS)
     pub.add_argument("--forgejo-token", help="a Forgejo API token's 1Password reference, op://VAULT/ITEM/FIELD")
+    st = sub.add_parser("stable", help="name a stable build: a signed tag stable-YYYYMMDD on a commit both tier-1 "
+                                       "platforms passed (docs/stable-builds.md); or --verify one")
+    st.add_argument("tag")
+    st.add_argument("commit", nargs="?")
+    st.add_argument("--key", help="the release key's 1Password item, op://VAULT/ITEM")
+    st.add_argument("--verify", action="store_true", help="check an existing tag's signature and commit")
+    st.add_argument("--signers", type=Path, default=SIGNERS)
     args = parser.parse_args()
+    if args.command == "stable":
+        return stable(args.tag, args.commit, args.key, args.verify, args.signers.resolve())
     if args.command == "prepare":
         prepare(args.version)
     elif args.command == "build":

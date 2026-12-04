@@ -365,7 +365,7 @@ def test_windows_own_tar_is_used_as_bsdtar_only_from_system32(monkeypatch):
             return types.SimpleNamespace(stdout=says)
         return run
 
-    monkeypatch.setattr(external.shutil, "which", lambda name: None)
+    monkeypatch.setattr(external, "program", lambda name: None)
     monkeypatch.setattr(external.os, "name", "nt")
     monkeypatch.setenv("SystemRoot", "C:\\Windows")
     for says, found in (("bsdtar 3.7.7 - libarchive 3.7.7 zlib/1.2.13.1-motley\n", True),
@@ -376,7 +376,7 @@ def test_windows_own_tar_is_used_as_bsdtar_only_from_system32(monkeypatch):
         assert external.bsdtar() == (exe if found else None)
         assert ran[-1] == [exe, "--version"]
     monkeypatch.setattr(external.subprocess, "run", subprocess.run)
-    monkeypatch.setattr(external.shutil, "which", lambda name: "/usr/bin/bsdtar" if name == "bsdtar" else None)
+    monkeypatch.setattr(external, "program", lambda name: "/usr/bin/bsdtar" if name == "bsdtar" else None)
     assert external.bsdtar() == "/usr/bin/bsdtar"        # one on the PATH named bsdtar comes first
 
 

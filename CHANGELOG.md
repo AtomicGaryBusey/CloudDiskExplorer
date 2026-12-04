@@ -35,6 +35,9 @@
   staying a list's.
 - `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
   link. `doctor` says a program that is found but does not run, and psycopg without libpq.
+- `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
+  `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
+  installs and updates cdexp and the MCP server.
 - Named stable builds (docs/stable-builds.md): a build both tier-1 platforms (macOS, Windows x64) passed whole, and
   the only one released, deployed or pinned for an evaluation.
 - Security: on Windows, a batch file (`az.cmd`, `gcloud.cmd`) is never run with arguments, which cmd.exe would read

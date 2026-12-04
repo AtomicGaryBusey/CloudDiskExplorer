@@ -913,6 +913,28 @@ def sign_and_tag(repo: Path, sums: Path, tag: str, commit: str, message: str, si
         raise RuntimeError("the new tag does not check, so it was deleted: " + "; ".join(problems))
 
 
+STABLE_TAG = re.compile(r"stable-\d{8}[a-z]?")
+
+
+def sign_stable_tag(repo: Path, tag: str, commit: str, message: str, signing_key: Path, allowed_signers: Path,
+                    env: dict | None = None) -> None:
+    """A named stable build's tag (docs/stable-builds.md): an annotated tag `stable-YYYYMMDD[a-z]` on `commit`, signed
+    with the release key and checked (its signature, its commit) before this returns; a tag this call made that does
+    not check is deleted again. Raises RuntimeError. signing_key and env as sign_and_tag's."""
+    if not STABLE_TAG.fullmatch(tag):
+        raise RuntimeError(f"{tag!r} is not a stable build's name (stable-YYYYMMDD, a letter after it for a second)")
+    made = subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={signing_key}", "tag", "-s", tag,
+                           "-F", "-", commit], cwd=repo, env=env, input=message, text=True, capture_output=True,
+                          encoding="utf-8", errors="replace")
+    if made.returncode != 0:
+        raise RuntimeError(f"git tag failed: {made.stderr.strip()}")
+    full = git(repo, "rev-parse", f"{commit}^{{commit}}").strip()
+    problems = tag_problems(repo, tag, full, allowed_signers, None)
+    if problems:
+        subprocess.run(["git", "tag", "-d", tag], cwd=repo, capture_output=True)
+        raise RuntimeError("the new tag does not check, so it was deleted: " + "; ".join(problems))
+
+
 # -- the release folder ------------------------------------------------------------------------------------------
 
 def verdicts(index: dict) -> dict[str, str]:

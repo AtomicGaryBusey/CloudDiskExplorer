@@ -194,6 +194,9 @@ def run_part(run: Path, n: int, group: list) -> dict:
     temp = run / f"suite-temp-{n}"
     result = step([PYTHON, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",    # -rs: why each skip
                    "--durations=30", "--durations-min=1.0", f"--junitxml={run / f'suite-{n}.xml'}",
+                   # xunit1 keeps a test's recorded properties in the XML; the default (xunit2) drops them and
+                   # warns for each such test (9 a run; the Windows x64 session, 2026-12-04)
+                   "-o", "junit_family=xunit1",
                    f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
     remove_tree(temp)
     result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
