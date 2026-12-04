@@ -207,7 +207,7 @@ def test_the_commands_give_macos_beside_windows_and_linux(mac, capsys, monkeypat
     assert [f["system"] for f in winsys.find_network(None, None, mac)] == ["macos"]
     assert [f["system"] for f in winsys.find_system(None, None, mac)] == ["macos"]
     session = types.SimpleNamespace(volume=types.SimpleNamespace(label="1", fs_type="apfs"), disk=None, index=mac,
-                                    close=lambda: None)
+                                    close=lambda: None, source="/images/mac.img")   # as Session sets it
     monkeypatch.setattr(cli, "Session", lambda args: session)
     for command, expect in (("system", "product:         macOS 27.0.1 (build 26A434)"),
                             ("accounts", "password hashes: SALTED-SHA512-PBKDF2, SRP-RFC5054-4096-SHA512-PBKDF2 (never"),

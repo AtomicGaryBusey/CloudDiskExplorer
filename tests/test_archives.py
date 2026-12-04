@@ -1390,7 +1390,7 @@ def test_physical_memory_is_known_on_every_platform():
     assert memory is not None and 256 << 20 < memory < 1 << 50
 
 
-def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch):
+def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch, capsys):
     """The MCP server's round r1203, ask 3: a guest clock with no logged correction. An inner image's last shutdown
     (the guest's clock) against the outer file's last write (the host's), the offset said as an anchor."""
     import calendar
@@ -1416,9 +1416,14 @@ def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch
     # cmd_system passes the anchor on: the finding find_system gives carries it
     monkeypatch.setattr(cli, "outer_modified", lambda source: outer)
     seen = {}
-    monkeypatch.setattr(cli, "_registry_view", lambda args, find, lines, what, *a: seen.update(found=find))
+    # cmd_system through the real _registry_view: the anchor from the session's source, not args (x64's run at
+    # 3474e3ea: args with no disk failed)
     from cdexp import winsys
 
+    fake = cli.SimpleNamespace(volume=cli.SimpleNamespace(label="1", fs_type="ntfs"), disk=None, index=None,
+                               close=lambda: None, source=f"inner:{nested}#/vm/disk.img")
+    monkeypatch.setattr(cli, "Session", lambda args: fake)
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": host + 60 * 10 ** 9}])
-    cli.cmd_system(cli.SimpleNamespace(disk=f"inner:{nested}#/vm/disk.img"))
-    assert seen["found"](None, None, None)[0]["guest_clock"]["offset_seconds"] == 60
+    cli.cmd_system(cli.SimpleNamespace(json=True))
+    found = json.loads(capsys.readouterr().out)["found"]
+    assert found[0]["guest_clock"]["offset_seconds"] == 60

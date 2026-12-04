@@ -3897,9 +3897,11 @@ MAC_USB = ("macOS keeps no registry of the USB devices it saw, as Windows does: 
            "are where a device's arrival is recorded")
 
 
-def _registry_view(args, find, lines, what: str, mac_hint: str | None = None):
+def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, annotate=None):
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
+    if annotate is not None:
+        annotate(session, found)
     if mac_hint and not found:
         from . import macsys
 
@@ -3983,18 +3985,18 @@ def cmd_system(args):
     on a volume; for an inner image, the guest's clock against the host's (guest_clock)."""
     from . import winsys
 
-    outer = outer_modified(resolve_source(args.disk))
-
-    def find(volume, disk, index):
-        found = winsys.find_system(volume, disk, index)
+    def anchor_guest_clock(session, found):
+        """From the session's own source, resolved as it was opened (x64's run at 3474e3ea: args.disk read a second
+        time failed where a caller's args held none)."""
+        outer = outer_modified(session.source)
         for finding in found:
             anchor = guest_clock(finding.get("shutdown_time"), outer)
             if anchor:
                 finding["guest_clock"] = anchor
-        return found
 
-    _registry_view(args, find, system_lines,
-                   "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist")
+    _registry_view(args, winsys.find_system, system_lines,
+                   "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist",
+                   annotate=anchor_guest_clock)
 
 
 def usb_lines(finding: dict) -> list[str]:
