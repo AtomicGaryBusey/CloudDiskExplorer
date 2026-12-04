@@ -1,0 +1,239 @@
+"""An output folder held open, with everything written relative to it (the security review of 2026-12-04, H2/H3).
+
+A caller that has checked a folder (the MCP server, of its private export root) hands cdexp the folder's path. Between
+that check and cdexp's writes the path can come to name something else: the folder renamed and another put in its
+place, or a link planted. Written by path, the export then lands in a tree nobody checked, parents created on the way.
+
+`OutputDir(path, identity)` closes that: the folder must exist already, is opened once without following a link, and
+must be the object the caller named (`identity`: its device and inode, as os.lstat gives them; on Windows the volume
+serial and file ID, which Python reports in the same two fields). Every folder and file is then made relative to that
+open folder, one component at a time, never through a link. Nothing of the path above it is ever created.
+
+A mismatch, a missing folder, or a link anywhere raises `Changed`; the caller answers it as `output_changed` and has
+written nothing. Where the platform or the file system cannot give these properties, it fails closed (`Unsupported`).
+
+POSIX: dir_fd with O_NOFOLLOW and O_DIRECTORY. Windows: NtCreateFile relative to the held handle, reparse points
+refused at every component (cdexp/winat.py, ported from the MCP server's winfs.py).
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+
+
+class Changed(OSError):
+    """The output folder is not the one the caller checked, or a component beneath it is not a plain folder or file
+    of this export's own making."""
+
+
+class Unsupported(OSError):
+    """Folder-relative writing cannot be done here (the platform or the file system lacks what it needs)."""
+
+
+def identity_of(path) -> dict:
+    """A folder's identity as a caller records it: os.lstat's device and inode, as decimal strings (a Windows file ID
+    can pass 2^53, which JSON numbers do not carry)."""
+    found = os.lstat(path)
+    return {"device": str(found.st_dev), "inode": str(found.st_ino)}
+
+
+def parse_identity(value) -> tuple[int, int]:
+    """(device, inode) from a request's identity; ValueError names what is wrong with it."""
+    if not isinstance(value, dict) or set(value) != {"device", "inode"}:
+        raise ValueError('output_identity must be {"device": ..., "inode": ...}')
+    out = []
+    for key in ("device", "inode"):
+        raw = value[key]
+        if isinstance(raw, bool) or not isinstance(raw, (int, str)) or (isinstance(raw, str) and not raw.isdecimal()):
+            raise ValueError(f"output_identity's {key} must be a whole number, or one written in decimal digits")
+        number = int(raw)
+        if not 0 <= number < 1 << 128:
+            raise ValueError(f"output_identity's {key} is out of range")
+        out.append(number)
+    return out[0], out[1]
+
+
+def _component(name: str) -> str:
+    """One name of a relative path: never empty, a separator, "." or ".."."""
+    if (not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name or "\0" in name
+            or (sys.platform == "win32" and ":" in name)):
+        raise Changed(f"not a single file or folder name: {name!r}")
+    return name
+
+
+class OutputDir:
+    """The checked output folder, open. `folders` counts the folders it made; `files` the files."""
+
+    def __init__(self, path, identity: tuple[int, int]):
+        self.path = os.fspath(path)
+        self.folders = self.files = 0
+        self._open: dict[tuple, object] = {}
+        if sys.platform == "win32":
+            try:
+                from . import winat
+            except ImportError:
+                raise Unsupported("folder-relative writing is not built for Windows in this build") from None
+            self._os = winat
+        else:
+            self._os = _Posix
+        try:
+            root = self._os.open_root(self.path)
+        except FileNotFoundError:
+            raise Changed(f"the output folder is not there: {self.path} (no part of its path is created)") from None
+        except (NotADirectoryError, Changed) as exc:
+            raise Changed(f"the output folder is a link or not a folder: {self.path} ({exc})") from None
+        self._open[()] = root
+        found = self._os.identity(root)
+        if found != tuple(identity):
+            self.close()
+            raise Changed(f"the output folder is not the one checked: {self.path} is device {found[0]} inode "
+                          f"{found[1]}, not device {identity[0]} inode {identity[1]}")
+
+    def _folder(self, parts: tuple, make: bool):
+        """The open folder at these names below the root, each step relative to the one above and never a link."""
+        parts = tuple(_component(p) for p in parts)
+        held = self._open.get(parts)
+        if held is not None:
+            return held
+        above = self._folder(parts[:-1], make)
+        try:
+            if make and self._os.mkdir_at(above, parts[-1]):
+                self.folders += 1
+            held = self._os.open_dir_at(above, parts[-1])
+        except (NotADirectoryError, Changed) as exc:
+            raise Changed(f"{'/'.join(parts)} under the output folder is a link or not a folder ({exc})") from None
+        self._open[parts] = held
+        return held
+
+    def create(self, parts):
+        """A new file at these names, opened for writing in binary: its folders made as needed, the file itself made
+        exclusively (never an existing file, never through a link), private as an exported file is."""
+        parts = tuple(parts)
+        folder = self._folder(parts[:-1], make=True)
+        handle = os.fdopen(self._os.create_file_at(folder, _component(parts[-1])), "wb")
+        self.files += 1
+        return handle
+
+    def append(self, parts, text: bool = True):
+        """A file opened for appending (made if it is not there), never through a link: the manifest."""
+        parts = tuple(parts)
+        folder = self._folder(parts[:-1], make=True)
+        fd = self._os.open_append_at(folder, _component(parts[-1]))
+        return os.fdopen(fd, "a", newline="", encoding="utf-8") if text else os.fdopen(fd, "ab")
+
+    def size(self, parts) -> int | None:
+        """A file's size, or None when nothing of that name is there; a link is refused."""
+        parts = tuple(parts)
+        try:
+            folder = self._folder(parts[:-1], make=False)
+        except FileNotFoundError:
+            return None
+        return self._os.size_at(folder, _component(parts[-1]))
+
+    def remove(self, parts) -> None:
+        """Remove a file this export made (a copy cut short); a missing one is not an error."""
+        parts = tuple(parts)
+        try:
+            self._os.unlink_at(self._folder(parts[:-1], make=False), _component(parts[-1]))
+        except FileNotFoundError:
+            pass
+
+    def close(self) -> None:
+        for held in reversed(list(self._open.values())):
+            try:
+                self._os.close_dir(held)
+            except OSError:
+                pass
+        self._open.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class _Posix:
+    """dir_fd operations. Every open carries O_NOFOLLOW; a folder is opened with O_DIRECTORY."""
+
+    DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    FILE = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+
+    @staticmethod
+    def _needs() -> None:
+        if not (os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+                and hasattr(os, "O_DIRECTORY")):
+            raise Unsupported("this platform cannot open files relative to an open folder without following links")
+
+    @classmethod
+    def open_root(cls, path: str) -> int:
+        cls._needs()
+        try:
+            return os.open(path, cls.DIR)
+        except OSError as exc:
+            if exc.errno in (getattr(__import__("errno"), "ELOOP", -1), getattr(__import__("errno"), "EMLINK", -1)):
+                raise Changed("a link") from None
+            raise
+
+    @staticmethod
+    def identity(fd: int) -> tuple[int, int]:
+        found = os.fstat(fd)
+        return found.st_dev, found.st_ino
+
+    @staticmethod
+    def mkdir_at(fd: int, name: str) -> bool:
+        try:
+            os.mkdir(name, 0o700, dir_fd=fd)
+            return True
+        except FileExistsError:
+            return False
+
+    @classmethod
+    def open_dir_at(cls, fd: int, name: str) -> int:
+        try:
+            return os.open(name, cls.DIR, dir_fd=fd)
+        except OSError as exc:
+            import errno
+
+            if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
+                raise Changed("a link") from None
+            raise
+
+    @classmethod
+    def create_file_at(cls, fd: int, name: str) -> int:
+        return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | cls.FILE, 0o600, dir_fd=fd)
+
+    @classmethod
+    def open_append_at(cls, fd: int, name: str) -> int:
+        import errno
+
+        try:
+            opened = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | cls.FILE, 0o600, dir_fd=fd)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
+                raise Changed(f"{name} is a link") from None
+            raise
+        if not stat.S_ISREG(os.fstat(opened).st_mode):
+            os.close(opened)
+            raise Changed(f"{name} is not a regular file")
+        return opened
+
+    @staticmethod
+    def size_at(fd: int, name: str) -> int | None:
+        try:
+            found = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(found.st_mode):
+            raise Changed(f"{name} is a link or not a regular file")
+        return found.st_size
+
+    @staticmethod
+    def unlink_at(fd: int, name: str) -> None:
+        os.unlink(name, dir_fd=fd)
+
+    @staticmethod
+    def close_dir(fd: int) -> None:
+        os.close(fd)

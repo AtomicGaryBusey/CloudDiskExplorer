@@ -1,0 +1,136 @@
+"""An output folder held open, everything written relative to it (outdir.py; the security review's H2/H3)."""
+
+import os
+import sys
+
+import pytest
+
+from cdexp import outdir
+
+posix = pytest.mark.skipif(sys.platform == "win32", reason="the POSIX half (dir_fd); Windows has its own tests")
+
+
+def _identity(path):
+    return outdir.parse_identity(outdir.identity_of(path))
+
+
+def test_an_identity_is_two_whole_numbers():
+    assert outdir.parse_identity({"device": "16777234", "inode": 99}) == (16777234, 99)
+    assert outdir.parse_identity({"device": 1, "inode": str(1 << 100)}) == (1, 1 << 100)      # a Windows file ID
+    for bad in (None, [], {"device": 1}, {"device": 1, "inode": 2, "x": 3}, {"device": "1.5", "inode": 2},
+                {"device": -1, "inode": 2}, {"device": True, "inode": 2}, {"device": "0x10", "inode": 2},
+                {"device": 1, "inode": 1 << 128}, {"device": " 1", "inode": 2}):
+        with pytest.raises(ValueError):
+            outdir.parse_identity(bad)
+
+
+@posix
+def test_the_folder_must_exist_and_be_the_one_checked(tmp_path):
+    out = tmp_path / "root" / "export"
+    with pytest.raises(outdir.Changed, match="is not there"):
+        outdir.OutputDir(out, (1, 2))
+    assert not (tmp_path / "root").exists()                      # no part of the path was made
+    out.mkdir(parents=True)
+    with pytest.raises(outdir.Changed, match="not the one checked"):
+        outdir.OutputDir(out, (1, 2))
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(outdir.Changed, match="not the one checked"):
+        outdir.OutputDir(out, _identity(other))
+    link = tmp_path / "link"
+    link.symlink_to(out, target_is_directory=True)
+    with pytest.raises(outdir.Changed, match="a link or not a folder"):
+        outdir.OutputDir(link, _identity(out))                   # a link to the right folder is still refused
+    plain = tmp_path / "file"
+    plain.write_text("x")
+    with pytest.raises(outdir.Changed):
+        outdir.OutputDir(plain, _identity(plain))
+    with outdir.OutputDir(out, _identity(out)) as held:
+        assert (held.folders, held.files) == (0, 0)
+
+
+@posix
+def test_a_swap_after_the_check_cannot_move_a_single_write(tmp_path):
+    """The review's case: the folder is renamed after the caller's check and another put at its path (here, right
+    after it is opened, and again between writes). Written by path, the export went into the new, unchecked tree,
+    parents created on the way. Every write stays in the object that was checked."""
+    out = tmp_path / "root" / "case" / "export"
+    out.mkdir(parents=True)
+    held = outdir.OutputDir(out, _identity(out))
+    moved = tmp_path / "root.moved"
+    (tmp_path / "root").rename(moved)                            # an ancestor goes, and the path is made again
+    out.mkdir(parents=True)
+    with held.create(["a.txt"]) as f:
+        f.write(b"one")
+    with held.create(["sub", "deep", "b.txt"]) as f:
+        f.write(b"two")
+    real = moved / "case" / "export"
+    (real / "sub").rename(real / "sub.moved")                    # a folder of the export itself, renamed, replaced
+    (real / "sub").mkdir()
+    with held.create(["sub", "deep", "c.txt"]) as f:             # still the folder it opened
+        f.write(b"three")
+    with held.append(["cdexp-manifest.csv"]) as m:
+        m.write("row\n")
+    held.close()
+    assert [p.name for p in out.iterdir()] == [] and list((real / "sub").iterdir()) == []   # nothing in either decoy
+    assert (real / "a.txt").read_bytes() == b"one"
+    assert sorted(p.name for p in (real / "sub.moved" / "deep").iterdir()) == ["b.txt", "c.txt"]
+    assert (real / "cdexp-manifest.csv").read_text() == "row\n"
+    assert (held.folders, held.files) == (2, 3)
+
+
+@posix
+def test_no_component_is_ever_a_link(tmp_path):
+    out = tmp_path / "export"
+    out.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (out / "planted").symlink_to(outside, target_is_directory=True)
+    (out / "file.txt").symlink_to(outside / "written.txt")
+    (out / "cdexp-manifest.csv").symlink_to(outside / "manifest.csv")
+    (out / "real.txt").write_text("already here")
+    with outdir.OutputDir(out, _identity(out)) as held:
+        with pytest.raises(outdir.Changed, match="planted under the output folder is a link"):
+            held.create(["planted", "x.txt"])
+        with pytest.raises(FileExistsError):
+            held.create(["file.txt"])                            # a link where the file would go: never followed
+        with pytest.raises(outdir.Changed, match="is a link"):
+            held.append(["cdexp-manifest.csv"])
+        with pytest.raises(FileExistsError):
+            held.create(["real.txt"])                            # nor an existing file overwritten
+        with pytest.raises(outdir.Changed, match="a link or not a regular file"):
+            held.size(["file.txt"])
+        assert held.size(["real.txt"]) == 12 and held.size(["absent.txt"]) is None
+        assert held.size(["no-folder", "x"]) is None
+        for bad in ("..", ".", "", "a/b", "a\\b", "a\0b"):
+            with pytest.raises(outdir.Changed, match="not a single file or folder name"):
+                held.create([bad, "x.txt"])
+            with pytest.raises(outdir.Changed, match="not a single file or folder name"):
+                held.create([bad])
+        with held.create(["kept.txt"]) as f:
+            f.write(b"k")
+        held.remove(["kept.txt"])
+        held.remove(["kept.txt"])                                # gone already: not an error
+        held.remove(["planted"])                                 # the link itself, not what it names
+    assert list(outside.iterdir()) == [] and outside.is_dir()    # nothing was written or removed outside
+    assert not (out / "kept.txt").exists() and not (out / "planted").is_symlink()
+
+
+@posix
+def test_what_it_makes_is_private_and_exclusive(tmp_path):
+    old = os.umask(0)
+    try:
+        out = tmp_path / "export"
+        out.mkdir()
+        with outdir.OutputDir(out, _identity(out)) as held:
+            with held.create(["d", "f.bin"]) as f:
+                f.write(b"x")
+            with held.append(["m.csv"]) as m:
+                m.write("a\n")
+            with held.append(["m.csv"]) as m:                    # appended, not replaced
+                m.write("b\n")
+        assert (out / "m.csv").read_text() == "a\nb\n"
+        for path, mode in ((out / "d", 0o700), (out / "d" / "f.bin", 0o600), (out / "m.csv", 0o600)):
+            assert os.stat(path).st_mode & 0o777 == mode
+    finally:
+        os.umask(old)

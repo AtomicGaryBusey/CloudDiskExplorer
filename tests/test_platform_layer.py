@@ -25,6 +25,7 @@ ALLOWED = {
     "reproduce.py": "describes the machine in a reproduce record (no branch)",
     "validation.py": "describes the machine in a validation report (no branch)",
     "doctor.py": "reports this machine's cdexp: Windows ARM64 lacks four extras and needs python.org's Python",
+    "outdir.py": "writing relative to an open output folder: dir_fd on POSIX, handle-relative opens on Windows",
 }
 
 
