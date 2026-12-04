@@ -441,7 +441,7 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             if not isinstance(body.get("search_once", False), bool):
                 raise ApiError(400, "search_once must be true or false", "bad_request")
-            opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
+            opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True)
         elif kind in ("lnk", "jumplists", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):

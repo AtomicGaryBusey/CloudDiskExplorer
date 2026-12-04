@@ -3413,7 +3413,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIME] [--before TIME] [--search-once] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -3424,7 +3424,8 @@ like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Librar
 `index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
 Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
-`--kind` can be given more than once; `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
+`--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
+are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
 unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
 within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and `last_time` (the
 latest of their times), in place of one per page load of the results, which lists the address bar's search and the

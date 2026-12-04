@@ -531,7 +531,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   file's) ext-deleted: likely_name null where ls and the journal name the file; slack
   rows show the inode's later owner's metadata (done 2026-12-03: inode_fields on shared rows); `@inode` of an inode with inline symlink data gives not_found (done 2026-12-03: the download ticket's `/(inode N)` was not recognised when redeemed).
   5. browser-history has no clock_corrected. 6. IE double rows: mark the MSHist twin and the local-time "modified"
-  twin. 7. text-logs continuation lines' inherited time (raised again: time null with bounds, and time filters matching
+  twin (done 2026-12-03: the twins had same_as already, 70 on the Hacking Case; the uncounted 34 were
+  :Host: records, now kind host). 7. text-logs continuation lines' inherited time (raised again: time null with bounds, and time filters matching
   such lines by the inherited time; r1104 item 6 decided to keep the time with time_from and time_before, as a
   null breaks sorting: left as decided unless the owner reopens it); logins' btmp rows typed LOGIN_PROCESS (done 2026-12-03: event). 8. USB volume to
   device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall

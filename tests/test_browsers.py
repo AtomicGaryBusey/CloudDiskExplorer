@@ -846,3 +846,17 @@ def test_many_stale_keyword_rows_of_one_search_give_its_visits_once(tmp_path):
     assert len([e for e in mine if e.visit_id is not None]) == 1500        # each visit once
     assert len(mine) == 1500 + 1499 and any("given with an earlier row of the same terms" in (e.state or "")
                                             for e in mine)
+
+
+def test_a_host_record_is_kind_host_and_still_listed():
+    """The MCP server's round r1204: the Hacking Case's 34 ":Host:" rows, one per site a day, were counted as visits.
+    They are kind host, given by default (left out, they would be hidden), and alone with --kind host."""
+    data = _index_dat([_url_record("Visited: Mr. Evil@http://www.2600.com/", FT, FT, 1),
+                       _url_record("Visited: Mr. Evil@:Host: www.2600.org", FT + HOUR, FT + HOUR)])
+    _, events = browsers.read(data, None, [])
+    assert [(e.kind, e.url) for e in events] == [("visit", "http://www.2600.com/"), ("host", ":Host: www.2600.org")]
+    assert events[1].state.startswith("a host entry, not a page")
+    _, only = browsers.read(data, None, [], kinds={"host"})
+    assert [e.kind for e in only] == ["host"]
+    _, visits = browsers.read(data, None, [], kinds={"visit"})
+    assert [e.kind for e in visits] == ["visit"]

@@ -7510,7 +7510,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("path", nargs="*", metavar="PATH", help="a history database, or a folder for every History, "
                                                            "places.sqlite, History.db and WebCacheV01.dat under it "
                                                            "(default: every profile the index has)")
-    p.add_argument("--kind", dest="kinds", action="append", choices=["visit", "search", "download"],
+    p.add_argument("--kind", dest="kinds", action="append", choices=["visit", "search", "download", "host"],
                    help="only this kind of event (repeatable)")
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")

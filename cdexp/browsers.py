@@ -70,7 +70,7 @@ MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read 
 MAX_TABLE_ROWS = 2_000_000      # rows read from one table, at most
 WEBKIT_EPOCH = 11_644_473_600   # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH = 978_307_200         # seconds from 1970-01-01 to 2001-01-01
-KINDS = ("visit", "search", "download")
+KINDS = ("visit", "search", "download", "host")     # host: IE's ":Host:" records, one per site a day, not visits
 ESE_STATES = {1: "just created", 2: "dirty shutdown", 3: "clean shutdown", 4: "being converted", 5: "force detach"}
 FMTID_INTERNET_SITE = bytes.fromhex("a114020000000000c000000000000046")     # {000214A1-0000-0000-C000-000000000046}
 PID_INTSITE_TITLE = 16
@@ -653,7 +653,7 @@ def _date(year: str, month: str, day: str) -> str | None:
 def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
     """The visits of an IE5 history index.dat (History.IE5's own, or a daily or weekly MSHist one): every URL
     record found by its signature, in allocated blocks or (marked freed) in free ones."""
-    if "visit" not in kinds:
+    if not set(kinds) & {"visit", "host"}:
         return []
     size = min(int.from_bytes(data[0x1C:0x20], "little") or len(data), len(data))
     blocks = int.from_bytes(data[0x24:0x28], "little")
@@ -709,7 +709,9 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
             state = "; ".join(filter(None, ["a host entry, not a page", state]))
         if not allocated:
             state = "; ".join(filter(None, ["freed record (the bitmap marks its block free)", state]))
-        out.append(Event("visit", when, url=url, title=title,
+        # a ":Host:" record is a site's, not a page's visit: kind host, so a count of visits leaves it out (the MCP
+        # server's round r1204: the Hacking Case's 34 such rows were counted as visits, beside the copies)
+        out.append(Event("host" if url.startswith(":Host: ") else "visit", when, url=url, title=title,
                          visit_count=int.from_bytes(record[0x54:0x58], "little"),
                          transition=f"{source}, record at 0x{at:x}", state=state, user=user, local_ns=local_ns))
     if freed:
