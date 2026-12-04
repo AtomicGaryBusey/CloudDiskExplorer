@@ -139,6 +139,8 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   ResourceWarnings; validation the same in all 159 outcomes; sweep 447 of 447.
 - Again at a33c6b41 (MD RAID fixes and rebuilds, DDF, the LDM reader, Btrfs path budgets): suite 4,069 passed,
   0 failed, 38 skipped (the NTFS planner case runs now); validation's listing-2 met; sweep 447 of 447.
+- Again at 6592134b (LDM lone volumes and mirror sides, GUI Add Disk's joined sources, the first r1203 asks):
+  suite 4,080 passed, 0 failed, 38 skipped; validation the same in all 159 outcomes; sweep 447 of 447.
 - bsdtar (Ubuntu 24.04's libarchive-tools: bsdtar and libarchive 3.7.2), installed by the owner: the three tests it
   gates, in `tests/test_secreview_archives.py`, pass (36 passed, 0 skipped, at 8e5943f5); whole runs skip 39, not 42.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
