@@ -227,3 +227,27 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
     settings.path().write_text("not json", encoding="utf-8")             # a damaged file: the safe default
     assert settings.load() == {"confirm_known_bad": True}
     assert "known-bad-confirm" in server.json("GET", "/api/info")["features"]
+
+
+def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):
+    """Three platform sessions noticed that nothing asserted this (2026-12-04): the settings file holds choices that
+    turn safeguards off, so it and its folder are private, the first time and each time it is rewritten, whatever
+    the umask."""
+    import os
+    import sys
+
+    import portable
+    from cdexp.gui import settings
+
+    old = os.umask(0) if sys.platform != "win32" else None           # the most open a process can ask for
+    try:
+        assert settings.save({"confirm_known_bad": False}) == {**settings.DEFAULTS, "confirm_known_bad": False}
+        portable.assert_private(settings.path())
+        portable.assert_private(settings.path().parent, 0o700)
+        settings.save({"confirm_known_bad": True})                    # rewritten: a new file put in its place
+        portable.assert_private(settings.path())
+        assert not settings.path().with_suffix(".json.new").exists()
+        assert settings.load() == settings.DEFAULTS
+    finally:
+        if old is not None:
+            os.umask(old)
