@@ -148,6 +148,9 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   GUI sweep 437 of 437 in headless Chromium. Its skips: Postgres (no server), the AFF4 and L01 network checks (they
   pass with CDEXP_NETWORK_TESTS=1), bsdtar (not installed), Windows-only, the zstandard package's 4 KiB boundary
   (3.14 decodes with compression.zstd), an AWS snapshot.
+- At 7d783f58 (2026-12-03, Python 3.14.6): suite 4,118 passed, 0 failed, 38 skipped, 0 ResourceWarnings (parts 655,
+  190, 190, 321 and 95 s, one after the other, dealt by name); validation's 159 outcomes as at 2cfa5609; the GUI
+  sweep's two sizes at once, 488 of 488 (542 s against 1,050 one after the other), no flaky check.
 - Again at 8e5943f5 (the UFS planner, case notes and bookmarks, Btrfs compression and subvolumes): suite 4,004
   passed, 0 failed, the same 42 skips; validation the same; sweep 447 of 447, the case-notes checks included.
   `tests/test_btrfs.py` 35 passed with Btrfs Zstandard decoded through 3.14's compression.zstd.
