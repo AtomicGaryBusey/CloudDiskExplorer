@@ -36,12 +36,6 @@ def read(disk) -> dict:
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
         return out
     whole = _volume_boot_sector(mbr)
-    if whole:
-        # a file system on the whole disk: its boot sector ends in 55 AA too, and its boot code (exFAT fills it with
-        # F4) is no partition table (the MCP server's round r1204: a whole-disk exFAT USB drive read as four
-        # partitions of type 0xF4, all past the disk's end)
-        out["notes"].append(f"no partition table: sector 0 is {whole} boot sector (a file system on the whole disk)")
-        return out
     if mbr[SECTOR:SECTOR + 8] == b"EFI PART" and any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
         return _gpt(disk, mbr[SECTOR:2 * SECTOR], size, out)
     out["scheme"] = "mbr"
@@ -54,6 +48,22 @@ def read(disk) -> dict:
             extended_base = first
     if extended_base is not None:
         _ebrs(disk, extended_base, size, out)
+    if whole:
+        # Sector 0 also reads as a file system's boot sector, whose boot code ends in 55 AA too (exFAT fills it with
+        # F4: the MCP server's round r1204, a whole-disk exFAT USB drive read as four partitions of type 0xF4, all
+        # past the disk's end). The entries are listed whatever its name says, a name anyone can write (the commit
+        # security review of adf8bf41); they are flagged as boot code only where their own places agree: every one
+        # starting at 0 or running past the disk's end
+        mbr_entries = [e for e in out["entries"] if e["in"] == "MBR"]
+        if mbr_entries and all(e["start"] == 0 or e.get("past_end") for e in mbr_entries):
+            for e in mbr_entries:
+                e["likely_boot_code"] = True
+            out["notes"].append(f"sector 0 is {whole} boot sector (a file system on the whole disk), and every MBR "
+                                f"entry starts at 0 or runs past the disk's end: they are likely its boot code, not "
+                                f"partitions (listed, flagged likely_boot_code)")
+        else:
+            out["notes"].append(f"sector 0 reads as {whole} boot sector too, yet its MBR entries lie within the "
+                                f"disk: both readings are possible, and the entries are listed as an MBR's")
     return out
 
 

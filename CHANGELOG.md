@@ -33,8 +33,9 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
-- `partition_table`: a file system on the whole disk (an exFAT, NTFS or FAT boot sector at sector 0) is no table;
-  a whole-disk exFAT USB drive read as four partitions of type 0xF4, its boot code.
+- `partition_table`: where sector 0 is also a file system's boot sector (exFAT, NTFS, FAT) and every MBR entry starts
+  at 0 or runs past the disk's end, the entries are flagged `likely_boot_code` (a whole-disk exFAT USB drive read as
+  four partitions of type 0xF4); entries are always listed.
 - `logins`: `event`, what a record is in words; every btmp record is a `failed login`, though sshd types it
   `LOGIN_PROCESS`.
 - `ls` on ext: deleted names of a folder that share one inode no longer each show that inode's size and times as

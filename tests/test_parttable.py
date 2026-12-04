@@ -116,6 +116,15 @@ def test_a_file_system_on_the_whole_disk_is_no_partition_table():
     for sector, what in ((boot(b"EXFAT   "), "an exFAT"), (boot(b"NTFS    "), "an NTFS"),
                          (boot(b"FAT32   ", 0x52), "a FAT"), (boot(b"FAT16", 0x36), "a FAT")):
         found = parttable.read(Disk(sector))
-        assert found["scheme"] is None and found["entries"] == []
-        assert found["notes"] == [f"no partition table: sector 0 is {what} boot sector (a file system on the whole disk)"]
+        # listed all the same (the commit security review of adf8bf41: a name anyone can write hid them), flagged
+        assert found["scheme"] == "mbr" and len(found["entries"]) == 4
+        assert all(e["likely_boot_code"] and e["past_end"] for e in found["entries"])
+        assert found["notes"][0].startswith(f"sector 0 is {what} boot sector (a file system on the whole disk), and "
+                                            f"every MBR entry starts at 0 or runs past the disk's end")
+    # a real MBR with an exFAT name written over its boot code: its partitions stay listed as partitions
+    disguised = bytearray(_disk().getvalue())
+    disguised[0:3], disguised[3:11] = b"\xeb\x76\x90", b"EXFAT   "
+    found = parttable.read(Disk(bytes(disguised)))
+    assert found["entries"] == parttable.read(_disk())["entries"]
+    assert "both readings are possible" in found["notes"][-1]
     assert parttable.read(_disk())["scheme"] == "mbr"                    # an MBR's boot code is none of these
