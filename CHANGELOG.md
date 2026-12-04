@@ -33,6 +33,7 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `lnk`: the default reads the Desktops' subfolders too (the Hacking Case's Desktop/Tools: 12 shortcuts passed over).
 - `browser-history`: Internet Explorer's `:Host:` records are kind `host`, not `visit` (given by default; `--kind
   host` alone): on the Hacking Case 34 such rows were counted as visits.
 - EWF: a media type the format's documentation does not name (the DL case's rm#2: 0x11) is said to be one, not

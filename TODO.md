@@ -537,7 +537,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   null breaks sorting: left as decided unless the owner reopens it); logins' btmp rows typed LOGIN_PROCESS (done 2026-12-03: event). 8. USB volume to
   device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall
   key). 10. mail: a per-row body read. 11. explorer LastVisitedMRU shell item type 0x3a; exif GPS edited by an editor;
-  PowerShell history with neighbouring run times. 12. lnk's default and Desktop subfolders; launched's "not shown"
+  PowerShell history with neighbouring run times. 12. (done 2026-12-03: Desktop subfolders in the default) lnk's default and Desktop subfolders; launched's "not shown"
   wording (done 2026-12-03: `no run recorded`); journal deleted_as counts counting rows `under` filtered out (done 2026-12-03: it was lifecycle_reason's filter,
   counted before it). 13. FAT/UDF recovery: fat-orphans missing a
   directory of an earlier geometry, earlier FAT32 chains, UDF per-version times; file_types for ASF and MP4 with a

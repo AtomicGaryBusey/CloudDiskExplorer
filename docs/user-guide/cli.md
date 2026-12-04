@@ -3646,7 +3646,7 @@ cdexp lnk [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK [PATH ...]
 Each PATH is a `.lnk` file, or a folder for every `.lnk` under it. With no PATH it reads every `.lnk` in the users'
 Recent folders, live and deleted: `Users\*\AppData\Roaming\Microsoft\Windows\Recent` and `...\Microsoft\Office\Recent`,
 and Windows XP's `Documents and Settings\*\Recent` and `...\Application Data\Microsoft\Office\Recent`; and each
-user's Desktop and network shortcuts (`...\Microsoft\Windows\Network Shortcuts\SHARE\target.lnk`, XP's
+user's Desktop with its subfolders and network shortcuts (`...\Microsoft\Windows\Network Shortcuts\SHARE\target.lnk`, XP's
 `NetHood`). Windows writes a shortcut to Recent each time a user opens a file. `--all` reads every `.lnk` on the
 volume instead (the Start Menu, program folders and the rest). The summary's `covered` says which was read; with the
 default, `elsewhere` counts the other `.lnk` files on the volume and `elsewhere_by_folder` gives the 20 folders with

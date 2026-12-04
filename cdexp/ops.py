@@ -6932,7 +6932,8 @@ def run_lnk(session, opts, log) -> Result:
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
                    "lnk_accessed": _ns_text(row["atime"]), **_link_row(link), "note": note}
         covered = ("the PATHs given" if opts.path else "every .lnk on the volume" if every
-                   else "the users' Recent folders (Windows' and Office's, XP's too), Desktops and network shortcuts "
+                   else "the users' Recent folders (Windows' and Office's, XP's too), Desktops (their subfolders too) and "
+                        "network shortcuts "
                         "(NetHood)")
         by_folder = sorted(elsewhere.items(), key=lambda item: (-item[1], item[0]))
         result.summary.update(files=len(found), unreadable=len(problems), covered=covered,

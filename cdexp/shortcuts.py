@@ -657,10 +657,13 @@ RECENT = re.compile(r"(?i)^/(?:users/[^/]+/appdata/roaming/microsoft/(?:windows|
 # What `lnk` reads by default: the Recent folders, and each user's Desktop and network shortcuts (NetHood: each share
 # is a folder holding target.lnk), user activity all; Start Menu and program folders are mostly installers' own
 # (the MCP server's round r1203: 8 runs reached for Desktop and NetHood after the default).
+# The Desktop at any depth: its subfolders are where users keep shortcuts (the MCP server's round r1204: a default run
+# said it covered Desktops and passed over a Desktop\Tools folder of 12)
 USER_SHORTCUTS = re.compile(
-    r"(?i)^/(?:users/[^/]+/(?:appdata/roaming/microsoft/(?:windows|office)/recent|desktop"
+    r"(?i)^/(?:users/[^/]+/(?:appdata/roaming/microsoft/(?:windows|office)/recent|desktop(?:/[^/]+)*"
     r"|appdata/roaming/microsoft/windows/network shortcuts/[^/]+)"
-    r"|documents and settings/[^/]+/(?:recent|application data/microsoft/office/recent|desktop|nethood/[^/]+))"
+    r"|documents and settings/[^/]+/(?:recent|application data/microsoft/office/recent|desktop(?:/[^/]+)*"
+    r"|nethood/[^/]+))"
     r"/[^/]+\.lnk$")
 JUMPLISTS = re.compile(r"(?i)^/users/[^/]+/appdata/roaming/microsoft/windows/recent/"
                        r"(?:automaticdestinations/[^/]+\.automaticdestinations-ms"
