@@ -597,3 +597,39 @@ def test_only_when_every_connection_is_a_request_in_progress_is_a_newcomer_close
     finally:
         mine.close()
         _stop(httpd, app, worker)
+
+
+def test_a_request_body_sent_after_its_headers_is_read_and_answered(monkeypatch, tmp_path):
+    """The handler reads the headers itself; what follows them comes one receive at a time. Read through a buffered
+    reader it waited to fill a whole buffer, so a short body sent after its headers was never answered."""
+    import socket
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path)
+    sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=10)
+    try:
+        body = b'{"name": "x", "url": "not a url"}'
+        sock.sendall(f"POST /api/disks HTTP/1.1\r\nHost: 127.0.0.1:{httpd.server_port}\r\n"
+                     f"X-Cdexp-Token: {app.token}\r\nContent-Type: application/json\r\n"
+                     f"Content-Length: {len(body)}\r\n\r\n".encode())
+        import time
+        time.sleep(0.4)                                     # the body in a later packet
+        sock.sendall(body)
+        answer = sock.recv(65536)
+        assert answer.startswith(b"HTTP/1.0 400")           # read whole, and refused for what it says
+    finally:
+        sock.close()
+        _stop(httpd, app, worker)
+
+
+def test_no_thread_of_the_server_outlives_it_and_its_queue_holds_a_burst(monkeypatch, tmp_path):
+    """The Linux ARM64 run of the first version: its watch thread never ended, one for each server ever made, and
+    the listen queue of 5 made a burst of connections wait a second. No thread is the server's own now, and the
+    queue is 128."""
+    import threading
+
+    before = {t.ident for t in threading.enumerate()}
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path)
+    assert _info(httpd, app) == 200 and httpd.request_queue_size == 128
+    _stop(httpd, app, worker)
+    left = [t.name for t in threading.enumerate() if t.ident not in before and t.is_alive() and t is not worker]
+    assert not [name for name in left if "cdexp" in name or "process_request" in name], left

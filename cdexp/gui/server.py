@@ -36,6 +36,7 @@ import socket
 import sqlite3
 import struct
 import contextlib
+import io
 import sys
 import threading
 import time
@@ -2050,28 +2051,51 @@ class Handler(BaseHTTPRequestHandler):
     def handle_one_request(self):
         """One request, its headers whole within HEADER_SECONDS of the connection waiting for them: before they are,
         nothing has been checked (not the Host, not the token), so a connection that sent part of a request, a byte
-        now and then, or nothing at all, held a thread for as long as it liked. The server's watch closes it at the
-        deadline, counted from here and not from its last byte. (The server answers in HTTP/1.0: a connection
-        carries one request, so none waits here between two.) Once the headers are read (parse_request), each
-        socket operation of the request has REQUEST_SECONDS: a long download goes on, and a client that stops
-        reading does not hold it for ever."""
-        watch = getattr(self.server, "watch", None)
-        if watch is not None:
-            watch(self.connection, HEADER_SECONDS)
-        try:
-            super().handle_one_request()
-        finally:
-            if watch is not None:
-                self.server.unwatch(self.connection)
+        now and then, or nothing at all, held a thread for as long as it liked.
 
-    def parse_request(self):
-        parsed = super().parse_request()
-        if getattr(self.server, "unwatch", None) is not None:
-            self.server.unwatch(self.connection)        # the headers came whole, or the request is refused now
-        if parsed:
-            with contextlib.suppress(OSError):
-                self.connection.settimeout(REQUEST_SECONDS)
-        return parsed
+        The handler reads the headers itself, in waits of HEADER_POLL at most, and gives up at the deadline (counted
+        from here, not from the last byte) or when the server has asked this connection to make room. Nothing has
+        to wake it from outside: closing a socket from another thread does not end a read on Windows (the Windows
+        x64 run of the first version, whose watch thread did that: the threads stayed, and their places with
+        them). Then the request is handled as before, each socket operation with REQUEST_SECONDS. (The server
+        answers in HTTP/1.0: a connection carries one request.)"""
+        head = self._read_head()
+        if head is None:
+            self.close_connection = True
+            return
+        with contextlib.suppress(OSError):
+            self.connection.settimeout(REQUEST_SECONDS)
+        self.rfile = io.BufferedReader(_HeadThenSocket(head, self.rfile, self.connection))
+        super().handle_one_request()
+
+    def _read_head(self) -> bytes | None:
+        """The request's bytes up to the end of its headers (and whatever came with them), or None when they did
+        not come whole in time, the client left, or the server asked for this connection's place."""
+        server, connection = self.server, self.connection
+        waiting = getattr(server, "waiting", None)
+        deadline = time.monotonic() + HEADER_SECONDS
+        if waiting is not None:
+            waiting(connection, True)
+        data = b""
+        try:
+            while b"\r\n\r\n" not in data and b"\n\n" not in data and len(data) <= MAX_HEAD:
+                left = deadline - time.monotonic()
+                if left <= 0 or (waiting is not None and server.asked_to_leave(connection)):
+                    return None
+                connection.settimeout(min(left, HEADER_POLL))
+                try:
+                    piece = connection.recv(65536)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return None
+                if not piece:
+                    return None
+                data += piece
+            return data
+        finally:
+            if waiting is not None:
+                waiting(connection, False)
 
     # -- plumbing ----------------------------------------------------------------------------
 
@@ -2818,6 +2842,35 @@ def _js_exact(value):
 
 
 HEADER_SECONDS = 10         # a request's headers must arrive whole within this, or the connection is closed
+HEADER_POLL = 0.25          # the longest one wait for them: how soon a handler sees its deadline or a call to leave
+MAX_HEAD = 256 << 10        # bytes read looking for the end of the headers (http.server refuses longer lines itself)
+
+
+class _HeadThenSocket(io.RawIOBase):
+    """What a handler reads its request from once the headers are in: those bytes, then the connection's own, one
+    receive at a time (the connection's buffered reader would wait to fill the whole buffer asked for: a request
+    body shorter than that, sent after its headers, was waited on until the client gave up). `rest` is that reader,
+    closed with this one so the socket under it is closed."""
+
+    def __init__(self, head: bytes, rest, connection):
+        self.head, self.rest, self.connection = head, rest, connection
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.head:
+            n = min(len(buffer), len(self.head))
+            buffer[:n], self.head = self.head[:n], self.head[n:]
+            return n
+        return self.connection.recv_into(buffer)
+
+    def close(self):
+        try:
+            self.rest.close()       # the connection's own reader: left open, the socket under it is never closed
+        finally:
+            super().close()
+
 REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
 MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
 
@@ -2825,64 +2878,51 @@ MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a 
 class BoundedServer(ThreadingHTTPServer):
     """The GUI's server, serving at most MAX_CONNECTIONS connections at once, so connections that send nothing cannot
     use up the process's threads. When one more comes at the cap, the connection that has waited longest without
-    sending its headers is closed to make room: connections that say nothing cannot keep a real request out (the
-    commit security review of the first version, which closed the newcomer). Only when every connection is a request
-    being answered is the newcomer closed. A client that goes away, or is closed for sending no headers in time, is
-    not a fault to print."""
+    sending its headers is asked to leave, and does within HEADER_POLL: connections that say nothing cannot keep a
+    real request out (the commit security review of the first version, which closed the newcomer). Only when every
+    connection is a request being answered is the newcomer closed. A client that goes away, or is closed for
+    sending no headers in time, is not a fault to print."""
+
+    # connections the system holds for the server before it takes them: socketserver's 5 made a burst of more than
+    # about six (a browser loading the page, an API client beside it) wait a second on Linux for the kernel to try
+    # again, before any of this server's own limits was reached (the Linux ARM64 run of the first version)
+    request_queue_size = 128
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._open = 0
+        self._open = 0              # handler threads alive
+        self._leaving = 0           # of them, those asked to leave: their places are as good as free
         self._open_lock = threading.Lock()
         self.refused = 0            # newcomers closed at the cap, every connection being a request in progress
-        self.evicted = 0            # connections closed at the cap for sending no headers, to make room
-        self._watched: dict = {}    # connection -> the time (monotonic) its headers must be whole by
-        self._watch_lock = threading.Lock()
-        self._watcher = None
+        self.evicted = 0            # connections asked to leave at the cap, for sending no headers
+        self._waiting: dict = {}    # connection -> when it began to wait for its headers (monotonic)
+        self._asked: set = set()    # connections asked to leave
 
-    def watch(self, connection, seconds: float) -> None:
-        """Close `connection` unless unwatch is called within `seconds`: one thread for all of them, started with
-        the first. A socket timeout alone is per read, so a byte now and then would never reach it."""
-        with self._watch_lock:
-            self._watched[connection] = time.monotonic() + seconds
-            if self._watcher is None:
-                self._watcher = threading.Thread(target=self._close_late, name="cdexp-gui-watch", daemon=True)
-                self._watcher.start()
+    def waiting(self, connection, on: bool) -> None:
+        with self._open_lock:
+            if on:
+                self._waiting[connection] = time.monotonic()
+            else:
+                self._waiting.pop(connection, None)
+                if connection in self._asked:
+                    self._asked.discard(connection)
+                    self._leaving -= 1
 
-    def unwatch(self, connection) -> None:
-        with self._watch_lock:
-            self._watched.pop(connection, None)
-
-    def _close_late(self) -> None:
-        import socket
-
-        while True:
-            time.sleep(min(0.25, HEADER_SECONDS / 4))
-            now = time.monotonic()
-            with self._watch_lock:
-                late = [c for c, by in self._watched.items() if by <= now]
-                for connection in late:
-                    del self._watched[connection]
-            for connection in late:
-                with contextlib.suppress(OSError):
-                    connection.shutdown(socket.SHUT_RDWR)       # its handler's read ends, and its thread with it
+    def asked_to_leave(self, connection) -> bool:
+        return connection in self._asked
 
     def process_request(self, request, client_address):
-        import socket
-
         with self._open_lock:
-            if self._open >= MAX_CONNECTIONS:
-                with self._watch_lock:
-                    waiting = min(self._watched, key=self._watched.get, default=None)
-                    if waiting is not None:
-                        del self._watched[waiting]
-                if waiting is None:
+            if self._open - self._leaving >= MAX_CONNECTIONS:
+                longest = min((c for c in self._waiting if c not in self._asked), key=self._waiting.get,
+                              default=None)
+                if longest is None:
                     self.refused += 1           # every connection is a request being answered
                     self.shutdown_request(request)
                     return
                 self.evicted += 1
-                with contextlib.suppress(OSError):
-                    waiting.shutdown(socket.SHUT_RDWR)      # its handler's read ends, and its thread with it
+                self._asked.add(longest)        # its handler sees this within HEADER_POLL, and ends
+                self._leaving += 1
             self._open += 1
         super().process_request(request, client_address)
 
