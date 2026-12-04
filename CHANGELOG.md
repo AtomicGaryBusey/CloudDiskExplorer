@@ -19,6 +19,8 @@
   `executable_path` stays as recorded.
 - The API's disk answer gives `partition_table`: the MBR's entries (the extended container and each EBR down its
   chain included) or the GPT's, as written, beside the volumes found (feature `partition-table`).
+- `recycle-bin`: a recycled folder's row lists its files on the volume, `members` (path within it and size, at
+  most 100) and `members_total`.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

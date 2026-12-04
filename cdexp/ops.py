@@ -850,7 +850,9 @@ def run_fat_orphans(session, opts, log) -> Result:
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "record_file", "record_file_deleted", "note"]
+                   "contents_sha256", "contents_read_from", "members", "members_total", "record_file",
+                   "record_file_deleted", "note"]
+MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
 MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle Bins
@@ -1074,6 +1076,20 @@ def run_recycle_bin(session, opts, log) -> Result:
         return {"contents_type": typed["file_type"], "contents_type_mismatch": typed["type_mismatch"],
                 "contents_sha256": digest.hexdigest(), "contents_read_from": where}
 
+    def members_of(contents, kind) -> tuple[list | None, int | None]:
+        """A recycled folder's files on the volume (the folder moved into the bin as $R..., its files with it), as
+        their paths within it and sizes, at most MAX_BIN_MEMBERS; and how many there are (the MCP server's round
+        r1203, ask 8). None for anything but a folder on the volume."""
+        if not contents or not (kind or "").startswith("dir") or "(deleted)" in kind:
+            return None, None
+        prefix = contents.rstrip("/") + "/"
+        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        rows = session.index.db.execute(
+            "SELECT path, size FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ? ESCAPE '\\' "
+            "ORDER BY path", (like,)).fetchall()
+        return ([{"path": r["path"][len(prefix):], "size": r["size"]} for r in rows[:MAX_BIN_MEMBERS]],
+                len(rows))
+
     def kind_of(contents) -> str:
         here = present(contents) if contents else None
         if here:
@@ -1172,6 +1188,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
                        "contents_kind": kind, **contents_info(contents, item.original_path),
+                       "members": None, "members_total": None,
                        "record_file": f"{labels[0]}:{path}",
                        "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note, how]))}
 
@@ -1204,6 +1221,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
                        "contents_kind": kind, **contents_info(contents, item.original_path),
+                       **dict(zip(("members", "members_total"), members_of(contents, kind))),
                        "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
                        "note": "; ".join(filter(None, [loose, item.note, how])) or None}
 

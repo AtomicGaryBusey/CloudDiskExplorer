@@ -2209,6 +2209,9 @@ volume`, or the shadow copy's label). A folder's `contents_type` is `folder`, no
 empty, and nothing beyond the records is read. On the Hacking Case it types and hashes Mr. Evil's four installers
 (Windows executables) from the volume.
 
+A recycled folder's row gives `members`, its files on the volume (each `path` within the folder and `size`, at
+most 100), and `members_total`, how many there are; null for a file, or a folder not on the volume.
+
 `PATH` reads record files anywhere instead: a `$I` or `INFO2` file copied out of a bin or carved and saved, or a
 folder for every `INFO2` and `$I` file under it. A file named directly is read whatever its name: by its name if it
 is `INFO2` or `$I...`, otherwise as a `$I` file and then as `INFO2` (a note says when it is neither). A record outside

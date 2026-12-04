@@ -97,6 +97,13 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
         rows.append((path, parent, name, "file", len(data), 10 + len(rows), 0))
     rows += [(f"/RECYCLER/{sid}/Dc1.exe", f"/RECYCLER/{sid}", "Dc1.exe", "file", 1, 90, 0),
              ("/$RECYCLE.BIN/$R8FAFWF.doc", "/$RECYCLE.BIN", "$R8FAFWF.doc", "file", 1, 91, 1)]
+    # record 3's contents a recycled folder: its files moved into the bin with it (the MCP server's round r1203)
+    folder = f"/RECYCLER/{sid}/Dc3.exe"
+    rows += [(folder, f"/RECYCLER/{sid}", "Dc3.exe", "dir", 0, 92, 0),
+             (f"{folder}/a.txt", folder, "a.txt", "file", 7, 93, 0),
+             (f"{folder}/sub", folder, "sub", "dir", 0, 94, 0),
+             (f"{folder}/sub/b.bin", f"{folder}/sub", "b.bin", "file", 9, 95, 0),
+             (f"{folder}/gone.txt", folder, "gone.txt", "file", 3, 96, 1)]
     ix = Index(tmp_path / "i")
     ix._reset()
     ix._insert(rows)
@@ -110,6 +117,10 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
     first = next(r for r in found if r["record"] == 1)
     assert first["user"] == sid and first["contents_kind"] == "file" and first["purged"] is False
     assert next(r for r in found if r["record"] == 2)["contents_kind"] == "not on the volume"
+    recycled_folder = next(r for r in found if r["record"] == 3)
+    assert recycled_folder["contents_kind"] == "dir" and recycled_folder["members_total"] == 2
+    assert recycled_folder["members"] == [{"path": "a.txt", "size": 7}, {"path": "sub/b.bin", "size": 9}]
+    assert first["members"] is None and first["members_total"] is None          # a file: none
     doc = next(r for r in found if r["format"] == "$I v1")
     assert doc["user"] is None and doc["contents_kind"] == "file (deleted)"
     # A $I record keeps no purged flag: inferred from its $R (the cdexp MCP server's round 32: null though gone)
