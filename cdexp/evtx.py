@@ -605,9 +605,42 @@ def _security_4648(fields: dict) -> str | None:
                                    f"by {process}" if process else None]))
 
 
+def _defender_threat(fields: dict, what: str) -> str | None:
+    """Defender's detection events, from their EventData's named fields: the threat, its severity and category, the
+    path as Defender writes it (with its "file:_" prefix, several joined by ";"), who and which process, and the
+    action. The MCP server's round r1203. Built on Microsoft's documented field names, not yet checked against a
+    real Microsoft-Windows-Windows Defender/Operational log here."""
+    threat = _given(fields.get("Threat Name"))
+    if threat is None:
+        return None
+    kind = ", ".join(filter(None, [_given(fields.get("Severity Name")), _given(fields.get("Category Name"))]))
+    action, error = _given(fields.get("Action Name")), _given(fields.get("Error Description"))
+    user, process = _given(fields.get("Detection User")), _given(fields.get("Process Name"))
+    path = _given(fields.get("Path"))
+    return "; ".join(filter(None, [
+        f"{what} {threat}" + (f" ({kind})" if kind else ""), f"path {path}" if path else None,
+        f"user {user}" if user else None, f"process {process}" if process and process != "Unknown" else None,
+        f"action {action}" if action and action != "Not Applicable" else None,
+        f"error {error}" if error and what != "detected" else None]))
+
+
+def _defender_5007(fields: dict) -> str | None:
+    """5007: Defender's configuration changed; the registry value before and after, as Defender writes them."""
+    old, new = _given(fields.get("Old Value")), _given(fields.get("New Value"))
+    if old is None and new is None:
+        return None
+    return f"Defender's configuration changed: {old or '(none)'} -> {new or '(none)'}"
+
+
 SECURITY = "microsoft-windows-security-auditing"
+DEFENDER = "microsoft-windows-windows defender"
 _FIELDS = {(SECURITY, 4624): _security_4624, (SECURITY, 4625): _security_4625, (SECURITY, 4634): _security_4634,
-           (SECURITY, 4647): _security_4647, (SECURITY, 4648): _security_4648}
+           (SECURITY, 4647): _security_4647, (SECURITY, 4648): _security_4648,
+           (DEFENDER, 1116): lambda f: _defender_threat(f, "detected"),
+           (DEFENDER, 1117): lambda f: _defender_threat(f, "acted on"),
+           (DEFENDER, 1118): lambda f: _defender_threat(f, "action failed (non-critical) on"),
+           (DEFENDER, 1119): lambda f: _defender_threat(f, "action failed (critical) on"),
+           (DEFENDER, 5007): _defender_5007}
 
 
 def io_packet(record: Record) -> str | None:

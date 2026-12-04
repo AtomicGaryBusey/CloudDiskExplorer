@@ -484,6 +484,34 @@ def test_xp_time_source_join_and_rename_are_decoded():
     assert evtx.decode(_rec("EventLog", 6011, {"Data": ["MACHINENAME"]})) is None          # a string missing
 
 
+def test_defender_detections_are_decoded_from_their_fields():
+    """The MCP server's round r1203, ask 11: Defender's detections in words. Built on Microsoft's documented field
+    names (not yet checked against a real Defender Operational log here)."""
+    from cdexp import evtx
+
+    defender = "Microsoft-Windows-Windows Defender"
+    found = {"Threat Name": "HackTool:Win32/Mimikatz", "Severity Name": "High", "Category Name": "Tool",
+             "Path": r"file:_C:\Users\u\Downloads\m.zip", "Detection User": r"PC\u",
+             "Process Name": r"C:\Windows\explorer.exe", "Action Name": "Not Applicable",
+             "Error Description": "The operation completed successfully. "}
+    assert evtx.decode(_rec(defender, 1116, found)) == (
+        r"detected HackTool:Win32/Mimikatz (High, Tool); path file:_C:\Users\u\Downloads\m.zip; user PC\u; "
+        r"process C:\Windows\explorer.exe")
+    acted = dict(found, **{"Action Name": "Quarantine", "Process Name": "Unknown"})
+    assert evtx.decode(_rec(defender, 1117, acted)) == (
+        r"acted on HackTool:Win32/Mimikatz (High, Tool); path file:_C:\Users\u\Downloads\m.zip; user PC\u; "
+        "action Quarantine; error The operation completed successfully.")
+    failed = dict(acted, **{"Error Description": "Access is denied."})
+    assert evtx.decode(_rec(defender, 1119, failed)).startswith("action failed (critical) on HackTool")
+    assert "error Access is denied." in evtx.decode(_rec(defender, 1118, failed))
+    assert evtx.decode(_rec(defender, 1116, {"Path": "x"})) is None              # no threat named: not decoded
+    assert evtx.decode(_rec(defender, 5007, {"Old Value": "", "New Value": r"HKLM\SOFTWARE\Microsoft\Windows "
+                                             r"Defender\Exclusions\Paths\C:\Temp = 0x0"})) == (
+        r"Defender's configuration changed: (none) -> HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:"
+        r"\Temp = 0x0")
+    assert evtx.decode(_rec("Other", 1116, found)) is None                       # another provider's 1116
+
+
 def test_security_logons_are_decoded_from_their_fields():
     """The MCP server's ask for the DL PC's Security.evtx: who, the logon type and where from, in decoded. Built on
     Microsoft's documented fields (not yet checked against a real Security.evtx here)."""
