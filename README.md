@@ -405,7 +405,8 @@ uv pip install -e .                       # or: .venv/bin/pip install -e .   (Wi
 uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
 ```
 
-The commands are then in `.venv/bin`: activate the venv, or give that path. Which extras have packages for which
+The commands are then in `.venv/bin`: activate the venv, or give that path. Then run `cdexp doctor`: it checks the Python
+build, the libraries and extras, and the helper programs (7-Zip, unrar, PhotoRec), and says what each missing one costs. Which extras have packages for which
 platform is in [docs/platforms.md](docs/platforms.md).
 
 To install the exact versions a release was tested with, every package pinned and checked by its SHA-256, use the

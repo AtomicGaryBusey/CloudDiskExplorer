@@ -100,6 +100,16 @@ def bsdtar() -> str | None:
     return _windows_tar()
 
 
+def seven_zip() -> str | None:
+    """7-Zip's command-line program on the PATH: 7zz (7-Zip's own name for it) or 7z (NanaZip, p7zip)."""
+    return shutil.which("7zz") or shutil.which("7z")
+
+
+def unrar() -> str | None:
+    """RARLAB's unrar on the PATH."""
+    return shutil.which("unrar")
+
+
 _WINDOWS_TAR: list = []     # the System32 tar.exe once looked at: [path or None]
 
 
@@ -154,7 +164,7 @@ def _extract_unrar(fs, member, name: str):
     """RARLAB's unrar (freeware; cdexp runs it as a separate program and takes none of its code). bsdtar 3.7.7 and
     7-Zip 26.05 both refuse RAR 7 compression ("Declared dictionary size is not supported", "Unsupported Method":
     seen on RAR 7.23's -md8g archive, research log 98); unrar unpacks it."""
-    exe = shutil.which("unrar")
+    exe = unrar()
     if exe is None or any(c in name for c in "*?@") or name.startswith("-"):
         raise ArchiveError("unrar is not installed")
     memory = [f"-mdx{switch[6:]}" for switch in _memory_switch(fs, member)]     # (-smemx6g: unrar's -mdx6g)
@@ -234,7 +244,7 @@ def _memory_switch(fs, member) -> list[str]:
 
 
 def _extract_7zip(fs, member, name: str):
-    exe = shutil.which("7zz") or shutil.which("7z")
+    exe = seven_zip()
     if exe is None or any(c in name for c in "*?") or name.startswith("-"):
         raise ArchiveError("7-Zip is not installed")
     with tempfile.TemporaryDirectory() as work:

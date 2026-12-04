@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `cdexp doctor`: what this machine's cdexp has and lacks (the Python build and its hashing speed, libraries,
+  extras, helper programs, folders), and what each missing piece costs.
 - `exif`: a GPS altitude with no latitude and longitude (cameras write 0 without a fix) is kept and its note says it
   is likely not a measurement.
 - `pcap`: `summary.rows_by_kind` and a note give the rows by kind, so the names counted can be found among them.

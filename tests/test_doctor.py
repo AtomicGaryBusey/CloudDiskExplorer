@@ -1,0 +1,83 @@
+"""`cdexp doctor` (doctor.py): the owner's choice of 2026-12-04, the first step of the platform plan. It looks and
+says; each finding names what it costs."""
+
+import json
+
+from cdexp import cli, doctor
+
+
+def test_a_slow_hashing_build_is_said_and_on_windows_arm64_why(monkeypatch):
+    fast = {f["item"]: f for f in doctor.python_findings(speed=2000)}
+    assert fast["SHA-256 speed"]["status"] == doctor.OK and fast["SHA-256 speed"]["means"] is None
+    slow = {f["item"]: f for f in doctor.python_findings(speed=125)}["SHA-256 speed"]
+    assert slow["status"] == doctor.WARNING and "python.org" not in slow["means"]
+    monkeypatch.setattr(doctor, "_windows_arm64", lambda: True)
+    slow = {f["item"]: f for f in doctor.python_findings(speed=125)}["SHA-256 speed"]
+    assert slow["found"] == "125 MB/s" and "use python.org's ARM64 build" in slow["means"]
+    assert doctor.hash_speed(1 << 20) > 0
+
+
+def test_extras_missing_say_what_is_lost_and_windows_arm64_has_none_of_four():
+    def importer(module):
+        if module in ("lzfse", "yara_x"):
+            raise ImportError(module)
+    found = {f["item"]: f for f in doctor.library_findings(importer, arm64=False) if f["area"] == "extras"}
+    assert found["apple (LZFSE)"]["status"] == doctor.MISSING and "about 200 times slower" in found["apple (LZFSE)"][
+        "means"] and 'pip install -e ".[apple]"' in found["apple (LZFSE)"]["means"]
+    assert found["yara"]["status"] == doctor.MISSING and found["apple"]["status"] == doctor.OK
+    arm = {f["item"]: f for f in doctor.library_findings(importer, arm64=True) if f["area"] == "extras"}
+    assert arm["apple (LZFSE)"]["status"] == doctor.NOT_HERE and arm["yara"]["status"] == doctor.MISSING
+
+
+def test_a_missing_required_library_means_cdexp_cannot_work(monkeypatch):
+    real = doctor.importlib.metadata.version
+
+    def version(name):
+        if name == "pycdlib":
+            raise doctor.importlib.metadata.PackageNotFoundError(name)
+        return real(name)
+    monkeypatch.setattr(doctor.importlib.metadata, "version", version)
+    found = doctor.library_findings(lambda m: None)
+    assert any(f["item"] == "pycdlib" and f["status"] == doctor.MISSING for f in found) and doctor.failed(found)
+    assert "cannot work as installed" in doctor.as_text(found)
+    monkeypatch.setattr(doctor.importlib.metadata, "version", real)
+    assert not doctor.failed(doctor.library_findings(lambda m: None))
+
+
+def test_programs_found_or_missing_with_what_they_are_for(monkeypatch):
+    from cdexp import carve
+    from cdexp.archive import external
+
+    monkeypatch.setattr(external, "bsdtar", lambda: "/usr/bin/bsdtar")
+    monkeypatch.setattr(external, "seven_zip", lambda: None)
+    monkeypatch.setattr(external, "unrar", lambda: None)
+    monkeypatch.setattr(carve, "photorec", lambda: (_ for _ in ()).throw(carve.CarveError("none")))
+    found = {f["item"]: f for f in doctor.program_findings(which=lambda p: None,
+                                                           first_line=lambda c: "bsdtar 3.7.7 - libarchive 3.7.7")}
+    assert found["bsdtar"]["status"] == doctor.OK and found["bsdtar"]["found"].startswith("bsdtar 3.7.7")
+    assert found["bsdtar"]["means"] == "tested with 3.7.7"
+    assert found["7-Zip"]["status"] == doctor.MISSING and "fallback" in found["7-Zip"]["means"]
+    assert found["unrar"]["means"] == "without it: RAR 7 compression, which the two above refuse"
+    assert found["PhotoRec"]["status"] == doctor.MISSING and found["gcloud"]["status"] == doctor.MISSING
+
+
+def test_little_free_space_and_a_folder_without_access_lists_are_said(tmp_path, monkeypatch):
+    from cdexp import private
+
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda p: type("U", (), {"free": 5 << 30})())
+    monkeypatch.setattr(private, "keeps_access_lists", lambda p: False)
+    found = {f["item"]: f for f in doctor.folder_findings(tmp_path / "cache", tmp_path / "config")}
+    assert found["free under the cache"]["status"] == doctor.WARNING and found["free under the cache"]["found"] == "5.0 GiB"
+    assert found["cache access lists"]["status"] == doctor.WARNING and found["cache access lists"]["means"].startswith(
+        "on a volume without access lists (FAT, exFAT): secrets are not saved there")
+
+
+def test_the_command_in_text_and_json(capsys):
+    assert cli.main(["doctor", "--format", "json"]) in (0, None)
+    out = json.loads(capsys.readouterr().out)
+    assert {"python", "libraries", "extras", "programs", "folders"} <= {f["area"] for f in out["findings"]}
+    assert out["cannot_work"] is False
+    cli.main(["doctor"])
+    text = capsys.readouterr().out
+    assert "required libraries: all installed" in text and text.rstrip().splitlines()[-1].endswith(
+        "not on this platform")

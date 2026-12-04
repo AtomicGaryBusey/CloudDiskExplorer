@@ -24,6 +24,7 @@ ALLOWED = {
     "gui/analysis.py": "whether a process is alive: os.kill(pid, 0) sends Ctrl+C on Windows",
     "reproduce.py": "describes the machine in a reproduce record (no branch)",
     "validation.py": "describes the machine in a validation report (no branch)",
+    "doctor.py": "reports this machine's cdexp: Windows ARM64 lacks four extras and needs python.org's Python",
 }
 
 

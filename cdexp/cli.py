@@ -4493,6 +4493,18 @@ def cmd_recent(args):
     session.close()
 
 
+def cmd_doctor(args):
+    """What this machine's cdexp has and lacks (doctor.py); exit 1 when a required library is missing."""
+    from . import doctor
+
+    findings = doctor.run(CACHE, CONFIG)
+    if args.format == "json":
+        print(json.dumps({"findings": findings, "cannot_work": doctor.failed(findings)}, indent=1))
+    else:
+        print(doctor.as_text(findings))
+    return 1 if doctor.failed(findings) else 0
+
+
 def cmd_installs(args):
     """macOS install history (see ops.run_installs)."""
     from . import ops
@@ -6756,6 +6768,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "reproducibility; exit status 1 when they differ")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_validation)
+
+    p = sub.add_parser("doctor", help="what this machine's cdexp has and lacks: the Python build (its version and "
+                                      "hashing speed), libraries and extras, helper programs (bsdtar, 7-Zip, unrar, "
+                                      "PhotoRec, git, cloud CLIs) and the cache and configuration folders; it changes "
+                                      "nothing")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("reproduce", help="run fixed commands on the test images and hash every output (a source "
                                          "checkout); --compare runs from other machines and name each difference")
