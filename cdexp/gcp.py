@@ -39,10 +39,16 @@ class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
 
 
+BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file: cdexp does not run a batch file with "
+                "arguments, since cmd.exe would read them as commands; the gcp commands are not available on Windows")
+
+
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):
     from .winpath import program
 
     found = program("gcloud")
+    if found is None and program("gcloud", scripts=True):
+        raise GcpError(BATCH_GCLOUD)
     if found is None:
         raise GcpError("the Google Cloud CLI (gcloud) is not installed; see https://cloud.google.com/sdk")
     command = [found, *args, "--quiet"]
@@ -431,6 +437,8 @@ class Tunnel:
         from .winpath import program
 
         found = program("gcloud")
+        if found is None and program("gcloud", scripts=True):
+            raise GcpError(BATCH_GCLOUD)
         if found is None:
             raise GcpError("the Google Cloud CLI (gcloud) is not installed")
         self.process = None

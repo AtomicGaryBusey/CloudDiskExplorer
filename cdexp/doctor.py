@@ -168,9 +168,9 @@ def program_findings(which=None, first_line=_first_line) -> list[dict]:
     """The helper programs: where each is, the version it reports, and the versions the test runs used."""
     from .archive import external
     from . import carve
-    from .winpath import program
+    from .winpath import program as find_program
 
-    which = which or program
+    which = which or (lambda name: find_program(name, scripts=True))     # listed, but a batch file is never run
 
     found = []
 
@@ -203,7 +203,12 @@ def program_findings(which=None, first_line=_first_line) -> list[dict]:
         add("PhotoRec", photorec, f"PhotoRec {version}" if version else None)
     for program, args in (("git", ["--version"]), ("az", None), ("aws", ["--version"]), ("gcloud", None)):
         path = which(program)
-        add(program, path, first_line([path, *args]) if path and args else None)
+        script = bool(path) and path.upper().endswith((".BAT", ".CMD"))
+        add(program, path, first_line([path, *args]) if path and args and not script else None)
+        if script and program in ("az", "gcloud"):
+            found[-1].update(status=WARNING, means=f"a batch file: cdexp does not run one with arguments (cmd.exe "
+                                                   f"would read them as commands), so its {program} commands are "
+                                                   f"not available on Windows")
     return found
 
 

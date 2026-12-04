@@ -7,6 +7,7 @@ from cdexp import cli, doctor
 
 
 def test_a_slow_hashing_build_is_said_and_on_windows_arm64_why(monkeypatch):
+    monkeypatch.setattr(doctor, "_windows_arm64", lambda: False)   # the machine's own answer is True on ARM64 (RTX)
     fast = {f["item"]: f for f in doctor.python_findings(speed=2000)}
     assert fast["SHA-256 speed"]["status"] == doctor.OK and fast["SHA-256 speed"]["means"] is None
     slow = {f["item"]: f for f in doctor.python_findings(speed=125)}["SHA-256 speed"]
@@ -107,3 +108,18 @@ def test_photorec_found_but_not_running_is_a_warning_not_missing(monkeypatch):
     found = [f for f in doctor.program_findings(which=lambda p: None) if f["item"] == "PhotoRec"]
     assert len(found) == 1 and found[0]["status"] == doctor.WARNING
     assert found[0]["means"] == "found, but it did not run: said no version"
+
+
+def test_a_batch_file_cli_is_listed_never_run(monkeypatch):
+    from cdexp import carve
+    from cdexp.archive import external
+
+    for name in ("bsdtar", "seven_zip", "unrar"):
+        monkeypatch.setattr(external, name, lambda: None)
+    monkeypatch.setattr(carve, "photorec", lambda: (_ for _ in ()).throw(carve.CarveError("none")))
+    ran = []
+    found = {f["item"]: f for f in doctor.program_findings(
+        which=lambda p: f"C:/CLI/{p}.CMD" if p in ("az", "aws") else None,
+        first_line=lambda c: ran.append(c) or "x")}
+    assert ran == [] and found["az"]["status"] == doctor.WARNING and "cmd.exe" in found["az"]["means"]
+    assert found["aws"]["found"] == "C:/CLI/aws.CMD"                     # listed, not run

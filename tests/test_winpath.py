@@ -29,3 +29,25 @@ def test_a_program_is_never_taken_from_the_current_folder_on_windows(tmp_path, m
     assert find(here) == os.path.abspath(here / "prog.exe")               # the current folder named on the PATH
     found = winpath.program("prog.exe", environ={"PATH": str(real)}, windows=False)
     assert found == os.path.abspath(real / "prog.exe")
+
+
+def test_a_batch_file_is_found_only_when_asked(tmp_path):
+    """The commit security review of 50226834: run with arguments, a .cmd or .bat has cmd.exe read them as commands (a
+    `&` in one starts another); az and gcloud are az.cmd and gcloud.cmd on Windows. So no caller is given one."""
+    (tmp_path / "az.cmd").write_text("@echo off\n", encoding="utf-8")
+    environ = {"PATH": str(tmp_path), "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
+    assert winpath.program("az", environ=environ, windows=True) is None
+    assert winpath.program("az.cmd", environ=environ, windows=True) is None             # named outright too
+    assert winpath.program("az", environ=environ, windows=True, scripts=True).lower().endswith("az.cmd")
+
+
+def test_az_and_gcloud_refuse_a_batch_file_and_say_why(monkeypatch):
+    import pytest
+
+    from cdexp import azure, gcp
+
+    monkeypatch.setattr(winpath, "program", lambda name, scripts=False: f"C:/CLI/{name}.cmd" if scripts else None)
+    with pytest.raises(azure.AzureError, match="az.cmd, a batch file: cdexp does not run a batch file"):
+        azure.az("account", "show")
+    with pytest.raises(gcp.GcpError, match="gcloud.cmd, a batch file"):
+        gcp.gcloud("projects", "list")

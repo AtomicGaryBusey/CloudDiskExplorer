@@ -29,6 +29,9 @@ def az(*args: str, subscription: str | None = None, secret_env: dict | None = No
     from .winpath import program
 
     az = program("az")
+    if az is None and program("az", scripts=True):
+        raise AzureError("the Azure CLI here is az.cmd, a batch file: cdexp does not run a batch file with arguments, "
+                         "since cmd.exe would read them as commands; the az commands are not available on Windows")
     if az is None:
         raise AzureError("the Azure CLI (az) is not installed; see https://aka.ms/azure-cli")
     command = [az, *args, "-o", "json"]

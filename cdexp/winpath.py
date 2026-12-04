@@ -103,12 +103,17 @@ def sqlite_uri(path, query: str) -> str:
     return Path(full).as_uri() + "?" + query
 
 
-def program(name: str, environ=None, windows: bool | None = None) -> str | None:
+BATCH = (".BAT", ".CMD")        # run by cmd.exe, which reads their arguments as commands
+
+
+def program(name: str, environ=None, windows: bool | None = None, scripts: bool = False) -> str | None:
     """A program on the PATH, as an absolute path, or None. On Windows, never one found only in the current folder:
     shutil.which (as CreateProcess) looks there first, so a git.exe or 7z.exe in the folder cdexp was started from (an
     export of evidence) would run in place of the real one (the commit security review of doctor, 2026-12-04). A
     current folder that is itself on the PATH still counts. Callers run the path returned, never the bare name, so
-    Windows' own search is not asked either."""
+    Windows' own search is not asked either. On Windows a batch file (.bat, .cmd) is returned only with `scripts`:
+    run with arguments, cmd.exe reads them as commands (a `&` in one starts another), so no caller runs one (the commit
+    security review of 50226834: az and gcloud are az.cmd and gcloud.cmd there)."""
     import shutil
 
     environ = os.environ if environ is None else environ
@@ -119,6 +124,10 @@ def program(name: str, environ=None, windows: bool | None = None) -> str | None:
     # Not shutil.which: on Windows it looks in the current folder even when given one folder to search, so a planted
     # copy there would hide the real one. Each absolute PATH entry is looked in directly, with PATHEXT's endings.
     endings = [e for e in (environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    if not scripts:
+        endings = [e for e in endings if e.upper() not in BATCH]
+        if os.path.splitext(name)[1].upper() in BATCH:
+            return None
     names = [name] if os.path.splitext(name)[1].upper() in (e.upper() for e in endings) else \
         [name + e for e in endings]
     for folder in (environ.get("PATH") or "").split(os.pathsep):
