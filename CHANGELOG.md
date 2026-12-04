@@ -35,6 +35,8 @@
   staying a list's.
 - `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
   link. `doctor` says a program that is found but does not run, and psycopg without libpq.
+- Named stable builds (docs/stable-builds.md): a build both tier-1 platforms (macOS, Windows x64) passed whole, and
+  the only one released, deployed or pinned for an evaluation.
 - Security: on Windows, a batch file (`az.cmd`, `gcloud.cmd`) is never run with arguments, which cmd.exe would read
   as commands; the `azure` and `gcp` commands say so there.
 - Security: on Windows, a helper program (git, bsdtar, 7-Zip, unrar, PhotoRec, az, gcloud) is never taken from the

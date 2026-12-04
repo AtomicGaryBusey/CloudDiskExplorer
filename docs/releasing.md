@@ -111,13 +111,15 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
 
 ## Making a release
 
-1. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes.
-2. Prepare the release: `python tools/release.py prepare 0.1.1`. This dates the CHANGELOG section
+1. Start from a named stable build ([stable-builds.md](stable-builds.md)): a release is made only from a build
+   that both tier-1 platforms (macOS and Windows x64) have passed.
+2. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes.
+3. Prepare the release: `python tools/release.py prepare 0.1.1`. This dates the CHANGELOG section
    (`## 0.1.1 (YYYY-MM-DD)`), sets the version in `pyproject.toml` and `cdexp/__init__.py`, and writes the three
    lock files with `uv pip compile --universal --generate-hashes`. That step reads the package index.
-3. Run the full test suite, on macOS and on Windows (docs/platforms.md). Then `git add requirements.lock
+4. Run the full test suite, on macOS and on Windows (docs/platforms.md). Then `git add requirements.lock
    requirements-test.lock requirements-build.lock` and commit everything as "Release 0.1.1".
-4. Build the release: `python tools/release.py build 0.1.1 --out ~/.local/share/cdexp-releases/0.1.1 --previous
+5. Build the release: `python tools/release.py build 0.1.1 --out ~/.local/share/cdexp-releases/0.1.1 --previous
    ~/.local/share/cdexp-releases/0.1.0 --key op://Agents/cdexp-release-signing`. This:
    1. checks the previous release's folder in full (as `verify` does), and that its tag's commit is an ancestor of
       the release commit: that folder's code map is the base the functions are compared with;
@@ -140,15 +142,15 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
 
    Without `--key`, it makes an **unsigned candidate**: no signature and no tag, and its notes say so. Without
    `--previous`, it stops, unless `--without-previous` is given, which marks every function unknown.
-5. Check the release folder: `python tools/release.py verify ~/.local/share/cdexp-releases/0.1.1`.
-6. Push the tag: `git push origin v0.1.1` and `git push hobby v0.1.1`.
-7. Publish the release pages: `python tools/release.py publish 0.1.1 --dir ~/.local/share/cdexp-releases/0.1.1
+6. Check the release folder: `python tools/release.py verify ~/.local/share/cdexp-releases/0.1.1`.
+7. Push the tag: `git push origin v0.1.1` and `git push hobby v0.1.1`.
+8. Publish the release pages: `python tools/release.py publish 0.1.1 --dir ~/.local/share/cdexp-releases/0.1.1
    --forgejo-token op://Agents/ITEM/FIELD`. It checks the folder as `verify` does and that the tag is on both
    remotes, then makes the tag's page on GitHub (`gh`) and on Forgejo (its API, the token read from 1Password and
    never printed). A page's text is the notes up to their Changes section (the whole notes run past GitHub's
    125,000 characters); its files are the wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig`, the whole notes, and
    the release folder as a `.tar.gz`, whose SHA-256 the text gives. A page that exists is left as it is.
-8. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
+9. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
    `## Unreleased` section. Commit and push it.
 
 The release folders are kept outside git, in `~/.local/share/cdexp-releases`. Release pages since 2026-11-25 (the
