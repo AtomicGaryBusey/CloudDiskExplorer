@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `system` on an inner image: `guest_clock`, the guest's last shutdown against the virtual disk file's last write
+  on the host, as an offset in seconds (an anchor for a guest clock with no logged correction).
 - `journal --lifecycles --lifecycle-reason NAME` (API `lifecycle_reason`): only the lifecycles holding one of
   these reasons, each with all its records, where `--reason` would keep only the matching records.
 - `doc-meta`: a PDF's `text_preview`, from its pages' text and the form XObjects they draw, through each font's

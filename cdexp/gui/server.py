@@ -55,7 +55,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -1500,6 +1500,14 @@ class App:
             volume = state.open_volume()
             index = state.require_index()
             found = find(volume, state.disk_state.disk, index)
+        source = state.disk_state.source if view == "system" else ""   # resolved already: the disk's own source
+        if source.startswith("inner:"):
+            # the guest's clock against the host's, for an inner image (the MCP server's round r1203, ask 3)
+            outer = cli.outer_modified(source)
+            for finding in found:
+                anchor = cli.guest_clock(finding.get("shutdown_time"), outer)
+                if anchor:
+                    finding["guest_clock"] = anchor
         for finding in found:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):

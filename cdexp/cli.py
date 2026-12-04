@@ -3819,6 +3819,17 @@ def network_lines(finding: dict) -> list[str]:
     return lines + _replay_line(finding)
 
 
+def guest_clock_lines(anchor: dict | None) -> list[str]:
+    """A system finding's guest_clock (see guest_clock) as text lines; none where there is none."""
+    if not anchor:
+        return []
+    sign = "+" if anchor["offset_seconds"] > 0 else ""
+    return [f"guest clock:     {sign}{anchor['offset_seconds']} s against the host: last shutdown "
+            f"{_time(anchor['guest_shutdown'])} (guest), the virtual disk {_printable(anchor['host_file'])} "
+            f"last modified {_time(anchor['host_modified'])} (host, {anchor['host_fs']})",
+            f"                 {_printable(anchor['note'])}"]
+
+
 def system_lines(finding: dict) -> list[str]:
     """A `system` finding as text lines."""
     if finding.get("system") == "macos":
@@ -3866,6 +3877,7 @@ def system_lines(finding: dict) -> list[str]:
     if finding.get("shutdown_key"):
         lines.append(f"last shutdown:   {_time(finding['shutdown_time'])} ({_printable(finding['system'])}, "
                      f"{finding['shutdown_key']} ShutdownTime)")
+    lines += guest_clock_lines(finding.get("guest_clock"))
     if finding.get("system_error"):
         lines.append(f"note:            SYSTEM hive: {_printable(finding['system_error'])}")
     lines.append(f"programs:        {len(finding['programs'])} (Uninstall keys with a DisplayName)")
@@ -3924,12 +3936,64 @@ def cmd_network(args):
                    "SYSTEM hive (.../System32/config/SYSTEM), Linux /etc or macOS network settings")
 
 
+def outer_modified(source: str) -> dict | None:
+    """For an inner: source, the outer file's last-modified time on its own volume, and that volume's file system:
+    the host's clock at the virtual disk's last write. None for any other source, or where it is not read."""
+    from . import inner
+
+    if not source.startswith("inner:"):
+        return None
+    try:
+        outer, label, path = inner.split(source)
+        session = Session(SimpleNamespace(disk=outer, volume=label, rebuild=False))
+    except (ValueError, SystemExit):
+        return None
+    try:
+        row = session.entry(path)
+        return {"path": row["path"], "modified": row["mtime"], "fs_type": session.volume.fs_type,
+                "volume": session.volume.label}
+    except SystemExit:
+        return None
+    finally:
+        session.close()
+
+
+def guest_clock(shutdown_ns, outer: dict | None) -> dict | None:
+    """The guest's last shutdown (its own clock) against the outer file's last write (the host's): a virtual disk is
+    last written as its guest shuts down, so their difference estimates how far the guest's clock was off, where no
+    correction was logged (the MCP server's round r1203, ask 3). An anchor, not a measurement: a host that wrote the
+    file later (compacting, copying it in place, a snapshot merged) makes it later, and a guest that wrote after
+    ShutdownTime (rare) makes it earlier."""
+    if shutdown_ns is None or not outer or outer.get("modified") is None:
+        return None
+    offset = (int(shutdown_ns) - int(outer["modified"])) // 1_000_000_000
+    local = outer["fs_type"] in ("fat", "exfat", "archive")
+    return {"guest_shutdown": shutdown_ns, "host_modified": outer["modified"], "offset_seconds": offset,
+            "host_file": f"{outer['volume']}:{outer['path']}", "host_fs": outer["fs_type"],
+            "note": ("the guest's ShutdownTime less the host file's last write: " +
+                     ("ahead" if offset > 0 else "behind" if offset < 0 else "the same") +
+                     " by that much, if the file was last written at that shutdown (a later write by the host makes "
+                     "the guest look behind; check clock-changes for corrections it logged)"
+                     + ("; the host's time is a FAT or exFAT volume's or an archive member's (a ZIP's), which can be "
+                        "its writer's local clock with no zone: the offset may include that zone" if local else ""))}
+
+
 def cmd_system(args):
     """The product, version, owner, install date, last shutdown and installed programs of each Windows installation
-    on a volume."""
+    on a volume; for an inner image, the guest's clock against the host's (guest_clock)."""
     from . import winsys
 
-    _registry_view(args, winsys.find_system, system_lines,
+    outer = outer_modified(resolve_source(args.disk))
+
+    def find(volume, disk, index):
+        found = winsys.find_system(volume, disk, index)
+        for finding in found:
+            anchor = guest_clock(finding.get("shutdown_time"), outer)
+            if anchor:
+                finding["guest_clock"] = anchor
+        return found
+
+    _registry_view(args, find, system_lines,
                    "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist")
 
 

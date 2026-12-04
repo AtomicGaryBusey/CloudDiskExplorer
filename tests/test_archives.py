@@ -1388,3 +1388,37 @@ def test_physical_memory_is_known_on_every_platform():
     answered None."""
     memory = external.physical_memory()
     assert memory is not None and 256 << 20 < memory < 1 << 50
+
+
+def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch):
+    """The MCP server's round r1203, ask 3: a guest clock with no logged correction. An inner image's last shutdown
+    (the guest's clock) against the outer file's last write (the host's), the offset said as an anchor."""
+    import calendar
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    floppy = gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes())
+    nested = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(nested, "w") as z:
+        z.writestr(zipfile.ZipInfo("vm/disk.img", date_time=(2024, 3, 1, 12, 0, 0)), floppy)
+    outer = cli.outer_modified(f"inner:{nested}#/vm/disk.img")
+    host = calendar.timegm((2024, 3, 1, 12, 0, 0)) * 10 ** 9
+    assert outer["modified"] == host and outer["path"] == "/vm/disk.img" and outer["fs_type"] == "archive"
+    assert cli.outer_modified(str(nested)) is None                       # not an inner image: nothing to anchor
+    ahead = cli.guest_clock(host + 3_725 * 10 ** 9, outer)
+    assert ahead["offset_seconds"] == 3725 and "ahead by that much" in ahead["note"]
+    assert "archive member's (a ZIP's)" in ahead["note"]                 # its local clock, said
+    assert cli.guest_clock(host - 90 * 10 ** 9, outer)["offset_seconds"] == -90
+    assert cli.guest_clock(None, outer) is None
+    lines = cli.guest_clock_lines(ahead)
+    told = next(line for line in lines if line.startswith("guest clock:"))
+    assert told.startswith("guest clock:     +3725 s against the host: last shutdown 2024-03-01T13:02:05Z (guest)")
+    assert cli.guest_clock_lines(None) == []
+    # cmd_system passes the anchor on: the finding find_system gives carries it
+    monkeypatch.setattr(cli, "outer_modified", lambda source: outer)
+    seen = {}
+    monkeypatch.setattr(cli, "_registry_view", lambda args, find, lines, what, *a: seen.update(found=find))
+    from cdexp import winsys
+
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": host + 60 * 10 ** 9}])
+    cli.cmd_system(cli.SimpleNamespace(disk=f"inner:{nested}#/vm/disk.img"))
+    assert seen["found"](None, None, None)[0]["guest_clock"]["offset_seconds"] == 60

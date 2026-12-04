@@ -512,12 +512,22 @@ def test_system_gui_route(tmp_path, monkeypatch):
     shared = SharedIndex(next(tmp_path.glob("w-*.sqlite")))
     monkeypatch.setattr(winsys.timezone.files, "stream", lambda vol, disk, row: iter([files[row["path"]]]))
     state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: shared,
-                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=SimpleNamespace(disk=None))
+                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=SimpleNamespace(disk=None, source="/images/xp.dd"))
     app = gui_server.App.__new__(gui_server.App)
     app.volume = lambda name, label: state
     found = app.windows_view("d", "0", "system")["found"]
     assert found[0]["registered_owner"] == "Greg Schardt" and found[0]["shutdown_time"] == _ns(SHUTDOWN)
-    assert "system" in gui_server.FEATURES
+    assert "system" in gui_server.FEATURES and "guest_clock" not in found[0]          # not an inner image
+    # an inner image: the guest's shutdown against the host file's last write (the MCP server's round r1203)
+    from cdexp import cli
+
+    state.disk_state.source = "inner:/cases/host.vhdx#1:/VMs/xp.vhd"
+    asked = []
+    monkeypatch.setattr(cli, "outer_modified", lambda source: asked.append(source) or {
+        "path": "/VMs/xp.vhd", "modified": _ns(SHUTDOWN) + 30 * 10 ** 9, "fs_type": "ntfs", "volume": "1"})
+    anchor = app.windows_view("d", "0", "system")["found"][0]["guest_clock"]
+    assert anchor["offset_seconds"] == -30 and asked == ["inner:/cases/host.vhdx#1:/VMs/xp.vhd"]
+    assert "guest-clock" in gui_server.FEATURES
 
 
 def test_the_last_user_to_log_on():

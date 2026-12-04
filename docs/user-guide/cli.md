@@ -1835,7 +1835,12 @@ the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `
 Windows 10 and later, `InstallTime` (a FILETIME). **Windows 10 and later rewrite both at each feature update**, so
 there they can be the last upgrade rather than the first installation. From the SYSTEM hive in the same folder, when
 there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Windows` of the control set
-`Select\Current` names. The last user to log on (`last_logon`): Vista and later's
+`Select\Current` names. On an inner image (`inner:SOURCE#PATH`, a virtual disk inside another source) it is put
+beside the virtual disk file's last-modified time on the host (`guest clock: +N s against the host`): a virtual disk is
+last written as its guest shuts down, so the difference estimates how far the guest's clock was off where it logged
+no correction (`clock-changes` gives the ones it logged). An anchor, not a measurement: a host that wrote the file
+later (compacting it, copying it in place, merging a snapshot) makes the guest look behind, and a host time from a FAT
+or exFAT volume or a ZIP member can be its writer's local clock. The last user to log on (`last_logon`): Vista and later's
 `Microsoft\Windows\CurrentVersion\Authentication\LogonUI` (`LastLoggedOnUser`, with the SID and display name; the key
 is written at each logon, so its time dates the last), or else XP's `Winlogon` `DefaultUserName` and
 `DefaultDomainName` (the name the logon screen offers, which can be set by hand; the key's time is any change to
