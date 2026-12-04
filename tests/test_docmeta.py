@@ -452,7 +452,16 @@ def test_a_document_too_large_for_a_preview_says_so(monkeypatch):
     monkeypatch.setattr(docmeta, "MAX_BODY_XML", 16)
     found = docmeta.read(docx)
     assert "text_preview" not in found
-    assert found["text_note"].startswith("no text preview: its text was not read (word/document.xml is ")
+    assert found["text_note"].startswith("no text preview: its text was not read (0 MiB of text parts read for a "
+                                         "preview: the rest of word/document.xml not read")
+    # The MCP server's round r1205: a body far past the cap gives its preview from its start, read as a stream
+    big = _package({"word/document.xml": f'<w:document {W}><w:body>'
+                                         + "".join(f"<w:p><w:r><w:t>paragraph {n} of a long report</w:t></w:r></w:p>"
+                                                   for n in range(20000)) + "</w:body></w:document>"})
+    monkeypatch.setattr(docmeta, "MAX_BODY_XML", 64 << 10)              # the body is about 1.2 MB unpacked
+    long = docmeta.read(big)
+    assert long["text_preview"].startswith("paragraph 0 of a long report paragraph 1 of a long report")
+    assert "text_note" not in long
     assert "read the file itself" in found["text_note"]
 
 

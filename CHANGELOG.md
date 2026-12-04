@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `doc-meta`: an OOXML document whose body is past the 8 MiB read for a preview gives its preview from its start
+  (its text parts read as a stream), where it had none (a 35 MB document).
 - `tools/ci.py`: the GUI sweep's two window sizes run as two whole sweeps at the same time (Mac: 536 s, from 1,043);
   488 checks (each sweep's own setup, and the unlock flows and saved-password check at both sizes).
 - `tools/ci.py`: each suite part keeps every test's time (`suite-N.xml`, JUnit) and lists its 30 slowest of a

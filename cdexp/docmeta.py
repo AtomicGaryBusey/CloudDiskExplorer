@@ -363,41 +363,71 @@ def ooxml_text(data: bytes, skipped: list | None = None) -> str | None:
         slides = sorted((n for n in names if _re.fullmatch(r"ppt/slides/slide\d{1,6}\.xml", n)),
                         key=lambda n: int(n[len("ppt/slides/slide"):-4]))[:MAX_SLIDES]
         for name in [n for n in _TEXT_PARTS if n in names] + slides:
-            info = package.getinfo(name)
-            if read + info.file_size > MAX_BODY_XML:
-                # said, not silent: a large document's body was left unread and the row said it had no text (the
-                # MCP server's round r1112: a 35 MB document, "no text preview" and no reason)
+            if read >= MAX_BODY_XML:
                 if skipped is not None:
-                    skipped.append(f"{name} is {info.file_size} bytes unpacked, and {MAX_BODY_XML >> 20} MiB of "
-                                   f"text parts are read for a preview")
+                    skipped.append(f"{MAX_BODY_XML >> 20} MiB of text parts read for a preview: {name} and any "
+                                   f"after it not read")
                 break
-            read += info.file_size
+            # The part read as a stream, no further than the budget left and the text a preview needs: a large
+            # document's body gives its preview from its start (the MCP server's round r1205: a 35 MB document's
+            # body, past the cap whole, was skipped and the row had no preview at all)
+            budget = _Budget(package.open(name), MAX_BODY_XML - read)
             depth, words = 0, []                      # inside how many paragraphs; the innermost's text so far
-            for event, element in iterparse(io.BytesIO(package.read(name)), events=("start", "end")):
-                elements += 1
-                if elements > MAX_TEXT_ELEMENTS:
-                    if skipped is not None:
-                        skipped.append(f"more than {MAX_TEXT_ELEMENTS} XML elements: the rest is not read")
-                    return "\n".join(lines) or None
-                tag = element.tag.rsplit("}", 1)[-1]
-                if event == "start":
-                    if tag in ("p", "si"):             # w:p and a:p paragraphs; a shared string
-                        depth += 1
-                    continue
-                if tag == "t" and depth:
-                    words.append(element.text or "")
-                elif tag in ("p", "si") and depth:
-                    depth -= 1
-                    if not depth:
-                        text = "".join(words).strip()
-                        words = []
-                        if text:
-                            lines.append(text)
-                            size += len(text)
-                            if size > 64 * 1024:          # far more than a preview needs
-                                return "\n".join(lines)
-                element.clear()
+            try:
+                for event, element in iterparse(budget, events=("start", "end")):
+                    elements += 1
+                    if elements > MAX_TEXT_ELEMENTS:
+                        if skipped is not None:
+                            skipped.append(f"more than {MAX_TEXT_ELEMENTS} XML elements: the rest is not read")
+                        return "\n".join(lines) or None
+                    tag = element.tag.rsplit("}", 1)[-1]
+                    if event == "start":
+                        if tag in ("p", "si"):             # w:p and a:p paragraphs; a shared string
+                            depth += 1
+                        continue
+                    if tag == "t" and depth:
+                        words.append(element.text or "")
+                    elif tag in ("p", "si") and depth:
+                        depth -= 1
+                        if not depth:
+                            text = "".join(words).strip()
+                            words = []
+                            if text:
+                                lines.append(text)
+                                size += len(text)
+                                if size > 64 * 1024:          # far more than a preview needs
+                                    return "\n".join(lines)
+                    element.clear()
+            except _BudgetSpent:
+                if skipped is not None:
+                    skipped.append(f"{MAX_BODY_XML >> 20} MiB of text parts read for a preview: the rest of {name} "
+                                   f"not read")
+                read = MAX_BODY_XML
+                break
+            read += budget.used
     return "\n".join(lines) or None
+
+
+class _BudgetSpent(Exception):
+    pass
+
+
+class _Budget(io.RawIOBase):
+    """A part's stream, read no further than `left` bytes (then _BudgetSpent): what was parsed so far stands."""
+
+    def __init__(self, stream, left: int):
+        self.stream, self.left, self.used = stream, left, 0
+
+    def readable(self):
+        return True
+
+    def read(self, n=-1):
+        if self.used >= self.left:
+            raise _BudgetSpent()
+        want = self.left - self.used if n is None or n < 0 else min(n, self.left - self.used)
+        chunk = self.stream.read(want)
+        self.used += len(chunk)
+        return chunk
 
 
 def is_document_start(head: bytes) -> bool:

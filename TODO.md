@@ -533,7 +533,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   forte-agent (3/3), diff-root's largest (USB diffs of a minute). Asks: 1. diff --hash with a size cap (hash only
   files up to N bytes). 2. inner disks inherit their parents' order in diff's sides_order. 3. exFAT offsets macOS
   wrote: the offset with its real sign beside utc_offsets in find rows. 4. doc-meta's 8 MiB text cap: an option to
-  raise it (a 35 MB document had no preview). 5. fat-orphans: the orphan directory's own "." times, a per-directory
+  raise it (a 35 MB document had no preview) (done 2026-12-03: the parts read as a stream, so a preview comes from the start; no option needed). 5. fat-orphans: the orphan directory's own "." times, a per-directory
   entry count, a warning when a zeroed root and an overwritten FAT make recovery unlikely. 6. owner on unread UDF
   sectors: the descriptor tags near them. 7. EWF media type 0x11 still unhelpful after 584dea08. 8. Linux:
   persistence for shell start files, PAM and setuid files; a find filter by mode; a reused inode's live owner
