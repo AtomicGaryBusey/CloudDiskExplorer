@@ -756,3 +756,51 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "1 entries" in cleaner["jump_list"]
     assert not any(r["program"].startswith("CCleaner (64-bit)") for r in rows.values())     # not a row of its own
     assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1}}
+
+
+def test_launched_names_the_uninstall_entry_or_none():
+    """The MCP server's round r1204 (DL PC: CCleaner ran and left no Uninstall key): a program run is matched to the
+    installed programs whose folder holds it, else by name (an inference, said), else none. InstallLocation is
+    anyone's to write: only a folder one program can own counts (an allowlist), every entry holding the path is
+    named, the most specific first, and drives are compared (the commit security reviews of 3193e1d3 to f82870af)."""
+    programs = [{"name": "Eraser 6.2.0.2962", "install_location": "C:\\Program Files\\Eraser\\"},
+                {"name": "Google Chrome", "install_location": None}]
+    entry, how = ops._uninstall_of(["{6D809377-6AF0-444B-8957-A3773F02200E}\\Eraser\\Eraser.exe"], "Eraser.exe",
+                                   programs)
+    assert entry == "Eraser 6.2.0.2962" and how.startswith("its folder")    # the known folder's GUID put back
+    assert ops._uninstall_of(["\\??\\C:\\Program Files\\Eraser\\Eraser.exe"], "Eraser.exe", programs)[1].startswith(
+        "its folder")
+    assert ops._uninstall_of(["\\??\\C:\\Users\\u\\AppData\\Local\\Google\\Chrome\\chrome.exe"], "chrome.exe",
+                             programs) == (None, None)            # "Google" is not "chrome": no guess
+    assert ops._uninstall_of(["\\??\\C:\\Program Files\\CCleaner\\CCleaner64.exe"], "CCleaner64.exe",
+                             programs) == (None, None)            # ran, and no Uninstall key names it
+    named = ops._uninstall_of([], "eraser.exe", [{"name": "Eraser", "install_location": ""}])
+    assert named[0] == "Eraser" and "an inference" in named[1]
+    assert ops._uninstall_of([], "googledrivesync.exe", [{"name": "Google Chrome", "install_location": None}]) == \
+        (None, None)                                              # a word that only begins the name
+    assert ops._uninstall_of([], "CCleaner64.exe", [{"name": "CCleaner", "install_location": None}])[0] == "CCleaner"
+    assert ops._uninstall_of(["C:\\Program Files\\EraserX\\x.exe"], "x.exe", programs) == (None, None)   # not a prefix
+    tool = ["\\??\\C:\\Program Files\\Tool\\tool.exe"]
+    # folders no one program owns claim nothing: a drive's root, Program Files itself, Common Files, Windows at any
+    # depth, a profile's AppData, ProgramData, a device form
+    for shared in ("C:\\", "C:\\Program Files", "C:\\Program Files\\Common Files", "C:\\Windows\\Installer\\{G}",
+                   "C:\\Users\\bob\\AppData\\Local", "C:\\ProgramData\\Vendor\\App", "\\Device\\HarddiskVolume2"):
+        place = shared + ("\\Tool" if shared.endswith(("C:\\", "Program Files")) else "")
+        claims = [{"name": "Planted", "install_location": shared}]
+        assert ops._uninstall_of(tool + [place + "\\x.exe"], "zz.exe", claims) == (None, None), shared
+    # every entry holding the path is named, the most specific first: a deeper planted one hides none
+    nested = [{"name": "Tool", "install_location": "C:\\Program Files\\Tool"},
+              {"name": "Tool helper", "install_location": "C:\\Program Files\\Tool\\bin"}]
+    entry, how = ops._uninstall_of(["C:\\Program Files\\Tool\\bin\\h.exe"], "h.exe", nested)
+    assert entry == "Tool helper | Tool" and "held by 2 entries' InstallLocations, the most specific first" in how
+    # drives compared where both are known; a device path (BAM's) matches, said as volume not checked
+    eraser = [{"name": "Eraser", "install_location": "C:\\Program Files\\Eraser"}]
+    assert ops._uninstall_of(["D:\\Program Files\\Eraser\\Eraser.exe"], "zz.exe", eraser) == (None, None)
+    entry, how = ops._uninstall_of(["\\Device\\HarddiskVolume2\\Program Files\\Eraser\\Eraser.exe"], "zz.exe", eraser)
+    assert entry == "Eraser" and "which volume was not checked" in how
+    # by name, an entry whose InstallLocation holds none of its paths is not taken, and several are named
+    elsewhere = [{"name": "Tool", "install_location": "D:\\Apps\\Tool"}]
+    assert ops._uninstall_of(["C:\\Program Files\\Other\\tool.exe"], "tool.exe", elsewhere) == (None, None)
+    two = [{"name": "Tool A", "install_location": None}, {"name": "Tool B", "install_location": None}]
+    entry, how = ops._uninstall_of([], "tool.exe", two)
+    assert entry == "Tool A | Tool B" and how.startswith("its name, by 2 entries alike")

@@ -3988,12 +3988,20 @@ run, and none of the others records one),
 `last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
 its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
 Prefetch kept), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
-`paths`. A jump list names its program by an AppID: where cdexp computed that AppID from an executable's path, the jump
+`paths`, and `uninstall_entry` and `uninstall_match`: the installed programs (Uninstall keys) whose InstallLocation
+holds its path, the most specific first, the drives compared where both are known (a path in BAM's device form
+matches, said as volume not checked); an InstallLocation counts only where one program can own it (one level below
+Program Files, Program Files (x86) or a profile's AppData\Local\Programs, or two below a drive's root outside the
+system's folders), as anyone can write it; else, by name, an entry whose first word is the file name's (an
+inference); none where no Uninstall key does: a program run with none was removed after, is portable, or keeps no
+folder there. A jump list names its
+program by an AppID: where cdexp computed that AppID from an executable's path, the jump
 list joins that executable's row (`jump_list`); the others are rows of their own, named as `jumplists` names them. Rows
 come latest run first. Times are UTC. A program run and since cleared from all of them leaves no row.
 
 On the CFReDS Data Leakage PC (Windows 7): 173 rows, among them `Eraser.exe` (Prefetch: 2 runs, the last at
-2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list) and `CCleaner.exe` (`no run recorded`).
+2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list, and no Uninstall entry: run,
+then removed) and `CCleaner.exe` (`no run recorded`).
 
 ### owner
 

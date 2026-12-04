@@ -5933,8 +5933,95 @@ EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
 
 
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
-                    "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "sources", "paths",
-                    "note"]
+                    "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
+                    "uninstall_match", "sources", "paths", "note"]
+# Windows' known folders as UserAssist writes them, for matching a program's path to an Uninstall key's folder
+KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "c:\\program files",
+                 "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}": "c:\\program files (x86)",
+                 "{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}": "c:\\windows\\system32",
+                 "{f38bf404-1d43-42f2-9305-67de0b28fc23}": "c:\\windows"}
+
+
+# What an Uninstall key's InstallLocation may claim as one program's own folder: one level below a known program root
+# or deeper, or two levels below a drive's root outside the system's folders. An allowlist: InstallLocation is
+# anyone's to write, and a list of shared folders to refuse was never complete (the commit security reviews of
+# 3193e1d3 to f82870af: a drive's root, Windows, profiles, AppData, ProgramData, device forms each claimed programs)
+PROGRAM_FOLDER = re.compile(
+    r"\\(?:program files(?: \(x86\))?\\(?!common files(?:\\|$))|users\\[^\\]+\\appdata\\local\\programs\\)[^\\]+(?:\\.+)?"
+    r"|\\(?!(?:windows|users|programdata|program files(?: \(x86\))?|documents and settings|temp|perflogs|"
+    r"recovery|system volume information|\$recycle\.bin|onedrive)(?:\\|$))[^\\]+\\[^\\]+(?:\\.+)?")
+DEVICE_PREFIX = re.compile(r"^\\(?:device\\harddiskvolume\d+|volume\{[0-9a-f-]+\})(?=\\|$)")
+
+
+def _windows_path(path: str | None) -> tuple[str | None, str] | None:
+    """(drive letter or None, the path from its volume's root, lower case) of a program's path or an InstallLocation,
+    whatever form it came in: a drive letter, \\??\\, a known folder's GUID put back, or a device (\\Device\\
+    HarddiskVolumeN, \\Volume{GUID}) as BAM writes it, whose drive is not known (None). None for another form."""
+    if not path:
+        return None
+    text = path.strip().strip('"').replace("/", "\\").lower()
+    for prefix in ("\\??\\", "\\\\?\\"):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    head, _, rest = text.partition("\\")
+    if head in KNOWN_FOLDERS:
+        text = KNOWN_FOLDERS[head] + "\\" + rest
+    if re.match(r"^[a-z]:(?:\\|$)", text):
+        return text[0], (text[2:].rstrip("\\") or "\\")
+    device = DEVICE_PREFIX.match(text)
+    if device:
+        return None, (text[device.end():].rstrip("\\") or "\\")
+    return None
+
+
+def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, str | None]:
+    """(the Uninstall entries that name a program run, how): every entry whose InstallLocation (a program's folder,
+    PROGRAM_FOLDER) holds one of its paths, the most specific first, the drives compared where both are known; else
+    every entry whose name's first word is the file name's (an inference), but not one whose InstallLocation holds
+    none of its paths. (None, None) where none does."""
+    runs = [p for p in (_windows_path(x) for x in paths) if p]
+    held, unchecked = [], False
+    for program in programs:
+        place = _windows_path(program.get("install_location"))
+        if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]):
+            continue                    # no drive letter, or not a folder one program can own
+        for drive, path in runs:
+            if path.startswith(place[1] + "\\") and (drive is None or drive == place[0]):
+                held.append((len(place[1]), program))
+                unchecked |= drive is None
+                break
+    if held:
+        held.sort(key=lambda item: -item[0])
+        names = [p["name"] for _, p in held]
+        shown = " | ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        how = (f"its folder: InstallLocation {held[0][1]['install_location']}" if len(held) == 1 else
+               f"its folder, held by {len(held)} entries' InstallLocations, the most specific first "
+               f"({held[0][1]['install_location']})")
+        if unchecked:
+            how += "; its path names a device, not a drive, so which volume was not checked"
+        return shown, how
+    # by name: the entry's first word is the file name's first word, a bitness or version number at its end aside
+    # (CCleaner64, Eraser 6.2), never a word that only begins it (googledrivesync is not Google Chrome's); an entry
+    # that gives an InstallLocation is taken only where that folder holds one of its paths
+    first = re.match(r"[a-z]+", name.lower())
+    stem = first.group(0) if first else ""
+    matched = []
+    for program in programs:
+        word = re.match(r"[a-z]+", (program.get("name") or "").lower())
+        if not word or len(word.group(0)) < 4 or word.group(0) != stem:
+            continue
+        if program.get("install_location"):
+            place = _windows_path(program["install_location"])
+            if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]) or runs and not any(
+                    path.startswith(place[1] + "\\") and (drive is None or drive == place[0]) for drive, path in runs):
+                continue
+        matched.append(program)
+    if not matched:
+        return None, None
+    shown = " | ".join(p["name"] for p in matched[:3]) + (f" and {len(matched) - 3} more" if len(matched) > 3 else "")
+    return shown, ("its name (the entry's first word is the file name's: an inference)" if len(matched) == 1 else
+                   f"its name, by {len(matched)} entries alike (each one's first word is the file name's: an inference)")
+
 MAX_LAUNCHED_PATHS = 8          # paths listed for one program
 
 
@@ -6024,6 +6111,15 @@ def run_launched(session, opts, log) -> Result:
                 got["prefetch_first"] = row["file_created"]
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
+    log("reading the installed programs (Uninstall keys)")
+    try:
+        from . import winsys
+
+        uninstall = [p for finding in winsys.find_system(session.volume, session.disk, session.index)
+                     for p in finding.get("programs") or []]
+    except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
+        uninstall = []
+        notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(str(exc))[:200]}")
     log("reading jump lists")
     apps: dict = {}
     try:
@@ -6048,7 +6144,9 @@ def run_launched(session, opts, log) -> Result:
                                  (got["bam_last"], "bam")):
                 if value is not None and (last is None or value > last):
                     last, came = value, where
+            entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
+                         "uninstall_entry": entry, "uninstall_match": how,
                          "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
                          "prefetch_files": got["prefetch_files"] or None, "prefetch_first": got["prefetch_first"],
                          "userassist_runs": got["userassist_runs"], "bam_last": got["bam_last"],
@@ -6077,6 +6175,7 @@ def run_launched(session, opts, log) -> Result:
                          "prefetch_runs": None, "prefetch_files": None, "prefetch_first": None,
                          "userassist_runs": None, "bam_last": None, "users": " | ".join(sorted(got["users"])) or None,
                          "shimcache": None, "amcache": None, "sources": "jumplists", "paths": None, "jump_list": None,
+                         "uninstall_entry": None, "uninstall_match": None,
                          "note": f"a jump list's program, named by its AppID ({got['entries']} entries): it opened "
                                  f"files; not joined to an executable: its AppID was not computed from one's path"})
         made.sort(key=lambda r: r["last_run"] or "", reverse=True)     # latest run first; none last
@@ -6092,7 +6191,10 @@ def run_launched(session, opts, log) -> Result:
             "Windows 8 and later the Shimcache's entries are not executions). last_run is the latest of Prefetch's "
             "last run, UserAssist's and BAM's; prefetch_first is the earliest prefetch file's creation, as a rule "
             "the first run Prefetch kept. Times are UTC. A program run and since cleared from all five leaves no "
-            "row: this is what they hold, not every program ever run"
+            "row: this is what they hold, not every program ever run. uninstall_entry names the installed program "
+            "(an Uninstall key) whose folder holds it, or whose name begins its file name (an inference, said in "
+            "uninstall_match); none where no Uninstall key does: a program that ran with none was removed after, "
+            "is portable (never installed), or keeps no folder there"
             + (f"; left out, not .exe files: {dict(left_out)} (shortcuts, folders, GUIDs in UserAssist)"
                if left_out else ""))
         result.notes.extend(notes)
