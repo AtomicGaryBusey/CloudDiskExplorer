@@ -5560,7 +5560,8 @@ def run_logins(session, opts, log) -> Result:
 
 # -- prefetch --------------------------------------------------------------------------------------------
 
-PREFETCH_COLUMNS = ["executable", "executable_path", "prefetch_hash", "version", "run_count", "last_run", "run_times",
+PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
+                    "executable_relative", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
 PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified"]
 PREFETCH_ONLY_HERE = 20     # files of loaded_only_here given at most
@@ -5658,7 +5659,14 @@ def run_prefetch(session, opts, log) -> Result:
             if counts is not None:
                 only = list(dict.fromkeys(f for f in pf.files if counts[f.upper()] == 1))[:PREFETCH_ONLY_HERE]
             times = [cli._time_full(ns) for ns in pf.run_times_ns]
-            yield {"executable": pf.executable, "executable_path": exe_path, "prefetch_hash": pf.prefetch_hash,
+            # the path split from its device, and the device's serial from the file's own volume list, so it can be
+            # matched to a volume (the MCP server's round r1203: \VOLUME{...} prefixes read as paths)
+            device, relative = prefetch.split_device(exe_path)
+            serial = next((v.serial for v in pf.volumes if device and v.device_path
+                           and v.device_path.upper() == device.upper()), None)
+            yield {"executable": pf.executable, "executable_path": exe_path, "executable_volume": device,
+                   "executable_volume_serial": serial, "executable_relative": relative if exe_path else None,
+                   "prefetch_hash": pf.prefetch_hash,
                    "version": pf.version,
                    "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
                    "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)

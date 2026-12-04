@@ -319,6 +319,13 @@ def test_prefetch_gives_the_executable_path_and_what_one_run_alone_loaded(tmp_pa
     assert rows["00000003"]["executable_path"] == "\\X\\" + long_name and rows["00000003"]["loaded_only_here"] is None
     lsass = rows["00000004"]
     assert lsass["executable_path"] is None and "not among the files it loaded" in lsass["note"]
+    # The MCP server's round r1203: the device split from the path, and its serial from the file's volume list, so the
+    # path can be matched to a volume
+    one = rows["00000001"]
+    assert one["executable_volume"] == "\\DEVICE\\HARDDISKVOLUME1" and one["executable_volume_serial"] == "1C2D-3E4F"
+    assert one["executable_relative"] == "\\WINDOWS\\SYSTEM32\\RUNDLL32.EXE"
+    assert rows["00000003"]["executable_volume"] is None and rows["00000003"]["executable_relative"] == "\\X\\" + long_name
+    assert lsass["executable_volume"] is None and lsass["executable_relative"] is None
 
     # Every file is read before the first row, to compare them; a cancel still gives the rows read before it
     from cdexp.gui.jobs import Cancelled

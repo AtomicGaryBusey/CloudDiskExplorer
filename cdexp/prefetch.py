@@ -69,6 +69,24 @@ class Prefetch:
 NAME_CHARS = 29                 # the executable name's room in the header: a longer one is cut to this
 
 
+def split_device(path: str | None) -> tuple[str | None, str | None]:
+    """(the device a loaded file's path starts with, the path within that volume): \\VOLUME{...} or
+    \\DEVICE\\HARDDISKVOLUMEn (any \\DEVICE\\NAME), then the rest from its backslash. (None, path) when it starts
+    with neither."""
+    if not path:
+        return None, path
+    upper = path.upper()
+    if upper.startswith("\\VOLUME{"):
+        end = path.find("}")
+        if end > 0:
+            return path[:end + 1], path[end + 1:] or "\\"
+    if upper.startswith("\\DEVICE\\"):
+        cut = path.find("\\", len("\\DEVICE\\"))
+        if cut > 0:
+            return path[:cut], path[cut:]
+    return None, path
+
+
 def executable_path(pf: Prefetch) -> tuple[str | None, str | None]:
     """(the executable's own path among the files it loaded, as recorded: \\DEVICE\\HARDDISKVOLUME1\\... or
     \\VOLUME{...}\\..., or None; a note when that is uncertain). The header holds only the name, cut at 29
