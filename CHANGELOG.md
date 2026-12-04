@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `logins`: `event`, what a record is in words; every btmp record is a `failed login`, though sshd types it
+  `LOGIN_PROCESS`.
 - `ls` on ext: deleted names of a folder that share one inode no longer each show that inode's size and times as
   their own; those are given as `ext_recovery.inode_fields`.
 - `ext-deleted`: `earlier_name`, `earlier_name_seen` and `earlier_name_basis`, the name of the inode's earlier

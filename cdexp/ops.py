@@ -2432,8 +2432,15 @@ def run_zipscan(session, opts, log) -> Result:
 # -- logins ----------------------------------------------------------------------------------------------
 
 MAX_FAILED_PAIRS = 100_000      # (user, host) pairs `logins` counts btmp's failed logins for
-LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
-                 "exit", "service", "note"]
+LOGIN_COLUMNS = ["file", "record", "type", "event", "time", "user", "uid", "line", "host", "address", "id", "pid",
+                 "session", "exit", "service", "note"]
+# What a record is, in words (the MCP server's round r1204: btmp's failed logins typed LOGIN_PROCESS, as sshd writes
+# them, read as something else): a btmp record is a failed login whatever type its writer gave it; the rest by type
+LOGIN_EVENTS = {"USER_PROCESS": "login", "DEAD_PROCESS": "logout (the session's end)",
+                "LOGIN_PROCESS": "a login prompt, or a login under way", "INIT_PROCESS": "a process init started",
+                "BOOT_TIME": "boot", "RUN_LVL": "run level change (a shutdown or a boot's)",
+                "NEW_TIME": "clock set: the new time", "OLD_TIME": "clock set: the old time", "ACCOUNTING": "accounting",
+                "EMPTY": "an empty slot", "LASTLOG": "the user's last login"}
 DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved",
                     "last_printed", "editing_time", "revision", "application", "producer", "company", "manager",
                     "template",
@@ -5687,6 +5694,7 @@ def run_logins(session, opts, log) -> Result:
                     user = user_of(uid)
                     counts["user_from_passwd"] += user is not None
                 yield {"file": path, "record": rec.record, "type": rec.type,
+                       "event": "failed login" if failing else LOGIN_EVENTS.get(rec.type),
                        "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": user,
                        "uid": uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
                        "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
@@ -5705,7 +5713,8 @@ def run_logins(session, opts, log) -> Result:
                                     for (u, h), (n, _, _) in ranked[:10])
                                 + " (summary.failed_logins: the first 50, with their first and last times)")
         result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
-                            f"btmp holds failed logins; lastlog's record number is the uid, and its user the name "
+                            f"btmp holds failed logins (event says so, whatever type its writer gave a record: "
+                            f"sshd's are LOGIN_PROCESS, login's USER_PROCESS); lastlog's record number is the uid, and its user the name "
                             f"/etc/passwd gives that uid now; for utmp, wtmp and btmp records, which hold no uid, uid "
                             f"is the one /etc/passwd gives the user name now")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

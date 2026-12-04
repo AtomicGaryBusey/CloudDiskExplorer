@@ -149,6 +149,9 @@ def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
         ("/var/log/btmp", "LOGIN_PROCESS", "admin"), ("/var/log/lastlog", "LASTLOG", 3),
         ("/var/log/wtmp", "USER_PROCESS", "alice"), ("/var/log/wtmp.1.gz", "BOOT_TIME", "reboot")]
     assert found[2]["address"] == "203.0.113.9" and found[2]["time"] == "2020-09-13T12:26:40.0000000Z"
+    # what each record is, in words: btmp's is a failed login though sshd typed it LOGIN_PROCESS (the MCP server's
+    # round r1204), the others by their type
+    assert [r["event"] for r in found] == ["failed login", "the user's last login", "login", "boot"]
     assert {k: v for k, v in result.summary.items() if k != "failed_logins"} == {
         "files": 5, "records": 4, "uid_from_passwd": 0, "user_from_passwd": 0, "problems": 2}
     assert any("/var/log/wtmp: the last 2 bytes" in n for n in result.notes)

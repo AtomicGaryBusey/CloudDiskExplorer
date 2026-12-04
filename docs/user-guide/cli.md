@@ -3204,7 +3204,9 @@ root from 192.168.210.131, 1,298 times.
 
 One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
 `BOOT_TIME`, `NEW_TIME`, `OLD_TIME`, `INIT_PROCESS`, `LOGIN_PROCESS`, `USER_PROCESS`, `DEAD_PROCESS`, `ACCOUNTING`,
-`LASTLOG`, `LASTLOG2`), `time` (UTC, to the microsecond), `user` (for a lastlog record, which holds only the uid,
+`LASTLOG`, `LASTLOG2`, as the file holds it), `event` (what the record is, in words: every btmp record is `failed
+login`, whatever type its writer gave it, sshd's being `LOGIN_PROCESS`; the others by their type: `login`, `logout
+(the session's end)`, `boot` and so on), `time` (UTC, to the microsecond), `user` (for a lastlog record, which holds only the uid,
 the name `/etc/passwd` gives that uid now), `uid`, `line` (the terminal: `pts/0`, `tty1`,
 `ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
 (`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are

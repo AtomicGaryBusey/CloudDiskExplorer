@@ -531,7 +531,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   file's) ext-deleted: likely_name null where ls and the journal name the file; slack
   rows show the inode's later owner's metadata (done 2026-12-03: inode_fields on shared rows); `@inode` of an inode with inline symlink data gives not_found (done 2026-12-03: the download ticket's `/(inode N)` was not recognised when redeemed).
   5. browser-history has no clock_corrected. 6. IE double rows: mark the MSHist twin and the local-time "modified"
-  twin. 7. text-logs continuation lines' inherited time; logins' btmp rows typed LOGIN_PROCESS. 8. USB volume to
+  twin. 7. text-logs continuation lines' inherited time; logins' btmp rows typed LOGIN_PROCESS (done 2026-12-03: event). 8. USB volume to
   device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall
   key). 10. mail: a per-row body read. 11. explorer LastVisitedMRU shell item type 0x3a; exif GPS edited by an editor;
   PowerShell history with neighbouring run times. 12. lnk's default and Desktop subfolders; launched's "not shown"
