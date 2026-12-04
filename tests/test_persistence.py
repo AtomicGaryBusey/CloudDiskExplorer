@@ -699,3 +699,14 @@ def test_the_bounds_are_the_documented_ones():
     assert (P.MIN_FIELD_TEXT, P.MAX_BTM_RECORDS, P.MAX_LISTED) == (256, 10_000, 1000)
     guide = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
     assert "each field to 65,536 characters, a store's fields to\n8 MiB of text in all" in guide
+
+
+def test_every_program_argument_keeps_its_place():
+    """The commit security review: an argument that is not text, or is empty, was left out of the command line shown,
+    so what a record runs could be made to read as something else."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)]}, {"programArguments": U(4), "type": 2},
+               {"NS.objects": [U(5), U(6), U(7), U(8), U(9)]}, "/bin/sh", "", {"NS.objects": [U(10), U(10)]}, 7,
+               "-c", "x"]
+    record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
+    assert record["arguments"] == "/bin/sh '' 'x, x' 7 -c"

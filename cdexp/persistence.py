@@ -284,20 +284,23 @@ def store_uuid(name: str) -> str | None:
     return parts[2].upper() if len(parts) == 3 else None
 
 
-def _listed(value, text, budget: Budget) -> list[str]:
+def _listed(value, text, budget: Budget, every: bool = False) -> list[str]:
     """A record's list of texts (its items, its program arguments), each against the file's budget. Unlike a record's
     own fields, these get no minimum once the budget is spent: a store can name one long list from every record, and
     a minimum for each member of each would have no bound of its own (the commit security review of 67c24637). Those
     not given are counted in the list's last member."""
-    listed = [i for i in value if isinstance(i, (str, bytes, int, float))] if isinstance(value, list) else []
+    # `every` (program arguments): each member has its place on the command line, so none is left out: one that is
+    # not text is rendered, and an empty one stays an empty argument. Items: the texts, as before.
+    listed = list(value) if isinstance(value, list) and every else \
+        [i for i in value if isinstance(i, str)] if isinstance(value, list) else []
     out = []
     for n, item in enumerate(listed):
         if n >= MAX_LISTED or budget.text <= 0:
             out.append(f"[and {len(listed) - n} more]")
             break
         rendered = text(item)
-        if rendered:
-            out.append(rendered)
+        if rendered or every:
+            out.append(rendered or "")
     return out
 
 
@@ -340,7 +343,7 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             "bundle_id": _text(r.get("bundleIdentifier")), "container": _text(r.get("container")),
             "url": url, "path": path.rstrip("/") if path and path != "/" else path,
             "executable": _text(r.get("executablePath")),
-            "arguments": shlex.join(_listed(args, _text, budget)) if isinstance(args, list) and args else None,
+            "arguments": shlex.join(_listed(args, _text, budget, every=True)) if isinstance(args, list) and args else None,
             "requirement": _text(r.get("designatedRequirement")),
             "last_used": cocoa_ns(r.get("lastUseDate")), "modified": cocoa_ns(r.get("modificationDate")),
             "executable_modified": cocoa_ns(r.get("executableModificationDate")),
