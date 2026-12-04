@@ -183,11 +183,18 @@ no GitHub CI). One command runs every check a change should pass, and keeps a re
 ```
 .venv/bin/python tools/ci.py run            # about an hour on the Mac
 .venv/bin/python tools/ci.py run --skip sweep
+.venv/bin/python tools/ci.py run --jobs 5      # the suite's parts all at once (opt-in, per machine)
 .venv/bin/python tools/ci.py last           # the last run's summary
 ```
 
-1. **The suite**, in four parts and the black-box tests: the test files dealt round-robin, the ones that unpack the
-   most one to a part, each part with its own temporary folder deleted after it. A file or connection a test leaves
+1. **The suite**, in four parts and the black-box tests, each part with its own temporary folder deleted after it.
+   The test files are dealt by the latest earlier run's test times (its `suite-N.xml`), heaviest first to the part
+   with the least time so far, so the parts take about as long as each other; the files that unpack the most are
+   spread, two at most to a part, so each part's disk peak stays about one heavy file's. Without an earlier run's
+   times, they are dealt round-robin by name (which put the two slowest files in part 1: 59% of its time on Linux).
+   `--jobs N` runs N parts at once; the default, 1, runs them one after the other, and each machine opts in (the
+   owner's choice, 2026-12-03, with 3 serial and 3 parallel runs compared on Linux first: there, about 7 minutes for
+   the parts instead of 28). The parts share the disk: with `--jobs`, the 30 GiB floor below is shared too. A file or connection a test leaves
    open fails that test (see "Files left open", below). A part is stopped when free disk falls under 30 GiB.
 2. **Every validation report** (`cdexp validation --run`), compared with the last run's (`--compare`).
 3. **The GUI sweep** at both window sizes, as two whole sweeps at the same time (one per size, each with its own test

@@ -54,15 +54,66 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
 
 
-def deal(files: list[str], parts: int = PARTS) -> list[list[str]]:
-    """The test files in `parts` groups: the heavy ones first, one to a part in turn, then the rest round-robin,
-    so each part's peak disk use is about one heavy file's."""
+def deal(files: list[str], parts: int = PARTS, weights: dict | None = None) -> list[list[str]]:
+    """The test files in `parts` groups. The heavy ones go first, spread so no part has more than its share of them,
+    which keeps each part's disk peak at about one heavy file's. Without `weights`, in turn and the rest round-robin
+    by name. With `weights` ({file: seconds}, from an earlier run), each heaviest-first to the part with the least time
+    so far, so the parts take about as long as each other (the owner's choice, 2026-12-03: alphabetically, part 1
+    always drew test_dedup and test_spaces, the two slowest, 59% of its time on Linux). A file with no time of its
+    own counts as the mean."""
     heavy = [f for f in files if Path(f).name in HEAVY]
     rest = [f for f in files if Path(f).name not in HEAVY]
     groups: list[list[str]] = [[] for _ in range(parts)]
-    for i, name in enumerate(heavy + rest):
-        groups[i % parts].append(name)
+    if not weights:
+        for i, name in enumerate(heavy + rest):
+            groups[i % parts].append(name)
+        return [g for g in groups if g]
+    known = [weights[f] for f in files if f in weights]
+    mean = sum(known) / len(known) if known else 1.0
+    cost = {f: weights.get(f, mean) for f in files}
+    totals = [0.0] * parts
+    heavy_in = [0] * parts
+    share = -(-len(heavy) // parts)                     # at most this many heavy files in one part
+    for name in sorted(heavy, key=lambda f: (-cost[f], f)):
+        part = min((p for p in range(parts) if heavy_in[p] < share), key=lambda p: (totals[p], p))
+        groups[part].append(name)
+        totals[part] += cost[name]
+        heavy_in[part] += 1
+    for name in sorted(rest, key=lambda f: (-cost[f], f)):
+        part = min(range(parts), key=lambda p: (totals[p], p))
+        groups[part].append(name)
+        totals[part] += cost[name]
     return [g for g in groups if g]
+
+
+def weights_from(runs: Path, this: Path | None = None) -> tuple[dict, str | None]:
+    """({test file: seconds}, the run they came from) from the latest earlier run's suite-N.xml (JUnit), or ({}, None)
+    where none has them. A test's time is its file's: the module of its classname."""
+    from xml.etree.ElementTree import ParseError
+
+    from defusedxml.ElementTree import parse
+
+    if not runs.is_dir():
+        return {}, None
+    for folder in sorted((p for p in runs.iterdir() if p.is_dir() and p != this), reverse=True):
+        xmls = sorted(folder.glob("suite-*.xml"))
+        if not xmls:
+            continue
+        found: dict = {}
+        for path in xmls:
+            try:
+                root = parse(path).getroot()
+            except (ParseError, OSError):
+                continue
+            for case in root.iter("testcase"):
+                pieces = (case.get("classname") or "").split(".")
+                module = next((p for p in pieces if p.startswith("test_")), None)
+                if module:
+                    key = f"tests/{module}.py"
+                    found[key] = found.get(key, 0.0) + float(case.get("time") or 0)
+        if found:
+            return found, folder.name
+    return {}, None
 
 
 def counts(log: str) -> dict:
@@ -118,24 +169,37 @@ def with_datasets() -> None:
         os.environ.setdefault("CDEXP_CARVING_IMAGES", str(carving))
 
 
-def run_suite(run: Path) -> dict:
-    files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("test_*.py"))
-    parts = []
-    for n, group in enumerate(deal(files) + [["tests/blackbox"]], 1):
-        temp = run / f"suite-temp-{n}"
-        # every test's time kept in the run (suite-N.xml) and the slowest in the log, so where a part's time goes is
-        # seen on every platform (asked by the Windows ARM64 and x64 sessions, 2026-12-03: part 1 took 27 minutes
-        # there, the others 5 to 11, and nothing said why)
-        result = step([PYTHON, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",    # -rs: why each skip
-                       "--durations=30", "--durations-min=1.0", f"--junitxml={run / f'suite-{n}.xml'}",
-                       f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
-        remove_tree(temp)
-        result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
-        parts.append(result)
-        print(f"  suite part {n}: exit {result['exit']}, {result.get('passed', 0)} passed, "
-              f"{result.get('failed', 0)} failed", flush=True)
+def run_suite(run: Path, jobs: int = 1, runs: Path | None = None) -> dict:
+    """The suite in its parts, dealt by the latest earlier run's test times where there are some, and `jobs` parts at
+    a time (1, the default: one after the other; each machine opts in to more, the owner's choice of 2026-12-03)."""
+    files = sorted(str(p.relative_to(ROOT)).replace("\\", "/") for p in (ROOT / "tests").glob("test_*.py"))
+    weights, source = weights_from(runs, run) if runs is not None else ({}, None)
+    groups = deal(files, weights=weights) + [["tests/blackbox"]]
+    if jobs <= 1:
+        parts = [run_part(run, n, group) for n, group in enumerate(groups, 1)]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            parts = list(pool.map(lambda item: run_part(run, *item), enumerate(groups, 1)))
     total = {k: sum(p.get(k, 0) for p in parts) for k in ("passed", "failed", "skipped", "error", "resource_warnings")}
-    return {"ok": all(p["exit"] == 0 for p in parts), "parts": parts, **total}
+    return {"ok": all(p["exit"] == 0 for p in parts), "parts": parts, "jobs": max(1, jobs),
+            "dealt_by": f"test times of {source}" if source else "name (no earlier run's test times)", **total}
+
+
+def run_part(run: Path, n: int, group: list) -> dict:
+    """One part of the suite: its own temp folder, log and JUnit file. Every test's time is kept in the run
+    (suite-N.xml) and the slowest are listed in the log, so where a part's time goes is seen on every platform (asked
+    by the Windows ARM64 and x64 sessions, 2026-12-03: part 1 took 27 minutes there, the others 5 to 11)."""
+    temp = run / f"suite-temp-{n}"
+    result = step([PYTHON, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",    # -rs: why each skip
+                   "--durations=30", "--durations-min=1.0", f"--junitxml={run / f'suite-{n}.xml'}",
+                   f"--basetemp={temp}", *group], run / f"suite-{n}.log", watch=True)
+    remove_tree(temp)
+    result.update(files=len(group), **counts((run / f"suite-{n}.log").read_text(encoding="utf-8", errors="replace")))
+    print(f"  suite part {n}: exit {result['exit']}, {result.get('passed', 0)} passed, "
+          f"{result.get('failed', 0)} failed", flush=True)
+    return result
 
 
 def previous_run(runs: Path, this: Path) -> Path | None:
@@ -204,7 +268,7 @@ def run_sweep(run: Path) -> dict:
             "ok": all(r.get("ok") for r in sizes.values()), "sizes": sizes}
 
 
-def run(runs: Path, skip: set[str], keep: int) -> int:
+def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     commit = git("rev-parse", "--short=8", "HEAD")
     dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
     if shutil.disk_usage(ROOT).free < MIN_FREE:
@@ -215,7 +279,7 @@ def run(runs: Path, skip: set[str], keep: int) -> int:
     folder.mkdir()
     summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),
                "platform": sys.platform, "steps": {}}
-    for name, function in (("suite", lambda: run_suite(folder)), ("validation", lambda: run_validation(folder, runs)),
+    for name, function in (("suite", lambda: run_suite(folder, jobs, runs)), ("validation", lambda: run_validation(folder, runs)),
                            ("sweep", lambda: run_sweep(folder))):
         if name in skip:
             summary["steps"][name] = {"left_out": True}
@@ -268,6 +332,8 @@ def main() -> int:
     r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep (comma-separated)")
     r.add_argument("--runs", type=Path, default=RUNS)
     r.add_argument("--keep", type=int, default=20, help="how many runs to keep (default 20)")
+    r.add_argument("--jobs", type=int, default=1, help="suite parts run at once (default 1: one after another); "
+                                                       "the parts are dealt by the last run's test times")
     last = sub.add_parser("last")
     last.add_argument("--runs", type=Path, default=RUNS)
     args = parser.parse_args()
@@ -275,7 +341,7 @@ def main() -> int:
         unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep"}
         if unknown:
             raise SystemExit(f"no step {', '.join(sorted(unknown))}")
-        return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep))
+        return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep), max(1, args.jobs))
     done = sorted(p for p in args.runs.iterdir() if (p / "summary.json").is_file()) if args.runs.is_dir() else []
     if not done:
         raise SystemExit(f"no run in {args.runs}")

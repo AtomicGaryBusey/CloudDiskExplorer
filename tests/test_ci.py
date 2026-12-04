@@ -51,7 +51,7 @@ def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(
     assert ci.PYTHON == Path(sys.executable)
     monkeypatch.setattr(ci, "git", lambda *a: "abcdef12" * 5 if a[:1] == ("rev-parse",) else "")
     monkeypatch.setattr(ci, "with_datasets", lambda: None)
-    monkeypatch.setattr(ci, "run_suite", lambda folder: (_ for _ in ()).throw(FileNotFoundError("no interpreter")))
+    monkeypatch.setattr(ci, "run_suite", lambda folder, *a: (_ for _ in ()).throw(FileNotFoundError("no interpreter")))
     monkeypatch.setattr(ci, "run_validation", lambda folder, runs: {"ok": True, "verdicts": {}})
     monkeypatch.setattr(ci, "run_sweep", lambda folder: {"ok": True, "passed": 1, "checks": 1})
     assert ci.run(tmp_path, set(), 5) == 1
@@ -74,7 +74,7 @@ def test_each_suite_part_keeps_its_test_times(tmp_path, monkeypatch):
                        "== 5 passed in 14.00s ==\n", encoding="utf-8")
         return {"exit": 0, "seconds": 1.0}
     monkeypatch.setattr(ci, "step", step)
-    monkeypatch.setattr(ci, "deal", lambda files: [files[:1]])
+    monkeypatch.setattr(ci, "deal", lambda files, **kw: [files[:1]])
     found = ci.run_suite(tmp_path)
     assert found["passed"] == 10 and found["failed"] == 0
     commands = [[str(a) for a in c] for c in commands]
@@ -117,3 +117,64 @@ def test_the_sweep_runs_one_whole_sweep_per_size_at_once(tmp_path, monkeypatch):
     monkeypatch.setenv("CDEXP_SWEEP_SERIAL", "1")
     ci.run_sweep(tmp_path)
     assert peak[0] == 1                                                 # one after the other
+
+
+def test_a_deal_by_test_times_balances_the_parts_and_keeps_the_heavy_share():
+    """The owner's choice (2026-12-03): alphabetically, part 1 always drew test_dedup and test_spaces, 59% of its
+    time on Linux. Dealt by an earlier run's times, heaviest first onto the least loaded part, with no part over its
+    share of heavy files; a file with no time counts as the mean; without times, the old deal."""
+    heavy = [f"tests/{h}" for h in ci.HEAVY]
+    light = [f"tests/test_l{n}.py" for n in range(12)]
+    weights = {"tests/test_dedup.py": 171, "tests/test_spaces.py": 269, "tests/test_refs_reader.py": 144,
+               "tests/test_refs_efs.py": 21, "tests/test_vhdx.py": 20, "tests/test_spaces_parity.py": 5,
+               "tests/test_history.py": 4, "tests/test_spaces_cache.py": 1}
+    weights.update({f: 40.0 for f in light[:11]})                       # the last light file has no time
+    parts = ci.deal(sorted(heavy + light), weights=weights)
+    assert sorted(f for p in parts for f in p) == sorted(heavy + light) and len(parts) == ci.PARTS
+    assert [sum(f in heavy for f in p) for p in parts] == [2, 2, 2, 2]  # the heavy share, as before
+    big = [next(i for i, p in enumerate(parts) if f"tests/{n}" in p) for n in
+           ("test_dedup.py", "test_spaces.py", "test_refs_reader.py")]
+    assert len(set(big)) == 3                                           # the three slowest in three parts
+    mean = sum(weights.values()) / len(weights)
+    totals = [sum(weights.get(f, mean) for f in p) for p in parts]
+    assert max(totals) - min(totals) < 100, totals                      # alphabetically: 469 against 87
+    assert ci.deal(sorted(heavy + light)) == ci.deal(sorted(heavy + light), weights={})   # no times: by name
+
+
+def test_test_times_come_from_the_latest_earlier_runs_junit(tmp_path):
+    runs = tmp_path / "runs"
+    for name, seconds in (("20261203-100000-aaaa", 5.0), ("20261203-110000-bbbb", 7.5)):
+        (runs / name).mkdir(parents=True)
+        (runs / name / "suite-1.xml").write_text(
+            f'<testsuites><testsuite><testcase classname="tests.test_x" name="a" time="{seconds}"/>'
+            f'<testcase classname="tests.test_x.TestThing" name="b" time="1.0"/>'
+            f'<testcase classname="tests.test_y" name="c" time="2"/></testsuite></testsuites>', encoding="utf-8")
+    (runs / "20261203-120000-cccc").mkdir()                             # this run: no XML yet
+    found, source = ci.weights_from(runs, runs / "20261203-120000-cccc")
+    assert source == "20261203-110000-bbbb" and found == {"tests/test_x.py": 8.5, "tests/test_y.py": 2.0}
+    assert ci.weights_from(tmp_path / "none") == ({}, None)
+
+
+def test_jobs_run_parts_at_once_and_the_default_one_after_another(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    running, peak = [0], [0]
+    lock = threading.Lock()
+
+    def step(command, log, watch=False):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        time.sleep(0.2)
+        with lock:
+            running[0] -= 1
+        log.write_text("== 3 passed in 0.20s ==\n", encoding="utf-8")
+        return {"exit": 0, "seconds": 0.2, "log": log.name}
+    monkeypatch.setattr(ci, "step", step)
+    serial = ci.run_suite(tmp_path)
+    assert peak[0] == 1 and serial["jobs"] == 1 and serial["dealt_by"].startswith("name")
+    peak[0] = 0
+    both = ci.run_suite(tmp_path, jobs=4)
+    assert peak[0] == 4 and both["passed"] == serial["passed"] == 15 and both["ok"]
+    assert [p["log"] for p in both["parts"]] == [f"suite-{n}.log" for n in range(1, 6)]      # in their order
