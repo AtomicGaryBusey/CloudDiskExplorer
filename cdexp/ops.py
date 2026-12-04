@@ -2477,7 +2477,7 @@ def run_doc_meta(session, opts, log) -> Result:
         read = zips = 0
         for (path, deleted), row in sorted(found.items()):
             try:
-                meta = docmeta.read(_read_capped(session, row, docmeta.MAX_FILE))
+                meta = docmeta.read(_read_capped(session, row, docmeta.MAX_FILE), getattr(opts, "preview", None))
                 note = None
                 read += 1
             except docmeta.NotOOXML:
@@ -2496,7 +2496,7 @@ def run_doc_meta(session, opts, log) -> Result:
         for item in (recovered or {}).get("items", []):
             where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
             try:
-                meta = docmeta.read(item["read"]())
+                meta = docmeta.read(item["read"](), getattr(opts, "preview", None))
                 recovered_read += 1
                 note = where
             except docmeta.NotOOXML:

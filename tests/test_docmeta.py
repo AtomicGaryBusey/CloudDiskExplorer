@@ -92,7 +92,7 @@ def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
             ("/old.docx", 1): {"path": "/old.docx"}}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (dict(rows), []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
-    monkeypatch.setattr(docmeta, "read", lambda data: {"format": "OLE", "author": "NG_01", "created": 10 ** 18}
+    monkeypatch.setattr(docmeta, "read", lambda data, *_: {"format": "OLE", "author": "NG_01", "created": 10 ** 18}
                         if data == b"/a/report.doc" else (_ for _ in ()).throw(ValueError("no data")))
     result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
     found = list(result.rows)
@@ -109,7 +109,7 @@ def test_a_document_created_after_its_last_save_is_flagged(monkeypatch):
     times = {b"/a/late.doc": (10 ** 18 + 3600 * 10 ** 9, 10 ** 18), b"/a/fine.doc": (10 ** 18 + 30 * 10 ** 9, 10 ** 18)}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (dict(rows), []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
-    monkeypatch.setattr(docmeta, "read", lambda data: {"format": "OLE", "created": times[data][0],
+    monkeypatch.setattr(docmeta, "read", lambda data, *_: {"format": "OLE", "created": times[data][0],
                                                        "last_saved": times[data][1]})
     result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
     found = {r["file"]: r for r in result.rows}
@@ -397,6 +397,10 @@ def test_the_text_of_an_ooxml_document():
     long = _package({"word/document.xml": f'<w:document {W}><w:body><w:p><w:r><w:t>{"word " * 200}</w:t></w:r>'
                                           f'</w:p></w:body></w:document>'})
     assert docmeta.read(long)["text_preview"].endswith("…") and len(docmeta.read(long)["text_preview"]) <= 301
+    # The MCP server's round r1203: a per-file preview length, up to what an OOXML body is read to
+    wider = docmeta.read(long, 800)["text_preview"]
+    assert 300 < len(wider) <= 801 and wider.startswith("word word")
+    assert len(docmeta.read(long, 20)["text_preview"]) <= 21
     assert docmeta.ooxml_text(_package({})) is None
     broken = _package({"word/document.xml": "<w:document"})                  # damaged: the properties still come
     assert "text_preview" not in docmeta.read(broken)
@@ -480,3 +484,27 @@ def test_a_wrapped_negative_editing_time_and_where_a_blank_documents_text_is():
     struct.pack_into("<I", word, 0x64, 12)          # ccpTxbx: text boxes
     assert wordtext.other_parts(bytes(word)) == {"headers and footers": 45, "text boxes": 12}
     assert wordtext.other_parts(bytes(0x200)) == {} and wordtext.other_parts(b"short") == {}
+
+
+def test_the_preview_length_is_checked_where_it_is_given():
+    from cdexp.gui import analysis
+
+    opts = analysis.Analyses._options("doc-meta", {"preview": 2000})
+    assert opts.preview == 2000
+    for bad in (0, docmeta.MAX_PREVIEW + 1, "500", True):
+        with pytest.raises(Exception, match="preview: characters of text"):
+            analysis.Analyses._options("doc-meta", {"preview": bad})
+    from cdexp import cli
+
+    with pytest.raises(SystemExit, match="--preview: characters of text"):
+        cli.cmd_doc_meta(cli.build_parser().parse_args(["doc-meta", "d", "--preview", "0"]))
+
+
+def test_the_command_passes_the_preview_length_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (
+        {("/a.doc", 0): {"path": "/a.doc"}}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"x")
+    monkeypatch.setattr(docmeta, "read", lambda data, chars=None: seen.append(chars) or {"format": "OLE"})
+    list(ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None, preview=900), lambda m: None).rows)
+    assert seen == [900]

@@ -25,6 +25,8 @@
   kept without other providers' 20001s.
 - `burns`: `queued_files`, the files deleted from a user's Burn folder ("Files Ready to Be Written to the Disc")
   during each burn, which Windows removes once written: likely what it wrote, said as an inference by time.
+- `doc-meta --preview N` (API `preview`, feature `doc-meta-preview`): how many characters of each document's text
+  `text_preview` gives (default 300, at most 65,536).
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

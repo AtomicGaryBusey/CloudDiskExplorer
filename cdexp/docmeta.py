@@ -24,6 +24,7 @@ MAX_FILE = 64 << 20             # bytes of a document read
 MAX_STREAM = 1 << 20            # bytes of a property-set stream read
 MAX_PROPERTIES = 1024
 MAX_TEXT = 4096
+MAX_PREVIEW = 64 * 1024        # characters a text_preview may ask for: an OOXML body is read no further than 64 KiB
 MAX_XML = 1 << 20
 MAX_BODY_XML = 8 << 20          # bytes of OOXML parts read for a document's text, in all (word/document.xml, slides)
 MAX_SLIDES = 200                # slides read for a presentation's text
@@ -157,7 +158,7 @@ def cfb_streams(data: bytes, wanted: tuple, limit: int = MAX_STREAM) -> dict:
             if item.kind == 2 and item.name in wanted}
 
 
-def from_ole(data: bytes) -> dict:
+def from_ole(data: bytes, preview_chars: int | None = None) -> dict:
     """The summary properties of an OLE compound file (by dissect.ole, or cfb_streams where it cannot open it)."""
     wanted = ("\x05SummaryInformation", "\x05DocumentSummaryInformation")
     try:
@@ -171,14 +172,14 @@ def from_ole(data: bytes) -> dict:
     for stream_name, names in zip(wanted, (SUMMARY_NAMES, DOC_SUMMARY_NAMES)):
         if stream_name in streams:
             found.update({k: v for k, v in property_set(streams[stream_name], names).items() if v not in (None, "")})
-    _word_preview(data, found)
+    _word_preview(data, found, preview_chars)
     return found
 
 
 MAX_WORD_STREAM = 32 << 20      # bytes of a .doc's WordDocument and table streams read for its text
 
 
-def _word_preview(data: bytes, found: dict) -> None:
+def _word_preview(data: bytes, found: dict, preview_chars: int | None = None) -> None:
     """A Word 97-2003 document's text preview (wordtext.py), as text_preview; why there is none, as text_note, where
     the file is one (it has a WordDocument stream). Any other compound file is left as it is (the cdexp MCP server's
     round r1109: the Data Leakage removable media's .doc files had no preview, OOXML's had)."""
@@ -233,7 +234,7 @@ def _word_preview(data: bytes, found: dict) -> None:
             found["text_note"] = f"no text preview: {exc}"
             return
         if text:
-            found["text_preview"] = preview(text, PREVIEW)
+            found["text_preview"] = preview(text, preview_chars or PREVIEW)
         else:
             found["text_note"] = f"no text preview: {what}"
         return
@@ -245,7 +246,7 @@ def _word_preview(data: bytes, found: dict) -> None:
     if text:
         from .mailstore import PREVIEW, preview
 
-        found["text_preview"] = preview(text, PREVIEW)
+        found["text_preview"] = preview(text, preview_chars or PREVIEW)
     else:
         # where its text is, when it has some: `words` and `characters` beside an empty main text read as a
         # contradiction (the cdexp MCP server's round r1113: NGDC_blank.doc, words 7 and characters 45)
@@ -295,7 +296,7 @@ class NotOOXML(ValueError):
     """A zip file that is not an OOXML package (no [Content_Types].xml)."""
 
 
-def from_ooxml(data: bytes) -> dict:
+def from_ooxml(data: bytes, preview_chars: int | None = None) -> dict:
     """The core and app properties of an OOXML package."""
     import datetime
 
@@ -333,7 +334,7 @@ def from_ooxml(data: bytes) -> dict:
     if text:
         from .mailstore import PREVIEW, preview
 
-        found["text_preview"] = preview(text, PREVIEW)
+        found["text_preview"] = preview(text, preview_chars or PREVIEW)
     else:
         found["text_note"] = why or ("no text preview: read, and no text in its body (a Word document's body, a "
                                      "workbook's shared strings, a presentation's slides; pictures, numbers in "
@@ -404,12 +405,13 @@ def is_document_start(head: bytes) -> bool:
     return head[:8] == OLE_MAGIC or head[:4] == b"PK\x03\x04" or head[:5] == b"%PDF-"
 
 
-def read(data: bytes) -> dict:
-    """The metadata of a document, by its first bytes; raises ValueError for anything else."""
+def read(data: bytes, preview_chars: int | None = None) -> dict:
+    """The metadata of a document, by its first bytes; raises ValueError for anything else. `preview_chars`: how much
+    of its text `text_preview` gives (default mailstore.PREVIEW, at most MAX_PREVIEW)."""
     if data[:8] == OLE_MAGIC:
-        return from_ole(data)
+        return from_ole(data, preview_chars)
     if data[:4] == b"PK\x03\x04":
-        return from_ooxml(data)
+        return from_ooxml(data, preview_chars)
     from . import pdfmeta
 
     if pdfmeta.is_pdf(data[:1024]):

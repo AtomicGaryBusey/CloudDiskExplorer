@@ -4020,6 +4020,14 @@ def cmd_mail(args):
 
 
 def cmd_doc_meta(args):
+    from .docmeta import MAX_PREVIEW
+
+    if getattr(args, "preview", None) is not None and not 1 <= args.preview <= MAX_PREVIEW:
+        raise SystemExit(f"--preview: characters of text, 1 to {MAX_PREVIEW}")
+    return _cmd_doc_meta(args)
+
+
+def _cmd_doc_meta(args):
     """Document metadata (see ops.run_doc_meta)."""
     from . import ops
 
@@ -6988,6 +6996,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
                         "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
+    p.add_argument("--preview", type=int, metavar="N",
+                   help="characters of each document's text in text_preview (default 300, at most 65536)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

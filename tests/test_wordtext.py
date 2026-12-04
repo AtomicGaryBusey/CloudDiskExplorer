@@ -20,6 +20,8 @@ def test_a_real_doc_gives_its_text_table_and_all():
     meta = docmeta.read(FIXTURE.read_bytes())
     assert meta["text_preview"] == ("Quarterly figures, confidential. See the plan today. Cell A1 Cell A2 Cell B1 "
                                     "Cell B2 Résumé: 価格.")
+    short = docmeta.read(FIXTURE.read_bytes(), 20)["text_preview"]          # doc-meta --preview 20
+    assert short.startswith("Quarterly") and short.endswith("…") and len(short) <= 21
 
 
 def _doc(pieces, ccp_text, flags=0x0200, n_fib=193, prc=b""):

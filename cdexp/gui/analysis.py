@@ -58,7 +58,7 @@ KINDS = {
     "recycle-bin": (None, {"path": None, "contents_info": False, "format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
-    "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
+    "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "preview": None, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "format": "csv", "output": None}),
@@ -456,6 +456,11 @@ class Analyses:
                 if not isinstance(body.get("recovered", False), bool):
                     raise ApiError(400, "recovered must be true or false", "bad_request")
                 opts["recovered"] = body.get("recovered") is True
+                chars = body.get("preview")
+                if chars is not None and (isinstance(chars, bool) or not isinstance(chars, int)
+                                          or not 1 <= chars <= docmeta_max_preview()):
+                    raise ApiError(400, f"preview: characters of text, 1 to {docmeta_max_preview()}", "bad_request")
+                opts["preview"] = chars
         elif kind == "search-index":
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
@@ -1151,3 +1156,8 @@ def clean_stale_results() -> None:
             if pid.isdigit() and int(pid) != os.getpid() and not _pid_alive(int(pid)):
                 path.unlink(missing_ok=True)     # that server is gone
 
+
+def docmeta_max_preview() -> int:
+    from ..docmeta import MAX_PREVIEW
+
+    return MAX_PREVIEW
