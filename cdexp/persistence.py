@@ -179,6 +179,9 @@ def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
     joined = [0]        # characters of the strings NS.base and NS.relative were joined into, in all
     after = [0]         # and of the ordinary-length ones still given once that allowance is spent
 
+    by_depth: dict = {}  # (object, depth it was reached at) -> its value, where a depth cut lies below it
+    touched = [0]       # depth cuts met so far, at first hand or through `by_depth`
+
     def get(ref):
         if not isinstance(ref, plistlib.UID):
             return ref
@@ -187,18 +190,33 @@ def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
             return done[n]
         if n in busy or not 0 <= n < len(objects):
             return None                     # a reference back to an object being resolved (a cycle), or to none
-        if len(busy) >= MAX_ARCHIVE_DEPTH:
+        depth = len(busy)
+        if depth >= MAX_ARCHIVE_DEPTH:
             # A chain of references deeper than any store macOS writes: this value alone is cut, and said so, and
             # the objects around it are still resolved (the security review's verification of the first fix: a
             # field nested 1,000 deep raised RecursionError here, and the whole store, its other records with it,
-            # was reported as not read). Not kept in `done`: reached by a shorter way, the object is resolved.
-            if deep is not None:
+            # was reported as not read).
+            if deep is None:
+                raise ValueError(f"nested deeper than {MAX_ARCHIVE_DEPTH} references: not an archive macOS "
+                                 f"wrote (crafted or damaged)")     # a caller that does not report cuts: refused
+            if n not in deep:
                 deep.append(n)
+            touched[0] += 1
             return CUT_DEEP
+        if (n, depth) in by_depth:
+            touched[0] += 1
+            return by_depth[n, depth]
+        before = touched[0]
         busy.add(n)
         value = resolve(objects[n])
         busy.discard(n)
-        done[n] = value
+        if touched[0] == before:
+            done[n] = value
+        else:
+            # A cut lies below: the value holds for this depth only. Kept for every way of reaching the object
+            # it would let the first way decide what a shallower one sees, and a field cut for one record would be
+            # cut for a record that reaches it well within the bound (the commit security review of be871cb7).
+            by_depth[n, depth] = value
         return value
 
     def resolve(obj):
@@ -407,7 +425,7 @@ def btm_enablement(raw: bytes) -> dict[str, bool]:
     """A BTMUserStore's userSettings.enablementStatus: {subsystem: bool}. On macOS 27.2.1 only uid -2's store had one,
     {"BTMSubsystemCron": True}: the switch Apple's cron and atrun ask BTM about (BTMGlobalDataUID; research log
     103). Empty when the store has none."""
-    store = unarchive(raw)
+    store = unarchive(raw, deep=[])     # a setting cut for depth is no setting; btm_records notes the cuts
     settings = store.get("userSettings") if isinstance(store, dict) else None
     status = settings.get("enablementStatus") if isinstance(settings, dict) else None
     return {k[:100]: v for k, v in list(status.items())[:100] if isinstance(k, str) and isinstance(v, bool)} \

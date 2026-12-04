@@ -797,3 +797,42 @@ def test_a_store_cut_for_depth_is_noted_and_its_other_records_listed(tmp_path, m
     assert any(r["label"] == "16.org.example.later" for r in rows)          # the record after the deep one
     said = "\n".join(result.notes)
     assert f"{USER}.btm: 1 value(s) cut: nested deeper than 64 references" in said and "not read" not in said
+
+
+def test_a_value_cut_for_one_record_is_whole_for_a_record_that_reaches_it_within_the_bound():
+    """The commit security review of the depth bound: the value of an object above a cut was kept for every way of
+    reaching it, so a first record with a long chain decided what a later record's shorter way to the same object
+    showed. A value with a cut below it is kept for its depth only."""
+    U = plistlib.UID
+    depth = 70
+    #  record one's name is the top of the chain; record two's name enters the chain 60 links further down
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]}, {"name": U(5), "type": 2},
+               {"name": U(5 + 60), "type": 8}]
+    for i in range(depth):
+        objects.append({"NS.objects": [U(6 + i)]})
+    objects.append("the value at the end")
+    notes: list = []
+    first, second = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}},
+                                                 fmt=plistlib.FMT_BINARY), notes)
+    assert first["name"] == P.CUT_DEEP                     # 70 links from the first record: cut
+    assert second["name"] == "the value at the end"         # 10 links from the second: whole
+    assert len(notes) == 1 and notes[0].startswith("1 value(s) cut: nested deeper than")
+
+
+def test_a_depth_cut_is_bounded_work_when_every_level_names_the_next_twice():
+    import time
+
+    started = time.perf_counter()
+    record = P.btm_records(_shared(3000))[0]
+    assert time.perf_counter() - started < 10 and record["name"].startswith(P.CUT_DEEP)
+
+
+def test_a_reader_that_does_not_report_cuts_refuses_an_archive_nested_too_deep():
+    """Another reader of keyed archives (the shared file lists) takes no notes of cuts: a marker there would be an
+    item left out without a word, so the archive is refused, which its caller reports for the file."""
+    U = plistlib.UID
+    objects = ["$null", {"items": U(2)}] + [{"NS.objects": [U(3 + i)]} for i in range(200)] + ["x"]
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+    with pytest.raises(ValueError, match="nested deeper than 64 references"):
+        P.unarchive(raw)
+    assert P.btm_enablement(raw) == {}
