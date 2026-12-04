@@ -125,7 +125,8 @@ The second named build, and the first with the security review's three fixes in 
 | Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,202 passed, 0 failed, 0 errors, 38 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204` (carving partly met: its network cases are skipped there) | 490 of 490 | 16.7 min |
 
 Linux ARM64's two `test_winpath` failures on the last build are gone. Its 38 skips: data fetched over the network
-or kept elsewhere (27), no Postgres named (4), other platforms' own (5), one volume being enough (2).
+or kept elsewhere (26), no Postgres named (4), other platforms' own (5), one volume being enough (2), and one for
+how the zstandard package feeds data there (1).
 
 Windows x64's 17 skips are the same list as `stable-20261204`'s; Developer Mode was on there during this run and
 changed none of them. The sweep has 245 checks a window size (one more than before: the new setting).
