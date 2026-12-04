@@ -1434,10 +1434,14 @@ class Sweep:
                     info.value.suggested_filename == "objid.txt")
         page.get_by_role("button", name="Settings").click()
         page.wait_for_timeout(600)
-        switch = page.get_by_role("switch")
+        switch = page.get_by_role("switch", name="Ask before downloading")
         on_by_default = switch.is_checked()
         switch.click()
         page.wait_for_timeout(600)
+        reuse = page.get_by_role("switch", name="Reuse bytes already read")
+        self.record("known_bad", "Settings offers reuse of an unversioned web source's bytes, off, with its warning",
+                    not reuse.is_checked() and page.get_by_role("dialog").get_by_text(
+                        "Warning: on or off, such a source cannot be tied to one version").count() == 1)
         self.shot(page, "settings")
         page.get_by_role("dialog").get_by_role("button", name="Close").click()
         page.wait_for_timeout(400)
