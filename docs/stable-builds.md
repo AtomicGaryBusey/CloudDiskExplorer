@@ -131,6 +131,16 @@ Windows x64's 17 skips, each with its reason: AWS, FTK, AD1 and L01 data not on 
 and calls (3), FIFOs and POSIX modes that Windows has not (3), a folder holding an open file (1), a script standing
 in for git (1), one volume being enough (2), and one Apple tool pair (1).
 
+**Deployed** as the pair with the MCP server's `mcp-stable-20261204` (`ebfe3ffb`), by "Deploying a named build"
+and the MCP repository's `docs/deployment.md`, both tags verified first:
+
+| Machine | Date | Checks |
+|---|---|---|
+| Windows 11 x64 | 2026-12-04 | `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registered at local scope by the owner's choice; `cdexp_server_info` and `cdexp_list_disks` answered over stdio, showing both commits and the MCP tag. The check from a reconnected session is still to do |
+| Windows 11 ARM64 | 2026-12-04 | `doctor` 17 ok, 4 missing as meant, 3 not on this platform; registration moved off the test checkouts; `cdexp_server_info`, `cdexp_list_disks` and an export of two files answered over stdio. The check from a reconnected session is still to do |
+| Linux ARM64 | 2026-12-04 | both stable checkouts built, `doctor` 22 ok, 2 missing as meant, registration moved; the `cdexp_server_info` check waits for the session to reconnect |
+| macOS | not yet | the owner's own registration moves with the owner's approval |
+
 **Open at this build, known when it was named** (the owner's decision of 2026-12-04: a stable build is a tested
 build for the project's own machines, not a release):
 
