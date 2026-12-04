@@ -123,6 +123,9 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
 - At 3474e3ea: 4,120 passed, 1 failed (test_macsys, fixed in 518236f6, the same on every platform); validation 15 of
   15 met; sweep 457 of 457. At 84accda3 (71.6 minutes): 4,126 passed, 0 failed, 17 skipped, 0 ResourceWarnings;
   validation's 15 reports all met; the sweep 457 of 457, fast-job included.
+- At c008732d (81.5 minutes, the parts dealt differently, the Defender exclusions set during it): 4,131 passed, 1
+  failed (test_no_case_names: forte-agent's note named its case, fixed in b0086446); validation 15 of 15 met; sweep
+  457 of 457.
 - `cdexp reproduce` (488b2004): two runs compared, 29 probes, the 6 expected differences (times of writing and
   path separators) and none unexpected; all 29 output hashes match macOS's. Under the rule that a file left open
   fails its test: no such failure (3,921 passed). Timings, idle: PBKDF2-SHA256 with a million rounds 0.29 s (ARM64

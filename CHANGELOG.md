@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `tools/ci.py`: the GUI sweep's two window sizes run as two whole sweeps at the same time (Mac: 536 s, from 1,043);
+  488 checks (each sweep's own setup, and the unlock flows and saved-password check at both sizes).
 - `tools/ci.py`: each suite part keeps every test's time (`suite-N.xml`, JUnit) and lists its 30 slowest of a
   second or more in its log, so where a part's time goes is seen on every platform.
 - `stat` on ReFS: `data` says why a file reads as zeros (every extent sparse or unwritten, or a valid data length

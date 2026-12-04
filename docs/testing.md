@@ -190,7 +190,11 @@ no GitHub CI). One command runs every check a change should pass, and keeps a re
    most one to a part, each part with its own temporary folder deleted after it. A file or connection a test leaves
    open fails that test (see "Files left open", below). A part is stopped when free disk falls under 30 GiB.
 2. **Every validation report** (`cdexp validation --run`), compared with the last run's (`--compare`).
-3. **The GUI sweep** at both window sizes; its contact sheets are kept with the run.
+3. **The GUI sweep** at both window sizes, as two whole sweeps at the same time (one per size, each with its own test
+   disks, GUI server, configuration and cache, so they share nothing; `CDEXP_SWEEP_SERIAL=1` runs them one after the
+   other on a machine short of memory). Each sweep sets up its own disks, so the 24 setup checks appear once per size:
+   488 in all (on the Mac, 536 s against 1,043 s one after the other). Its contact sheets are kept with the run, in
+   `sweep/SIZE`, and each size's log as `sweep-SIZE.log`.
 
 Each run is a folder in `~/.local/share/cdexp-ci` named by its time and commit (`-dirty` when the tree had
 uncommitted changes), with the logs, the reports, the sheets and `summary.json`; the last 20 are kept. The exit
