@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- API: `GET .../diff-root` gives `largest`, the 5 largest live files under the root (feature `diff-root-largest`),
+  so a client can offer a diff that leaves them out.
 - API: a deleted ext inode read by `@N` (`/(inode N)`) downloads by its ticket; redeeming the ticket found nothing
   (the MCP server's reads of `@1177370` on the OSDFCon webserver gave `not_found`).
 - `journal --lifecycle-reason`: `summary.deleted_as` counts the lifecycles kept, not every one gathered.

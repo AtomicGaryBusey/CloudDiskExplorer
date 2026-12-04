@@ -691,10 +691,14 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
 
     NONE_GONE = {"deleted_files": 0, "deleted_bytes": 0, "unread_dirs": 0, "unread_dirs_unnamed": 0}
 
+    largest = {}
+
     def ask(index, **query):
         state = types.SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index)
         app = types.SimpleNamespace(volume=lambda name, label: state)
-        return gui_server.App.diff_root(app, "d", "0", query)
+        found = gui_server.App.diff_root(app, "d", "0", query)
+        largest["last"] = found.pop("largest")          # checked on its own below
+        return found
 
     assert ask(a) == {"root": "/2026-01-01-000000.backup", "chosen": True, "files": 1, "bytes": 1, **NONE_GONE}
     assert ask(b) == {"root": "/", "chosen": False, "files": 1, "bytes": 1, **NONE_GONE}
@@ -715,6 +719,13 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
                           "deleted_files": 1, "deleted_bytes": 1000, "unread_dirs": 0, "unread_dirs_unnamed": 0}
     assert ask(sized, root="/d2")["deleted_files"] == 0 and "diff-root-deleted" in gui_server.FEATURES
     assert ask(sized, root="/d/sub")["bytes"] == 23 and "diff-root-bytes" in gui_server.FEATURES
+    # the largest live files under the root, biggest first, with their refs (the MCP server's round r1204: a hashed
+    # diff refused for one 8 GB file that find could not name): not a deleted one, not one outside the root
+    ask(sized, root="/d")
+    assert largest["last"] == [{"path": "/d/a", "size": 100, "ref": 6}, {"path": "/d/sub/b", "size": 23, "ref": 8}]
+    ask(sized)
+    assert [f["path"] for f in largest["last"]] == ["/d2/c", "/d/a", "/d/sub/b", "/d.txt"]
+    assert "diff-root-largest" in gui_server.FEATURES
     with pytest.raises(ApiError, match="not a folder on 0"):
         ask(a, root="/2026-01-01-000000.backup/x.txt")
     two = _index(tmp_path / "two", [("/2026-01-01-000000.backup", "dir", 0, 5, None, None, 0),
