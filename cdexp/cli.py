@@ -1746,7 +1746,9 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                    f"number left them (most often this name's; ext-deleted weighs the names)")
             if sharing.get(number, 0) > 1:
                 why += (f". {sharing[number]} deleted names of this folder give inode {number}: the fields are of "
-                        f"one file, the last to hold it, so they describe at most one of those names")
+                        f"one file, the last to hold it, so they describe at most one of those names, and are "
+                        f"given as inode_fields, not as this name's own size and times (ext-deleted weighs which "
+                        f"name was that file's)")
         else:
             ref = None          # another file's now, or none: nothing is read by it for this name
             if number in live:
@@ -1768,6 +1770,19 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         path = f"{folder['path'].rstrip('/')}/{name}"
         extra = {"carved": EXT_SLACK_NOTE + why, "inode": number, "inode_names": sharing.get(number, 1),
                  "block": block, "offset_in_block": found["offset"]}
+        if ref is not None and sharing.get(number, 0) > 1:
+            # several names, one inode's fields: kept, as the inode's, and not shown as each name's own (the MCP
+            # server's round r1204: /tmp's ccK6FJ39.s and ca-certificates.template, both on inode 1177373, read as
+            # sharing one file's times and size)
+            extra["inode_fields"] = {"size": held["size"], "created": _time_full(held["crtime"], nine=True)
+                                     if held.get("crtime") is not None else None,
+                                     "modified": _time_full(held["mtime"], nine=True)
+                                     if held.get("mtime") is not None else None,
+                                     "changed": _time_full(held["ctime"], nine=True)
+                                     if held.get("ctime") is not None else None,
+                                     "accessed": _time_full(held["atime"], nine=True)
+                                     if held.get("atime") is not None else None}
+            held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None)
         _say_live_namesake(extra, named.get(found["name"]), path)
         out.append(_ext_row(ref, held, path, name, extra, found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "

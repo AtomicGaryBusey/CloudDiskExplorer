@@ -1031,6 +1031,19 @@ def test_deleted_names_that_share_an_inode_number_say_so():
         assert f"2 deleted names of this folder give inode {facts['inode']}" in extras[name]["carved"]
     alone = [e for n, e in extras.items() if n not in ("notes.txt", "other")]
     assert all(e["inode_names"] == 1 and "deleted names of this folder give" not in e["carved"] for e in alone)
+    # the MCP server's round r1204: the rows still read as each name's own times; the inode's fields are kept as
+    # inode_fields, and the rows' own size and times are left empty
+    rows = {r["name"]: r for r in slack}
+    for name in ("notes.txt", "other"):
+        assert rows[name]["mtime"] is None and rows[name]["btime"] is None and rows[name]["size"] is None
+        assert extras[name]["inode_fields"]["modified"].startswith("20") and "given as inode_fields" in \
+            extras[name]["carved"]
+    assert all("inode_fields" not in e for e in alone)
+    assert all(rows[n]["mtime"] is not None for n in rows if n not in ("notes.txt", "other"))
+    from cdexp.gui.state import entry_json
+
+    shown = entry_json(rows["other"], "ext", None, False)
+    assert shown["ext_recovery"]["inode_fields"]["modified"].startswith("20")       # the API gives them too
 
 
 def test_a_deleted_inode_whose_size_was_cleared_has_no_size_not_zero():

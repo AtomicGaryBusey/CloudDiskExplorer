@@ -313,7 +313,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["carved"] = extra["carved"]
             found["ext_recovery"] = {k: extra.get(k) for k in ("inode", "uid", "gid", "mode", "links", "dtime",
                                                                "block", "offset_in_block", "inode_names",
-                                                               "live_namesake")}
+                                                               "live_namesake", "inode_fields")}
     if fs_type == "xfs" and row["id"] is None:
         # a deleted name from a folder's directory blocks (ls, cli.xfs_slack_entries): its ref is null, as a free
         # inode is not opened as a file here, so the inode number it named is given here (asked by the MCP server,
