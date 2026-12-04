@@ -5,6 +5,10 @@ in one place, listed here. This page is also the checklist for building a releas
 the build or the installer must provide or preserve. Keep it current: a fix for a platform difference adds or
 changes a row in the same commit.
 
+The code that asks which operating system it runs on lives only in the files `tests/test_platform_layer.py` lists,
+each with its reason (the owner's choice, 2026-12-04): a check in any other file fails that test, so the platform
+layer cannot spread. A new difference goes in one of those files, or adds its file there and a row here.
+
 Status words: **handled** (in the code, with a test that runs on that platform), **handled, untested on
 Windows** (written for Windows, checked on the Mac by imitating Windows; waiting for a run on Windows), **open**
 (known, not done).
