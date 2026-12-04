@@ -574,7 +574,9 @@ def _open(httpd, cache):
 def test_an_unversioned_sources_cache_is_this_sessions_alone(tmp_path, monkeypatch):
     """No ETag and no modified time: nothing ties a later read to the bytes read first, so a later session never
     finds this one's pages (it read the old bytes from the cache, the source having changed); within a session the
-    cache is one, so a command that opens its source twice keeps its index."""
+    cache is one, so a command that opens its source twice keeps its index. This is the source read with reuse, which
+    the examiner now has to choose (the tests after this one are of the default)."""
+    monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "1")
     state = {"byte": b"A"}
     httpd = _source({}, state)
     try:
@@ -583,7 +585,8 @@ def test_an_unversioned_sources_cache_is_this_sessions_alone(tmp_path, monkeypat
         again = _open(httpd, tmp_path)                      # the same session: the same cache
         assert again.identity == first.identity and again.read(4) == b"AAAA" and again.stats.cache_hits == 1
         folder = first.cache_path
-        assert json.loads((folder / "source.json").read_text())["version"] == "unversioned"
+        record = json.loads((folder / "source.json").read_text())
+        assert (record["version"], record["reads_reused"]) == ("unversioned", True)
         first.close()
         again.close()
         state["byte"] = b"B"
@@ -683,6 +686,7 @@ def test_an_unversioned_source_is_said_wherever_its_bytes_go(tmp_path, monkeypat
 
     from cdexp import files
 
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED", raising=False)       # the default, as an examiner meets it
     httpd = _source({}, {"byte": b"\0"})
     url = f"http://127.0.0.1:{httpd.server_port}/image"
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
@@ -692,8 +696,8 @@ def test_an_unversioned_source_is_said_wherever_its_bytes_go(tmp_path, monkeypat
         said = capsys.readouterr()
         assert "version:  http://127.0.0.1" in said.out and "unversioned: the server gives no ETag" in said.out
         assert "warning: the source http://127.0.0.1" in said.err
-        assert "this session's cache is not used again" in said.err
-        assert blob.not_pinned_lines()[0].endswith(blob.VERSION_SAID[blob.UNVERSIONED])
+        assert "every read asks the source again" in said.err and "given again" not in said.err
+        assert blob.not_pinned_lines()[0].endswith(blob.said(blob.UNVERSIONED, False))
         # an export's manifest row, and an output's provenance
         handle, write_row = files.open_manifest(tmp_path / "cdexp-manifest.csv")
         write_row(["disk", "0", "/a.txt", 1, "", "", "", False, "", "", "", "", "", "out/a.txt", "", "cp", "kept"])
@@ -715,10 +719,11 @@ def test_an_unversioned_source_is_said_wherever_its_bytes_go(tmp_path, monkeypat
         httpd.server_close()
 
 
-def test_a_sessions_cache_is_emptied_even_with_its_disk_still_open(tmp_path):
+def test_a_sessions_cache_is_emptied_even_with_its_disk_still_open(tmp_path, monkeypatch):
     """The Windows x64 run of the fix: a disk still open holds its page file open, and Windows deletes no open file,
     so a session that ended with a disk open left its pages in the cache. The session's open stores are closed
-    first; the disk then reads from the source."""
+    first; the disk then reads from the source. (A source read with reuse: without it no pages are kept at all.)"""
+    monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "1")
     state = {"byte": b"A"}
     httpd = _source({}, state)
     try:
@@ -735,3 +740,143 @@ def test_a_sessions_cache_is_emptied_even_with_its_disk_still_open(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# -- the default: bytes of such a source are never given twice (the review's verdict on the first form of F2) ------
+
+@pytest.mark.parametrize("headers", [{}, {"ETag": 'W/"v1"'}, {"Last-Modified": "Fri, 02 Jan 2026 14:42:23 GMT"}],
+                         ids=["unversioned", "weak-etag", "modified-time"])
+def test_a_source_not_strongly_versioned_is_asked_at_every_read(tmp_path, monkeypatch, headers):
+    """The review's own reproduction passed against the first form of this fix: within one process, a page read
+    before the source changed was given again after. Now nothing read is kept, in memory or on disk, unless the
+    examiner chose reuse. Four cases: a change during one open; the same process opening it again; a later process;
+    and a validator the server leaves unchanged over changed bytes (the weak ETag and the modified time here stay
+    as they were while the bytes change)."""
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED", raising=False)
+    blob.NOT_PINNED.clear()                                 # what earlier tests opened
+    state = {"byte": b"A"}
+    httpd = _source(headers, state)
+    try:
+        disk = _open(httpd, tmp_path)
+        assert disk.version != blob.STRONG and disk.reuse is False
+        assert disk.read(4) == b"AAAA"
+        asked = len(state["asked"])
+        disk.seek(0)
+        assert disk.read(4) == b"AAAA" and len(state["asked"]) == asked + 1      # asked again, not remembered
+        state["byte"] = b"B"                                # the source changes while the disk is open
+        disk.seek(0)
+        assert disk.read(4) == b"BBBB"
+        assert disk.pread(8, PAGE - 4) == b"BBBBBBBB" and disk.get_page(1) == b"B" * PAGE
+        again = _open(httpd, tmp_path)                      # the same process opens it again
+        assert again.read(4) == b"BBBB"
+        state["byte"] = b"C"
+        assert again.pread(4, 0) == b"CCCC" and disk.pread(4, 0) == b"CCCC"
+        # nothing was kept: no page in memory, no page file, no cache hit, and nothing is fetched ahead
+        assert not disk._memory and disk.store is None and disk.stats.cache_hits == 0
+        assert disk.prefetch_ranges([(0, 2 * PAGE)]) == 0 and not disk.has_page(0)
+        assert not (disk.cache_path / "chunks.bin").exists()
+        record = json.loads((disk.cache_path / "source.json").read_text())
+        assert record["reads_reused"] is False
+        assert (disk.cache_path / "audit.jsonl").exists()   # what was asked of the source is still recorded
+        disk.close()
+        again.close()
+        monkeypatch.setattr(blob, "SESSION", "a-later-session")
+        state["byte"] = b"D"
+        later = _open(httpd, tmp_path)                      # a later process
+        assert later.read(4) == b"DDDD"
+        later.close()
+        assert blob.not_pinned_lines()[0].endswith(
+            "every read asks the source again, so what is read is the source as it was at that read, and two reads "
+            "may be of different versions")
+    finally:
+        blob.NOT_PINNED.clear()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_read_longer_than_one_request_is_asked_in_parts_and_a_short_answer_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED", raising=False)
+    state = {"byte": b"A"}
+    httpd = _source({}, state)
+    try:
+        disk = _open(httpd, tmp_path)
+        disk.max_run = 1                                    # one page a request
+        asked = len(state.get("asked", []))
+        assert disk.pread(2 * PAGE, 0) == b"A" * (2 * PAGE) and len(state["asked"]) == asked + 2
+        assert disk.pread(10, 2 * PAGE - 4) == b"AAAA"      # clipped at the end, as any read
+        monkeypatch.setattr(disk, "_request", lambda method, span: type("Answer", (), {"content": b"AA"}))
+        with pytest.raises(OSError, match="short read at 0: 2 of 4 bytes"):
+            disk.pread(4, 0)
+        disk.close()
+    finally:
+        blob.NOT_PINNED.clear()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_reuse_is_the_examiners_choice_and_is_said(tmp_path, monkeypatch, capsys):
+    """Off unless chosen. The environment decides first (1 or 0, --reuse-unversioned sets 1), then the setting the
+    GUI's Settings writes; a settings file that cannot be read leaves it off. A source read with reuse says so
+    wherever its bytes go. A strongly versioned source is not touched by any of it."""
+    from cdexp.gui import settings
+
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED", raising=False)
+    assert settings.DEFAULTS["reuse_unversioned_reads"] is False and blob.reuse_unversioned() is False
+    settings.save({"reuse_unversioned_reads": True})
+    assert blob.reuse_unversioned() is True
+    monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "0")
+    assert blob.reuse_unversioned() is False                # the environment over the setting, for one command
+    monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "yes")    # not 1 or 0: not a choice, so the setting
+    assert blob.reuse_unversioned() is True
+    settings.path().write_text("{not json", encoding="utf-8")
+    assert blob.reuse_unversioned() is False
+    settings.path().write_text('{"reuse_unversioned_reads": "true"}', encoding="utf-8")
+    assert blob.reuse_unversioned() is False                # not a boolean: not a choice
+    with pytest.raises(ValueError):
+        settings.save({"reuse_unversioned_reads": "yes"})
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED")
+
+    assert cli.build_parser().parse_args(["--reuse-unversioned", "info", "d"]).reuse_unversioned is True
+    assert cli.build_parser().parse_args(["info", "d"]).reuse_unversioned is False
+    state = {"byte": b"\0"}
+    httpd = _source({}, state)
+    strong = _source({"ETag": '"v1"'}, {"byte": b"A"})
+    try:
+        cli.main(["--reuse-unversioned", "info", f"http://127.0.0.1:{httpd.server_port}/image"])
+        said = capsys.readouterr()
+        assert os.environ.get("CDEXP_REUSE_UNVERSIONED") == "1"
+        for text in (said.out, said.err):
+            assert "bytes read earlier in this session are given again without asking the source (the examiner's " \
+                   "setting), so a change after the first read is not seen" in text
+            assert "every read asks the source again" not in text
+        os.environ.pop("CDEXP_REUSE_UNVERSIONED", None)
+        kept = _open(strong, tmp_path)                      # strongly versioned: kept whatever the choice
+        assert kept.reuse is True and kept.read(4) == b"AAAA" and kept.store is not None
+        requests = kept.stats.requests
+        kept.seek(0)
+        assert kept.read(4) == b"AAAA" and kept.stats.requests == requests    # from its cache: not asked again
+        kept.close()
+    finally:
+        os.environ.pop("CDEXP_REUSE_UNVERSIONED", None)
+        blob.NOT_PINNED.clear()
+        for server in (httpd, strong):
+            server.shutdown()
+            server.close() if False else server.server_close()
+
+
+def test_the_guis_disk_details_say_how_such_a_source_was_read():
+    from cdexp.gui import state
+
+    url = "http://127.0.0.1:9/image"
+    blob.NOT_PINNED.clear()
+    try:
+        assert state._not_pinned(url) == []
+        blob.NOT_PINNED[blob.where(url)] = (blob.UNVERSIONED, False)
+        assert state._not_pinned(url) == [f"{blob.where(url)}: {blob.said(blob.UNVERSIONED, False)}"]
+        assert "every read asks the source again" in state._not_pinned(url)[0]
+        blob.NOT_PINNED[blob.where(url)] = (blob.WEAK, True)
+        line = state._not_pinned(url)[0]
+        assert "weakly versioned" in line and "given again without asking the source" in line
+        assert blob.said(blob.STRONG, True) == blob.VERSION_SAID[blob.STRONG]
+    finally:
+        blob.NOT_PINNED.clear()

@@ -2,7 +2,13 @@
 the defaults below and a setting an examiner changed stays changed across runs.
 
 confirm_known_bad (on by default): ask before downloading a file a finished hash-set job matched to a known-bad
-set, and mark such files in the folder view. Off, they download as any other file does, still marked."""
+set, and mark such files in the folder view. Off, they download as any other file does, still marked.
+
+reuse_unversioned_reads (off by default): for a web source with no strong version marker, give bytes already read
+in this session again without asking the source. Off, every read asks the source, which is slow but never gives a
+page from before a change. On, browsing is fast, and a change to the source after the first read is not seen. It
+applies to a disk when it is opened, in the GUI and in the commands (blob.reuse_unversioned; the owner's decision
+of 2026-12-04: the examiner's choice)."""
 
 from __future__ import annotations
 
@@ -12,7 +18,7 @@ from pathlib import Path
 
 from .. import cli, private
 
-DEFAULTS = {"confirm_known_bad": True}
+DEFAULTS = {"confirm_known_bad": True, "reuse_unversioned_reads": False}
 
 
 def path() -> Path:

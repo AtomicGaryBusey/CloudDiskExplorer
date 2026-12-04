@@ -6747,6 +6747,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         help="refuse a web source that gives no strong version marker (a strong ETag), whose bytes "
                              "cannot be tied to one version; the same as CDEXP_STRICT_SOURCE=1 (before the command: "
                              "cdexp --strict-source info DISK)")
+    parser.add_argument("--reuse-unversioned", action="store_true",
+                        help="for a web source that gives no strong version marker, give bytes already read in this "
+                             "run again without asking the source: fast, but a change to the source after the first "
+                             "read is not seen. Without it every read asks the source. The same as "
+                             "CDEXP_REUSE_UNVERSIONED=1, and as the GUI's setting (CDEXP_REUSE_UNVERSIONED=0 turns "
+                             "the setting off for one command)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def disk_command(name, func, help, volume=True):
@@ -8054,6 +8060,8 @@ def main(argv=None, prog: str = "cdexp"):
     blob.NOT_PINNED.clear()
     if getattr(args, "strict_source", False):
         os.environ["CDEXP_STRICT_SOURCE"] = "1"
+    if getattr(args, "reuse_unversioned", False):
+        os.environ["CDEXP_REUSE_UNVERSIONED"] = "1"
     from . import case
 
     files.EXPORTED.clear()

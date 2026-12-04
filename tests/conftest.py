@@ -99,6 +99,10 @@ def _own_folders(tmp_path_factory):
     own.setattr(cli, "CACHE", home / "cache")
     own.setenv("CDEXP_CONFIG", str(home / "config"))
     own.setenv("CDEXP_CACHE", str(home / "cache"))
+    # The suite's stand-in web servers give no ETag, and most tests that use one are about something else (retries,
+    # read-ahead, a copy's errors) and need the reader's pages kept. So the tests read such sources with reuse, which
+    # an examiner has to choose; the tests of the default take this away (test_secreview_cloud.py).
+    own.setenv("CDEXP_REUSE_UNVERSIONED", "1")
     yield
     own.undo()
 

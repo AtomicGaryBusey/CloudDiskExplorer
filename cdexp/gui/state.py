@@ -400,12 +400,12 @@ def _streams(row) -> dict:
 def _not_pinned(source: str) -> list[str]:
     """What to say of this disk's source where it has no strong version marker (blob.NOT_PINNED, as opened by this
     server): shown with the disk's details, so the GUI and its API's clients see it."""
-    from ..blob import NOT_PINNED, VERSION_SAID, where
+    from ..blob import NOT_PINNED, said, where
 
     out = []
     for part in str(source).split("+"):
         if part.startswith(("http://", "https://")) and where(part) in NOT_PINNED:
-            out.append(f"{where(part)}: {VERSION_SAID[NOT_PINNED[where(part)]]}")
+            out.append(f"{where(part)}: {said(*NOT_PINNED[where(part)])}")
     return out
 
 

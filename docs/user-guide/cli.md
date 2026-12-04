@@ -6540,6 +6540,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
 | `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
+| `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 | `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
@@ -6622,14 +6623,29 @@ and most web servers give (NIST's servers among them). A source that gives none 
 | A weak ETag (`W/"..."`), or a modified time only | weakly versioned | Each answer's ETag is compared with the first, and the modified time is sent back as `If-Unmodified-Since` and compared: a change the server reports stops the read. A change it does not report is not seen |
 | Neither | unversioned | Nothing shows whether the source changed between reads |
 
-For a weakly versioned or unversioned source, the cache belongs to the session that made it (one command, or one
-run of the GUI): its pages, and the index built from them, are removed when that session ends, so a later session
-reads the source again and never an earlier session's bytes. The record of what was asked stays (`audit.jsonl`,
-`source.json`, whose `version` says `weak` or `unversioned`). The source is said to be so wherever its bytes go:
+**How such a source is read is the examiner's choice.** Reading evidence live across a network from a server that
+does not version it is unusual practice, and cdexp cannot make it one coherent image:
+
+| Choice | What happens | Cost |
+|---|---|---|
+| Not reused (the default) | Every read asks the source again. No page is kept in memory or on disk | Slow: each read is a request. A read never returns bytes from before a change, but two reads may be of different versions |
+| Reused | Bytes read earlier in the session are given again without asking | Fast. A change to the source after the first read is not seen |
+
+Reuse is chosen in the GUI's Settings ("Reuse bytes already read from a web source that has no strong version
+marker"), which the commands read too, or for one command with `cdexp --reuse-unversioned COMMAND ...`, or with
+`CDEXP_REUSE_UNVERSIONED=1` (`0` turns the setting off for one command). It applies to a disk when it is opened.
+
+What belongs to the session that made it (one command, or one run of the GUI) is removed when the session ends:
+the index, and with reuse the pages. A later session reads the source again and never an earlier session's bytes.
+The record of what was asked stays (`audit.jsonl`, and `source.json`, whose `version` says `weak` or
+`unversioned` and whose `reads_reused` says which choice was in force). The source is said to be so, with how it
+was read, wherever its bytes go:
 a `version:` line in `info`, a warning as each command's last message, the `notes` of each row an export writes
 to its manifest, `sources_not_strongly_versioned` in an output's provenance file, and a `source version` line in
 the GUI's disk details. `cdexp --strict-source COMMAND ...` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source
-instead. What this does not do: it cannot show that an unversioned source stayed the same during one session.
+instead. What this does not do: it cannot show that such a source stayed the same during one session. An index
+is what the source held when it was indexed, and a file system's own structures, once read, stay in memory while
+its volume is open, whichever choice is in force.
 
 Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
 and hold only indexes. Local split sets are named by each part's absolute path, size, modification time

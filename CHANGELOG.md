@@ -38,8 +38,10 @@
 - The GUI's server closes a connection whose request headers do not arrive within 10 seconds, and serves at most
   64 connections at once.
 - A web source that gives no strong ETag is marked weakly versioned or unversioned wherever its bytes go (`info`,
-  warnings, manifests, provenance, the GUI); its cache lasts one session; a weak ETag or modified time that changes
-  stops the read; `--strict-source` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source.
+  warnings, manifests, provenance, the GUI); every read asks the source again, with nothing kept, unless the
+  examiner chooses reuse within a session (the GUI's Settings, `--reuse-unversioned`, `CDEXP_REUSE_UNVERSIONED=1`);
+  a weak ETag or modified time that changes stops the read; `--strict-source` (or `CDEXP_STRICT_SOURCE=1`) refuses
+  such a source.
 - `persistence`: a background items store's fields are shown within bounds (65,536 characters a field, 8 MiB a
   store); a field cut short says so and a note names the file. Every record is still given, with at least 256
   characters of each text field, and the stores after it are still read.

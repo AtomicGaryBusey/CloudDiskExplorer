@@ -312,19 +312,48 @@ STRONG, WEAK, UNVERSIONED = "strong", "weak", "unversioned"
 VERSION_SAID = {
     STRONG: "a strong ETag ties every read to one version",
     WEAK: "weakly versioned: the server gives a weak ETag or a modified time only, so a change is noticed where "
-          "the server reports one, not proved absent; this session's cache is not used again",
+          "the server reports one, not proved absent",
     UNVERSIONED: "unversioned: the server gives no ETag and no modified time, so nothing shows whether the source "
-                 "changed between reads; this session's cache is not used again",
+                 "changed between reads",
 }
+# What is said after it, by whether bytes already read are given again (reuse_unversioned)
+READS_SAID = {
+    False: "every read asks the source again, so what is read is the source as it was at that read, and two reads "
+           "may be of different versions",
+    True: "bytes read earlier in this session are given again without asking the source (the examiner's setting), "
+          "so a change after the first read is not seen; this session's cache is not used again",
+}
+REUSE_SETTING = "reuse_unversioned_reads"
 
 
-NOT_PINNED: dict = {}              # source (as shown, credentials removed) -> WEAK or UNVERSIONED, as opened here
+def reuse_unversioned() -> bool:
+    """Whether the bytes of a source that is not strongly versioned, once read, are given again in the same session
+    without asking the source: the examiner's choice (the owner's decision, 2026-12-04). Off unless chosen:
+    CDEXP_REUSE_UNVERSIONED=1 or 0 (--reuse-unversioned sets 1), else the setting reuse_unversioned_reads of the
+    GUI's Settings, which the commands read too. A settings file that cannot be read leaves it off."""
+    chosen = os.environ.get("CDEXP_REUSE_UNVERSIONED", "")
+    if chosen in ("0", "1"):
+        return chosen == "1"
+    try:
+        from .gui import settings
+
+        return settings.load().get(REUSE_SETTING) is True
+    except Exception:
+        return False
+
+
+NOT_PINNED: dict = {}              # source (as shown, credentials removed) -> (WEAK or UNVERSIONED, reads reused)
+
+
+def said(version: str, reuse: bool) -> str:
+    """What is said of a source of this version class, read with or without reuse."""
+    return VERSION_SAID[version] if version == STRONG else f"{VERSION_SAID[version]}; {READS_SAID[bool(reuse)]}"
 
 
 def not_pinned_lines() -> list[str]:
     """One line for each source this process opened that is not strongly versioned, for every place its bytes go:
     a command's last messages, `info`, an export's manifest, an output's provenance, the GUI's disk details."""
-    return [f"{source}: {VERSION_SAID[version]}" for source, version in sorted(NOT_PINNED.items())]
+    return [f"{source}: {said(version, reuse)}" for source, (version, reuse) in sorted(NOT_PINNED.items())]
 
 
 SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
@@ -533,6 +562,7 @@ class RemoteDisk(io.RawIOBase):
         self.weak_validator = None    # a weak ETag the HEAD gave: each GET's is compared with it
         self.unmodified_since = None  # the HEAD's Last-Modified, sent as If-Unmodified-Since without a strong ETag
         self.version = STRONG         # how far the source's version is pinned: STRONG, WEAK or UNVERSIONED
+        self.reuse = True             # whether bytes read are kept and given again (False: every read asks again)
         self.page = page
         self.readahead_pages = max(1, readahead // page)
         self.max_run = max(1, max_request // page)
@@ -593,12 +623,15 @@ class RemoteDisk(io.RawIOBase):
             if self.last_modified:
                 self.unmodified_since = self.last_modified
             self.version = WEAK if (self.weak_validator or self.unmodified_since) else UNVERSIONED
-            NOT_PINNED[where(url)] = self.version
             if strict_source():
-                NOT_PINNED.pop(where(url), None)
                 raise _remote_error(f"{SOURCE} gives no strong version marker (a strong ETag), so its bytes cannot "
                                     f"be tied to one version ({VERSION_SAID[self.version]}); refused under "
                                     f"--strict-source", where(url))
+            # Bytes once read are not given again unless the examiner chose that: a page kept in memory or on disk
+            # is the source as it was, and nothing says it still is (the security review's verdict on the first
+            # form of this, which kept them for the session)
+            self.reuse = reuse_unversioned()
+            NOT_PINNED[where(url)] = (self.version, self.reuse)
 
         # The cache is named after what is read. `cache_key` names it when the URL does not stay the same
         # (a GCP reader VM reached through a tunnel on a different local port each time). Query parameters that
@@ -620,9 +653,10 @@ class RemoteDisk(io.RawIOBase):
                 meta.write_text(json.dumps({
                     "url": redact(url), "size": self.size, "etag": self.etag,
                     "last_modified": self.last_modified, "blob_type": self.blob_type,
-                    "version": self.version,
+                    "version": self.version, "reads_reused": self.reuse,
                 }, indent=2), encoding="utf-8")
-            self.store = PageStore(directory, self.size, page)
+            if self.reuse:
+                self.store = PageStore(directory, self.size, page)
             self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
             from . import build
 
@@ -887,7 +921,7 @@ class RemoteDisk(io.RawIOBase):
         return page in self._memory or (self.store is not None and self.store.has(page))
 
     def has_page(self, page: int) -> bool:
-        return self._cached(page) or self._is_unwritten(page)
+        return self.reuse and (self._cached(page) or self._is_unwritten(page))
 
     def _remember(self, page: int, data: bytes) -> None:
         with self._memory_lock:
@@ -917,6 +951,20 @@ class RemoteDisk(io.RawIOBase):
         for i in range(count):
             self._remember(first + i, data[i * self.page : (i + 1) * self.page])
 
+    def _ask(self, offset: int, n: int) -> bytes:
+        """`n` bytes at `offset` straight from the source, kept nowhere: how a source that is not strongly versioned
+        is read unless the examiner chose reuse. In requests of at most the largest run."""
+        out, most = bytearray(), self.max_run * self.page
+        while n > 0:
+            length = min(n, most)
+            data = self._request("GET", (offset, offset + length - 1)).content
+            if len(data) != length:
+                raise OSError(f"short read at {offset}: {len(data)} of {length} bytes")
+            out += data
+            offset += length
+            n -= length
+        return bytes(out)
+
     def _release(self, pages, mine: dict) -> None:
         """Wake the readers waiting on pages this call claimed (fetched, or given up on: they then try again). Only
         this call's own events: a page released early can be claimed again by another reader."""
@@ -930,6 +978,8 @@ class RemoteDisk(io.RawIOBase):
 
     def _ensure(self, pages, parallel: bool = False, progress=None) -> int:
         """Make sure every page in `pages` is cached. Returns the number of pages downloaded."""
+        if not self.reuse:
+            return 0                    # nothing is kept, so nothing is fetched ahead: each read asks for its own
         claimed, waiting, mine = [], [], {}
         with self._inflight_lock:
             for page in sorted(set(pages)):
@@ -974,6 +1024,8 @@ class RemoteDisk(io.RawIOBase):
 
     def get_page(self, page: int) -> bytes:
         """Return one page, from memory, the disk cache, the page map, or the network."""
+        if not self.reuse:
+            return self._ask(page * self.page, self._page_length(page))
         for _ in range(3):
             with self._memory_lock:
                 data = self._memory.get(page)
@@ -1054,6 +1106,8 @@ class RemoteDisk(io.RawIOBase):
         """`n` bytes at `offset`, without the file's position, from any thread (as os.pread): get_page is
         thread-safe, so readers of different ranges never wait on each other's requests."""
         n = max(0, min(n, self.size - offset))
+        if not self.reuse:
+            return self._ask(offset, n)
         out = bytearray()
         while n:
             page, inside = divmod(offset, self.page)

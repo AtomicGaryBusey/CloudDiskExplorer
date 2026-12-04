@@ -71,6 +71,24 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
               On in a fresh install. Such files are marked known-bad in the folder view either way. Kept in Cloud
               Disk Explorer&apos;s configuration folder (gui/settings.json); with a case open, a change is recorded.
             </span>
+            <Switch
+              checked={settings?.reuse_unversioned_reads ?? false}
+              disabled={!settings}
+              onChange={(_, d) => change({ reuse_unversioned_reads: d.checked })}
+              label="Reuse bytes already read from a web source that has no strong version marker"
+            />
+            <span style={{ color: "var(--colorNeutralForeground3)" }}>
+              Off in a fresh install. This is for a disk opened from a web address whose server gives no strong ETag,
+              so nothing proves the source stayed the same between reads. Off, every read asks the source again:
+              slow, but never bytes from before a change. On, bytes read earlier in the session are shown again
+              without asking: fast, but a change to the source after the first read is not seen.{" "}
+              <strong>
+                Warning: on or off, such a source cannot be tied to one version, and its disk details, exports and
+                provenance records say so.
+              </strong>{" "}
+              Applies to disks opened after the change, and to the cdexp commands. Azure, AWS and Google Cloud
+              sources, and web servers that give a strong ETag, are not affected.
+            </span>
           </DialogContent>
           <DialogActions>
             <Button appearance="primary" onClick={onClose}>

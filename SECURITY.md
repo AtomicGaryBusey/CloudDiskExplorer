@@ -288,10 +288,20 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - sends the ETag read by the first `HEAD` as `If-Match` with every range read (and with the reads of
   `preserve --sha256`), so a blob rewritten while it is read fails with HTTP 412 instead of being
   cached as a mix of two versions,
-- treats a source that gives no strong ETag as not tied to one version: its cache and index belong to one session
-  and are removed at its end, a weak ETag or a modified time is compared on every read, the source is marked
-  weakly versioned or unversioned in `info`, each command's messages, export manifests, provenance files and the
-  GUI, and `--strict-source` refuses it. An unversioned source that changes during one session is not detected,
+- treats a source that gives no strong ETag as not tied to one version:
+  - its bytes, once read, are not given again: every read asks the source, and no page is kept in memory or on
+    disk, so a read never returns bytes from before a change. The examiner can choose reuse within a session
+    instead (the GUI's Settings, `--reuse-unversioned`, `CDEXP_REUSE_UNVERSIONED=1`): fast, and a change after the
+    first read is then not seen,
+  - a weak ETag or a modified time is compared on every read,
+  - what belongs to the session (the index, and with reuse the pages) is removed at its end,
+  - the source is marked weakly versioned or unversioned, with how it was read, in `info`, each command's
+    messages, export manifests, provenance files and the GUI,
+  - `--strict-source` refuses it.
+
+  Either way two reads may be of different versions: such a source is never one coherent image. An index built
+  from it is what the source held when it was indexed, and a file system's own structures, once read, stay in
+  memory while its volume is open,
 - follows Get Page Ranges continuations (`NextMarker`), so a long list of written ranges is never cut
   short and the rest read as zeros; a continuation that makes no progress means "read everything",
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
