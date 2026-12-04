@@ -457,6 +457,27 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert any("not when the folder itself was opened" in n for n in result.notes)
 
 
+def test_a_file_that_is_not_a_shortcut_says_what_it_holds(tmp_path, monkeypatch):
+    """The MCP server's eval round r1205: "not a shortcut" alone left an agent to infer that a deleted .lnk had been
+    overwritten. The note now says what the bytes are, and for a deleted file that they may not be its own."""
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    contents = {f"{recent}/zeros.lnk": bytes(300), f"{recent}/empty.lnk": b"",
+                f"{recent}/png.lnk": b"\x89PNG\r\n\x1a\n" + bytes(64), f"{recent}/other.lnk": b"\x01\x02junk" * 8,
+                f"{recent}/gone.lnk": b"\x89PNG\r\n\x1a\n" + bytes(64), f"{recent}/good.lnk": make_lnk()}
+    session = _session(tmp_path, monkeypatch, contents)
+    session.index.db.execute("UPDATE entries SET deleted = 1 WHERE path LIKE '%/gone.lnk'")
+    result = ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None)
+    notes = {r["lnk"].rsplit("/", 1)[1]: r["note"] for r in result.rows}
+    assert notes["good.lnk"] is None
+    assert notes["zeros.lnk"] == "not read: not a shortcut (no MS-SHLLINK header); its 300 bytes are all zero"
+    assert notes["empty.lnk"].endswith("; the file is empty")
+    assert "; its bytes are " in notes["png.lnk"] and "PNG" in notes["png.lnk"] and "deleted" not in notes["png.lnk"]
+    assert notes["other.lnk"].endswith("are no type cdexp knows; they begin " + (b"\x01\x02junk" * 8)[:16].hex())
+    assert "PNG" in notes["gone.lnk"] and notes["gone.lnk"].endswith(
+        "a deleted file, whose space may have been used again since: these may not be the shortcut's own bytes")
+    assert result.summary["unreadable"] == 5
+
+
 def test_gui_kinds_and_features():
     from cdexp.gui import analysis, server
 

@@ -7018,6 +7018,24 @@ LNK_ANYWHERE = re.compile(r"(?i).*\.lnk$", re.S)
 LNK_FOLDERS_SHOWN = 20         # folders named in the note on the shortcuts the default leaves out
 
 
+def _what_the_bytes_are(data: bytes, deleted: bool) -> str:
+    """What a file that is not what its name says holds instead, for a note: empty, all zeros, a known type, or
+    its first bytes; and for a deleted file, that its space may have been used again (the MCP server's eval round
+    r1205: "not a shortcut", with no type, left the agent to infer that the deleted file had been overwritten)."""
+    from . import filetype
+
+    if not data:
+        what = "the file is empty"
+    elif not any(data):
+        what = f"its {len(data)} bytes are all zero"
+    else:
+        found = filetype.identify(lambda offset, length: data[offset:offset + length], len(data))
+        what = (f"its bytes are {found['type']}" if found else
+                f"its {len(data)} bytes are no type cdexp knows; they begin {data[:16].hex()}")
+    return what + ("; a deleted file, whose space may have been used again since: these may not be the "
+                   "shortcut's own bytes" if deleted else "")
+
+
 def run_lnk(session, opts, log) -> Result:
     """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with --all every .lnk on the
     volume, or with neither every .lnk in the users' Recent folders (Windows' and Office's; XP's too), Desktops and
@@ -7043,11 +7061,15 @@ def run_lnk(session, opts, log) -> Result:
 
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
+            data = None
             try:
-                link = shortcuts.parse_lnk(_read_capped(session, row, shortcuts.MAX_LNK))
+                data = _read_capped(session, row, shortcuts.MAX_LNK)
+                link = shortcuts.parse_lnk(data)
                 note = "; ".join(link.problems) or None
             except Exception as exc:
                 link, note = None, f"not read: {str(exc)[:200]}"
+                if data is not None:
+                    note += "; " + _what_the_bytes_are(data, bool(row["deleted"]))
                 problems.append(f"{cli._printable(path)}: {cli._printable(note)}")
             yield {"lnk": path, "user": shortcuts.user_of(path), "deleted": bool(row["deleted"]),
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),

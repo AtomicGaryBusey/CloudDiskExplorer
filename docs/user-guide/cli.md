@@ -3696,7 +3696,9 @@ not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized 
 shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
 `droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
 `id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`) and `note` (what is
-damaged). Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
+damaged). A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
+(as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
+the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
 
 The header and string data are read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
 (with its Unicode fields), the extra data blocks and the shell items are read by cdexp, which keeps reading a damaged or

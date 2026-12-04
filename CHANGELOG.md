@@ -38,6 +38,8 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- `lnk`: a `.lnk` file that is not a shortcut says what its bytes are instead (empty, zeros, a known type, or how
+  they begin), and a deleted one that they may not be its own.
 - `reg` under a `JavaSoft\Prefs` key: `java_name` and `java_data`, a Java program's preference names and text values
   as it gave them (the hive stores an upper-case letter as `/` and the letter).
 - Named stable builds (docs/stable-builds.md): a build both tier-1 platforms (macOS, Windows x64) passed whole, and

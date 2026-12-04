@@ -560,7 +560,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   per-store summary; a mIRC parser; a Sent copy's missing attachment in a column. 10. Windows: Java Prefs'
   escaped names decoded (done 2026-12-04: java_name and java_data, by OpenJDK's WindowsPreferences); PSReadLine lines tied to run times; exif altitude 0 as no GPS (done 2026-12-03: kept, as the file has it, with a note that it has no position); usb volume names, LNK
   serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read
-  "no delete record"; lnk "not a shortcut" with no type; jump list duplicates; programs installed and removed
+  "no delete record"; lnk "not a shortcut" with no type (done 2026-12-04: the note says what the bytes are, and for a deleted file that they may not be its own); jump list duplicates; programs installed and removed
   between the shadow copy and the image. 12. well-known shell CLSIDs and a MAC vendor lookup. 13. pcap: the
   names the summary counts as rows (done 2026-12-03: they were rows already; summary.rows_by_kind and a note say which).
 - **The MCP server's eval round r1204 (2026-12-03, 18 runs, MCP 85bae39 on cdexp d5e4b5e4; asked 98.1%, 0 leaks, 0
