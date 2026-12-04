@@ -513,6 +513,14 @@ class Sweep:
         page.wait_for_timeout(2500)
         self.shot(page, "apfs-unlocked")
         self.record("apfs-unlock", "the volume unlocks and opens", page.get_by_text("unlocked with the saved password").count() > 0)
+        # The saved password outlives the page: checked here, in each sweep (it was checked only when a second
+        # window size's run found the first one's state; each size is a sweep of its own since ci.py runs them at once)
+        page.goto(self.url)
+        page.wait_for_timeout(1500)
+        self.open_disk(page, "mac")
+        self.shot(page, "apfs-still-unlocked")
+        self.record("apfs-unlock", "the volume stays unlocked with the saved password",
+                    page.get_by_text("unlocked with the saved password").count() > 0)
 
     def step_mac_xattrs(self, page):
         self.open_volume(page, "mac-xattrs")
