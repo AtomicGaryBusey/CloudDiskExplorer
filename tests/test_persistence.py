@@ -512,8 +512,11 @@ def test_a_store_naming_the_same_values_many_times_over_is_cut_and_says_so(depth
     assert time.perf_counter() - started < 5
     cut = P.CUT.format(limit=P.MAX_FIELD_TEXT)
     assert record["name"].endswith(cut) and len(record["name"]) == P.MAX_FIELD_TEXT + len(cut)
-    assert record["name"].startswith("x, x, x")
-    assert notes == [f"2 field(s) cut: each is given to {P.MAX_FIELD_TEXT} characters at most, and the file's fields "
+    if depth <= P.MAX_ARCHIVE_DEPTH - 4:
+        assert record["name"].startswith("x, x, x") and len(notes) == 1
+    else:                                   # past the depth bound as well: what is cut says so, and both are noted
+        assert record["name"].startswith(f"{P.CUT_DEEP}, {P.CUT_DEEP}") and "nested deeper than" in notes[0]
+    assert notes[-1:] == [f"2 field(s) cut: each is given to {P.MAX_FIELD_TEXT} characters at most, and the file's fields "
                      f"to {P.MAX_FILE_TEXT} in all (a crafted or damaged store names the same values many times over)"]
 
 
@@ -737,3 +740,60 @@ def test_empty_arguments_count_against_the_files_budget():
     assert len(records) == P.MAX_BTM_RECORDS and records[0]["arguments"].startswith("'' '' ''")
     assert sum(len(r["arguments"]) for r in records) < P.MAX_FILE_TEXT * 2 and records[-1]["arguments"] == \
         "<and 1000 more>"
+
+
+@pytest.mark.parametrize("depth", [70, 1000, 5000])
+def test_a_field_nested_too_deep_is_cut_and_the_record_after_it_is_given(depth):
+    """The security review's verification of the first fix: a first record whose name is a chain of 1,000 references
+    made the decoder raise, and the whole store, its second record with it, was reported as not read. The value past
+    MAX_ARCHIVE_DEPTH is cut alone, with a note; the record's other fields and the record after it are given."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]}, {"name": U(5), "type": 2},
+               {"name": U(6 + depth), "identifier": U(7 + depth), "type": 8}]
+    for i in range(depth):
+        objects.append({"NS.objects": [U(6 + i)]})
+    objects += ["x", "later benign", "org.example.later"]
+    notes: list = []
+    first, later = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}},
+                                                fmt=plistlib.FMT_BINARY), notes)
+    assert first["name"] == P.CUT_DEEP and first["type"] == 2
+    assert (later["name"], later["identifier"], later["type"]) == ("later benign", "org.example.later", 8)
+    assert notes == [f"1 value(s) cut: nested deeper than {P.MAX_ARCHIVE_DEPTH} references, which no store macOS "
+                     f"wrote is (crafted or damaged); the fields and records around them are given"]
+
+
+def test_nesting_within_the_bound_is_whole_and_a_cycle_is_not_called_deep():
+    U = plistlib.UID
+    depth = P.MAX_ARCHIVE_DEPTH - 6                       # the root, records, record and its name come first
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]}, {"name": U(5)}, {"name": U(4), "type": 8}]
+    for i in range(depth):
+        objects.append({"NS.objects": [U(6 + i)]})
+    objects.append("x")
+    notes: list = []
+    first, looped = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}},
+                                                 fmt=plistlib.FMT_BINARY), notes)
+    assert first["name"] == "x" and notes == []           # nothing cut: within the bound
+    assert looped["name"] is None and looped["type"] == 8  # a record naming itself: no value, and no "deep" note
+    assert P.MAX_ARCHIVE_DEPTH == 64
+
+
+def test_a_store_cut_for_depth_is_noted_and_its_other_records_listed(tmp_path, monkeypatch):
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]}, {"name": U(5), "type": 2},
+               {"name": U(1006), "identifier": U(1007), "type": 0x10008, "url": U(1008)}]
+    objects += [{"NS.objects": [U(6 + i)]} for i in range(1000)]
+    objects += ["x", "later benign", "16.org.example.later",
+                {"NS.relative": U(1009), "NS.base": U(0)}, "file:///Library/LaunchAgents/org.example.later.plist"]
+    btm = "/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18-"
+    contents = {btm + USER + ".btm": plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}},
+                                                    fmt=plistlib.FMT_BINARY),
+                "/private/var/db/dslocal/nodes/Default/users/anone.moose.plist": plistlib.dumps(
+                    {"name": ["anone.moose"], "uid": ["501"], "generateduid": [USER]})}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    result = ops.run_persistence(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert any(r["label"] == "16.org.example.later" for r in rows)          # the record after the deep one
+    said = "\n".join(result.notes)
+    assert f"{USER}.btm: 1 value(s) cut: nested deeper than 64 references" in said and "not read" not in said

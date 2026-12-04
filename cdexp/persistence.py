@@ -60,6 +60,8 @@ MIN_FIELD_TEXT = 256           # characters every field is given even when the f
 MAX_BTM_RECORDS = 10_000       # records of one store given (macOS writes a few hundred); more are counted in a note
 MAX_LISTED = 1000              # program arguments, and items, of one record given; more are counted
 CUT_URL = "[cut: its URL references join into more than 1 MiB of text]"
+MAX_ARCHIVE_DEPTH = 64         # references followed one inside another (macOS's stores nest a handful deep)
+CUT_DEEP = "[cut: nested deeper than 64 references]"
 MAX_ARCHIVE_TEXT = 1 << 20     # characters of the strings one keyed archive's references are joined into
 CUT = " [cut: more than {limit} characters; the rest is not shown]"
 
@@ -165,7 +167,7 @@ def overrides(raw: bytes) -> dict[str, bool]:
     return {k: v for k, v in p.items() if isinstance(k, str) and isinstance(v, bool)} if isinstance(p, dict) else {}
 
 
-def unarchive(raw: bytes, cut: list | None = None):
+def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
     """An NSKeyedArchiver plist's root object, its references resolved: dictionaries carry "$class"; arrays,
     dictionaries, dates (Cocoa seconds, as ("date", s)), UUIDs (text) and URLs (text) are made plain. Each object is
     resolved once; a reference back to an object being resolved is None."""
@@ -184,7 +186,15 @@ def unarchive(raw: bytes, cut: list | None = None):
         if n in done:
             return done[n]
         if n in busy or not 0 <= n < len(objects):
-            return None
+            return None                     # a reference back to an object being resolved (a cycle), or to none
+        if len(busy) >= MAX_ARCHIVE_DEPTH:
+            # A chain of references deeper than any store macOS writes: this value alone is cut, and said so, and
+            # the objects around it are still resolved (the security review's verification of the first fix: a
+            # field nested 1,000 deep raised RecursionError here, and the whole store, its other records with it,
+            # was reported as not read). Not kept in `done`: reached by a shorter way, the object is resolved.
+            if deep is not None:
+                deep.append(n)
+            return CUT_DEEP
         busy.add(n)
         value = resolve(objects[n])
         busy.discard(n)
@@ -334,7 +344,8 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
     not given. So a store's text is bounded: MAX_FILE_TEXT, and at most MAX_BTM_RECORDS records' minimums past it
     (11 text fields each)."""
     cut_urls: list = []
-    store = unarchive(raw, cut_urls)
+    cut_deep: list = []
+    store = unarchive(raw, cut_urls, cut_deep)
     if not isinstance(store, dict) or not isinstance(store.get("records"), list):
         raise ValueError("not a background items store (no BTMUserStore records)")
     out = []
@@ -379,6 +390,9 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
         notes.append(f"{left_out} more different record(s) NOT GIVEN: only the first {MAX_BTM_RECORDS} of a store "
                      f"are, and macOS writes a few hundred. Take this store as crafted or damaged, and read it with "
                      f"another tool as well")
+    if cut_deep and notes is not None:
+        notes.append(f"{len(cut_deep)} value(s) cut: nested deeper than {MAX_ARCHIVE_DEPTH} references, which no "
+                     f"store macOS wrote is (crafted or damaged); the fields and records around them are given")
     if cut_urls and notes is not None:
         notes.append(f"{len(cut_urls)} URL(s) not given: the store's URL references join into more than "
                      f"{MAX_ARCHIVE_TEXT} characters (crafted or damaged); the records' other fields are")

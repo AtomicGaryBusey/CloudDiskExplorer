@@ -2469,6 +2469,7 @@ it boots); on a Linux root, its cron jobs, systemd units, init scripts and the l
 
 A background items store's fields are shown within bounds: each field to 65,536 characters, a store's fields to
 8 MiB of text in all, and 1 MiB for the text its URL references join into (a URL past that is given as `[cut: ...]`).
+A value nested deeper than 64 references is given as `[cut: nested deeper than 64 references]`, alone.
 Every record is still given: its numbers and dates whole, and at least 256 characters of each text field, whatever
 the records before it hold. A field cut short ends `[cut: ...]`, a record's arguments and items past 1,000 are
 counted (or all of them, once the store's 8 MiB is spent), a record the store names again is given once and
