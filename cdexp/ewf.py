@@ -56,7 +56,30 @@ MEDIA_TYPES = {0x00: "removable media", 0x01: "fixed disk", 0x03: "optical disc"
                0x10: "physical memory (RAM)"}
 
 
-UNNAMED_MEDIA = "a value the EWF format's documentation does not name: written so by the acquiring tool"
+UNNAMED_MEDIA = ("a value the EWF format's documentation does not name: written so by the acquiring tool; whether "
+                 "the device was removable or fixed is not recorded here, and the header's model and serial number "
+                 "name the device")
+# the volume section's media flags (libewf's EWF format documentation, "Media flags")
+MEDIA_FLAGS = ((0x02, "a physical device", "a logical one (not a physical device)"),
+               (0x04, "FastBloc write blocker used", None), (0x08, "Tableau write blocker used", None))
+
+
+def media_flags(flags: int) -> str:
+    """The EnCase/FTK volume section's media flags in words, as recorded by the acquiring tool; any bit the
+    documentation does not name is given as a number (the MCP server's round r1205: with media type 0x11, nothing said
+    what the image was of)."""
+    said = []
+    for bit, on, off in MEDIA_FLAGS:
+        if flags & bit:
+            said.append(on)
+        elif off:
+            said.append(off)
+    if not flags & 0x0C:
+        said.append("no write blocker recorded")
+    other = flags & ~0x0F
+    if other:
+        said.append(f"flags {other:#x} not named by the format's documentation")
+    return "; ".join(said)
 
 
 def media_name(media_type: int) -> str:
@@ -313,6 +336,7 @@ class Media:
     flags: int
     compression: int
     guid: str | None
+    flags_recorded: bool = False      # EnCase/FTK's volume section, whose flags are libewf's "media flags"
 
     @property
     def chunk_size(self) -> int:
@@ -340,7 +364,8 @@ def _media(data: bytes, where: str) -> Media:
         raise EwfError(f"the {where} section is too small ({len(data)} bytes)")
     if per_sector not in (512, 1024, 2048, 4096) or not 1 <= per_chunk <= 32768:
         raise EwfError(f"the {where} section declares {per_chunk} sectors of {per_sector} bytes per chunk")
-    return Media(media_type, chunks, per_chunk, per_sector, sectors, flags, compression, guid)
+    return Media(media_type, chunks, per_chunk, per_sector, sectors, flags, compression, guid,
+                 flags_recorded=len(data) >= 1052)
 
 
 @dataclass

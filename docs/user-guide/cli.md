@@ -1308,6 +1308,7 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
   notes:            seized at the office
   acquired:         2026-10-15 09:12:30 UTC
   media:            fixed disk, 2880 sectors of 512 bytes
+  media flags:      a physical device; Tableau write blocker used
   segment files:    2
   set GUID:         6f1c2b3a-...
   stored MD5:       2977cd96072cf82fe994b925482c9bac
@@ -1317,7 +1318,8 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
 | Line | Meaning |
 |---|---|
 | `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. For an optical disc, `model`, `serial number` and `device label` are the drive it was read in, not the disc, and are named `reading drive's model`, `reading drive's serial number` and `reading drive's label` (the Data Leakage case's CD-R RM#3: an HL-DT-ST DVD+-RW GT80N). `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so; FTK Imager writes UTC there, and an image it wrote says so (see [EnCase images](#encase-images-e01)) |
-| `media` | The media type and its sectors |
+| `media` | The media type and its sectors. A value the EWF format's documentation does not name is given as a number and said to be one (the Data Leakage case's USB stick RM#2 records 0x11): whether that device was removable or fixed is then not recorded, and its `model` and `serial number` name it (a SanDisk Cruzer Fit) |
+| `media flags` | An EnCase or FTK Imager image's media flags, as the acquiring tool recorded them: a physical device or a logical one, and a FastBloc or Tableau write blocker used, or none recorded |
 | `segment files` | How many segment files were read |
 | `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
 | `stored MD5`, `stored SHA-1` | The hashes computed at acquisition, or `none`. `info` does not check them; [`check-image`](#check-image) does |

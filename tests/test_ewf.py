@@ -600,5 +600,12 @@ def test_a_media_type_the_format_does_not_name_is_said_to_be_one():
     from cdexp import ewf
 
     assert ewf.media_name(0x01) == "fixed disk" and ewf.media_name(0x03) == "optical disc"
-    assert ewf.media_name(0x11) == ("media type 0x11 (a value the EWF format's documentation does not name: written "
-                                    "so by the acquiring tool)")
+    assert ewf.media_name(0x11).startswith("media type 0x11 (a value the EWF format's documentation does not name: "
+                                           "written so by the acquiring tool; whether the device was removable or "
+                                           "fixed is not recorded here")
+    # r1205: the media flags beside it, as recorded (libewf's EWF format documentation)
+    assert ewf.media_flags(0x03) == "a physical device; no write blocker recorded"
+    assert ewf.media_flags(0x01) == "a logical one (not a physical device); no write blocker recorded"
+    assert ewf.media_flags(0x0B) == "a physical device; Tableau write blocker used"
+    assert ewf.media_flags(0x07) == "a physical device; FastBloc write blocker used"
+    assert ewf.media_flags(0x23).endswith("flags 0x20 not named by the format's documentation")

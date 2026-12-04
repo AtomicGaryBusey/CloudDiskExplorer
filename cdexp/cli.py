@@ -902,6 +902,10 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
     else:
         lines.append(("media", f"{ewf_media_name(media.media_type)}, "
                                f"{media.sector_count} sectors of {media.bytes_per_sector} bytes"))
+    if getattr(media, "flags_recorded", False):
+        from .ewf import media_flags
+
+        lines.append(("media flags", media_flags(media.flags)))
     lines.append(("segment files", str(evidence.segments)))
     if media.guid:
         lines.append(("set GUID", media.guid))
