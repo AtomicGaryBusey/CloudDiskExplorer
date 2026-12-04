@@ -5273,6 +5273,13 @@ def cmd_journal(args):
     """List the NTFS change journal ($UsnJrnl:$J) with reasons and reconstructed paths (see cdexp/journal.py)."""
     from . import ops
 
+    if getattr(args, "lifecycle_reason", None):
+        if not args.lifecycles:
+            raise SystemExit("--lifecycle-reason keeps whole lifecycles: give --lifecycles")
+        try:
+            ops.lifecycle_reasons(args.lifecycle_reason)
+        except ValueError as exc:
+            raise SystemExit(f"--lifecycle-reason: {exc}")
     session = Session(args)
     result = ops.run_journal(session, args, log)
     fmt = ("json" if args.format == "json" else "txt") if args.summary else args.format
@@ -7567,6 +7574,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--lifecycles", action="store_true",
                    help="one row per file (its names in order, created, deleted, records, reasons), with a file that "
                         "took a name another gave up within 60 s marked (a replacement)")
+    p.add_argument("--lifecycle-reason", action="append", metavar="NAME[,NAME]",
+                   help="with --lifecycles: only the files one of whose records has one of these reasons, each with "
+                        "all its records (--reason would keep only those records); repeatable")
     p.add_argument("--closes-only", action="store_true",
                    help="one row per change: only the CLOSE record that ends it, which holds all its reasons")
     p.add_argument("--rules", metavar="FILE|default",

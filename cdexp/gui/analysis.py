@@ -43,6 +43,7 @@ KINDS = {
     "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                                    "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False, "lifecycles": False,
+                                   "lifecycle_reason": None,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
@@ -300,7 +301,15 @@ class Analyses:
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
                         under=text("under"), exclude=strings("exclude"),
                         keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True,
-                        lifecycles=body.get("lifecycles") is True)
+                        lifecycles=body.get("lifecycles") is True, lifecycle_reason=strings("lifecycle_reason"))
+            if opts["lifecycle_reason"]:
+                if not opts["lifecycles"]:
+                    raise ApiError(400, "lifecycle_reason keeps whole lifecycles: give lifecycles true",
+                                   "bad_request")
+                try:
+                    ops.lifecycle_reasons(opts["lifecycle_reason"])
+                except ValueError as exc:
+                    raise ApiError(400, f"lifecycle_reason: {exc}", "bad_request") from None
         elif kind == "logfile":
             record = body.get("record")
             if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):

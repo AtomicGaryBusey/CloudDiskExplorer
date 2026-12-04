@@ -325,6 +325,29 @@ def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
     assert len(rows) == len({r["file"] for r in rows}) > 3000
     renamed = next(r for r in rows if len(json.loads(r["names"])) == 2)
     assert "RENAME_NEW_NAME" in renamed["reasons"] and renamed["records"] >= 2
+    # --lifecycle-reason (the MCP server's round r1203, ask 7): whole lifecycles, where --reason keeps only the
+    # matching records
+    cli.main(["journal", str(image), "--lifecycles", "--lifecycle-reason", "rename_new_name", "--format", "json"])
+    whole = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert whole and all("RENAME_NEW_NAME" in r["reasons"].split("|") for r in whole)
+    assert {r["file"] for r in whole} == {r["file"] for r in rows if "RENAME_NEW_NAME" in r["reasons"].split("|")}
+    by_file = {r["file"]: r for r in rows}
+    assert all(r["records"] == by_file[r["file"]]["records"] for r in whole)          # every record, not just renames
+    cli.main(["journal", str(image), "--lifecycles", "--reason", "RENAME_NEW_NAME", "--format", "json"])
+    partial = {json.loads(line)["file"]: json.loads(line) for line in capsys.readouterr().out.splitlines()}
+    assert any(partial[r["file"]]["records"] < r["records"] for r in whole)          # what --reason alone gives
+    with pytest.raises(SystemExit, match="give --lifecycles"):
+        cli.main(["journal", str(image), "--lifecycle-reason", "FILE_DELETE"])
+    with pytest.raises(SystemExit, match='unknown reason "NOPE"'):
+        cli.main(["journal", str(image), "--lifecycles", "--lifecycle-reason", "NOPE"])
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert analysis.Analyses._options("journal", {"lifecycles": True, "lifecycle_reason": ["file_delete"]}
+                                      ).lifecycle_reason == ["file_delete"]
+    for bad in ({"lifecycle_reason": ["FILE_DELETE"]}, {"lifecycles": True, "lifecycle_reason": ["NOPE"]}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("journal", bad)
 
 
 def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_excluded(monkeypatch):

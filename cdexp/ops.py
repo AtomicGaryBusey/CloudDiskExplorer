@@ -355,6 +355,8 @@ def run_journal(session, opts, log) -> Result:
     result.rows = rows()
     if getattr(opts, "lifecycles", False) and not opts.summary:
         result.rows = _lifecycles(result.rows, result, recycled)
+        if getattr(opts, "lifecycle_reason", None):
+            result.rows = _lifecycles_with(result.rows, result, opts.lifecycle_reason)
         result.columns = [(c, c.replace("_", " ")) for c in LIFECYCLE_COLUMNS]
 
         def lifecycle_csv(rows, _summary):
@@ -381,6 +383,33 @@ MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past 
 REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
 # A Recycle Bin at a volume's root: Vista and later ($Recycle.Bin), NT to XP (RECYCLER), Windows 9x (RECYCLED)
 RECYCLE_BIN = re.compile(r"/(?:\$recycle\.bin|recycler|recycled)/", re.IGNORECASE)
+
+
+def lifecycle_reasons(names) -> set[str]:
+    """--lifecycle-reason names (any case, a USN_REASON_ prefix or not, comma-joined or not) as the journal writes them;
+    ValueError for an unknown one."""
+    from . import journal
+
+    journal.reason_mask(list(names))           # refuses an unknown name
+    return {part.strip().upper().removeprefix("USN_REASON_") for name in names
+            for part in name.replace("|", ",").split(",") if part.strip()}
+
+
+def _lifecycles_with(lives, result, names):
+    """--lifecycle-reason: only the lifecycles one of whose records has one of these reasons, each whole: every record
+    of the file is gathered first (the MCP server's round r1203: --reason filters records, so a lifecycle came out with
+    only those records, created and deleted null)."""
+    wanted = lifecycle_reasons(names)
+    kept = left = 0
+    for life in lives:
+        if wanted & set((life["reasons"] or "").split("|")):
+            kept += 1
+            yield life
+        else:
+            left += 1
+    result.summary["lifecycles_kept"] = kept
+    result.notes.append(f"--lifecycle-reason {'|'.join(sorted(wanted))}: {kept} lifecycle(s) holding one of these "
+                        f"reasons kept whole, {left} without one left out")
 
 
 def _lifecycles(records, result, recycled=None):
