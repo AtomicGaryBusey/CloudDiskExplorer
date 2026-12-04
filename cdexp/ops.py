@@ -6307,25 +6307,38 @@ def run_forte_agent(session, opts, log) -> Result:
                 continue
             listed = forteagent.groups(idx, dat)
             counts["groups_listed"] += len(listed)
-            parsed: dict = {}           # each store read and parsed once (the commit security review: many records
-            given = 0                   # naming one ID re-read it each time); articles given, all groups
+            # Each store read and parsed once, its articles given with the first group naming it and dropped after;
+            # a later group naming it says which (the commit security reviews of baf5fc53 and e4ca3056: many records
+            # naming one ID re-read it, and then a cache of every parsed list held them all). No store is read once
+            # MAX_FORTE_ARTICLES are given, and the cut is said once.
+            first_named: dict = {}
+            given, capped = 0, False
             for group in listed:
                 if not group["subscribed"] and not group["folder"]:
                     continue
-                if group["store"] not in parsed:
+                seen = first_named.get(group["store"])
+                if seen is None and given >= MAX_FORTE_ARTICLES:
+                    if not capped:
+                        notes.append(f"{cli._printable(folder)}: {MAX_FORTE_ARTICLES} articles given: later groups' "
+                                     f"stores not read")
+                        capped = True
+                    had, stored_bytes, found = None, 0, []
+                elif seen is None:
                     data = read(f"{group['store']}.DAT")
-                    parsed[group["store"]] = (data is not None, len(data or b""),
-                                              forteagent.articles(data) if data else [])
+                    had, stored_bytes = data is not None, len(data or b"")
+                    found = forteagent.articles(data, MAX_FORTE_ARTICLES - given) if data else []
                     del data
-                had, stored_bytes, found = parsed[group["store"]]
-                if given + len(found) > MAX_FORTE_ARTICLES:
-                    notes.append(f"{cli._printable(folder)}: more than {MAX_FORTE_ARTICLES} articles: the rest of "
-                                 f"{cli._printable(group['name'])}'s and later groups' not given")
-                    found = found[:max(0, MAX_FORTE_ARTICLES - given)]
+                    first_named[group["store"]] = (group["name"], had, stored_bytes, len(found))
+                else:
+                    had, stored_bytes, found = seen[1], seen[2], []
                 given += len(found)
                 counts["subscribed" if group["subscribed"] else "agent_folders"] += 1
                 note = None
-                if not had:
+                if seen is not None:
+                    note = f"the same store as {seen[0]}: its {seen[3]} article(s) are given there"
+                elif had is None:
+                    note = "its store not read: the folder's article cap was reached"
+                elif not had:
                     note = "no article store"
                 elif not found:
                     note = (f"its store ({stored_bytes} bytes) holds no full article: overview records only, "
@@ -6333,7 +6346,7 @@ def run_forte_agent(session, opts, log) -> Result:
                 yield dict.fromkeys(FORTE_COLUMNS) | {
                     "folder": folder, "kind": "folder" if group["folder"] else "group", "group": group["name"],
                     "subscribed": group["subscribed"], "store": f"{group['store']}.DAT" if had else None,
-                    "articles": len(found), "note": note}
+                    "articles": len(found) if seen is None else seen[3], "note": note}
                 for article in found:
                     counts["articles"] += 1
                     mine = bool(own) and own in (article["from"] or "").lower()

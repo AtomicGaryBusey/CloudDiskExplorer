@@ -128,3 +128,32 @@ def test_the_commit_security_reviews_cases(tmp_path, monkeypatch):
     list(ops.run_forte_agent(types.SimpleNamespace(index=ix, volume=None, disk=None), types.SimpleNamespace(),
                              lambda m: None).rows)
     assert reads.count("00000158.DAT") == 1
+
+
+def test_a_store_named_again_and_the_folder_cap(tmp_path, monkeypatch):
+    """The commit security review of e4ca3056: no cache of parsed lists. A store named again points to the group that
+    gave its articles; past the folder's article cap no store is read, and the cut is said once."""
+    folder = "/Program Files/Agent/Data"
+    idx, dat = _groups([("alt.a", 0x95, 0x158), ("alt.b", 0x95, 0x158), ("alt.c", 0x95, 0x159),
+                        ("alt.d", 0x95, 0x15A)])
+    contents = {"AGENT.INI": INI.encode(), "GROUPS.IDX": idx, "GROUPS.DAT": dat, "00000158.DAT": ARTICLE,
+                "00000159.DAT": ARTICLE, "0000015A.DAT": ARTICLE}
+    rows = [("/", None, "", "dir", 0, 1, 0), (folder, "/", "Data", "dir", 0, 4, 0)]
+    for n, (name, blob) in enumerate(contents.items()):
+        rows.append((f"{folder}/{name}", folder, name, "file", len(blob), 10 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    reads = []
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: reads.append(row["name"]) or
+                        iter([contents[row["name"]]]))
+    monkeypatch.setattr(ops, "MAX_FORTE_ARTICLES", 1)
+    result = ops.run_forte_agent(types.SimpleNamespace(index=ix, volume=None, disk=None), types.SimpleNamespace(),
+                                 lambda m: None)
+    groups = {r["group"]: r for r in result.rows if r["kind"] == "group"}
+    assert groups["alt.b"]["note"] == "the same store as alt.a: its 1 article(s) are given there"
+    assert groups["alt.c"]["note"] == groups["alt.d"]["note"] == \
+        "its store not read: the folder's article cap was reached"
+    assert "00000159.DAT" not in reads and "0000015A.DAT" not in reads
+    assert sum("later groups' stores not read" in n for n in result.notes) == 1

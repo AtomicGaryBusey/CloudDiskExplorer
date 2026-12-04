@@ -77,13 +77,13 @@ def groups(idx: bytes, dat: bytes) -> list[dict]:
     return out
 
 
-def articles(data: bytes) -> list[dict]:
+def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
     """The full articles in a group's store: each block of header lines (with a Message-ID) and the body after it,
     up to the next binary byte. Overview-only records (no header lines) are not read."""
     out = []
     lines = data.split(b"\n")
     i = 0
-    while i < len(lines) and len(out) < MAX_ARTICLES:
+    while i < len(lines) and len(out) < min(limit, MAX_ARTICLES):
         line = lines[i].rstrip(b"\r")
         binary = list(BINARY.finditer(line))
         if binary:              # an article's first header line straight after the record before it, no newline
