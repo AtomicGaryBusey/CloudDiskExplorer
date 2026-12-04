@@ -2471,6 +2471,18 @@ Persistence: what starts by itself. On macOS, with what macOS recorded about it 
 it boots); on a Linux root, its cron jobs, systemd units, init scripts and the like, and its SSH authorized keys
 (below).
 
+A background items store's fields are shown within bounds: each field to 65,536 characters, a store's fields to
+8 MiB of text in all, and 1 MiB for the text its URL references join into (a URL past that is given as `[cut: ...]`).
+A value nested deeper than 64 references is given as `[cut: nested deeper than 64 references]`, alone.
+At most 2,000,000 references are followed for one store; past that a value is given as `[cut: ...]`, and each
+record is still resolved with 2,000 of its own.
+Every record is still given: its numbers and dates whole, and at least 256 characters of each text field, whatever
+the records before it hold. A field cut short ends `[cut: ...]`, a record's arguments and items past 1,000 are
+counted (or all of them, once the store's 8 MiB is spent), a record the store names again is given once and
+the repeats counted, different records past the first 10,000 of a store are counted as NOT GIVEN, and a note names
+the file each time. The stores
+after it are still read.
+
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
@@ -6535,6 +6547,8 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
+| `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
+| `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 | `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
@@ -6606,7 +6620,48 @@ parameters are left out; any other query parameter (`?id=101`) chooses what is r
 renewed SAS for the same snapshot reuses the cache as long as the rest of the URL is unchanged. Every
 range read sends the ETag seen when the disk was opened as `If-Match`: if the blob changes while it is
 read, the read fails with HTTP 412 (`the blob changed since it was opened`) instead of mixing two versions
-in the cache. Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
+in the cache.
+
+**A source without a strong version marker.** That `If-Match` needs a strong ETag, which Azure, AWS, Google Cloud
+and most web servers give (NIST's servers among them). A source that gives none cannot be tied to one version:
+
+| What the server gives | cdexp calls the source | What cdexp does |
+|---|---|---|
+| A strong ETag | (nothing said) | Every read is tied to that version; the cache is kept and used again |
+| A weak ETag (`W/"..."`), or a modified time only | weakly versioned | Each answer's ETag is compared with the first, and the modified time is sent back as `If-Unmodified-Since` and compared: a change the server reports stops the read. A change it does not report is not seen |
+| Neither | unversioned | Nothing shows whether the source changed between reads |
+
+**How such a source is read is the examiner's choice.** Reading evidence live across a network from a server that
+does not version it is unusual practice, and cdexp cannot make it one coherent image:
+
+| Choice | What happens | Cost |
+|---|---|---|
+| Not reused (the default) | Every read asks the source again. No page is kept in memory or on disk | Slow: each read is a request. A read never returns bytes from before a change, but two reads may be of different versions |
+| Reused | Bytes read earlier in the session are given again without asking | Fast. A change to the source after the first read is not seen |
+
+Reuse is chosen in the GUI's Settings ("Reuse bytes already read from a web source that has no strong version
+marker"), which the commands read too, or for one command with `cdexp --reuse-unversioned COMMAND ...`, or with
+`CDEXP_REUSE_UNVERSIONED=1` (`0` turns the setting off for one command). It applies to a disk when it is opened.
+
+The choice belongs to each opened disk. Two disks of one source can be open at once in the GUI, one opened before
+the setting was changed and one after: each keeps its own way of reading, its own cache folder and its own
+`source.json`, and the GUI's disk details speak of that disk. A manifest's notes and a provenance file speak for
+the whole run: where a source was opened both ways they name both, and say that the output does not record which
+way each of its bytes was read.
+
+What belongs to the session that made it (one command, or one run of the GUI) is removed when the session ends:
+the index, and with reuse the pages. A later session reads the source again and never an earlier session's bytes.
+The record of what was asked stays (`audit.jsonl`, and `source.json`, whose `version` says `weak` or
+`unversioned` and whose `reads_reused` says which choice was in force). The source is said to be so, with how it
+was read, wherever its bytes go:
+a `version:` line in `info`, a warning as each command's last message, the `notes` of each row an export writes
+to its manifest, `sources_not_strongly_versioned` in an output's provenance file, and a `source version` line in
+the GUI's disk details. `cdexp --strict-source COMMAND ...` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source
+instead. What this does not do: it cannot show that such a source stayed the same during one session. An index
+is what the source held when it was indexed, and a file system's own structures, once read, stay in memory while
+its volume is open, whichever choice is in force.
+
+Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
 and hold only indexes. Local split sets are named by each part's absolute path, size, modification time
 and inode.
 

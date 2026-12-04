@@ -288,6 +288,22 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - sends the ETag read by the first `HEAD` as `If-Match` with every range read (and with the reads of
   `preserve --sha256`), so a blob rewritten while it is read fails with HTTP 412 instead of being
   cached as a mix of two versions,
+- treats a source that gives no strong ETag as not tied to one version:
+  - its bytes, once read, are not given again: every read asks the source, and no page is kept in memory or on
+    disk, so a read never returns bytes from before a change. The examiner can choose reuse within a session
+    instead (the GUI's Settings, `--reuse-unversioned`, `CDEXP_REUSE_UNVERSIONED=1`): fast, and a change after the
+    first read is then not seen,
+  - a weak ETag or a modified time is compared on every read,
+  - what belongs to the session (the index, and with reuse the pages) is removed at its end,
+  - the source is marked weakly versioned or unversioned, with how it was read, in `info`, each command's
+    messages, export manifests, provenance files and the GUI. The way of reading is each opened disk's own: a
+    source opened both ways in one session has a cache folder and a record for each, and an output of that session
+    names both ways,
+  - `--strict-source` refuses it.
+
+  Either way two reads may be of different versions: such a source is never one coherent image. An index built
+  from it is what the source held when it was indexed, and a file system's own structures, once read, stay in
+  memory while its volume is open,
 - follows Get Page Ranges continuations (`NextMarker`), so a long list of written ranges is never cut
   short and the rest read as zeros; a continuation that makes no progress means "read everything",
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
@@ -404,6 +420,7 @@ try to reach.
 | Other machines | Binds to `127.0.0.1` only |
 | DNS rebinding (a web page's own host name resolving to 127.0.0.1) | `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT`; otherwise 421 |
 | Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Cdexp-Token` header, which a cross-origin page cannot set without CORS |
+| Another local account holding connections open | A request's headers must arrive whole within 10 seconds of the server beginning to wait for them, or the connection is closed (before them nothing is checked: not the `Host`, not the token); the 10 seconds are counted from then, not from the last byte, so a byte now and then does not keep it. Each connection's own handler keeps this deadline, so it holds on every platform. A connection carries one request (the server answers in HTTP/1.0). After the headers each socket operation has 600 seconds. At most 64 connections are served at once. When one more comes at that number, the connection that has waited longest without sending its headers is closed to make room, so silent connections cannot keep a real request out; only when all 64 are requests being answered is the newcomer closed. This keeps the server answering; it is not a limit on what a token holder may ask |
 | Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
 | Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. Only `GET` and `HEAD` of the two download routes (`/api/disks/D/volumes/V/download` and `/api/jobs/J/result/download`) with a ticket skip the token check. |
 | Downloads that fail part way | A file or result is sent without a length. If reading fails after the first bytes, the body is never finished (HTTP/1.1 chunked, without its last chunk) and the connection is reset, so the browser marks the download failed; nothing is appended to the file. A GUI export that fails part way deletes its partial copy. |

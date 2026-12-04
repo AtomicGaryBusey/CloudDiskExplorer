@@ -775,6 +775,9 @@ export async function saveResult(jobId: string, format: ResultFormat) {
 export interface Settings {
   /** Ask before downloading a file a hash-set job matched to a known-bad set (on in a fresh install). */
   confirm_known_bad: boolean;
+  /** For a web source with no strong version marker: give bytes already read again without asking the source
+   *  (off in a fresh install: every read asks the source). */
+  reuse_unversioned_reads: boolean;
 }
 
 export const settingsApi = {

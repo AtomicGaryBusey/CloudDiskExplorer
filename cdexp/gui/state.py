@@ -397,6 +397,24 @@ def _streams(row) -> dict:
     return streams if isinstance(streams, dict) else {}
 
 
+def _not_pinned(source: str, disk=None) -> list[str]:
+    """What to say of this disk's source where it has no strong version marker: shown with the disk's details, so
+    the GUI and its API's clients see it. Of the opened disk itself where its readers are found (how THIS disk reads:
+    another disk of the same source may read it the other way); else what this server opened of that source."""
+    from ..blob import NOT_PINNED, disk_lines, not_pinned_lines, where
+
+    own = (disk_lines(disk) if disk is not None else None) or []
+    # The search for a disk's readers is by the attributes the disk classes are known to keep them in, and it stops
+    # at a bound. So it only ever sharpens what is said: a source this disk names that the search did not reach
+    # (a class it does not know, a set with more parts than it follows) is still spoken for by the server's own
+    # record of what it opened. A partial search never replaces that record (the commit security review).
+    reached = {line.split(": ", 1)[0] for line in own}
+    named = {where(part) for part in str(source).split("+") if part.startswith(("http://", "https://"))}
+    rest = [line for line in not_pinned_lines()
+            if line.split(": ", 1)[0] in named - reached and line.split(": ", 1)[0] in NOT_PINNED]
+    return own + rest
+
+
 class DiskView(io.RawIOBase):
     """An independent read position over a shared disk object."""
 
@@ -1057,7 +1075,8 @@ class DiskState:
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
                     "image": cli.image_format(disk),
-                    "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)],
+                    "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)]
+                    + [{"key": "source version", "value": line} for line in _not_pinned(self.source, disk)],
                     "written_bytes": written,
                     "page_ranges": len(disk.allocated) if disk.allocated is not None else None,
                     "partition_table": _partition_table(disk),

@@ -35,6 +35,8 @@ import secrets
 import socket
 import sqlite3
 import struct
+import contextlib
+import io
 import sys
 import threading
 import time
@@ -55,7 +57,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["registry-java-prefs", "case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -2046,6 +2048,58 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # request paths can name evidence files; keep the console quiet
 
+    def handle_one_request(self):
+        """One request, its headers whole within HEADER_SECONDS of the connection waiting for them: before they are,
+        nothing has been checked (not the Host, not the token), so a connection that sent part of a request, a byte
+        now and then, or nothing at all, held a thread for as long as it liked.
+
+        The handler reads the headers itself, in waits of HEADER_POLL at most, and gives up at the deadline (counted
+        from here, not from the last byte) or when the server has asked this connection to make room. Nothing has
+        to wake it from outside: closing a socket from another thread does not end a read on Windows (the Windows
+        x64 run of the first version, whose watch thread did that: the threads stayed, and their places with
+        them). Then the request is handled as before, each socket operation with REQUEST_SECONDS. (The server
+        answers in HTTP/1.0: a connection carries one request.)"""
+        head = self._read_head()
+        if head is None:
+            self.close_connection = True
+            return
+        with contextlib.suppress(OSError):
+            self.connection.settimeout(REQUEST_SECONDS)
+        self.rfile = io.BufferedReader(_HeadThenSocket(head, self.rfile, self.connection))
+        super().handle_one_request()
+
+    def _read_head(self) -> bytes | None:
+        """The request's bytes up to the end of its headers (and whatever came with them), or None when they did
+        not come whole in time, the client left, or the server asked for this connection's place."""
+        server, connection = self.server, self.connection
+        waiting = getattr(server, "waiting", None)
+        deadline = time.monotonic() + HEADER_SECONDS
+        if waiting is not None:
+            waiting(connection, True)
+        data = b""
+        try:
+            while b"\r\n\r\n" not in data and b"\n\n" not in data and len(data) <= MAX_HEAD:
+                left = deadline - time.monotonic()
+                if left <= 0 or (waiting is not None and server.asked_to_leave(connection)):
+                    return None
+                connection.settimeout(min(left, HEADER_POLL))
+                try:
+                    piece = connection.recv(65536)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return None
+                if not piece:
+                    return None
+                data += piece
+            # Only a request whose headers have ended goes on: one that filled MAX_HEAD without ending them would
+            # be read on by the parser with each wait at REQUEST_SECONDS, the deadline behind it (the commit
+            # security review of d41d10b2)
+            return data if (b"\r\n\r\n" in data or b"\n\n" in data) else None
+        finally:
+            if waiting is not None:
+                waiting(connection, False)
+
     # -- plumbing ----------------------------------------------------------------------------
 
     def _headers(self, status, content_type, extra=None, length=None):
@@ -2790,10 +2844,108 @@ def _js_exact(value):
     return value
 
 
+HEADER_SECONDS = 10         # a request's headers must arrive whole within this, or the connection is closed
+HEADER_POLL = 0.25          # the longest one wait for them: how soon a handler sees its deadline or a call to leave
+MAX_HEAD = 256 << 10        # bytes read looking for the end of the headers (http.server refuses longer lines itself)
+
+
+class _HeadThenSocket(io.RawIOBase):
+    """What a handler reads its request from once the headers are in: those bytes, then the connection's own, one
+    receive at a time (the connection's buffered reader would wait to fill the whole buffer asked for: a request
+    body shorter than that, sent after its headers, was waited on until the client gave up). `rest` is that reader,
+    closed with this one so the socket under it is closed."""
+
+    def __init__(self, head: bytes, rest, connection):
+        self.head, self.rest, self.connection = head, rest, connection
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.head:
+            n = min(len(buffer), len(self.head))
+            buffer[:n], self.head = self.head[:n], self.head[n:]
+            return n
+        return self.connection.recv_into(buffer)
+
+    def close(self):
+        try:
+            self.rest.close()       # the connection's own reader: left open, the socket under it is never closed
+        finally:
+            super().close()
+
+REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
+MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """The GUI's server, serving at most MAX_CONNECTIONS connections at once, so connections that send nothing cannot
+    use up the process's threads. When one more comes at the cap, the connection that has waited longest without
+    sending its headers is asked to leave, and does within HEADER_POLL: connections that say nothing cannot keep a
+    real request out (the commit security review of the first version, which closed the newcomer). Only when every
+    connection is a request being answered is the newcomer closed. A client that goes away, or is closed for
+    sending no headers in time, is not a fault to print."""
+
+    # connections the system holds for the server before it takes them: socketserver's 5 made a burst of more than
+    # about six (a browser loading the page, an API client beside it) wait a second on Linux for the kernel to try
+    # again, before any of this server's own limits was reached (the Linux ARM64 run of the first version)
+    request_queue_size = 128
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._open = 0              # handler threads alive
+        self._leaving = 0           # of them, those asked to leave: their places are as good as free
+        self._open_lock = threading.Lock()
+        self.refused = 0            # newcomers closed at the cap, every connection being a request in progress
+        self.evicted = 0            # connections asked to leave at the cap, for sending no headers
+        self._waiting: dict = {}    # connection -> when it began to wait for its headers (monotonic)
+        self._asked: set = set()    # connections asked to leave
+
+    def waiting(self, connection, on: bool) -> None:
+        with self._open_lock:
+            if on:
+                self._waiting[connection] = time.monotonic()
+            else:
+                self._waiting.pop(connection, None)
+                if connection in self._asked:
+                    self._asked.discard(connection)
+                    self._leaving -= 1
+
+    def asked_to_leave(self, connection) -> bool:
+        return connection in self._asked
+
+    def process_request(self, request, client_address):
+        with self._open_lock:
+            if self._open - self._leaving >= MAX_CONNECTIONS:
+                longest = min((c for c in self._waiting if c not in self._asked), key=self._waiting.get,
+                              default=None)
+                if longest is None:
+                    self.refused += 1           # every connection is a request being answered
+                    self.shutdown_request(request)
+                    return
+                self.evicted += 1
+                self._asked.add(longest)        # its handler sees this within HEADER_POLL, and ends
+                self._leaving += 1
+            self._open += 1
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._open_lock:
+                self._open -= 1
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (TimeoutError, ConnectionError, BrokenPipeError)):
+            return                  # expected: a client that left, or one closed at the header deadline
+        super().handle_error(request, client_address)
+
+
 def make_server(port: int = 0, app: App | None = None) -> tuple[ThreadingHTTPServer, App]:
     app = app or App()
     handler = type("BoundHandler", (Handler,), {"app": app})
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = BoundedServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
     app.port = server.server_port
     return server, app

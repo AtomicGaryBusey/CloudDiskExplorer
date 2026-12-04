@@ -534,11 +534,14 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the GUI's server. Each is validated on macOS, Windows x64 and Linux ARM64 (Windows ARM64 pending) and waits for
   the reviewers' own verification; merge after it. The MCP server's findings are its principal's. `stable-20261204`
   predates the fixes and its record says so; the next named build carries them.
-- **The security review's verdicts (2026-12-04) and what they leave.** The background-items bound and the GUI
-  server's limits are verified by the reviewers. The web-source change was not, as first made; it was changed (every
-  read asks the source unless the examiner chooses reuse: the owner's decision) and waits for the four machines and
-  the reviewers. The branch is merged once, when that is settled (the owner's choice). Hardening the reviewers
-  noted, not blocking, for after the merge:
+- **The security review's verdicts (2026-12-04) and what they leave.** All three of cdexp's findings are verified
+  fixed by the reviewers, each for its focused path, and the branch is merged (2026-12-04). The web-source fix took
+  three rounds: every read asks the source unless the examiner chooses reuse (the owner's decision), and the way of
+  reading is each opened disk's own. Still to do before the next named build: a whole run on the merge commit on
+  tier 1. The reviewers keep separate: the whole suite, a running GUI with two disks of one source, a real remote
+  server, and release gates. Hardening they noted, not blocking:
+  - an output (a manifest, a provenance file) names how its own disk was read, not how the session's disks were:
+    the disk passed through every writer;
   - the GUI server's request head can pass its 256 KiB bound by the last receive: check the size after each one;
   - live handler threads can briefly exceed the connection cap while evicted ones leave: measure sustained churn;
   - a session's pages left by a killed process (reuse chosen) are never read again but stay: sweep them at a later
