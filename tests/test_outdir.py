@@ -134,3 +134,37 @@ def test_what_it_makes_is_private_and_exclusive(tmp_path):
             assert os.stat(path).st_mode & 0o777 == mode
     finally:
         os.umask(old)
+
+
+@posix
+def test_the_manifests_name_is_a_plain_file_of_one_name_or_it_is_refused(tmp_path):
+    """The commit security review: a hard link at the manifest's name is another file, elsewhere, and the rows would
+    be appended there; a FIFO there would hold the open for ever. Both are refused, and neither waits."""
+    import threading
+
+    out = tmp_path / "export"
+    out.mkdir()
+    elsewhere = tmp_path / "elsewhere.csv"
+    elsewhere.write_text("theirs\n")
+    os.link(elsewhere, out / "cdexp-manifest.csv")
+    os.mkfifo(out / "pipe.csv")
+    with outdir.OutputDir(out, _identity(out)) as held:
+        with pytest.raises(outdir.Changed, match="not a regular file of one name"):
+            held.append(["cdexp-manifest.csv"])
+        done = []
+
+        def try_pipe():
+            try:
+                held.append(["pipe.csv"])
+            except outdir.Changed as exc:
+                done.append(str(exc))
+
+        worker = threading.Thread(target=try_pipe, daemon=True)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive() and done and "not a regular file" in done[0]      # refused, at once
+        with held.append(["own.csv"]) as m:                                              # its own file: as before
+            m.write("a\n")
+        with held.append(["own.csv"]) as m:
+            assert m.write("b\n") == 2
+    assert elsewhere.read_text() == "theirs\n" and (out / "own.csv").read_text() == "a\nb\n"

@@ -209,15 +209,25 @@ class _Posix:
     def open_append_at(cls, fd: int, name: str) -> int:
         import errno
 
+        # O_NONBLOCK: a FIFO planted at the name would hold a plain open for writing until someone read it. (ENXIO
+        # is what such an open answers with no reader; with one, the type check below refuses it.)
+        nonblock = getattr(os, "O_NONBLOCK", 0)
         try:
-            opened = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | cls.FILE, 0o600, dir_fd=fd)
+            opened = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | cls.FILE | nonblock, 0o600, dir_fd=fd)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
                 raise Changed(f"{name} is a link") from None
+            if exc.errno == errno.ENXIO:
+                raise Changed(f"{name} is not a regular file") from None
             raise
-        if not stat.S_ISREG(os.fstat(opened).st_mode):
+        found = os.fstat(opened)
+        # One name only: a hard link to a file elsewhere is that file, and an append here would be written there
+        # (the commit security review). The folder's own file has one link.
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
             os.close(opened)
-            raise Changed(f"{name} is not a regular file")
+            raise Changed(f"{name} is not a regular file of one name (a link, a device or a pipe is refused)")
+        if nonblock:
+            os.set_blocking(opened, True)
         return opened
 
     @staticmethod
