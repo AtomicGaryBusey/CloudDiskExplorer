@@ -115,3 +115,28 @@ def test_a_manifest_that_is_a_link_stops_the_export_and_nothing_is_written_outsi
     done = server.wait_job(_post(server, label, body, 202)["job"]["id"])
     assert done["status"] == "error" and "link" in done["message"], done
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to rename a folder held open: test_winat.py")
+def test_the_job_never_makes_the_output_path_again(tmp_path):
+    """Between the request (the folder opened and checked) and the job's start the folder can be renamed away. The
+    job must not make the path again, as an export by path does first of all: what it writes goes to the folder it
+    holds, and the path stays as it was left."""
+    import threading
+    import types
+
+    from cdexp.gui import export as gui_export
+
+    out = tmp_path / "root" / "export"
+    out.mkdir(parents=True)
+    anchor = outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out)))
+    (tmp_path / "root").rename(tmp_path / "root.moved")
+    state = types.SimpleNamespace(
+        disk_state=types.SimpleNamespace(source="/images/t.img", disk=None), label="0", fs_lock=threading.Lock(),
+        open_volume=lambda: types.SimpleNamespace(fs_type="fat"), zone=lambda: None)
+    job = types.SimpleNamespace(meta={}, update=lambda *a, **k: None, check_cancelled=lambda: None)
+    summary = gui_export.export(job, state, [], out, False, anchor=anchor)
+    assert summary.startswith("Exported 0 of 0 file(s)")
+    assert not (tmp_path / "root").exists()                          # the path was not made again
+    assert [p.name for p in (tmp_path / "root.moved" / "export").iterdir()] == ["cdexp-manifest.csv"]
+    assert anchor._open == {}                                        # and the folder was let go when the job ended
