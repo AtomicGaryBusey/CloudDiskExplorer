@@ -118,7 +118,7 @@ The first named build. Commit `9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7`.
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,152 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as the run before | 488 of 488 | about 46 min (suite 26, validation 5, sweep 9.5) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,163 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met | 488 of 488 | 29.9 min (suite 15.7, validation 4.5, sweep 9.7) |
-| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Windows 11 ARM64 (the RTX laptop, 64 GB, python.org 3.13.17) | 2 | `tools/ci.py run`, tag verified; taken beside other heavy work | 4,146 passed, 0 failed, 0 errors, 27 skipped, 0 ResourceWarnings | 15 of 15 met, 159 outcomes as before | 488 of 488 | 51.7 min (85 the night before, on uv's Python with the sweep in turn) |
 | Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | **4,140 passed, 2 failed**, 0 errors, 38 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as before | 488 of 488 | about 17 min |
 
 **Linux ARM64's two failures** are both in `tests/test_winpath.py`, from the helper-program lookup added in
