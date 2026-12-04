@@ -533,6 +533,26 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
         if any(item.get("case_duplicate") for item in items):
             notes.append(f"{kind} whose names differ only in case (case_duplicate): Windows would not have written "
                          f"them; a crafted or damaged hive")
+    from . import javaprefs
+
+    if javaprefs.is_prefs_path("\\".join(parts)):
+        # a Java program's preferences: each name, and each text value, also as the program gave it (java_name,
+        # java_data), beside what the hive stores (the MCP server's eval round r1205, item 10)
+        undecoded = 0
+        for item in subkeys + values:
+            decoded = javaprefs.decode(item["name"])
+            undecoded += decoded is None
+            if decoded is not None and decoded != item["name"]:
+                item["java_name"] = decoded
+        for item in values:
+            if isinstance(item.get("data"), str):
+                decoded = javaprefs.decode(item["data"], value=True)
+                if decoded != item["data"]:
+                    item["java_data"] = decoded
+        notes.append("a Java program's preferences: java_name and java_data give a name and a text value as the "
+                     "program gave them (the hive stores an upper-case letter as \"/\" and the letter); name and "
+                     "data are as stored" + (f"; {undecoded} name(s) in Java's second encoding (\"/!...\") are not "
+                                             f"decoded" if undecoded else ""))
     found = {"path": "\\".join(parts), "written": key_written_ns(key), "subkeys": subkeys, "values": values,
              "notes": notes}
     if segments is not None:

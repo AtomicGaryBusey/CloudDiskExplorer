@@ -348,6 +348,73 @@ def test_a_key_whose_name_holds_a_slash_is_read_by_segments():
         registry.key_json(hive, "", segments=["Software", "Nope"])
 
 
+def test_java_preferences_are_also_given_as_the_program_wrote_them():
+    """The MCP server's eval round r1205 (item 10): an agent could not match feeder.ipRange against the stored name,
+    feeder.ip/Range. Under JavaSoft\\Prefs each name, and each text value, is also given decoded (java_name,
+    java_data); name and data stay as the hive stores them, and a key elsewhere is untouched."""
+    root = hw.Key("ROOT")
+    software = root.key("Software")
+    node = software.key("JavaSoft").key("Prefs").key("ipscan")
+    node.key("/Sub/Node")
+    node.value("feeder.ip/Range", hw.REG_SZ, "192.0.2.1 - 192.0.2.254 /Range /C:\\x")
+    node.value("ports", hw.REG_SZ, "80,443,8080")
+    node.value("/!abc", hw.REG_SZ, "x")
+    other = software.key("Other")
+    other.value("a/B", hw.REG_SZ, "/C")
+    hive, _ = registry.open_hive(hw.hive(root))
+    key = registry.key_json(hive, "Software\\JavaSoft\\Prefs\\ipscan")
+    values = {v["name"]: v for v in key["values"]}
+    assert values["feeder.ip/Range"]["java_name"] == "feeder.ipRange"
+    assert values["feeder.ip/Range"]["data"] == "192.0.2.1 - 192.0.2.254 /Range /C:\\x"          # as stored
+    assert values["feeder.ip/Range"]["java_data"] == "192.0.2.1 - 192.0.2.254 Range C:/x"
+    assert "java_name" not in values["ports"] and "java_data" not in values["ports"]             # nothing to decode
+    assert "java_name" not in values["/!abc"]
+    assert key["subkeys"][0]["java_name"] == "SubNode"
+    assert any(n.startswith("a Java program's preferences") and "1 name(s) in Java's second encoding" in n
+               for n in key["notes"])
+    plain = registry.key_json(hive, "Software\\Other")
+    assert "java_name" not in plain["values"][0] and not any("Java" in n for n in plain["notes"])
+
+
+def test_the_reg_command_prints_java_names_beside_the_stored_ones(monkeypatch, capsys):
+    """The plain listing, not only --json, says what a Java program called a preference and what it held."""
+    from types import SimpleNamespace
+
+    from cdexp import cli, files
+
+    root = hw.Key("ROOT")
+    node = root.key("Software").key("JavaSoft").key("Prefs").key("ipscan")
+    node.key("/Sub/Node")
+    node.value("feeder.ip/Range", hw.REG_SZ, "/Range 192.0.2.1")
+    node.value("ports", hw.REG_SZ, "80,443")
+    raw = hw.hive(root)
+
+    class Session:
+        volume = disk = None
+
+        def __init__(self, args):
+            pass
+
+        def entry(self, path):
+            return {"kind": "file", "size": len(raw), "path": path}
+
+        def _exists(self, path):
+            return False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "Session", Session)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: [raw])
+    cli.cmd_reg(SimpleNamespace(hive="/NTUSER.DAT", key="Software\\JavaSoft\\Prefs\\ipscan", segments=None,
+                                json=False, apply_unordered_logs=False))
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.rstrip().endswith("/Sub/Node\\  (Java name: SubNode)") for line in out)
+    assert any("feeder.ip/Range = /Range 192.0.2.1  (Java name: feeder.ipRange)  (Java value: Range 192.0.2.1)"
+               in line for line in out)
+    assert any(line.rstrip().endswith("ports = 80,443") for line in out)          # nothing to decode: nothing added
+
+
 def test_the_reg_and_stat_commands_parse():
     """Adding --segment dropped the line that began the stat command, so stat's PATH landed on reg and every reg call
     failed ("the following arguments are required: path"), as the cdexp MCP server found."""

@@ -1919,6 +1919,10 @@ backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); 
 whose name holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `/I/P/Scan`) is named
 with `--segment`, once per key from the root, in place of KEY:
 `cdexp reg DISK /Users/NAME/NTUSER.DAT --segment Software --segment JavaSoft --segment Prefs --segment /I/P/Scan`.
+At or below a `JavaSoft\Prefs` key, each subkey and value also carries `java_name`, and each text value
+`java_data`, where they differ from what is stored: the name and value as the Java program gave them (`feeder.ip/Range`
+is `feeder.ipRange`; decoded as OpenJDK's `WindowsPreferences` does). `name` and `data` stay as the hive stores them,
+and a name in Java's second encoding (`/!...`) is not decoded: a note counts those.
 Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
 
 A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
