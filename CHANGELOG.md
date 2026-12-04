@@ -35,6 +35,9 @@
   staying a list's.
 - `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
   link. `doctor` says a program that is found but does not run, and psycopg without libpq.
+- A web source that gives no strong ETag is marked weakly versioned or unversioned wherever its bytes go (`info`,
+  warnings, manifests, provenance, the GUI); its cache lasts one session; a weak ETag or modified time that changes
+  stops the read; `--strict-source` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source.
 - `persistence`: a background items store's fields are shown within bounds (65,536 characters a field, 8 MiB a
   store); a field cut short says so and a note names the file. Every record is still given, with at least 256
   characters of each text field, and the stores after it are still read.

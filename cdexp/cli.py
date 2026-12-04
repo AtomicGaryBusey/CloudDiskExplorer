@@ -2433,6 +2433,10 @@ def cmd_info(args):
         _out(f"written:  {used / 2**30:.2f} GiB ({100 * used / disk.size:.1f}%) in {len(disk.allocated)} page ranges")
     if disk.cache_path is not None:
         _out(f"cache:    {disk.cache_path}")
+    from .blob import not_pinned_lines
+
+    for line in not_pinned_lines():
+        _out(f"version:  {_printable(line)}")
     _out("volumes:")
     keys = load_keys(args.disk)
     all_vols = volumes(disk)
@@ -5377,6 +5381,8 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
             digest.update(block)
     return {"output": path.name, "analysis": analysis, "format": fmt,
             "read_from": [dict(s) for s in {json.dumps(o, sort_keys=True): o for o in OPENED}.values()],
+            # sources with no strong version marker, as opened: the output cannot be tied to one version of them
+            "sources_not_strongly_versioned": __import__("cdexp.blob", fromlist=["x"]).not_pinned_lines(),
             "written_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "size": path.stat().st_size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
@@ -6737,6 +6743,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
             parser.exit()
 
     parser.add_argument("--version", action=_Version, nargs=0, help="show the exact build and exit")
+    parser.add_argument("--strict-source", action="store_true",
+                        help="refuse a web source that gives no strong version marker (a strong ETag), whose bytes "
+                             "cannot be tied to one version; the same as CDEXP_STRICT_SOURCE=1 (before the command: "
+                             "cdexp --strict-source info DISK)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def disk_command(name, func, help, volume=True):
@@ -7996,6 +8006,14 @@ def _utf8_redirected_output():
             pass   # not a TextIOWrapper (a test's capture, an embedding host's stream): leave it
 
 
+def _warn_not_pinned(prog: str) -> None:
+    """A source with no strong version marker: said last, where it is seen, whatever the command printed."""
+    from .blob import not_pinned_lines
+
+    for line in not_pinned_lines():
+        print(f"{prog}: warning: the source {_printable(line)}", file=sys.stderr)
+
+
 def _warn_failed_reads(prog: str, before: int) -> None:
     """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
     names that in its own messages, among others, so say it last, where it is seen."""
@@ -8029,9 +8047,13 @@ def main(argv=None, prog: str = "cdexp"):
             args.path = extras[0]
         else:
             parser.error(f"unrecognized arguments: {' '.join(extras)}")
+    from . import blob
     from .blob import FAILED_REQUESTS
 
     failed_before = FAILED_REQUESTS.count
+    blob.NOT_PINNED.clear()
+    if getattr(args, "strict_source", False):
+        os.environ["CDEXP_STRICT_SOURCE"] = "1"
     from . import case
 
     files.EXPORTED.clear()
@@ -8080,7 +8102,8 @@ def main(argv=None, prog: str = "cdexp"):
                 thing.close()
             except Exception as exc:        # said, not passed over
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
-        _warn_failed_reads(prog, failed_before)
+        _warn_not_pinned(prog)
+        _warn_failed_reads(prog, failed_before)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)

@@ -6537,6 +6537,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
+| `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 | `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
@@ -6608,7 +6609,27 @@ parameters are left out; any other query parameter (`?id=101`) chooses what is r
 renewed SAS for the same snapshot reuses the cache as long as the rest of the URL is unchanged. Every
 range read sends the ETag seen when the disk was opened as `If-Match`: if the blob changes while it is
 read, the read fails with HTTP 412 (`the blob changed since it was opened`) instead of mixing two versions
-in the cache. Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
+in the cache.
+
+**A source without a strong version marker.** That `If-Match` needs a strong ETag, which Azure, AWS, Google Cloud
+and most web servers give (NIST's servers among them). A source that gives none cannot be tied to one version:
+
+| What the server gives | cdexp calls the source | What cdexp does |
+|---|---|---|
+| A strong ETag | (nothing said) | Every read is tied to that version; the cache is kept and used again |
+| A weak ETag (`W/"..."`), or a modified time only | weakly versioned | Each answer's ETag is compared with the first, and the modified time is sent back as `If-Unmodified-Since` and compared: a change the server reports stops the read. A change it does not report is not seen |
+| Neither | unversioned | Nothing shows whether the source changed between reads |
+
+For a weakly versioned or unversioned source, the cache belongs to the session that made it (one command, or one
+run of the GUI): its pages, and the index built from them, are removed when that session ends, so a later session
+reads the source again and never an earlier session's bytes. The record of what was asked stays (`audit.jsonl`,
+`source.json`, whose `version` says `weak` or `unversioned`). The source is said to be so wherever its bytes go:
+a `version:` line in `info`, a warning as each command's last message, the `notes` of each row an export writes
+to its manifest, `sources_not_strongly_versioned` in an output's provenance file, and a `source version` line in
+the GUI's disk details. `cdexp --strict-source COMMAND ...` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source
+instead. What this does not do: it cannot show that an unversioned source stayed the same during one session.
+
+Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
 and hold only indexes. Local split sets are named by each part's absolute path, size, modification time
 and inode.
 

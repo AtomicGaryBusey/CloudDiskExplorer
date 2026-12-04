@@ -1299,6 +1299,14 @@ def open_manifest(path):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:width - len(stamp)]
         values += [""] * (width - len(stamp) - len(values))
+        if "notes" in columns:
+            from .blob import not_pinned_lines
+
+            # a file read from a source with no strong version marker says so in its own row
+            said = "; ".join("source " + line for line in not_pinned_lines())
+            at = columns.index("notes")
+            if said and at < len(values):
+                values[at] = f"{values[at]}; {said}" if values[at] else said
         writer.writerow([_cell(value) for value in values + stamp])
     return handle, write_row
 

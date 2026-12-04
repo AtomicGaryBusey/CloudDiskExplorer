@@ -397,6 +397,18 @@ def _streams(row) -> dict:
     return streams if isinstance(streams, dict) else {}
 
 
+def _not_pinned(source: str) -> list[str]:
+    """What to say of this disk's source where it has no strong version marker (blob.NOT_PINNED, as opened by this
+    server): shown with the disk's details, so the GUI and its API's clients see it."""
+    from ..blob import NOT_PINNED, VERSION_SAID, where
+
+    out = []
+    for part in str(source).split("+"):
+        if part.startswith(("http://", "https://")) and where(part) in NOT_PINNED:
+            out.append(f"{where(part)}: {VERSION_SAID[NOT_PINNED[where(part)]]}")
+    return out
+
+
 class DiskView(io.RawIOBase):
     """An independent read position over a shared disk object."""
 
@@ -1057,7 +1069,8 @@ class DiskState:
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
                     "image": cli.image_format(disk),
-                    "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)],
+                    "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)]
+                    + [{"key": "source version", "value": line} for line in _not_pinned(self.source)],
                     "written_bytes": written,
                     "page_ranges": len(disk.allocated) if disk.allocated is not None else None,
                     "partition_table": _partition_table(disk),

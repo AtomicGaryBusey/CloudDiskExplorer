@@ -308,6 +308,63 @@ def content_query(url: str) -> str:
 PUNCH_BACK = 64 << 20       # how far behind a written run absent pages are punched (APFS fills up to about 16 MiB)
 
 
+STRONG, WEAK, UNVERSIONED = "strong", "weak", "unversioned"
+VERSION_SAID = {
+    STRONG: "a strong ETag ties every read to one version",
+    WEAK: "weakly versioned: the server gives a weak ETag or a modified time only, so a change is noticed where "
+          "the server reports one, not proved absent; this session's cache is not used again",
+    UNVERSIONED: "unversioned: the server gives no ETag and no modified time, so nothing shows whether the source "
+                 "changed between reads; this session's cache is not used again",
+}
+
+
+NOT_PINNED: dict = {}              # source (as shown, credentials removed) -> WEAK or UNVERSIONED, as opened here
+
+
+def not_pinned_lines() -> list[str]:
+    """One line for each source this process opened that is not strongly versioned, for every place its bytes go:
+    a command's last messages, `info`, an export's manifest, an output's provenance, the GUI's disk details."""
+    return [f"{source}: {VERSION_SAID[version]}" for source, version in sorted(NOT_PINNED.items())]
+
+
+SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
+_SESSION_CACHES: set = set()
+
+
+def _forget_at_exit(directory: Path) -> None:
+    """A session's own cache is emptied when the process ends: its pages, and what was built from them (an index),
+    are not kept for a later session. The record of what was asked of the source stays (audit.jsonl, source.json)."""
+    import atexit
+
+    if not _SESSION_CACHES:
+        atexit.register(forget_session_caches)
+    _SESSION_CACHES.add(str(directory))
+
+
+def forget_session_caches() -> None:
+    from .winpath import remove_tree
+
+    for directory in sorted(_SESSION_CACHES):
+        try:
+            entries = list(Path(directory).iterdir())
+        except OSError:
+            continue                    # gone already
+        for entry in entries:
+            if entry.name in ("audit.jsonl", "source.json"):
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                remove_tree(entry)
+            else:
+                with contextlib.suppress(OSError):
+                    entry.unlink()
+    _SESSION_CACHES.clear()
+
+
+def strict_source() -> bool:
+    """Whether sources without a strong version marker are refused (--strict-source, or CDEXP_STRICT_SOURCE=1)."""
+    return os.environ.get("CDEXP_STRICT_SOURCE", "") == "1"
+
+
 class PageStore:
     """Persistent page cache: a sparse data file (laid out like the disk) plus a presence bitmap."""
 
@@ -438,6 +495,10 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
 class RemoteDisk(io.RawIOBase):
     """Seekable, read-only file object over a blob SAS URL (or any HTTP server with Range support)."""
 
+    # defaults for an object made without __init__ (tests' stand-ins) or closed before its HEAD was answered
+    version = STRONG
+    weak_validator = unmodified_since = None
+
     def __init__(
         self,
         url: str,
@@ -456,6 +517,9 @@ class RemoteDisk(io.RawIOBase):
         self.url = url
         self.auth = auth
         self.etag_header = None   # the validator sent as If-Match once the HEAD has given one
+        self.weak_validator = None    # a weak ETag the HEAD gave: each GET's is compared with it
+        self.unmodified_since = None  # the HEAD's Last-Modified, sent as If-Unmodified-Since without a strong ETag
+        self.version = STRONG         # how far the source's version is pinned: STRONG, WEAK or UNVERSIONED
         self.page = page
         self.readahead_pages = max(1, readahead // page)
         self.max_run = max(1, max_request // page)
@@ -504,6 +568,24 @@ class RemoteDisk(io.RawIOBase):
             self.etag_header = etag
         self.last_modified = head.headers.get("Last-Modified", "")
         self.blob_type = head.headers.get("x-ms-blob-type", "")
+        # Without a strong ETag nothing ties a later read, or a later session's, to the bytes read first. What the
+        # server does give is used to notice a change: a weak ETag is compared on every GET, and a Last-Modified is
+        # sent as If-Unmodified-Since. Neither is proof (a weak ETag may stay through a change, a date has one
+        # second's grain), so such a source's cache is never used again by a later session, and the source is said
+        # to be weakly versioned or unversioned wherever its bytes go. A reader given `cache_key` and `auth` (the
+        # GCP reader VM) names an immutable snapshot and authenticates each answer: strong by its key.
+        if self.etag_header is None and not (cache_key and auth is not None):
+            if etag.startswith("W/"):
+                self.weak_validator = etag
+            if self.last_modified:
+                self.unmodified_since = self.last_modified
+            self.version = WEAK if (self.weak_validator or self.unmodified_since) else UNVERSIONED
+            NOT_PINNED[where(url)] = self.version
+            if strict_source():
+                NOT_PINNED.pop(where(url), None)
+                raise _remote_error(f"{SOURCE} gives no strong version marker (a strong ETag), so its bytes cannot "
+                                    f"be tied to one version ({VERSION_SAID[self.version]}); refused under "
+                                    f"--strict-source", where(url))
 
         # The cache is named after what is read. `cache_key` names it when the URL does not stay the same
         # (a GCP reader VM reached through a tunnel on a different local port each time). Query parameters that
@@ -511,8 +593,11 @@ class RemoteDisk(io.RawIOBase):
         named = cache_key or redact(url)
         if cache_key is None and content_query(url):
             named += "?" + content_query(url)
+        # a source not strongly versioned gets a cache of this session's own (this process's: a command opens its
+        # source more than once, and the GUI keeps one open): a later session never finds its pages
+        own = "" if self.version == STRONG else "|" + SESSION
         self.identity = hashlib.sha256(
-            f"{named}|{self.size}|{self.etag}|{self.last_modified}".encode()
+            f"{named}|{self.size}|{self.etag}|{self.last_modified}{own}".encode()
         ).hexdigest()[:24]
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity
@@ -522,6 +607,7 @@ class RemoteDisk(io.RawIOBase):
                 meta.write_text(json.dumps({
                     "url": redact(url), "size": self.size, "etag": self.etag,
                     "last_modified": self.last_modified, "blob_type": self.blob_type,
+                    "version": self.version,
                 }, indent=2), encoding="utf-8")
             self.store = PageStore(directory, self.size, page)
             self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
@@ -532,6 +618,8 @@ class RemoteDisk(io.RawIOBase):
             self.audit.writelines(self._pending_log)
             self._pending_log.clear()
             self.cache_path = directory
+            if self.version != STRONG:
+                _forget_at_exit(directory)
 
         self.allocated: list[tuple[int, int]] | None = None
         if use_page_ranges and self.blob_type == "PageBlob":
@@ -616,6 +704,8 @@ class RemoteDisk(io.RawIOBase):
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
         if method == "GET" and self.etag_header:
             headers["If-Match"] = self.etag_header
+        elif method == "GET" and self.unmodified_since:
+            headers["If-Unmodified-Since"] = self.unmodified_since
         last_error = None
         tried = 0
         target = where(url or self.url)
@@ -644,7 +734,8 @@ class RemoteDisk(io.RawIOBase):
                         wait = min(int(after), MAX_RETRY_AFTER)
                 elif status >= 400:
                     hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
-                            412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
+                            412: " (the blob changed since it was opened: its ETag or its modified time is no longer the "
+                                 "one read first)",
                             }.get(status, "")
                     if not (status in ABSENT and getattr(_probing, "on", False)) and (
                             final or status not in RETRY_STATUS):
@@ -663,6 +754,16 @@ class RemoteDisk(io.RawIOBase):
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened (ETag {answered}, not "
                                             f"{self.etag_header}); open it again to read the new version", target)
+                    changed = None
+                    if method == "GET" and self.weak_validator and answered and answered != self.weak_validator:
+                        changed = f"ETag {answered}, not {self.weak_validator}"
+                    modified = response.headers.get("Last-Modified")
+                    if method == "GET" and self.unmodified_since and modified and modified != self.unmodified_since:
+                        changed = f"modified {modified}, not {self.unmodified_since}"
+                    if changed:
+                        FAILED_REQUESTS.add(target, byte_range)
+                        raise _remote_error(f"{SOURCE} changed since it was opened ({changed}); open it again to "
+                                            f"read the new version", target)
                     with self.stats.lock:
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0

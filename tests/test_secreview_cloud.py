@@ -549,3 +549,167 @@ def test_a_failed_gui_job_logs_one_scrubbed_line(capsys):
     assert job.status == "error" and "SECRET" not in job.message
     assert "Traceback" not in err and "SECRET" not in err and "\x1b" not in err and "\x07" not in err
     assert err.count("\n") == 1 and "job 1 (analysis) failed at" in err and "OSError" in err
+
+
+# -- a source without a strong version marker (the security review of 2026-12-04, finding F2) ----------------------
+
+def _source(headers: dict, state: dict):
+    """A two-page source whose bytes are state["byte"], with these headers on HEAD and on each GET."""
+    class Source(_Quiet):
+        def do_HEAD(self):
+            self._send(200, headers={"Content-Length": str(2 * PAGE), **state.get("head", headers)})
+
+        def do_GET(self):
+            state.setdefault("asked", []).append(dict(self.headers))
+            if state.get("status"):
+                return self._send(state["status"])
+            self._send(206, self._range(state["byte"] * (2 * PAGE)), headers=state.get("get", headers))
+    return _serve(Source)
+
+
+def _open(httpd, cache):
+    return RemoteDisk(f"http://127.0.0.1:{httpd.server_port}/image", cache_dir=cache)
+
+
+def test_an_unversioned_sources_cache_is_this_sessions_alone(tmp_path, monkeypatch):
+    """No ETag and no modified time: nothing ties a later read to the bytes read first, so a later session never
+    finds this one's pages (it read the old bytes from the cache, the source having changed); within a session the
+    cache is one, so a command that opens its source twice keeps its index."""
+    state = {"byte": b"A"}
+    httpd = _source({}, state)
+    try:
+        first = _open(httpd, tmp_path)
+        assert first.version == blob.UNVERSIONED and first.read(4) == b"AAAA"
+        again = _open(httpd, tmp_path)                      # the same session: the same cache
+        assert again.identity == first.identity and again.read(4) == b"AAAA" and again.stats.cache_hits == 1
+        folder = first.cache_path
+        assert json.loads((folder / "source.json").read_text())["version"] == "unversioned"
+        first.close()
+        again.close()
+        state["byte"] = b"B"
+        monkeypatch.setattr(blob, "SESSION", "a-later-session")
+        later = _open(httpd, tmp_path)
+        assert later.identity != first.identity and later.stats.cache_hits == 0
+        assert later.read(4) == b"BBBB"                     # the source as it is now, not the earlier session's page
+        later.close()
+        # at the session's end its pages go; the record of what was asked stays
+        assert (folder / "chunks.bin").exists()
+        blob.forget_session_caches()
+        assert sorted(p.name for p in folder.iterdir()) == ["audit.jsonl", "source.json"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_strong_etag_keeps_its_cache_across_sessions(tmp_path, monkeypatch):
+    state = {"byte": b"A"}
+    httpd = _source({"ETag": '"v1"'}, state)
+    try:
+        first = _open(httpd, tmp_path)
+        assert first.version == blob.STRONG and first.read(4) == b"AAAA"
+        first.close()
+        monkeypatch.setattr(blob, "SESSION", "a-later-session")
+        later = _open(httpd, tmp_path)
+        assert later.identity == first.identity and later.read(4) == b"AAAA" and later.stats.cache_hits == 1
+        later.close()
+        blob.forget_session_caches()
+        assert (first.cache_path / "chunks.bin").exists()   # not a session's own: kept
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_weak_etag_that_changes_is_a_changed_source(tmp_path):
+    """A weak ETag cannot be sent as If-Match, but each answer's is compared with the first: a source that changed
+    between the HEAD and a read is refused, not read as one image."""
+    state = {"byte": b"B", "head": {"ETag": 'W/"v1"'}, "get": {"ETag": 'W/"v1"'}}
+    httpd = _source({}, state)
+    try:
+        disk = _open(httpd, tmp_path)
+        assert disk.version == blob.WEAK and disk.etag_header is None and disk.read(4) == b"BBBB"
+        state["get"] = {"ETag": 'W/"v2"'}
+        with pytest.raises(RemoteError, match=r'changed since it was opened \(ETag W/"v2", not W/"v1"\)'):
+            disk.read(4, ) if False else disk._request("GET", (PAGE, PAGE + 3))
+        disk.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_modified_time_alone_is_sent_back_and_compared(tmp_path):
+    when, later = "Fri, 02 Jan 2026 14:42:23 GMT", "Fri, 02 Jan 2026 15:00:00 GMT"
+    state = {"byte": b"C", "head": {"Last-Modified": when}, "get": {"Last-Modified": when}}
+    httpd = _source({}, state)
+    try:
+        disk = _open(httpd, tmp_path)
+        assert disk.version == blob.WEAK and disk.read(4) == b"CCCC"
+        assert state["asked"][-1]["If-Unmodified-Since"] == when and "If-Match" not in state["asked"][-1]
+        state["get"] = {"Last-Modified": later}             # a server that ignores the condition, but says the time
+        with pytest.raises(RemoteError, match=f"changed since it was opened \\(modified {later}, not {when}\\)"):
+            disk._request("GET", (PAGE, PAGE + 3))
+        state["status"] = 412                               # a server that honours it
+        with pytest.raises(RemoteError, match="its ETag or its modified time is no longer the one read first"):
+            disk._request("GET", (PAGE, PAGE + 3))
+        disk.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_strict_source_refuses_what_is_not_strongly_versioned(tmp_path, monkeypatch):
+    monkeypatch.setenv("CDEXP_STRICT_SOURCE", "1")
+    for headers, said in (({}, "unversioned: the server gives no ETag and no modified time"),
+                          ({"ETag": 'W/"v1"'}, "weakly versioned: the server gives a weak ETag or a modified time")):
+        httpd = _source(headers, {"byte": b"A"})
+        try:
+            with pytest.raises(RemoteError, match="gives no strong version marker") as refused:
+                _open(httpd, tmp_path)
+            assert said in str(refused.value) and "--strict-source" in str(refused.value)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+    httpd = _source({"ETag": '"v1"'}, {"byte": b"A"})
+    try:
+        _open(httpd, tmp_path).close()                      # strongly versioned: opened
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_unversioned_source_is_said_wherever_its_bytes_go(tmp_path, monkeypatch, capsys):
+    """info, a command's last message, an export's manifest and an output's provenance each say that the source has
+    no strong version marker; --strict-source refuses it."""
+    import csv
+
+    from cdexp import files
+
+    httpd = _source({}, {"byte": b"\0"})
+    url = f"http://127.0.0.1:{httpd.server_port}/image"
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    try:
+        cli.main(["info", url])                             # two pages of zeros: no volumes, the lines still come
+        said = capsys.readouterr()
+        assert "version:  http://127.0.0.1" in said.out and "unversioned: the server gives no ETag" in said.out
+        assert "warning: the source http://127.0.0.1" in said.err
+        assert "this session's cache is not used again" in said.err
+        assert blob.not_pinned_lines()[0].endswith(blob.VERSION_SAID[blob.UNVERSIONED])
+        # an export's manifest row, and an output's provenance
+        handle, write_row = files.open_manifest(tmp_path / "cdexp-manifest.csv")
+        write_row(["disk", "0", "/a.txt", 1, "", "", "", False, "", "", "", "", "", "out/a.txt", "", "cp", "kept"])
+        handle.close()
+        with open(tmp_path / "cdexp-manifest.csv", newline="", encoding="utf-8") as manifest:
+            row = list(csv.DictReader(manifest))[0]
+        assert row["notes"].startswith("kept; source http://127.0.0.1") and "unversioned" in row["notes"]
+        (tmp_path / "out.csv").write_text("x\n", encoding="utf-8")
+        assert cli.provenance_of(tmp_path / "out.csv", "ls", "csv")["sources_not_strongly_versioned"] == \
+            blob.not_pinned_lines()
+        with pytest.raises(SystemExit) as refused:
+            cli.main(["--strict-source", "info", url])
+        assert "gives no strong version marker" in str(refused.value) + capsys.readouterr().err
+        assert blob.not_pinned_lines() == []                # refused: nothing of it was read
+    finally:
+        os.environ.pop("CDEXP_STRICT_SOURCE", None)     # --strict-source set it for the process: not for the tests after
+        blob.NOT_PINNED.clear()
+        httpd.shutdown()
+        httpd.server_close()

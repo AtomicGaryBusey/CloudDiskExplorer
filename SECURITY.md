@@ -288,6 +288,10 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - sends the ETag read by the first `HEAD` as `If-Match` with every range read (and with the reads of
   `preserve --sha256`), so a blob rewritten while it is read fails with HTTP 412 instead of being
   cached as a mix of two versions,
+- treats a source that gives no strong ETag as not tied to one version: its cache and index belong to one session
+  and are removed at its end, a weak ETag or a modified time is compared on every read, the source is marked
+  weakly versioned or unversioned in `info`, each command's messages, export manifests, provenance files and the
+  GUI, and `--strict-source` refuses it. An unversioned source that changes during one session is not detected,
 - follows Get Page Ranges continuations (`NextMarker`), so a long list of written ranges is never cut
   short and the rest read as zeros; a continuation that makes no progress means "read everything",
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
