@@ -189,6 +189,10 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   b0086446, on every platform), 38 skipped; validation the same in all 159 outcomes; sweep 457 of 457.
 - Again at 2cfa5609: suite 4,114 passed, 0 failed, 38 skipped; validation the same in all 159 outcomes; sweep 457 of
   457.
+- At 9f61b4e6 (stable-20261204's tier-1 run, `--jobs 5`): 4,163 passed, 0 failed, 17 skipped; validation 15 of 15;
+  sweep 488 of 488; 29.9 minutes whole (the suite's five parts at once 15.7, dealt by the run before's times and
+  within 10% of each other; lowest free RAM 11.95 GB). At ce0b4128, parts one after another: 4,139 passed, sweep 488
+  of 488 in 9.6 minutes with both sizes at once (18.0 before), 68.3 minutes whole.
 - At 2cfa5609 (71.7 minutes, the first whole run with Defender folder exclusions for the checkouts and run folders):
   4,135 passed, 0 failed, 17 skipped, 0 ResourceWarnings; validation 15 of 15 met; sweep 457 of 457. The four
   suite parts at once (a measurement at the same commit): 28.9 minutes against 49.5, the same results, part 1 alone

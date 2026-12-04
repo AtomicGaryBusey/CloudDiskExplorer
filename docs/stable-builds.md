@@ -110,7 +110,34 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-No build has been named yet.
+### stable-20261204: 9f61b4e6 (named 2026-12-04)
+
+The first named build. Commit `9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,152 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as the run before | 488 of 488 | about 46 min (suite 26, validation 5, sweep 9.5) |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,163 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met | 488 of 488 | 29.9 min (suite 15.7, validation 4.5, sweep 9.7) |
+| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 | 2 | (pending) | | | | |
+
+Windows x64's 17 skips, each with its reason: AWS, FTK, AD1 and L01 data not on that machine (6), macOS-only tools
+and calls (3), FIFOs and POSIX modes that Windows has not (3), a folder holding an open file (1), a script standing
+in for git (1), one volume being enough (2), and one Apple tool pair (1).
+
+**Open at this build, known when it was named** (the owner's decision of 2026-12-04: a stable build is a tested
+build for the project's own machines, not a release):
+
+- Four confirmed findings of the independent security review of 2026-12-04 are not fixed in it: three in cdexp
+  (two of medium severity, one low) and one of medium severity in the MCP server. None gives code execution or
+  reaches data without the examiner's own access: they concern resource use on crafted input and the consistency
+  of a remote source read without a strong version marker. Their detail is in the review's private repository.
+  The fixes go into the next named build.
+- The `azure` and `gcp` commands do not run on Windows (their CLIs are batch files there: TODO.md).
+
+Not verified by any run: the cloud commands against live accounts, on any platform; a signed or packaged build
+(none exists yet).
+
 
 ### Candidates that were not named
 
