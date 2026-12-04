@@ -1070,7 +1070,13 @@ class Sweep:
         page.get_by_role("dialog").get_by_text(re.compile("this volume's recovery finds")).click()
         self.shot(page, "doc-meta-recovered-dialog")
         page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
-        page.wait_for_timeout(6000)
+        # the job takes about 3 s, and took 11 on a busy machine (2026-12-04): a fixed 6 s then failed this check,
+        # and its results tab, opening late, made the next step's click time out. Wait for the result itself.
+        try:
+            page.get_by_text(re.compile(r"recovered by udf-history")).first.wait_for(timeout=60000)
+        except Exception:
+            pass                                             # recorded as the failure below
+        page.wait_for_timeout(500)
         self.shot(page, "doc-meta-recovered-results")
         self.record("artifact-forms", "Document metadata with recovered ticked reads the burned CD's deleted documents",
                     page.get_by_text(re.compile(r"recovered by udf-history")).count() > 0)
