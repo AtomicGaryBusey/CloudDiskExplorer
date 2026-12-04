@@ -413,13 +413,21 @@ def _lifecycles_with(lives, result, names):
     only those records, created and deleted null)."""
     wanted = lifecycle_reasons(names)
     kept = left = 0
+    kinds: Counter = Counter()
     for life in lives:
         if wanted & set((life["reasons"] or "").split("|")):
             kept += 1
+            if life["deleted_as"]:
+                kinds[life["deleted_as"].split(":", 1)[0]] += 1
             yield life
         else:
             left += 1
     result.summary["lifecycles_kept"] = kept
+    # deleted_as counted over the lifecycles kept, the rows given (the MCP server's round r1204: the counts were of
+    # every lifecycle gathered, those this filter left out included)
+    result.summary.pop("deleted_as", None)
+    if kinds:
+        result.summary["deleted_as"] = dict(kinds)
     result.notes.append(f"--lifecycle-reason {'|'.join(sorted(wanted))}: {kept} lifecycle(s) holding one of these "
                         f"reasons kept whole, {left} without one left out")
 

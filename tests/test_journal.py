@@ -668,3 +668,21 @@ def test_a_file_deleted_inside_a_recycle_bin_with_no_rename_of_its_own_reads_rec
     assert ops._deleted_as(life("/Users/a/Recycled/notes.txt")) == "deleted"
     assert ops._deleted_as(life("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RA/b.txt", "5-1")).startswith("replaced")
     assert "\x1b" not in ops._deleted_as(life("/$Recycle.Bin/S-1/$RA/a\x1b[31m.txt"))
+
+
+def test_lifecycle_reason_counts_only_the_lifecycles_it_keeps():
+    """The MCP server's round r1204 (W10 run 3): with lifecycle_reason, summary.deleted_as counted every lifecycle
+    gathered, those the filter left out included."""
+    from cdexp import ops
+
+    lives = [{"reasons": "FILE_CREATE|FILE_DELETE", "deleted_as": "deleted"},
+             {"reasons": "RENAME_NEW_NAME", "deleted_as": "recycled: moved into the Recycle Bin as ..."},
+             {"reasons": "FILE_CREATE", "deleted_as": None},
+             {"reasons": "RENAME_NEW_NAME|FILE_DELETE", "deleted_as": "replaced: its name was taken by 9-9"}]
+    result = types.SimpleNamespace(summary={"deleted_as": {"deleted": 1, "recycled": 1, "replaced": 1}}, notes=[])
+    kept = list(ops._lifecycles_with(iter(lives), result, ["file_delete"]))
+    assert len(kept) == 2 and result.summary["lifecycles_kept"] == 2
+    assert result.summary["deleted_as"] == {"deleted": 1, "replaced": 1}            # not the recycled one left out
+    none = types.SimpleNamespace(summary={"deleted_as": {"recycled": 1}}, notes=[])
+    list(ops._lifecycles_with(iter(lives[2:3]), none, ["file_create"]))
+    assert "deleted_as" not in none.summary
