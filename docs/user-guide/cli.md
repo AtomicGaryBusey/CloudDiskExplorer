@@ -2933,6 +2933,24 @@ inside a freeblock on the page's own chain, and only for tables with a text colu
 read from its `-wal` alone. The reader (`sqlitecarve.py`) is the one `google-drive` uses; its limits are described
 there.
 
+### forte-agent
+
+```
+cdexp forte-agent [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+Forté Agent, the Windows newsreader, from each Data folder that holds AGENT.INI beside GROUPS.DAT. One row of `kind`
+`account` (the INI's name, address and news and mail servers; a saved password is said as saved, its value never
+given), one per subscribed group (`group`, `store`: the group's article file, named for its ID in hex, and
+`articles`), one per Agent folder (Trash, and Outbox or Sent where kept), and one per full article kept (`name` the
+From, `subject`, `date` as its Date header gives it, `message_id`, `newsgroups`, `newsreader`, the start of its
+`body`, and `from_this_account` where its From is the account's address: a post of the user's own). Agent's formats
+are not published; what is read was worked out from the CFReDS Hacking Case's Agent 1.93: `subscribed` is GROUPS.IDX's
+flag 0x80, an inference (there its 18 groups include every group with a store, and 16 are in NIST's answer for the
+groups Mr. Evil subscribed to); a store of Agent's binary overview records only is counted and said, not read. On the
+Hacking Case: the account Mr Evil, whoknowsme@sbcglobal.net on news.dallas.sbcglobal.net, 18 subscribed groups of
+35,559 listed, 38 full articles in six stores, none from the account.
+
 ### google-drive
 
 List what Google Drive's desktop client did and kept: its sync log's events, and its databases' rows, live and

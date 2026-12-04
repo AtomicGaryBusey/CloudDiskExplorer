@@ -6245,6 +6245,101 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
     return found, missing
 
 
+FORTE_COLUMNS = ["folder", "kind", "group", "subscribed", "store", "articles", "name", "address", "server",
+                 "subject", "date", "message_id", "newsgroups", "newsreader", "body", "from_this_account", "note"]
+MAX_FORTE_FILE = 256 << 20          # bytes of one of Agent's files read
+
+
+def run_forte_agent(session, opts, log) -> Result:
+    """Forté Agent's news (the newsreader on the CFReDS Hacking Case laptop): for each Data folder (AGENT.INI with
+    GROUPS.DAT beside it), its account, the newsgroups subscribed to with their article stores, and the full articles
+    kept (forteagent.py; the MCP server's round r1204, ask 3). Agent's formats are not published: the subscribed flag is
+    an inference, said in the notes."""
+    from . import forteagent
+
+    index = session.index
+    notes: list = []
+
+    def rows(result):
+        folders = [r["parent_path"] or "/" for r in index.db.execute(
+            "SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND lower(name) = 'agent.ini' "
+            "LIMIT 1000")]
+        counts = Counter()
+        for folder in folders:
+            here = {r["name"].upper(): r for r in index.db.execute(
+                "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?", (folder,))}
+
+            def read(name):
+                row = here.get(name)
+                if row is None:
+                    return None
+                try:
+                    return _read_capped(session, row, MAX_FORTE_FILE)
+                except Exception as exc:    # unreadable or too large: said, never taken as empty
+                    notes.append(f"{cli._printable(row['path'])}: not read ({cli._printable(str(exc))[:200]})")
+                    return None
+            log(f"reading Forté Agent's files in {folder}")
+            ini = read("AGENT.INI")
+            who = forteagent.account(ini.decode("latin-1")) if ini else {}
+            if who:
+                counts["accounts"] += 1
+                yield dict.fromkeys(FORTE_COLUMNS) | {
+                    "folder": folder, "kind": "account", "name": who["name"], "address": who["address"],
+                    "server": ", ".join(f"{k} {v}" for k, v in (("news", who["news_server"]),
+                                                               ("port", who["news_port"]),
+                                                               ("mail", who["mail_server"]),
+                                                               ("pop", who["pop_server"])) if v) or None,
+                    "note": (f"saved: {who['passwords_saved']} (Agent keeps a saved password obfuscated; its "
+                             f"value is not given)" if who["passwords_saved"] else None)}
+            own = (who.get("address") or "").lower()
+            idx, dat = read("GROUPS.IDX"), read("GROUPS.DAT")
+            if not idx or not dat:
+                notes.append(f"{cli._printable(folder)}: no GROUPS.IDX and GROUPS.DAT read: no groups")
+                continue
+            listed = forteagent.groups(idx, dat)
+            counts["groups_listed"] += len(listed)
+            for group in listed:
+                if not group["subscribed"] and not group["folder"]:
+                    continue
+                store = read(f"{group['store']}.DAT")
+                found = forteagent.articles(store) if store else []
+                counts["subscribed" if group["subscribed"] else "agent_folders"] += 1
+                note = None
+                if store is None:
+                    note = "no article store"
+                elif not found:
+                    note = (f"its store ({len(store)} bytes) holds no full article: overview records only, "
+                            f"which are not read")
+                yield dict.fromkeys(FORTE_COLUMNS) | {
+                    "folder": folder, "kind": "folder" if group["folder"] else "group", "group": group["name"],
+                    "subscribed": group["subscribed"], "store": f"{group['store']}.DAT" if store else None,
+                    "articles": len(found), "note": note}
+                for article in found:
+                    counts["articles"] += 1
+                    mine = bool(own) and own in (article["from"] or "").lower()
+                    counts["from_this_account"] += mine
+                    yield dict.fromkeys(FORTE_COLUMNS) | {
+                        "folder": folder, "kind": "article", "group": article["group"] or group["name"],
+                        "subscribed": group["subscribed"], "store": f"{group['store']}.DAT",
+                        "name": article["from"], "subject": article["subject"], "date": article["date"],
+                        "message_id": article["message_id"], "newsgroups": article["newsgroups"],
+                        "newsreader": article["newsreader"], "body": article["body"],
+                        "from_this_account": mine}
+        result.summary.update(folders=len(folders), **counts)
+        result.notes.append(
+            f"{len(folders)} Forté Agent Data folder(s): {counts['subscribed']} subscribed group(s) of "
+            f"{counts['groups_listed']} listed, {counts['articles']} full article(s) kept, "
+            f"{counts['from_this_account']} from the account's own address. Agent's formats are not published "
+            f"(forteagent.py says what was worked out, from the CFReDS Hacking Case's Agent): subscribed is GROUPS.IDX's "
+            f"flag 0x80, an inference (on that laptop its 18 groups include every group with a store, and 16 are in "
+            f"NIST's answer); a store of overview records only is counted, not read; posted articles are kept only "
+            f"where Agent kept them (a Sent or Outbox folder, or a group's own store), and from_this_account marks "
+            f"those whose From is the account's address. Dates are as each article's Date header gives them")
+        result.notes.extend(notes)
+
+    return _simple_result("forte-agent", FORTE_COLUMNS, rows)
+
+
 def _read_capped(session, row, limit) -> bytes:
     from . import files
 
@@ -6622,9 +6717,9 @@ def run_mail(session, opts, log) -> Result:
             if agent_dirs:
                 what = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
                 unread_clients[what] = sum(n for _, n in agent_dirs)
-                result.notes.append(f"not read: {what}, {unread_clients[what]} .DAT file(s), in "
+                result.notes.append(f"not read here: {what}, {unread_clients[what]} .DAT file(s), in "
                                     + ", ".join(cli._printable(p) for p, _ in agent_dirs[:3])
-                                    + ": mail does not parse them")
+                                    + ": its news (account, subscribed groups, articles) is read by forte-agent")
         result.summary["clients_not_read"] = unread_clients
         if no_reader:
             result.summary["missing_readers"] = ["libpff-python"]

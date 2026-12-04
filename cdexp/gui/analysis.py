@@ -79,6 +79,7 @@ KINDS = {
     "clock-changes": (None, {"format": "csv", "output": None}),
     "burns": (("ntfs",), {"format": "csv", "output": None}),
     "launched": (None, {"format": "csv", "output": None}),
+    "forte-agent": (None, {"format": "csv", "output": None}),
     "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
                        "max_size": None, "format": "csv", "output": None}),
     "sqlite": (None, {"path": None, "table": None, "state": None, "format": "csv", "output": None}),
@@ -790,7 +791,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] + f" {name} / {label}"
 
         if kind in ("diff", "mail-diff"):
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -922,6 +923,8 @@ class Analyses:
                 return ops.run_burns(session, opts, log)
             if kind == "launched":
                 return ops.run_launched(session, opts, log)
+            if kind == "forte-agent":
+                return ops.run_forte_agent(session, opts, log)
             if kind == "hashset":
                 return ops.run_hashset(session, opts, log)
             if kind == "prefetch":

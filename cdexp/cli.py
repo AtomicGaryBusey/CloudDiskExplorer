@@ -4266,6 +4266,15 @@ def cmd_hashsets(args):
         raise SystemExit(str(exc))
 
 
+def cmd_forte_agent(args):
+    """Forté Agent's news: its account, subscribed groups and kept articles (see ops.run_forte_agent)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_forte_agent(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_launched(args):
     """Every program Windows recorded as run, one row each, across Prefetch, the registry and jump lists (see
     ops.run_launched)."""
@@ -7195,6 +7204,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("burns", cmd_burns, "disc burns that left staging files (DAT, FIL and POST#####.tmp, written "
                                          "and deleted), from the change journal, grouped into burns, with the cdrom "
                                          "driver's events (133, 113); the burn type is not inferred")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("forte-agent", cmd_forte_agent, "Forté Agent (the Windows newsreader): its account and servers, the "
+                                                     "newsgroups subscribed to, and the articles it kept")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

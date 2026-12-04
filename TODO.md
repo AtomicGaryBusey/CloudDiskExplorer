@@ -526,7 +526,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   only as a deleted local entry with no doc ID: read a record as cloud_entry where its payload fits that table.
   2. (done 2026-12-03: queued_detail; burn 4's folders were new files 74756-8 and others, renamed in at 20:41 and
   deleted at 20:43:20; the ones of 19:46 were namesakes) burns queued_files: burn 4 lists folders the journal shows were recycled 50 minutes earlier: give each queued
-  file its deletion time and source. 3. Forte Agent's stores (the Hacking Case): subscribed groups and posted
+  file its deletion time and source. 3. (done 2026-12-03: forte-agent; posted articles: none kept on that laptop) Forte Agent's stores (the Hacking Case): subscribed groups and posted
   articles. The rest in section 4b.
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**

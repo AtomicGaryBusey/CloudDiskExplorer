@@ -370,7 +370,8 @@ def test_forte_agent_is_named_as_not_read(tmp_path, monkeypatch):
     list(result.rows)
     what = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
     assert result.summary["clients_not_read"] == {what: 2}
-    assert any(n == f"not read: {what}, 2 .DAT file(s), in {folder}: mail does not parse them" for n in result.notes)
+    assert any(n == f"not read here: {what}, 2 .DAT file(s), in {folder}: its news (account, subscribed groups, "
+                    f"articles) is read by forte-agent" for n in result.notes)
 
 
 def test_attachments_recorded_and_not_opened_are_said():

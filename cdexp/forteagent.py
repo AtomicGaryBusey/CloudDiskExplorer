@@ -1,0 +1,129 @@
+"""Forté Agent, the Windows newsreader (and mail client): its account, the newsgroups subscribed to, and the articles
+kept, from the files in its Data folder. The MCP server's round r1204, ask 3 (the CFReDS Hacking Case laptop's
+newsreader). Agent's formats are not published; what is read here was worked out from that laptop's Agent 1.93
+(2004) and is said as such:
+
+- AGENT.INI, an INI file: [Profile] FullName, EMailAddress, UserName; [Servers] NewsServer, MailServer, NNTPPort.
+  A saved password is said as saved, never given: Agent keeps it obfuscated, not encrypted.
+- GROUPS.DAT, the server's group names one after another; GROUPS.IDX, 16 bytes a group: the name's offset (3 bytes,
+  little-endian) and flags (1 byte), 4 bytes of order, the group's ID (3 bytes), the name's length (1 byte), 4 more.
+  The flag 0x80 marks the groups the user subscribed to: an inference from the Hacking Case, where the 18 groups that
+  carry it are the hacking groups, all the groups with an article store among them, and 16 of them are in NIST's
+  answer for the groups Mr. Evil subscribed to (NIST's list also holds Outlook Express's). The flag 0x08 marks
+  Agent's own folders (Trash, and where kept, Outbox and Sent).
+- A group's articles: the file named for its ID in hex (00000152.DAT for 0x152) and its .IDX. A store holds full
+  articles (headers, Agent's own X-Agent-Group among them, then the body) or only overview records Agent keeps in a
+  binary form, which are not read: such a store is counted, never given as empty.
+
+Every count and length comes from the files and is bounded: GROUPS.IDX up to MAX_GROUPS records, MAX_ARTICLES
+articles a store, MAX_BODY characters of a body.
+"""
+
+from __future__ import annotations
+
+import configparser
+import re
+
+MAX_GROUPS = 1_000_000
+MAX_ARTICLES = 100_000
+MAX_BODY = 2000
+SUBSCRIBED = 0x80
+FOLDER = 0x08
+HEADER_LINE = re.compile(rb"^([A-Za-z][A-Za-z0-9-]{0,63}): ?(.*)$")
+BINARY = re.compile(rb"[\x00-\x08\x0e-\x1f]")
+
+
+def account(ini_text: str) -> dict:
+    """The INI's account: who, which address, which servers, and whether passwords are saved (not their values)."""
+    parser = configparser.RawConfigParser(strict=False, interpolation=None)
+    try:
+        parser.read_string(ini_text)
+    except configparser.Error:
+        return {}
+
+    def value(section, key):
+        try:
+            text = parser.get(section, key).strip().strip('"')
+        except (configparser.Error, KeyError):
+            return None
+        return text or None
+
+    saved = [key for key in ("Password", "SMTPPassword", "POPPassword")
+             if value("Profile", key) or value("EMail", key)]
+    return {"name": value("Profile", "FullName"), "address": value("Profile", "EMailAddress"),
+            "user": value("Profile", "UserName"), "news_server": value("Servers", "NewsServer"),
+            "news_port": value("Servers", "NNTPPort"), "mail_server": value("Servers", "MailServer"),
+            "pop_server": value("Servers", "POPServer"),
+            "passwords_saved": ", ".join(saved) or None}
+
+
+def groups(idx: bytes, dat: bytes) -> list[dict]:
+    """Each group or folder GROUPS.IDX lists: its name, flags, ID and store file name, and whether subscribed."""
+    out = []
+    for k in range(0, min(len(idx) // 16, MAX_GROUPS) * 16, 16):
+        r = idx[k:k + 16]
+        offset = r[0] | r[1] << 8 | r[2] << 16
+        length = r[11]
+        if offset + length > len(dat) or not length:
+            continue
+        name = dat[offset:offset + length].decode("latin-1")
+        gid = r[8] | r[9] << 8 | r[10] << 16
+        out.append({"name": "".join(c if c.isprintable() else "?" for c in name), "flags": r[3],
+                    "subscribed": bool(r[3] & SUBSCRIBED) and not r[3] & FOLDER, "folder": bool(r[3] & FOLDER),
+                    "order": int.from_bytes(r[4:8], "little"), "id": gid, "store": f"{gid:08X}"})
+    return out
+
+
+def articles(data: bytes) -> list[dict]:
+    """The full articles in a group's store: each block of header lines (with a Message-ID) and the body after it,
+    up to the next binary byte. Overview-only records (no header lines) are not read."""
+    out = []
+    lines = data.split(b"\n")
+    i = 0
+    while i < len(lines) and len(out) < MAX_ARTICLES:
+        line = lines[i].rstrip(b"\r")
+        binary = list(BINARY.finditer(line))
+        if binary:              # an article's first header line straight after the record before it, no newline
+            line = line[binary[-1].end():]
+            lines[i] = line
+        start = HEADER_LINE.match(line)
+        if not start or start.group(1).lower() not in (b"path", b"from", b"newsgroups", b"subject", b"message-id",
+                                                       b"date", b"xref", b"x-agent-group", b"relay-version"):
+            i += 1
+            continue
+        headers: dict = {}
+        last = None
+        j = i
+        while j < len(lines):
+            text = lines[j].rstrip(b"\r")
+            if not text:
+                break
+            match = HEADER_LINE.match(text)
+            if match:
+                last = match.group(1).decode("latin-1").lower()
+                headers.setdefault(last, match.group(2).decode("latin-1", "replace").strip())
+            elif text[:1] in (b" ", b"\t") and last:
+                headers[last] += " " + text.strip().decode("latin-1", "replace")
+            else:
+                break
+            j += 1
+        if "message-id" not in headers or len(headers) < 3:
+            i = j + 1
+            continue
+        body, k = [], j + 1
+        while k < len(lines) and sum(len(b) for b in body) < MAX_BODY:
+            chunk = lines[k].rstrip(b"\r")
+            cut = BINARY.search(chunk)
+            if cut:
+                body.append(chunk[:cut.start()])
+                break
+            body.append(chunk)
+            k += 1
+        text = b"\n".join(body).decode("latin-1", "replace").strip()
+        out.append({"from": headers.get("from"), "subject": headers.get("subject"), "date": headers.get("date"),
+                    "message_id": headers.get("message-id"), "newsgroups": headers.get("newsgroups"),
+                    "group": headers.get("x-agent-group"), "lines": headers.get("lines"),
+                    "newsreader": headers.get("x-newsreader") or headers.get("user-agent"),
+                    "body": text[:MAX_BODY] or None})
+        i = k
+    return out

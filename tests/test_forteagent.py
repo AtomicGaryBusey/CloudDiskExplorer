@@ -1,0 +1,99 @@
+"""Forté Agent's news (cdexp/forteagent.py, `cdexp forte-agent`; the MCP server's round r1204, ask 3). The layout is
+the CFReDS Hacking Case's Agent 1.93 (2004), made up here: GROUPS.IDX's 16-byte records (the name's offset and its
+flags, the order, the group's ID and the name's length), GROUPS.DAT's names, and a group's store named for its ID."""
+
+import types
+
+from cdexp import files, forteagent, ops
+from cdexp.index import Index
+
+INI = """[Profile]
+FullName="Mr Evil"
+EMailAddress="whoknowsme@example.net"
+UserName="whoknowsme@example.net"
+SavePassword=1
+Password="84106D94696F"
+
+[Servers]
+NewsServer="news.example.net"
+MailServer="smtp.example.net"
+POPServer=""
+NNTPPort=119
+"""
+
+ARTICLE = (b"Path: news.example.net!not-for-mail\r\nFrom: \"Culbert Thomas\" <ct@example.com>\r\n"
+           b"Newsgroups: alt.2600.programz\r\nSubject: Lost fosi link\r\nLines: 3\r\n"
+           b"X-Newsreader: Microsoft Outlook Express 6.00.2800.1437\r\nMessage-ID: <_JAPc.28@fed1read04>\r\n"
+           b"Date: Mon, 2 Aug 2004 17:10:37 -0700\r\nX-Agent-Group: alt.2600.programz\r\n\r\n"
+           b"Can someone post the fosi links please.\r\n\r\n\x00\x00\x13multipart/single\x00\x00")
+MINE = (b"From: Mr Evil <whoknowsme@example.net>\r\nNewsgroups: alt.2600.programz\r\nSubject: test\r\n"
+        b"Message-ID: <1@example.net>\r\nDate: Wed, 25 Aug 2004 10:00:00 -0500\r\n\r\nhello\r\n\x00")
+
+
+def _groups(entries):
+    """GROUPS.IDX and GROUPS.DAT for (name, flags, id) entries."""
+    dat, idx = b"", b""
+    for order, (name, flags, gid) in enumerate(entries):
+        raw = name.encode()
+        idx += (len(dat).to_bytes(3, "little") + bytes([flags]) + order.to_bytes(4, "little")
+                + gid.to_bytes(3, "little") + bytes([len(raw)]) + b"\x00\x00\x20\x57")
+        dat += raw + b"\r\n"
+    return idx, dat
+
+
+ENTRIES = [("24hoursupport.helpdesk", 0x11, 1), ("alt.2600.programz", 0x95, 0x158), ("alt.hack", 0x95, 0x168F),
+           ("free.pouting", 0x51, 0x8AE4), ("Trash", 0x19, 1)]
+
+
+def test_the_account_groups_and_articles():
+    who = forteagent.account(INI)
+    assert (who["name"], who["address"], who["news_server"], who["news_port"]) == (
+        "Mr Evil", "whoknowsme@example.net", "news.example.net", "119")
+    assert who["passwords_saved"] == "Password" and "84106D94696F" not in str(who)     # said saved, never given
+    idx, dat = _groups(ENTRIES)
+    listed = forteagent.groups(idx, dat)
+    assert [(g["name"], g["subscribed"], g["folder"], g["store"]) for g in listed] == [
+        ("24hoursupport.helpdesk", False, False, "00000001"), ("alt.2600.programz", True, False, "00000158"),
+        ("alt.hack", True, False, "0000168F"), ("free.pouting", False, False, "00008AE4"),
+        ("Trash", False, True, "00000001")]
+    found = forteagent.articles(b"\x00" * 512 + ARTICLE + MINE)
+    assert [(a["from"], a["subject"], a["message_id"], a["group"]) for a in found] == [
+        ('"Culbert Thomas" <ct@example.com>', "Lost fosi link", "<_JAPc.28@fed1read04>", "alt.2600.programz"),
+        ("Mr Evil <whoknowsme@example.net>", "test", "<1@example.net>", None)]
+    assert found[0]["body"] == "Can someone post the fosi links please." and found[1]["body"] == "hello"
+    assert forteagent.articles(b"\x00\x01FREE BRODBAND\x00<a@b>\x00" * 20) == []        # overview records: not read
+    assert forteagent.groups(b"\xff" * 16, b"short") == []                               # an offset past the names
+
+
+def test_the_command(tmp_path, monkeypatch):
+    folder = "/Program Files/Agent/Data"
+    idx, dat = _groups(ENTRIES)
+    contents = {"AGENT.INI": INI.encode(), "GROUPS.IDX": idx, "GROUPS.DAT": dat,
+                "00000158.DAT": b"\x00" * 64 + ARTICLE + MINE, "0000168F.DAT": b"\x00\x01overview\x00" * 30}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/Program Files", "/", "Program Files", "dir", 0, 2, 0),
+            ("/Program Files/Agent", "/Program Files", "Agent", "dir", 0, 3, 0), (folder, "/Program Files/Agent",
+                                                                                  "Data", "dir", 0, 4, 0)]
+    for n, (name, blob) in enumerate(contents.items()):
+        rows.append((f"{folder}/{name}", folder, name, "file", len(blob), 10 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["name"]]]))
+    session = types.SimpleNamespace(index=ix, volume=None, disk=None)
+    result = ops.run_forte_agent(session, types.SimpleNamespace(), lambda m: None)
+    found = list(result.rows)
+    account = next(r for r in found if r["kind"] == "account")
+    assert account["server"] == "news news.example.net, port 119, mail smtp.example.net"
+    assert account["note"].startswith("saved: Password") and "84106D94696F" not in str(found)
+    groups = {r["group"]: r for r in found if r["kind"] == "group"}
+    assert set(groups) == {"alt.2600.programz", "alt.hack"}                     # subscribed only, not all listed
+    assert groups["alt.2600.programz"]["articles"] == 2 and groups["alt.2600.programz"]["store"] == "00000158.DAT"
+    assert "overview records only, which are not read" in groups["alt.hack"]["note"]
+    assert [r["group"] for r in found if r["kind"] == "folder"] == ["Trash"] and \
+        next(r for r in found if r["kind"] == "folder")["note"] == "no article store"
+    mine = [r for r in found if r["kind"] == "article" and r["from_this_account"]]
+    assert [r["subject"] for r in mine] == ["test"]
+    assert result.summary == {"folders": 1, "accounts": 1, "groups_listed": 5, "subscribed": 2, "agent_folders": 1,
+                              "articles": 2, "from_this_account": 1}
+    assert any("subscribed is GROUPS.IDX's flag 0x80, an inference" in n for n in result.notes)

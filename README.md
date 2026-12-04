@@ -1023,7 +1023,7 @@ published, thanks to the people who build, curate and share it. Thank you.
 
 | Dataset (CFReDS title) | Author | What it taught Cloud Disk Explorer |
 |---|---|---|
-| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing; its XP Recycle Bin `INFO2` is a test fixture of the `recycle-bin` parser |
+| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing; its XP Recycle Bin `INFO2` is a test fixture of the `recycle-bin` parser; its Forté Agent Data folder is what `forte-agent`'s reading of Agent's undocumented files was worked out from, checked against NIST's answer for the subscribed newsgroups |
 | Data Leakage Case | NIST | A file named `#` inside a 7z (`inner:`), and a USB drive repartitioned and reformatted over three FAT32 generations; its rm#2 stick's orphaned FAT tree (`fat-orphans`) and its rm#3 disc's earlier UDF directory versions (`udf-history`), the same files on both. `tests/fixtures/udf-history-rm3.img.gz` is the rm#3 disc reduced to its UDF descriptors and one file's data. Its PC's event logs, live and in a shadow copy, checked `evtx --ranges` against a full read (by the cdexp MCP server); its change journal showed a burn's staging hard links (one name recycled, the other wiped: `journal`'s `deleted_as`), and its programs `launched` |
 | String Search, V1.1 | NIST | Raw images, read as published |
 | Mobile Device Images | NIST | Android chip-offs: phone time zones, and an HTC partition chain, a ZTE GPT and an F2FS userdata that Cloud Disk Explorer misread or could not name |
