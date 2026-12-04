@@ -721,6 +721,35 @@ class Sweep:
         self.record("aff4-check", "the map's unreadable range is named",
                     page.get_by_text(re.compile("not read at acquisition")).count() > 0)
 
+    def step_fast_job(self, page):
+        """A job done before its start reply is written: the server starts the job's thread first, so a job of a
+        second or less can already say "done" there (the Linux ARM64 sweep at 58fb1445: an aff4 check of 0 s whose
+        results tab never opened). The reply's status is made "done" here, every time, and the tab must still open."""
+        import json as _json
+
+        def done_already(route):
+            reply = route.fetch()
+            body = reply.json()
+            if isinstance(body.get("job"), dict):
+                body["job"]["status"] = "done"
+            route.fulfill(response=reply, body=_json.dumps(body))
+
+        page.goto(self.url)
+        page.wait_for_timeout(1500)
+        page.route("**/analysis/check-image", done_already)
+        self.open_disk(page, "aff4")
+        page.get_by_role("treeitem", name="aff4").first.locator("> div").first.click(button="right")
+        page.wait_for_timeout(400)
+        page.get_by_role("menuitem", name="Check image…").first.click()
+        page.wait_for_timeout(700)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(6000)
+        page.unroute("**/analysis/check-image")
+        self.shot(page, "fast-job-results")
+        self.record("fast-job", "a job already done in its start reply still opens its results",
+                    page.get_by_role("tab", name=re.compile("^Check image")).count() > 0
+                    and page.get_by_text(re.compile("not read at acquisition")).count() > 0)
+
     def step_fat_deleted(self, page):
         self.open_volume(page, "fat-win")
         page.get_by_text("A long deleted name.txt", exact=True).first.click()
@@ -1437,7 +1466,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
