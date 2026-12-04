@@ -8593,6 +8593,18 @@ def run_ext_deleted(session, opts, log) -> Result:
                         why.append(f"{len(after_made)} names were first seen after this file was made "
                                    f"({_ext_time(created)})")
                 likely_from = "none: " + "; ".join(why) + " (see names)"
+            # No name heard in the journal at all, and one name for it in a live directory's slack, which ls shows
+            # (the MCP server's round r1203: likely_name null where ls showed the name). Such an entry keeps no time,
+            # so it could be an earlier file's of the same inode number: given with its own basis, never over a
+            # journal name and never where the slack holds several
+            slack_name = None
+            slack_paths = list(dict.fromkeys(now_names.get(number, ())))
+            if likely is None and likely_from is None and not names.get(number) and len(slack_paths) == 1:
+                slack_name = slack_paths[0]
+                likely_from = ("the only name for this inode, in a deleted entry in a live directory's slack (as ls "
+                               "shows it); the journal heard none, and such an entry keeps no time, so an earlier "
+                               "file of the same inode number could have had it")
+                likely_basis = "only-name-in-slack-now"
             # names past the cap are left out, but never the likely one: likely_name is always among names
             if len(heard) > MAX_NAMES_PER_INODE:
                 capped["names_listed"].add(number)
@@ -8693,9 +8705,11 @@ def run_ext_deleted(session, opts, log) -> Result:
                    # server's round 31)
                    "link_target": target,
                    "names": " | ".join(heard) or None, "names_json": names_json,
-                   "likely_name": extdeleted.name_text(likely) if likely is not None else None,
+                   "likely_name": extdeleted.name_text(likely) if likely is not None else
+                   slack_name.rsplit("/", 1)[-1] if slack_name else None,
                    "likely_from": likely_from, "likely_basis": likely_basis, "likely_seen": likely_seen,
-                   "parent_dir": parent, "journal_copies": len(copies.get(number, [])),
+                   "parent_dir": parent if parent is not None or not slack_name else
+                   slack_name.rsplit("/", 1)[0] or "/", "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
@@ -8716,7 +8730,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             result.notes.append(f"{len(now_names)} deleted inode(s) are named by deleted entries left in the slack of "
                                 f"the live directories' blocks, on the volume now (names_now, a JSON list of paths): "
                                 f"such an entry keeps no time, so it may be an earlier file's of the same inode "
-                                f"number, and it does not set likely_name")
+                                f"number; it sets likely_name (likely_basis only-name-in-slack-now) only where "
+                                f"the journal heard no name for the inode and the slack holds one")
         if other_files["rows"]:
             result.notes.append(f"{other_files['rows']} earlier file(s) of the same inode numbers, from the journal's "
                                 f"copies of their inodes (another generation or creation time): listed after the "
@@ -8756,7 +8771,29 @@ def run_ext_deleted(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_DELETED_COLUMNS])
 
-    result.rows = _counting_unread(session, result, rows())
+    wanted = [w.lower() for w in getattr(opts, "names", None) or []]
+
+    def named(given):
+        """--name GLOB: only inodes one of whose names matches, any case: likely_name, a name the journal heard
+        (names_json) or one in a live directory's slack (names_now) (the MCP server's round r1203: names not
+        searchable). The scan is the same; only the rows given change."""
+        skipped = 0
+        for r in given:
+            known = [r["likely_name"]] if r["likely_name"] else []
+            try:
+                known += [n["name"] for n in json.loads(r["names_json"] or "[]")]
+                known += [p.rsplit("/", 1)[-1] for p in json.loads(r["names_now"] or "[]")]
+            except (ValueError, TypeError, KeyError):
+                pass
+            if any(fnmatch.fnmatchcase(k.lower(), w) for k in known for w in wanted):
+                yield r
+            else:
+                skipped += 1
+        result.summary["skipped_by_name"] = skipped
+        result.notes.append(f"--name: {skipped} row(s) none of whose names (likely_name, names, names_now) matched "
+                            f"are left out")
+
+    result.rows = _counting_unread(session, result, named(rows()) if wanted else rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 

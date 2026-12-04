@@ -526,7 +526,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   (so `older_first` cannot use `likely_older`). 3. a guest clock with no logged correction: anchor an inner image's
   last shutdown to the outer file's modified time, and report the offset. 4. (continuation interval done 2026-12-03: time_before) text-logs: collapse repeated messages (done 2026-12-03: --collapse);
   continuation lines inherit an earlier line's time (error.log lines 196-197 dated 09:41:58 hold the 11:01 exploit's
-  notices). 5. ext-deleted: names searchable; `likely_name` null where ls shows the name. 6. an "ever launched"
+  notices). 5. (done 2026-12-04: --name, only-name-in-slack-now) ext-deleted: names searchable; `likely_name` null where ls shows the name. 6. an "ever launched"
   summary across prefetch, UserAssist, BAM, Shimcache and jump lists; (done 2026-12-03: executable_volume, _serial, _relative) prefetch `executable_path` with \VOLUME{...}
   prefixes; prefetch list with run counts (done 2026-12-04: --list --run-counts). 7. journal lifecycles keyed by segment and sequence (Desktop\temp rows
   "recycled ... as $R...jpg" with created and deleted null while a shadow copy shows the file live later); a reason

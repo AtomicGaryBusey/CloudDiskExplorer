@@ -6939,6 +6939,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-hash", action="store_true", help="do not read the recoverable files' data for SHA-256")
     p.add_argument("--after", metavar="TIME", help="deleted at or after this time (ISO 8601, UTC unless it says)")
     p.add_argument("--before", metavar="TIME", help="deleted before this time")
+    p.add_argument("--name", dest="names", action="append", metavar="GLOB",
+                   help="only inodes one of whose names matches, any case: likely_name, a name the journal heard or "
+                        "one in a live directory's slack (repeatable)")
     p.add_argument("--journal-volume", metavar="LABEL", help="an external journal: the volume of this disk that holds "
                                                              "it (mke2fs -O journal_dev), checked by its UUID")
     p.add_argument("--format", choices=["csv", "json"], default="csv")

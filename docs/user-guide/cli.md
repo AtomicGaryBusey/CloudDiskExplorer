@@ -4936,7 +4936,7 @@ copies are taken as their bytes say.
 ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
 
 ```
-cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
+cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name GLOB ...] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 `--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
@@ -4971,7 +4971,11 @@ could still have had it. `likely_from` says which: `live in the last directory c
 only name heard ...`. Otherwise the inode's creation time decides: its times are its last file's, so a name already
 in a copy committed before that file was made is an earlier file's of the same inode number, and the one name first
 seen after it was made is its own (`the only name first seen after this inode's file was made`). When every name
-heard is older, none is given, and `likely_from` says so: on the OSDFCon 2019 webserver, `ofs-lib.c` and
+heard is older, none is given, and `likely_from` says so. Where the journal heard no name at all and one deleted
+entry in a live directory's slack names the inode (`names_now`, as `ls` shows it), that name is given, with
+`likely_basis` `only-name-in-slack-now` and `parent_dir` its directory: such an entry keeps no time, so an earlier
+file of the same inode number could have had it. `--name GLOB` (repeatable, any case) keeps only the inodes one of
+whose names (`likely_name`, `names`, `names_now`) matches; the scan is the same. For example: on the OSDFCon 2019 webserver, `ofs-lib.c` and
 `ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
 90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and
 MySQL's temporaries): 1,898 of the 1,913 inodes with a name heard; the other 15 say why not. Whenever names are heard and none is given, `likely_from` says why, starting `none:` (with no creation time, as on ext3, it says that too). `likely_basis` gives the rule as a code, strongest first: `live-before-deletion`, `only-name-after-creation`, `only-name-after-deletion` (an earlier file of the same inode could have had that name), or empty when none is given. `names` keeps the first 16 names heard, and always the likely one. `file_type` and `type_mismatch` judge the data against `likely_name`, or the first name heard when there is none. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of

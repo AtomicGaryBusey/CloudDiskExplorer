@@ -690,8 +690,9 @@ def test_an_earlier_file_of_the_inode_number_is_a_row_of_its_own():
 
 def test_names_left_in_the_live_directories_slack(tmp_path):
     """The cdexp MCP server's round 14: deleted names left in the slack of the directories on the volume now were not
-    read, only the journal's copies. names_now lists them (paths), without setting likely_name: such an entry keeps no
-    time, so it may be an earlier file's of the same inode number."""
+    read, only the journal's copies. names_now lists them (paths). Such an entry keeps no time, so it may be an earlier
+    file's of the same inode number: it gives likely_name only where the journal heard none and the slack holds one,
+    with a basis of its own (the MCP server's round r1203: likely_name null where ls showed the name)."""
     from cdexp.index import Index
 
     data, facts = _deleted_image(journal=False)
@@ -705,8 +706,19 @@ def test_names_left_in_the_live_directories_slack(tmp_path):
     result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
     row = next(r for r in list(result.rows) if r["inode"] == facts["inode"])
     assert json.loads(row["names_now"]) == ["/home/alice/notes.txt"]
-    assert row["likely_name"] is None                                     # not from the volume's slack alone
+    assert (row["likely_name"], row["likely_basis"], row["parent_dir"]) == (
+        "notes.txt", "only-name-in-slack-now", "/home/alice")
+    assert "keeps no time" in row["likely_from"]
     assert result.summary["named_now"] == 1 and any("names_now" in n for n in result.notes)
+    # --name: names searchable, any case; the scan's other rows left out and counted
+    found = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True, names=["NOTES.*"]), lambda *_: None)
+    rows = list(found.rows)
+    assert [r["inode"] for r in rows] == [facts["inode"]] and "skipped_by_name" in found.summary
+    none = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True, names=["other*"]), lambda *_: None)
+    assert list(none.rows) == [] and any(n.startswith("--name: ") for n in none.notes)
+    from cdexp.gui import analysis
+
+    assert analysis.Analyses._options("ext-deleted", {"name": "notes*"}).names == ["notes*"]
 
 
 def test_earlier_files_past_the_cap_are_counted(monkeypatch):
