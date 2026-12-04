@@ -23,6 +23,8 @@
   most 100) and `members_total`.
 - `evtx --event PROVIDER:ID` (API `events`): a provider and an event ID matched as a pair, so Defender's 20001 is
   kept without other providers' 20001s.
+- `burns`: `queued_files`, the files deleted from a user's Burn folder ("Files Ready to Be Written to the Disc")
+  during each burn, which Windows removes once written: likely what it wrote, said as an inference by time.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

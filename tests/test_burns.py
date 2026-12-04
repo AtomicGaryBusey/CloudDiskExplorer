@@ -20,6 +20,11 @@ def _journal_rows():
             rows.append({"file": file, "name": name, "path": f"/Users/u/AppData/Local/Temp/{name}",
                          "time": f"2015-03-24T{t}.0000000Z",
                          "reasons": ["FILE_CREATE"] if k == 0 else ["FILE_DELETE", "CLOSE"]})
+    # Files the user queued in the Burn folder, deleted once written: two during the first burn, one hours later
+    burn = "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn"
+    for name, t in (("plans.docx", "19:49:30"), ("photo.jpg", "19:49:31"), ("later.txt", "23:59:00")):
+        rows.append({"file": "1-1", "name": name, "path": f"{burn}/{name}", "time": f"2015-03-24T{t}.0000000Z",
+                     "reasons": ["FILE_DELETE", "CLOSE"]})
     return rows
 
 
@@ -39,6 +44,10 @@ def test_staging_files_grouped_into_burns_with_their_drive_events(monkeypatch):
     assert burns[0]["drive_events"] == "2015-03-24T19:47:47.6574310Z event 133 (record 1412)"
     assert burns[0]["staging_files"] == "DAT67383.tmp DAT34216.tmp FIL39751.tmp POST39751.tmp"
     assert burns[0]["note"] == "every staging file deleted by its end"
+    # The MCP server's round r1203: the files queued in the Burn folder and deleted as the burn ended, named
+    assert burns[0]["queued_files"] == "plans.docx | photo.jpg" and burns[1]["queued_files"] is None
+    assert any("queued_files: files deleted from a user's Burn folder" in n and "an inference by time" in n
+               for n in result.notes)
     assert burns[2]["note"].startswith("no FIL/POST pair")
     assert "mastered" not in " ".join(str(v) for r in rows for v in r.values())       # the burn type not inferred
     assert any("The burn type is not inferred" in n for n in result.notes)

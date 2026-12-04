@@ -5338,9 +5338,14 @@ LOGIN_FOLDERS = ("/var/log",)
 LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/lastlog/lastlog2.db")
 
 
-BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "drive_events", "note"]
+BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files",
+                "drive_events", "note"]
+# Windows' Burn folder, "Files Ready to Be Written to the Disc": what a user queues for a disc, deleted once written
+BURN_QUEUE = __import__("re").compile(r"(?i)/(?:appdata/local/microsoft/windows/burn/burn"
+                                      r"|local settings/application data/microsoft/cd burning)/(.+)$")
 BURN_STAGING = __import__("re").compile(r"(?i)^(DAT|FIL|POST)(\d{5})\.tmp$")
 BURN_GAP_SECONDS = 120          # staging files this close together belong to one burn
+MAX_BURN_QUEUED = 100_000       # deletions from Burn folders kept
 
 
 def run_burns(session, opts, log) -> Result:
@@ -5381,6 +5386,16 @@ def run_burns(session, opts, log) -> Result:
             got["deleted"] |= "FILE_DELETE" in row["reasons"]
     except SystemExit as exc:
         notes.append(f"no change journal read ({exc}): staging files not looked for")
+    log("reading the change journal for files deleted from the Burn folders")
+    queued = []                     # (time, name, folder) of files deleted from a Burn folder
+    try:
+        journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
+        for row in run_journal(session, journal_opts, lambda m: None).rows:
+            found = BURN_QUEUE.search(row.get("path") or "")
+            if found and "FILE_DELETE" in (row.get("reasons") or []) and len(queued) < MAX_BURN_QUEUED:
+                queued.append((seconds(row["time"]), found.group(1), row["path"][:found.start(1) - 1]))
+    except SystemExit:
+        pass                        # said once, by the staging files' pass
     log("reading System.evtx for the cdrom driver's events")
     events = []
     try:
@@ -5419,15 +5434,20 @@ def run_burns(session, opts, log) -> Result:
             note = [] if mastered else ["no FIL/POST pair among its staging files"]
             if b["files"] and all(f["deleted"] for f in b["files"]):
                 note.append("every staging file deleted by its end")
+            # files deleted from a Burn folder while the burn ran (or within the gap of it): what Windows removes
+            # once written, so likely what this burn wrote (the MCP server's round r1203: the staged files named)
+            near = [(name, folder) for when, name, folder in queued if when is not None and b["started"] is not None
+                    and b["started"] - BURN_GAP_SECONDS <= when <= (b["ended"] or b["started"]) + BURN_GAP_SECONDS]
             yield {"session": n, "started": stamp(b["started"]), "ended": stamp(b["ended"]),
                    "staging_files": " ".join(names), "folder": " | ".join(folders),
                    "burn_numbers": " ".join(numbers) or None,
+                   "queued_files": " | ".join(name for name, _ in near) or None,
                    "drive_events": " | ".join(f"{e['time_created']} event {e['event_id']} (record {e['record']})"
                                               for e in b["events"]) or None,
                    "note": "; ".join(note) or None}
         for e in loose:
             yield {"session": None, "started": e["time_created"], "ended": None, "staging_files": None,
-                   "folder": None, "burn_numbers": None,
+                   "folder": None, "burn_numbers": None, "queued_files": None,
                    "drive_events": f"{e['time_created']} event {e['event_id']} (record {e['record']})",
                    "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
                            "another program's exclusive use of the drive"}
@@ -5440,7 +5460,10 @@ def run_burns(session, opts, log) -> Result:
                             f"names the caller that asked (\"Windows\" suggests Windows' own burning: an inference). "
                             f"Times are UTC. The burn type is not inferred: these are burns that left staging files; "
                             f"whether a Live File System ('like a USB flash drive') write leaves them is not tested, "
-                            f"and udf-history reads such a disc itself")
+                            f"and udf-history reads such a disc itself. queued_files: files deleted from a "
+                            f"user's Burn folder ('Files Ready to Be Written to the Disc') during the burn or within "
+                            f"{BURN_GAP_SECONDS} s of it, which Windows removes once written: likely what it "
+                            f"wrote, an inference by time")
         result.notes.extend(notes)
 
     result.rows = rows()
