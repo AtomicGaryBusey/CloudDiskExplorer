@@ -138,4 +138,16 @@ def program(name: str, environ=None, windows: bool | None = None, scripts: bool 
             path = os.path.join(folder, candidate)
             if os.path.isfile(path):
                 return os.path.abspath(path)
+        # Windows matches a program's name whatever its case, and PATHEXT's endings are upper case while files are
+        # mostly lower: where the folder itself tells case apart (a case-sensitive directory on Windows, or these
+        # rules run elsewhere), the folder's own names are matched without regard to case (found by the Linux
+        # ARM64 run of stable-20261204: prog.EXE was looked for, prog.exe was there)
+        try:
+            listed = {entry.casefold(): entry for entry in sorted(os.listdir(folder), reverse=True)}
+        except OSError:
+            continue
+        for candidate in names:
+            actual = listed.get(candidate.casefold())
+            if actual and os.path.isfile(os.path.join(folder, actual)):
+                return os.path.abspath(os.path.join(folder, actual))
     return None

@@ -51,3 +51,17 @@ def test_az_and_gcloud_refuse_a_batch_file_and_say_why(monkeypatch):
         azure.az("account", "show")
     with pytest.raises(gcp.GcpError, match="gcloud.cmd, a batch file"):
         gcp.gcloud("projects", "list")
+
+
+def test_a_program_is_matched_whatever_the_case_of_its_name(tmp_path, monkeypatch):
+    """The Linux ARM64 run of stable-20261204: PATHEXT's endings are upper case and the file was prog.exe, so on a
+    file system that tells case apart nothing was found. Windows matches names whatever their case; so does this,
+    by the folder's own listing, on any file system (the lookup's exact-name try is made to miss here)."""
+    import os
+
+    (tmp_path / "Prog.exe").write_bytes(b"")
+    real = os.path.isfile
+    monkeypatch.setattr(os.path, "isfile", lambda p: real(p) and os.path.basename(p) in os.listdir(os.path.dirname(p)))
+    found = winpath.program("PROG", environ={"PATH": str(tmp_path), "PATHEXT": ".COM;.EXE"}, windows=True)
+    assert found == os.path.abspath(tmp_path / "Prog.exe")
+    assert winpath.program("other", environ={"PATH": str(tmp_path), "PATHEXT": ".EXE"}, windows=True) is None

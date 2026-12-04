@@ -119,7 +119,13 @@ The first named build. Commit `9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7`.
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,152 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as the run before | 488 of 488 | about 46 min (suite 26, validation 5, sweep 9.5) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,163 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met | 488 of 488 | 29.9 min (suite 15.7, validation 4.5, sweep 9.7) |
 | Windows 11 ARM64 | 2 | (pending) | | | | |
-| Linux ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | **4,140 passed, 2 failed**, 0 errors, 38 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as before | 488 of 488 | about 17 min |
+
+**Linux ARM64's two failures** are both in `tests/test_winpath.py`, from the helper-program lookup added in
+50226834 and 81cce82f. The Windows rules, run on a file system that tells case apart, looked for `prog.EXE` (PATHEXT's
+case) where the file was `prog.exe`. Tier 1's file systems (APFS, NTFS) fold case, so neither run could see it. On
+real Windows the lookup was right, except in a case-sensitive directory. Fixed after this build (names matched
+whatever their case): it blocks the next name, not this one.
 
 Windows x64's 17 skips, each with its reason: AWS, FTK, AD1 and L01 data not on that machine (6), macOS-only tools
 and calls (3), FIFOs and POSIX modes that Windows has not (3), a folder holding an open file (1), a script standing
