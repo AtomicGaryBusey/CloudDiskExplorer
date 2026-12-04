@@ -85,6 +85,26 @@ So there are three routes, from cheapest:
 **Recommendation:** route 1 now, at no cost. Route 2 when the repository becomes public, or if Enterprise Cloud is
 wanted anyway.
 
+## macOS signing: what exists on the Mac (looked at 2026-12-04)
+
+| Needed | State |
+|---|---|
+| A paid Apple Developer account | The owner has one |
+| A Developer ID Application identity, which signs the programs inside the package | In the login keychain (`security find-identity -v` lists it) |
+| A Developer ID Installer identity, which signs the `.pkg` itself | **Not there yet:** the owner creates it (Xcode > Settings > Accounts > Manage Certificates, or the developer site) |
+| A stored notarization credential | A `notarytool` keychain profile exists from the owner's other project. Its name is not written here; the release step takes it as an option |
+| The hardened runtime and a secure timestamp on every Mach-O file | Part of the build step, which is not written yet: `codesign --options runtime --timestamp` |
+
+The steps of a signed build, each one a command the owner starts:
+
+1. Build the app folder from the pinned Python and the locked wheels (no signing: an agent can do this alone).
+2. Sign every Mach-O file inside it, innermost first, with the Application identity.
+3. Build the `.pkg` (`pkgbuild`, `productbuild`) and sign it with the Installer identity.
+4. Submit it to Apple's notary service, wait for the answer, and staple the ticket.
+5. Check it as a user's Mac will: `spctl --assess --type install` and `pkgutil --check-signature`.
+
+Step 1 and an unsigned `.pkg` for testing can be built before the certificate exists.
+
 ## Order and effort
 
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
@@ -102,4 +122,9 @@ wanted anyway.
   SSH and GPG keys > New SSH key > Key type "Signing Key"; fingerprint
   `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU`), as docs/releasing.md describes.
 - **macOS:** a `.pkg` installer, signed and notarized with the owner's Developer ID.
+  - **The Installer certificate:** the owner creates a Developer ID Installer certificate (the answer of
+    2026-12-04). A `.pkg` is signed with that kind, and this Mac has none yet.
+  - **Who runs the signing:** the owner, with the agent watching. An agent runs `codesign`, `productsign` or
+    `notarytool` only while the owner is present and has said so for that run: never on its own, and never from a
+    scheduled check-in.
 - **Linux:** a `.tar.gz`.
