@@ -527,6 +527,23 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
+- **The MCP server's eval round r1205 (2026-12-03, MCP f21cfa9 on cdexp 7b1601b0; asked coverage 26 of 26 in every
+  run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,
+  scores/r1205/score-r1205.md section 4b).** Seen working: google-drive's lost-ino match (row 9 whole 3/3),
+  forte-agent (3/3), diff-root's largest (USB diffs of a minute). Asks: 1. diff --hash with a size cap (hash only
+  files up to N bytes). 2. inner disks inherit their parents' order in diff's sides_order. 3. exFAT offsets macOS
+  wrote: the offset with its real sign beside utc_offsets in find rows. 4. doc-meta's 8 MiB text cap: an option to
+  raise it (a 35 MB document had no preview). 5. fat-orphans: the orphan directory's own "." times, a per-directory
+  entry count, a warning when a zeroed root and an overwritten FAT make recovery unlikely. 6. owner on unread UDF
+  sectors: the descriptor tags near them. 7. EWF media type 0x11 still unhelpful after 584dea08. 8. Linux:
+  persistence for shell start files, PAM and setuid files; a find filter by mode; a reused inode's live owner
+  named; text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null; a
+  per-store summary; a mIRC parser; a Sent copy's missing attachment in a column. 10. Windows: Java Prefs'
+  escaped names decoded; PSReadLine lines tied to run times; exif altitude 0 as no GPS; usb volume names, LNK
+  serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read
+  "no delete record"; lnk "not a shortcut" with no type; jump list duplicates; programs installed and removed
+  between the shadow copy and the image. 12. well-known shell CLSIDs and a MAC vendor lookup. 13. pcap: the
+  names the summary counts as rows.
 - **The MCP server's eval round r1204 (2026-12-03, 18 runs, MCP 85bae39 on cdexp d5e4b5e4; asked 98.1%, 0 leaks, 0
   invented facts; evidence in the server's private eval data, scores/r1204/score-r1204.md section 4b).** `launched` was
   used in 4 runs and `lifecycle_reason` in every Windows 10 run; no NetHood friction. Asks, by runs: 1. (done 2026-12-03: matched by name, checksum and size; the record's header is local_entry's
