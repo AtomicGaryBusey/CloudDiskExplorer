@@ -583,6 +583,10 @@ class RemoteDisk(io.RawIOBase):
     # defaults for an object made without __init__ (tests' stand-ins) or closed before its HEAD was answered
     version = STRONG
     weak_validator = unmodified_since = None
+    # A reader that sets itself up without this class's __init__ (the AWS snapshot reader: there is no URL to HEAD)
+    # reads an immutable source: its bytes are kept and given again. Without this default every such reader failed
+    # at its first read (the whole run on the merge of the security fixes, 2026-12-04: 11 tests, all AWS).
+    reuse = True
 
     def __init__(
         self,

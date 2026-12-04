@@ -978,3 +978,14 @@ def test_one_way_of_opening_is_said_once_and_a_strong_disk_has_nothing_to_say(tm
         for server in (httpd, strong):
             server.shutdown()
             server.server_close()
+
+
+def test_a_reader_that_does_not_call_the_base_constructor_keeps_its_reads():
+    """The AWS snapshot reader sets up its own attributes (no URL to HEAD). The reuse choice, added for web sources,
+    was an instance attribute only, so every AWS read failed with AttributeError: found by the whole run on the
+    merge, which the focused gates of the fix had not included. The class says what such a reader is."""
+    from cdexp import ebs
+
+    assert RemoteDisk.reuse is True and RemoteDisk.version == blob.STRONG and RemoteDisk.weak_validator is None
+    assert ebs.EbsSnapshotDisk.reuse is True and ebs.EbsSnapshotDisk.version == blob.STRONG
+    assert "reuse" not in vars(ebs.EbsSnapshotDisk)                 # from the base class, not set by the reader
