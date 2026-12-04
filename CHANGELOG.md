@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `burns`: `queued_detail`, each queued file's deletion time, file (segment and sequence) and whether a folder: a
+  name used again by another file is told apart (on the DL PC, burn 4's folders, not their namesakes of 19:46).
 - `evtx`'s Defender decoding checked on a real log (the Africa DFIR CTF 2021 Windows 10 image): it now says what
   found the threat, and gives an error only where the code is not 0.
 - `cdexp launched` (API analysis `launched`): every program Windows recorded as run, one row each, across

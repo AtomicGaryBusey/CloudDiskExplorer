@@ -5415,7 +5415,7 @@ LOGIN_FOLDERS = ("/var/log",)
 LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/lastlog/lastlog2.db")
 
 
-BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files",
+BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files", "queued_detail",
                 "drive_events", "note"]
 # Windows' Burn folder, "Files Ready to Be Written to the Disc": what a user queues for a disc, deleted once written
 BURN_QUEUE = __import__("re").compile(r"(?i)/(?:appdata/local/microsoft/windows/burn/burn"
@@ -5491,7 +5491,9 @@ def run_burns(session, opts, log) -> Result:
             if len(queued) >= MAX_BURN_QUEUED:
                 dropped += 1            # counted and said, never dropped in silence
                 continue
-            queued.append((when, found.group(1), row["path"][:found.start(1) - 1]))
+            queued.append((when, found.group(1), row["path"][:found.start(1) - 1],
+                           {"name": found.group(1), "deleted": row["time"], "file": row["file"],
+                            "folder": bool(row.get("_directory"))}))
     except SystemExit:
         pass                        # said once, by the staging files' pass
     if dropped:
@@ -5528,18 +5530,22 @@ def run_burns(session, opts, log) -> Result:
                 note.append("every staging file deleted by its end")
             # files deleted from a Burn folder while the burn ran (or within the gap of it): what Windows removes
             # once written, so likely what this burn wrote (the MCP server's round r1203: the staged files named)
-            near = [(name, folder) for when, name, folder in queued if when is not None and b["started"] is not None
+            near = [(name, detail) for when, name, folder, detail in queued if when is not None and b["started"] is not None
                     and b["started"] - BURN_GAP_SECONDS <= when <= (b["ended"] or b["started"]) + BURN_GAP_SECONDS]
             yield {"session": n, "started": stamp(b["started"]), "ended": stamp(b["ended"]),
                    "staging_files": " ".join(names), "folder": " | ".join(folders),
                    "burn_numbers": " ".join(numbers) or None,
                    "queued_files": " | ".join(name for name, _ in near) or None,
+                   # each one's deletion record: its time and file (MFT segment and sequence), and whether it was a
+                   # folder, so a name used again tells which file it was (the MCP server's round r1204, ask 2: burn 4's
+                   # folders read as ones recycled 50 minutes earlier, which were other files of the same names)
+                   "queued_detail": json.dumps([detail for _, detail in near], ensure_ascii=False) if near else None,
                    "drive_events": " | ".join(f"{e['time_created']} event {e['event_id']} (record {e['record']})"
                                               for e in b["events"]) or None,
                    "note": "; ".join(note) or None}
         for e in loose:
             yield {"session": None, "started": e["time_created"], "ended": None, "staging_files": None,
-                   "folder": None, "burn_numbers": None, "queued_files": None,
+                   "folder": None, "burn_numbers": None, "queued_files": None, "queued_detail": None,
                    "drive_events": f"{e['time_created']} event {e['event_id']} (record {e['record']})",
                    "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
                            "another program's exclusive use of the drive"}

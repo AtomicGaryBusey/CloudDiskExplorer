@@ -46,6 +46,11 @@ def test_staging_files_grouped_into_burns_with_their_drive_events(monkeypatch):
     assert burns[0]["note"] == "every staging file deleted by its end"
     # The MCP server's round r1203: the files queued in the Burn folder and deleted as the burn ended, named
     assert burns[0]["queued_files"] == "plans.docx | photo.jpg" and burns[1]["queued_files"] is None
+    # each with its deletion record (the MCP server's round r1204, ask 2: a name used again by another file)
+    assert [(d["name"], d["deleted"], d["file"], d["folder"]) for d in __import__("json").loads(burns[0]["queued_detail"])] == [
+        ("plans.docx", "2015-03-24T19:49:30.0000000Z", "1-1", False),
+        ("photo.jpg", "2015-03-24T19:49:31.0000000Z", "1-1", False)]
+    assert burns[1]["queued_detail"] is None
     assert any("queued_files: files deleted from a user's Burn folder" in n and "an inference by time" in n
                for n in result.notes)
     assert burns[2]["note"].startswith("no FIL/POST pair")

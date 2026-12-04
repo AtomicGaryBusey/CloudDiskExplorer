@@ -2828,7 +2828,9 @@ One row per likely burn (a group of staging files close in time: an inference fr
 record of a burn): `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
 `staging_files`, `folder`, `burn_numbers` (the FIL/POST number), `queued_files` (files deleted from a user's Burn
 folder, "Files Ready to Be Written to the Disc", during the burn or within 120 s of it: Windows removes them once
-written, so likely what the burn wrote, an inference by time), `drive_events` (`TIME event 133 (record N)`) and a
+written, so likely what the burn wrote, an inference by time), `queued_detail` (the same as a JSON list, each with
+its deletion record: `name`, `deleted`, `file` (MFT segment and sequence) and `folder`, so a name used again by
+another file is told apart), `drive_events` (`TIME event 133 (record N)`) and a
 `note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
 near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
 caller that asked ("Windows" suggests Windows' own burning, an inference). The burn type is not inferred: these are
