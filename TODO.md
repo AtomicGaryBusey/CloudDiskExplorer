@@ -527,7 +527,17 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   2. (done 2026-12-03: queued_detail; burn 4's folders were new files 74756-8 and others, renamed in at 20:41 and
   deleted at 20:43:20; the ones of 19:46 were namesakes) burns queued_files: burn 4 lists folders the journal shows were recycled 50 minutes earlier: give each queued
   file its deletion time and source. 3. (done 2026-12-03: forte-agent; posted articles: none kept on that laptop) Forte Agent's stores (the Hacking Case): subscribed groups and posted
-  articles. The rest in section 4b.
+  articles. The rest of section 4b: 4. ext-deleted: likely_name null where ls and the journal name the file; slack
+  rows show the inode's later owner's metadata; `@inode` of an inode with inline symlink data gives not_found.
+  5. browser-history has no clock_corrected. 6. IE double rows: mark the MSHist twin and the local-time "modified"
+  twin. 7. text-logs continuation lines' inherited time; logins' btmp rows typed LOGIN_PROCESS. 8. USB volume to
+  device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall
+  key). 10. mail: a per-row body read. 11. explorer LastVisitedMRU shell item type 0x3a; exif GPS edited by an editor;
+  PowerShell history with neighbouring run times. 12. lnk's default and Desktop subfolders; launched's "not shown"
+  wording; journal deleted_as counts counting rows `under` filtered out. 13. FAT/UDF recovery: fat-orphans missing a
+  directory of an earlier geometry, earlier FAT32 chains, UDF per-version times; file_types for ASF and MP4 with a
+  `skip` box. 14. layout notes: a whole-disk exFAT read as four 0xf4 MBR slots; media type 0x11. 15. Linux
+  persistence and web-application inventory.
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
   Ranked by runs affected: 1. (done 2026-12-03: the Desktops and NetHood read by default, elsewhere_by_folder in the

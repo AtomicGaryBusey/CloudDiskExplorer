@@ -6248,6 +6248,7 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
 FORTE_COLUMNS = ["folder", "kind", "group", "subscribed", "store", "articles", "name", "address", "server",
                  "subject", "date", "message_id", "newsgroups", "newsreader", "body", "from_this_account", "note"]
 MAX_FORTE_FILE = 256 << 20          # bytes of one of Agent's files read
+MAX_FORTE_ARTICLES = 1_000_000      # articles given from one Data folder
 
 
 def run_forte_agent(session, opts, log) -> Result:
@@ -6298,21 +6299,32 @@ def run_forte_agent(session, opts, log) -> Result:
                 continue
             listed = forteagent.groups(idx, dat)
             counts["groups_listed"] += len(listed)
+            parsed: dict = {}           # each store read and parsed once (the commit security review: many records
+            given = 0                   # naming one ID re-read it each time); articles given, all groups
             for group in listed:
                 if not group["subscribed"] and not group["folder"]:
                     continue
-                store = read(f"{group['store']}.DAT")
-                found = forteagent.articles(store) if store else []
+                if group["store"] not in parsed:
+                    data = read(f"{group['store']}.DAT")
+                    parsed[group["store"]] = (data is not None, len(data or b""),
+                                              forteagent.articles(data) if data else [])
+                    del data
+                had, stored_bytes, found = parsed[group["store"]]
+                if given + len(found) > MAX_FORTE_ARTICLES:
+                    notes.append(f"{cli._printable(folder)}: more than {MAX_FORTE_ARTICLES} articles: the rest of "
+                                 f"{cli._printable(group['name'])}'s and later groups' not given")
+                    found = found[:max(0, MAX_FORTE_ARTICLES - given)]
+                given += len(found)
                 counts["subscribed" if group["subscribed"] else "agent_folders"] += 1
                 note = None
-                if store is None:
+                if not had:
                     note = "no article store"
                 elif not found:
-                    note = (f"its store ({len(store)} bytes) holds no full article: overview records only, "
+                    note = (f"its store ({stored_bytes} bytes) holds no full article: overview records only, "
                             f"which are not read")
                 yield dict.fromkeys(FORTE_COLUMNS) | {
                     "folder": folder, "kind": "folder" if group["folder"] else "group", "group": group["name"],
-                    "subscribed": group["subscribed"], "store": f"{group['store']}.DAT" if store else None,
+                    "subscribed": group["subscribed"], "store": f"{group['store']}.DAT" if had else None,
                     "articles": len(found), "note": note}
                 for article in found:
                     counts["articles"] += 1

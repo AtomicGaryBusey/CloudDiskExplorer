@@ -97,3 +97,34 @@ def test_the_command(tmp_path, monkeypatch):
     assert result.summary == {"folders": 1, "accounts": 1, "groups_listed": 5, "subscribed": 2, "agent_folders": 1,
                               "articles": 2, "from_this_account": 1}
     assert any("subscribed is GROUPS.IDX's flag 0x80, an inference" in n for n in result.notes)
+
+
+def test_the_commit_security_reviews_cases(tmp_path, monkeypatch):
+    """A body of empty lines is bounded by lines, not only characters, and a folded header by its cap; a store many
+    GROUPS.IDX records name is read and parsed once."""
+    import time
+
+    blank = ARTICLE.split(b"\r\n\r\n")[0] + b"\r\n\r\n" + b"\r\n" * 1_000_000 + b"x"
+    started = time.perf_counter()
+    (only,) = forteagent.articles(blank)
+    assert time.perf_counter() - started < 2 and only["body"] is None
+    short = ARTICLE.split(b"\r\n\r\n")[0] + b"\r\n\r\n" + b"a\r\n" * 300 + b"\x00"
+    assert forteagent.articles(short)[0]["body"].count("a") == forteagent.MAX_BODY_LINES     # cut by lines
+    folded = ARTICLE.replace(b"Subject: Lost fosi link\r\n", b"Subject: s\r\n" + (b" " + b"m" * 100 + b"\r\n") * 100)
+    assert len(forteagent.articles(folded)[0]["subject"]) <= forteagent.MAX_HEADER
+    folder = "/Program Files/Agent/Data"
+    idx, dat = _groups([("alt.2600.programz", 0x95, 0x158)] * 50)
+    contents = {"AGENT.INI": INI.encode(), "GROUPS.IDX": idx, "GROUPS.DAT": dat, "00000158.DAT": ARTICLE}
+    rows = [("/", None, "", "dir", 0, 1, 0), (folder, "/", "Data", "dir", 0, 4, 0)]
+    for n, (name, blob) in enumerate(contents.items()):
+        rows.append((f"{folder}/{name}", folder, name, "file", len(blob), 10 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    reads = []
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: reads.append(row["name"]) or
+                        iter([contents[row["name"]]]))
+    list(ops.run_forte_agent(types.SimpleNamespace(index=ix, volume=None, disk=None), types.SimpleNamespace(),
+                             lambda m: None).rows)
+    assert reads.count("00000158.DAT") == 1

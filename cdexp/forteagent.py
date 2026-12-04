@@ -27,6 +27,9 @@ import re
 MAX_GROUPS = 1_000_000
 MAX_ARTICLES = 100_000
 MAX_BODY = 2000
+MAX_BODY_LINES = 200            # lines of a body looked at
+MAX_HEADER_LINES = 500          # header lines of one article
+MAX_HEADER = 4096               # characters of one header value
 SUBSCRIBED = 0x80
 FOLDER = 0x08
 HEADER_LINE = re.compile(rb"^([A-Za-z][A-Za-z0-9-]{0,63}): ?(.*)$")
@@ -94,30 +97,34 @@ def articles(data: bytes) -> list[dict]:
         headers: dict = {}
         last = None
         j = i
-        while j < len(lines):
+        while j < len(lines) and j - i < MAX_HEADER_LINES:
             text = lines[j].rstrip(b"\r")
             if not text:
                 break
             match = HEADER_LINE.match(text)
             if match:
                 last = match.group(1).decode("latin-1").lower()
-                headers.setdefault(last, match.group(2).decode("latin-1", "replace").strip())
+                headers.setdefault(last, match.group(2).decode("latin-1", "replace").strip()[:MAX_HEADER])
             elif text[:1] in (b" ", b"\t") and last:
-                headers[last] += " " + text.strip().decode("latin-1", "replace")
+                if len(headers[last]) < MAX_HEADER:     # a folded value, up to its cap
+                    headers[last] = (headers[last] + " " + text.strip().decode("latin-1", "replace"))[:MAX_HEADER]
             else:
                 break
             j += 1
         if "message-id" not in headers or len(headers) < 3:
             i = j + 1
             continue
-        body, k = [], j + 1
-        while k < len(lines) and sum(len(b) for b in body) < MAX_BODY:
+        # a running count, each line's end included (the commit security review: an empty line added nothing to a
+        # sum re-taken each line), and at most MAX_BODY_LINES lines
+        body, k, size = [], j + 1, 0
+        while k < len(lines) and size < MAX_BODY and k - j <= MAX_BODY_LINES:
             chunk = lines[k].rstrip(b"\r")
             cut = BINARY.search(chunk)
             if cut:
                 body.append(chunk[:cut.start()])
                 break
-            body.append(chunk)
+            body.append(chunk[:MAX_BODY])
+            size += min(len(chunk), MAX_BODY) + 1
             k += 1
         text = b"\n".join(body).decode("latin-1", "replace").strip()
         out.append({"from": headers.get("from"), "subject": headers.get("subject"), "date": headers.get("date"),
