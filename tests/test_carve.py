@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import carve, cli, validation
+from cdexp import carve, cli, validation, winpath
 
 # as cdexp finds it (carve.photorec): CDEXP_PHOTOREC, `photorec`, or `photorec_win` (TestDisk's Windows build; with
 # only `photorec` looked for here, every PhotoRec test skipped on Windows with it installed, 2026-12-03)
@@ -136,7 +136,7 @@ def test_photorecs_report_is_read_with_its_runs_trimmed_and_odd_names_refused(tm
 
 def test_without_photorec_it_says_how_to_get_it(env, monkeypatch):
     monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(winpath, "program", lambda name: None)
     with pytest.raises(carve.CarveError, match="TestDisk"):
         carve.photorec()
     with pytest.raises(carve.CarveError, match="not a PhotoRec file type"):
@@ -266,5 +266,5 @@ def test_photorec_runs_as_the_examiner_on_windows_and_is_found_by_its_windows_na
     program = tmp_path / "photorec_win"
     program.write_text("")
     monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
-    monkeypatch.setattr(carve.shutil, "which", lambda name: str(program) if name == "photorec_win" else None)
+    monkeypatch.setattr(winpath, "program", lambda name: str(program) if name == "photorec_win" else None)
     assert carve.photorec() == str(program)

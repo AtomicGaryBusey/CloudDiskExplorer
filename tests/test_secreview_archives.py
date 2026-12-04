@@ -261,7 +261,7 @@ def test_external_tools_run_without_the_terminal(monkeypatch, tmp_path):
         return real([sys.executable, "-c", "pass"], **kwargs)
 
     monkeypatch.setattr(external.subprocess, "Popen", spy)
-    monkeypatch.setattr(external.shutil, "which", lambda name: "/bin/true")
+    monkeypatch.setattr(external, "program", lambda name: "/bin/true")
     member = Member(stored="a", kind="file", size=0, ref=1)
     for kind in ("zip", "7z", "rar"):
         fs = type("FS", (), {"fh": io.BytesIO(b"x" * 10), "kind": kind, "volumes": None})()
@@ -284,7 +284,7 @@ def test_external_tool_output_is_capped_at_the_member_size(monkeypatch, tmp_path
         tool = tmp_path / "tool"
         tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
         tool.chmod(0o755)
-    monkeypatch.setattr(external.shutil, "which", lambda name: str(tool) if name == "bsdtar" else None)
+    monkeypatch.setattr(external, "program", lambda name: str(tool) if name == "bsdtar" else None)
     member = Member(stored="a", kind="file", size=10, ref=1)
     fs = type("FS", (), {"fh": io.BytesIO(b"x" * 10), "kind": "zip", "volumes": None})()
     with pytest.raises(ArchiveError, match="more than the member"):

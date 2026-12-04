@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- Security: on Windows, a helper program (git, bsdtar, 7-Zip, unrar, PhotoRec, az, gcloud) is never taken from the
+  current folder, and is run by its full path: a planted copy in the folder cdexp started from no longer runs.
 - `cdexp doctor`: what this machine's cdexp has and lacks (the Python build and its hashing speed, libraries,
   extras, helper programs, folders), and what each missing piece costs.
 - `exif`: a GPS altitude with no latitude and longitude (cameras write 0 without a fix) is kept and its note says it

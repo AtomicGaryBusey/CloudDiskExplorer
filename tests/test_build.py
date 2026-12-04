@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from cdexp import __version__, build
+from cdexp import __version__, build, winpath
 
 
 @pytest.fixture
@@ -137,7 +137,7 @@ def test_a_slow_git_is_stopped_within_seconds_and_the_tree_called_unknown(tmp_pa
     slow = tmp_path / "git"
     slow.write_text(f'#!/bin/sh\nexec "{sys.executable}" -c "import time; time.sleep(30)"\n', encoding="utf-8")
     slow.chmod(0o755)
-    monkeypatch.setattr(build.shutil, "which", lambda name: str(slow))
+    monkeypatch.setattr(winpath, "program", lambda name: str(slow))
     began = time.monotonic()
     assert build.checkout_dirty(tmp_path) is None
     assert time.monotonic() - began < build.GIT_SECONDS + 3 and build.GIT_SECONDS <= 5

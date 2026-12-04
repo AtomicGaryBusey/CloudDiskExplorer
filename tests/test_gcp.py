@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, files, gcp, index, placement
+from cdexp import cli, files, gcp, index, placement, winpath
 from cdexp.disk import get_volume, open_source
 from cdexp.gcp_reader import make_server
 import fixturecopy
@@ -295,7 +295,7 @@ def test_compute_disabled_is_short_and_named(monkeypatch):
     said = ("Compute Engine API has not been used in project p-1 before or it is disabled. Enable it by visiting "
             "https://console.developers.google.com/apis/api/compute.googleapis.com/overview?project=p-1 then retry.")
     stderr = f"ERROR: (gcloud.compute.disks.list) PERMISSION_DENIED: {said} {said}\n"
-    monkeypatch.setattr(gcp.shutil, "which", lambda name: "/usr/bin/gcloud")
+    monkeypatch.setattr(winpath, "program", lambda name: "/usr/bin/gcloud")
     monkeypatch.setattr(gcp.subprocess, "run",
                         lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout="", stderr=stderr))
     with pytest.raises(gcp.ComputeDisabled, match=r"^Compute Engine is not enabled in project p-1$"):

@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,9 +26,12 @@ def az(*args: str, subscription: str | None = None, secret_env: dict | None = No
     (which other local users can read in the process list); they are removed from any error message."""
     import os
 
-    if shutil.which("az") is None:
+    from .winpath import program
+
+    az = program("az")
+    if az is None:
         raise AzureError("the Azure CLI (az) is not installed; see https://aka.ms/azure-cli")
-    command = ["az", *args, "-o", "json"]
+    command = [az, *args, "-o", "json"]
     if subscription:
         command += ["--subscription", subscription]
     env = None

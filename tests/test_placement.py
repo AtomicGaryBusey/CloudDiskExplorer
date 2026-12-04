@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from cdexp import azure, cli, placement
+from cdexp import azure, cli, placement, winpath
 from cdexp.gui.server import make_server
 
 from test_gui import Client
@@ -170,7 +170,7 @@ def test_unconfirmed_key_is_refused(env, monkeypatch):
 def test_az_errors_never_carry_the_key(env, monkeypatch):
     import subprocess
 
-    monkeypatch.setattr(azure.shutil, "which", lambda name: "/usr/bin/az")
+    monkeypatch.setattr(winpath, "program", lambda name: "/usr/bin/az")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {
         "returncode": 1, "stdout": "", "stderr": f"bad key {KEY2} for account"})())
     with pytest.raises(azure.AzureError) as caught:
@@ -231,7 +231,7 @@ def test_a_connection_string_in_the_environment_cannot_override_key2(env, monkey
     seen = {}
     monkeypatch.setenv("AZURE_STORAGE_CONNECTION_STRING", f"AccountName=other;AccountKey={KEY1}")
     monkeypatch.setenv("AZURE_STORAGE_SAS_TOKEN", "sv=x&sig=PRIMARYSAS")
-    monkeypatch.setattr(azure.shutil, "which", lambda name: "/usr/bin/az")
+    monkeypatch.setattr(winpath, "program", lambda name: "/usr/bin/az")
 
     def run(command, env=None, **kwargs):
         seen.update(env=env, command=command)

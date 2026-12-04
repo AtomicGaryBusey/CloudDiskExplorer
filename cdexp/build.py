@@ -15,7 +15,6 @@ was built from.
 
 import json
 import os
-import shutil
 import subprocess
 from functools import cache
 from importlib import metadata
@@ -62,7 +61,9 @@ GIT_SECONDS = 5
 def checkout_dirty(root: Path) -> bool | None:
     """Whether the checkout at `root` has changes to tracked files (untracked files are not counted: a scratch
     file beside the code does not change what runs). None without git, or when git fails."""
-    git = shutil.which("git")
+    from .winpath import program
+
+    git = program("git")
     if git is None:
         return None
     try:

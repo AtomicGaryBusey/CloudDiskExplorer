@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -41,9 +40,11 @@ class Carved:
 
 
 def photorec(path: str | None = None) -> str:
+    from .winpath import program
+
     """The PhotoRec program: `path`, else CDEXP_PHOTOREC, else `photorec` on the PATH (TestDisk's Windows build names
     it `photorec_win.exe`)."""
-    found = path or os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec") or shutil.which("photorec_win")
+    found = path or os.environ.get("CDEXP_PHOTOREC") or program("photorec") or program("photorec_win")
     if not found or not Path(found).is_file():
         raise CarveError("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
                          "`brew install testdisk`), or give its path with --photorec")

@@ -101,3 +101,32 @@ def sqlite_uri(path, query: str) -> str:
     if os.name == "nt" and full.startswith("\\\\?\\"):
         return "file:" + quote(full, safe="/\\:") + "?" + query
     return Path(full).as_uri() + "?" + query
+
+
+def program(name: str, environ=None, windows: bool | None = None) -> str | None:
+    """A program on the PATH, as an absolute path, or None. On Windows, never one found only in the current folder:
+    shutil.which (as CreateProcess) looks there first, so a git.exe or 7z.exe in the folder cdexp was started from (an
+    export of evidence) would run in place of the real one (the commit security review of doctor, 2026-12-04). A
+    current folder that is itself on the PATH still counts. Callers run the path returned, never the bare name, so
+    Windows' own search is not asked either."""
+    import shutil
+
+    environ = os.environ if environ is None else environ
+    windows = os.name == "nt" if windows is None else windows
+    if not windows:
+        found = shutil.which(name, path=environ.get("PATH"))
+        return os.path.abspath(found) if found else None
+    # Not shutil.which: on Windows it looks in the current folder even when given one folder to search, so a planted
+    # copy there would hide the real one. Each absolute PATH entry is looked in directly, with PATHEXT's endings.
+    endings = [e for e in (environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    names = [name] if os.path.splitext(name)[1].upper() in (e.upper() for e in endings) else \
+        [name + e for e in endings]
+    for folder in (environ.get("PATH") or "").split(os.pathsep):
+        folder = folder.strip().strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue                        # an empty or relative entry means the current folder: not taken
+        for candidate in names:
+            path = os.path.join(folder, candidate)
+            if os.path.isfile(path):
+                return os.path.abspath(path)
+    return None

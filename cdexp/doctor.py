@@ -158,10 +158,13 @@ def _first_line(command: list[str]) -> str | None:
     return None
 
 
-def program_findings(which=shutil.which, first_line=_first_line) -> list[dict]:
+def program_findings(which=None, first_line=_first_line) -> list[dict]:
     """The helper programs: where each is, the version it reports, and the versions the test runs used."""
     from .archive import external
     from . import carve
+    from .winpath import program
+
+    which = which or program
 
     found = []
 

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cdexp import azure, cli
+from cdexp import azure, cli, winpath
 import portable
 
 SUB = "00000000-0000-0000-0000-000000000000"
@@ -100,7 +100,7 @@ def test_az_error_names_the_message_line(monkeypatch):
     from cdexp import azure
 
     stderr = "ERROR: (BadRequest) The snapshot must be in the disk's region.\nCode: BadRequest\nTarget: sourceResourceId\n"
-    monkeypatch.setattr(azure.shutil, "which", lambda _: "/usr/bin/az")
+    monkeypatch.setattr(winpath, "program", lambda _: "/usr/bin/az")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=1, stderr=stderr, stdout=""))
     with pytest.raises(azure.AzureError, match="must be in the disk's region"):
         azure.az("snapshot", "create")

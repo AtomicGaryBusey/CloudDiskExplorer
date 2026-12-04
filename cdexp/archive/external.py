@@ -17,13 +17,13 @@ terminal (a session of their own), so one that wants a password cannot prompt fo
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
+from ..winpath import program
 from . import ArchiveError
 
 COPY = 4 << 20
@@ -94,7 +94,7 @@ def bsdtar() -> str | None:
     """libarchive's bsdtar: "bsdtar" on the PATH (macOS, Linux packages), or on Windows the tar.exe Windows 10 and
     later ship, taken from System32 by its full path (a tar.exe elsewhere on the PATH may be GNU tar, as Git's is, or
     put there by someone else) and only when it says it is bsdtar."""
-    found = shutil.which("bsdtar")
+    found = program("bsdtar")
     if found or os.name != "nt":
         return found
     return _windows_tar()
@@ -102,12 +102,12 @@ def bsdtar() -> str | None:
 
 def seven_zip() -> str | None:
     """7-Zip's command-line program on the PATH: 7zz (7-Zip's own name for it) or 7z (NanaZip, p7zip)."""
-    return shutil.which("7zz") or shutil.which("7z")
+    return program("7zz") or program("7z")
 
 
 def unrar() -> str | None:
     """RARLAB's unrar on the PATH."""
-    return shutil.which("unrar")
+    return program("unrar")
 
 
 _WINDOWS_TAR: list = []     # the System32 tar.exe once looked at: [path or None]
@@ -149,7 +149,7 @@ def extract(fs, member):
                 first = first or exc
     method = member.info.get("method", "this method")
     # bsdtar 3.7.7 and 7-Zip 26.05 do not unpack RAR 7 compression: say what does, when it is not installed
-    rar7 = "RAR 7 compression" in str(method) and shutil.which("unrar") is None
+    rar7 = "RAR 7 compression" in str(method) and unrar() is None
     if first is None:
         raise ArchiveError(f"{method} is not decompressed by cdexp itself; install " +
                            ("RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 compression)" if rar7

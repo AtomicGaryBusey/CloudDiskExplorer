@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -41,9 +40,12 @@ class ComputeDisabled(GcpError):
 
 
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):
-    if shutil.which("gcloud") is None:
+    from .winpath import program
+
+    found = program("gcloud")
+    if found is None:
         raise GcpError("the Google Cloud CLI (gcloud) is not installed; see https://cloud.google.com/sdk")
-    command = ["gcloud", *args, "--quiet"]
+    command = [found, *args, "--quiet"]
     if project:
         command += ["--project", project]
     if json_out:
@@ -426,7 +428,10 @@ class Tunnel:
         import atexit
         import socket
 
-        if shutil.which("gcloud") is None:
+        from .winpath import program
+
+        found = program("gcloud")
+        if found is None:
             raise GcpError("the Google Cloud CLI (gcloud) is not installed")
         self.process = None
         atexit.register(self.close)
@@ -436,7 +441,7 @@ class Tunnel:
         while time.monotonic() < deadline:
             self.port = _free_port()
             self.process = subprocess.Popen(
-                ["gcloud", "compute", "start-iap-tunnel", vm, str(PORT), f"--local-host-port=127.0.0.1:{self.port}",
+                [found, "compute", "start-iap-tunnel", vm, str(PORT), f"--local-host-port=127.0.0.1:{self.port}",
                  "--zone", zone, "--project", project],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
             while self.process.poll() is None and time.monotonic() < deadline:
