@@ -122,7 +122,10 @@ The second named build, and the first with the security review's three fixes in 
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,212 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met, as the run before | 490 of 490 | about 41 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,223 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met, as `stable-20261204` | 490 of 490 | 26.4 min (suite 13.6, validation 3.5, sweep 9.3) |
 | Windows 11 ARM64 | 2 | (pending) | | | | |
-| Linux ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,202 passed, 0 failed, 0 errors, 38 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204` (carving partly met: its network cases are skipped there) | 490 of 490 | 16.7 min |
+
+Linux ARM64's two `test_winpath` failures on the last build are gone. Its 38 skips: data fetched over the network
+or kept elsewhere (27), no Postgres named (4), other platforms' own (5), one volume being enough (2).
 
 Windows x64's 17 skips are the same list as `stable-20261204`'s; Developer Mode was on there during this run and
 changed none of them. The sweep has 245 checks a window size (one more than before: the new setting).
