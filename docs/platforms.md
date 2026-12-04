@@ -83,6 +83,9 @@ to it, gathered from the rows here:
   skipped, no file left open; the validation reports the same as the run before; the sweep 437 of 437. It has
   the record written before the reply, the bzip2 index's stream CRC, the junction tests and the start with no
   home folder.
+- **Again at 84accda3 (85 minutes):** the suite 4,109 passed, 0 failed, 27 skipped, 0 ResourceWarnings; validation's
+  15 reports all met (listing now fully, the planner case no longer skipped); the sweep 457 of 457. After it,
+  the real configuration and cache held only what they had before: the test isolation holds on Windows.
 
 ## Windows 11 on x64
 
