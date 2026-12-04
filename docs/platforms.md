@@ -162,6 +162,8 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   check, passes at both sizes).
 - Again at acffd181 (518236f6's fix in): suite 4,104 passed, 0 failed, 38 skipped; validation the same in all 159
   outcomes; sweep 457 of 457.
+- Again at a7611598: suite 4,109 passed, 1 failed (test_no_case_names: forte-agent's note named its case, fixed in
+  b0086446, on every platform), 38 skipped; validation the same in all 159 outcomes; sweep 457 of 457.
 - bsdtar (Ubuntu 24.04's libarchive-tools: bsdtar and libarchive 3.7.2), installed by the owner: the three tests it
   gates, in `tests/test_secreview_archives.py`, pass (36 passed, 0 skipped, at 8e5943f5); whole runs skip 39, not 42.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
