@@ -83,6 +83,14 @@ Windows machine (a row of docs/platforms.md moves to "handled" only on that evid
   collected, and every function's report was lost with it. Such tests are taken out with pytest's reason, the rest
   run, and the requirement is "not tested" with the reason among the anomalies.
 
+- **ReFS on Windows 11's Dev Drive** (2026-12-03, made on the RTX laptop, Windows 11 Pro 28000 ARM64, sent by scp;
+  kept in ~/.local/share/cdexp-research/refs-rtx-2026-12-03, 1 GB images, not committed): refs-compressed.vhdx, two
+  Dev Drive ReFS 3.14 volumes (LZ4 and ZSTD set, DedupAndCompress enabled), read whole by cdexp: all 12 files' SHA-256s
+  as written. No compressed data: the client's dedup-compress job fails within milliseconds on real data
+  (0x80070015), as Server 2025's left nothing compressed; compressed ReFS extents stay untested. Open:
+  refs-lostwrite.vhdx, files with their sizes and zero contents (detached before a flush), their data loose in the
+  volume: a valid-data-length and residue case to read.
+
 ## Self-serve queue (drawn up 2026-11-25, from the leftovers below)
 
 Work that needs nobody else, in the order it is being done. Each item says where it came from, what is done when
