@@ -342,7 +342,13 @@ def reuse_unversioned() -> bool:
         return False
 
 
-NOT_PINNED: dict = {}              # source (as shown, credentials removed) -> (WEAK or UNVERSIONED, reads reused)
+# source (as shown, credentials removed) -> {(WEAK or UNVERSIONED, reads reused)}: every way this process opened it.
+# A source can be open twice at once, read with reuse by one disk and without by the other (the GUI's setting
+# changed between the two): one entry a source, the last open's, then said the wrong thing of the other disk's
+# bytes (the security review's verdict on the second form of this).
+NOT_PINNED: dict = {}
+BOTH_WAYS = ("this session opened this source both ways, with reuse and without, and an output does not record "
+             "which way each of its bytes was read")
 
 
 def said(version: str, reuse: bool) -> str:
@@ -353,7 +359,44 @@ def said(version: str, reuse: bool) -> str:
 def not_pinned_lines() -> list[str]:
     """One line for each source this process opened that is not strongly versioned, for every place its bytes go:
     a command's last messages, `info`, an export's manifest, an output's provenance, the GUI's disk details."""
-    return [f"{source}: {said(version, reuse)}" for source, (version, reuse) in sorted(NOT_PINNED.items())]
+    out = []
+    for source, ways in sorted(NOT_PINNED.items()):
+        both = len({reuse for _version, reuse in ways}) > 1
+        for version, reuse in sorted(ways):
+            out.append(f"{source}: {said(version, reuse)}" + (f"; {BOTH_WAYS}" if both else ""))
+    return out
+
+
+def readers_under(disk) -> list:
+    """The remote readers an opened disk reads through (a VHD over a blob, a split image's parts, an inner image's
+    parent), found by the attributes the disk classes keep them in. For saying of one disk how its own source was
+    read; a disk whose readers are not found this way is spoken for by not_pinned_lines()."""
+    found, seen, todo = [], set(), [disk]
+    while todo and len(seen) < 256:
+        one = todo.pop()
+        if one is None or id(one) in seen:
+            continue
+        seen.add(id(one))
+        if isinstance(one, RemoteDisk):
+            found.append(one)
+            continue
+        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "extents", "members",
+                     "children", "segments", "files"):
+            value = getattr(one, name, None)
+            if isinstance(value, (list, tuple)):
+                todo.extend(v for v in value[:64] if hasattr(v, "read") or hasattr(v, "fh"))
+            elif value is not None and (hasattr(value, "read") or hasattr(value, "fh")):
+                todo.append(value)
+    return found
+
+
+def disk_lines(disk) -> list[str] | None:
+    """What to say of this disk's own sources that are not strongly versioned, each as that disk reads it; None
+    when no remote reader is found under it (the caller then says what the process as a whole opened)."""
+    readers = readers_under(disk)
+    if not readers:
+        return None
+    return sorted({f"{where(r.url)}: {said(r.version, r.reuse)}" for r in readers if r.version != STRONG})
 
 
 SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
@@ -631,7 +674,7 @@ class RemoteDisk(io.RawIOBase):
             # is the source as it was, and nothing says it still is (the security review's verdict on the first
             # form of this, which kept them for the session)
             self.reuse = reuse_unversioned()
-            NOT_PINNED[where(url)] = (self.version, self.reuse)
+            NOT_PINNED.setdefault(where(url), set()).add((self.version, self.reuse))
 
         # The cache is named after what is read. `cache_key` names it when the URL does not stay the same
         # (a GCP reader VM reached through a tunnel on a different local port each time). Query parameters that
@@ -641,7 +684,9 @@ class RemoteDisk(io.RawIOBase):
             named += "?" + content_query(url)
         # a source not strongly versioned gets a cache of this session's own (this process's: a command opens its
         # source more than once, and the GUI keeps one open): a later session never finds its pages
-        own = "" if self.version == STRONG else "|" + SESSION
+        # ... and of its own way of reading: a disk that reuses its reads and one that does not never share pages,
+        # and each folder's source.json says how that folder's disk read
+        own = "" if self.version == STRONG else f"|{SESSION}|{'reuse' if self.reuse else 'ask'}"
         self.identity = hashlib.sha256(
             f"{named}|{self.size}|{self.etag}|{self.last_modified}{own}".encode()
         ).hexdigest()[:24]

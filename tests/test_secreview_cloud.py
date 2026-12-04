@@ -871,12 +871,100 @@ def test_the_guis_disk_details_say_how_such_a_source_was_read():
     blob.NOT_PINNED.clear()
     try:
         assert state._not_pinned(url) == []
-        blob.NOT_PINNED[blob.where(url)] = (blob.UNVERSIONED, False)
+        blob.NOT_PINNED[blob.where(url)] = {(blob.UNVERSIONED, False)}
         assert state._not_pinned(url) == [f"{blob.where(url)}: {blob.said(blob.UNVERSIONED, False)}"]
         assert "every read asks the source again" in state._not_pinned(url)[0]
-        blob.NOT_PINNED[blob.where(url)] = (blob.WEAK, True)
+        blob.NOT_PINNED[blob.where(url)] = {(blob.WEAK, True)}
         line = state._not_pinned(url)[0]
         assert "weakly versioned" in line and "given again without asking the source" in line
         assert blob.said(blob.STRONG, True) == blob.VERSION_SAID[blob.STRONG]
     finally:
         blob.NOT_PINNED.clear()
+
+
+@pytest.mark.parametrize("first_reuses", [True, False], ids=["reuse-then-ask", "ask-then-reuse"])
+def test_two_live_disks_of_one_source_each_say_how_they_themselves_read(tmp_path, monkeypatch, first_reuses):
+    """The review's verdict on the second form: with one source open twice, by a disk that reuses its reads and one
+    that does not, the last open's choice was said of both, and they shared a folder whose source.json was the first
+    one's. Each disk now has its own folder and record; the GUI's details speak of the disk itself; and what is
+    written for the process as a whole (a command's warning, a manifest's notes, provenance) names both ways and
+    says that an output does not record which one each byte came by. In both orders of opening."""
+    import csv
+
+    from cdexp import files
+    from cdexp.gui import state
+
+    blob.NOT_PINNED.clear()
+    source = {"byte": b"A"}
+    httpd = _source({}, source)
+
+    def opened(reuse):
+        monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "1" if reuse else "0")
+        return _open(httpd, tmp_path)
+
+    try:
+        first = opened(first_reuses)
+        assert first.read(4) == b"AAAA"
+        source["byte"] = b"B"
+        second = opened(not first_reuses)
+        assert second.read(4) == b"BBBB"
+        first.seek(0)
+        reuser, asker = (first, second) if first_reuses else (second, first)
+        assert (reuser.reuse, asker.reuse) == (True, False)
+        assert first.read(4) == (b"AAAA" if first_reuses else b"BBBB")          # each reads its own way
+        # their own folders and records
+        assert first.identity != second.identity and first.cache_path != second.cache_path
+        for disk in (reuser, asker):
+            assert json.loads((disk.cache_path / "source.json").read_text())["reads_reused"] is disk.reuse
+        assert (reuser.cache_path / "chunks.bin").exists() and not (asker.cache_path / "chunks.bin").exists()
+        # the GUI's details: of the disk itself, also through a disk that wraps it
+        url = f"http://127.0.0.1:{httpd.server_port}/image"
+        wrapped = type("Vhd", (), {"fh": asker})()
+        assert state._not_pinned(url, asker) == [f"{blob.where(url)}: {blob.said(blob.UNVERSIONED, False)}"]
+        assert state._not_pinned(url, wrapped) == state._not_pinned(url, asker)
+        assert state._not_pinned(url, reuser) == [f"{blob.where(url)}: {blob.said(blob.UNVERSIONED, True)}"]
+        assert blob.BOTH_WAYS not in state._not_pinned(url, reuser)[0]
+        # what is said for the process as a whole: both ways, and that an output does not say which
+        lines = blob.not_pinned_lines()
+        assert len(lines) == 2 and all(line.endswith(blob.BOTH_WAYS) for line in lines)
+        assert sum("every read asks the source again" in line for line in lines) == 1
+        assert sum("given again without asking the source" in line for line in lines) == 1
+        assert state._not_pinned(url) == lines                                   # no disk given: the same two
+        handle, write_row = files.open_manifest(tmp_path / "cdexp-manifest.csv")
+        write_row(["disk", "0", "/a.txt", 1, "", "", "", False, "", "", "", "", "", "out/a.txt", "", "cp", "kept"])
+        handle.close()
+        with open(tmp_path / "cdexp-manifest.csv", newline="", encoding="utf-8") as manifest:
+            notes = list(csv.DictReader(manifest))[0]["notes"]
+        assert all(line in notes for line in lines)
+        (tmp_path / "out.csv").write_text("x\n", encoding="utf-8")
+        assert cli.provenance_of(tmp_path / "out.csv", "ls", "csv")["sources_not_strongly_versioned"] == lines
+        first.close()
+        second.close()
+    finally:
+        blob.NOT_PINNED.clear()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_one_way_of_opening_is_said_once_and_a_strong_disk_has_nothing_to_say(tmp_path, monkeypatch):
+    from cdexp.gui import state
+
+    blob.NOT_PINNED.clear()
+    monkeypatch.delenv("CDEXP_REUSE_UNVERSIONED", raising=False)
+    httpd = _source({}, {"byte": b"A"})
+    strong = _source({"ETag": '"v1"'}, {"byte": b"A"})
+    try:
+        one, two = _open(httpd, tmp_path), _open(httpd, tmp_path)            # twice, the same way
+        assert one.identity == two.identity
+        lines = blob.not_pinned_lines()
+        assert len(lines) == 1 and blob.BOTH_WAYS not in lines[0]
+        kept = _open(strong, tmp_path)
+        assert blob.disk_lines(kept) == [] and blob.disk_lines(object()) is None
+        assert state._not_pinned(f"http://127.0.0.1:{strong.server_port}/image", kept) == []
+        for disk in (one, two, kept):
+            disk.close()
+    finally:
+        blob.NOT_PINNED.clear()
+        for server in (httpd, strong):
+            server.shutdown()
+            server.server_close()

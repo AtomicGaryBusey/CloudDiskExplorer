@@ -6635,6 +6635,12 @@ Reuse is chosen in the GUI's Settings ("Reuse bytes already read from a web sour
 marker"), which the commands read too, or for one command with `cdexp --reuse-unversioned COMMAND ...`, or with
 `CDEXP_REUSE_UNVERSIONED=1` (`0` turns the setting off for one command). It applies to a disk when it is opened.
 
+The choice belongs to each opened disk. Two disks of one source can be open at once in the GUI, one opened before
+the setting was changed and one after: each keeps its own way of reading, its own cache folder and its own
+`source.json`, and the GUI's disk details speak of that disk. A manifest's notes and a provenance file speak for
+the whole run: where a source was opened both ways they name both, and say that the output does not record which
+way each of its bytes was read.
+
 What belongs to the session that made it (one command, or one run of the GUI) is removed when the session ends:
 the index, and with reuse the pages. A later session reads the source again and never an earlier session's bytes.
 The record of what was asked stays (`audit.jsonl`, and `source.json`, whose `version` says `weak` or

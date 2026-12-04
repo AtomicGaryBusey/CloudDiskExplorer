@@ -296,7 +296,9 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
   - a weak ETag or a modified time is compared on every read,
   - what belongs to the session (the index, and with reuse the pages) is removed at its end,
   - the source is marked weakly versioned or unversioned, with how it was read, in `info`, each command's
-    messages, export manifests, provenance files and the GUI,
+    messages, export manifests, provenance files and the GUI. The way of reading is each opened disk's own: a
+    source opened both ways in one session has a cache folder and a record for each, and an output of that session
+    names both ways,
   - `--strict-source` refuses it.
 
   Either way two reads may be of different versions: such a source is never one coherent image. An index built
