@@ -115,6 +115,8 @@ Validated from 2026-12-03 by a third agent session on an x64 machine (Windows 11
   the sweep 447 of 447.
 - A seventh, at 61982027 (65.8 minutes, the same tools set): the suite 4,104 passed, 0 failed, 21 skipped, 0
   ResourceWarnings; validation's 15 reports all met again; the sweep 447 of 447 (before the Add Disk ldm/md checks).
+- An eighth, at 32f53c5c (66.0 minutes): the suite 4,110 passed, 0 failed, 21 skipped, 0 ResourceWarnings;
+  validation's 15 reports all met; the sweep 453 of 453, the Add Disk ldm/md checks included.
 - `cdexp reproduce` (488b2004): two runs compared, 29 probes, the 6 expected differences (times of writing and
   path separators) and none unexpected; all 29 output hashes match macOS's. Under the rule that a file left open
   fails its test: no such failure (3,921 passed). Timings, idle: PBKDF2-SHA256 with a million rounds 0.29 s (ARM64
