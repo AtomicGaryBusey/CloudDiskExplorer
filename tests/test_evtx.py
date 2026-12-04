@@ -485,25 +485,27 @@ def test_xp_time_source_join_and_rename_are_decoded():
 
 
 def test_defender_detections_are_decoded_from_their_fields():
-    """The MCP server's round r1203, ask 11: Defender's detections in words. Built on Microsoft's documented field
-    names (not yet checked against a real Defender Operational log here)."""
+    """The MCP server's round r1203, ask 11: Defender's detections in words. The fields as the Africa DFIR CTF 2021
+    Windows 10 image's Defender/Operational log holds them (records 49 and 50: Trojan:JS/CoinHive.A in bettercap's
+    crypto-miner caplet, detected and quarantined by Real-Time Protection); a success's error is not one."""
     from cdexp import evtx
 
     defender = "Microsoft-Windows-Windows Defender"
-    found = {"Threat Name": "HackTool:Win32/Mimikatz", "Severity Name": "High", "Category Name": "Tool",
-             "Path": r"file:_C:\Users\u\Downloads\m.zip", "Detection User": r"PC\u",
-             "Process Name": r"C:\Windows\explorer.exe", "Action Name": "Not Applicable",
+    found = {"Product Name": "Microsoft Defender Antivirus", "Threat Name": "Trojan:JS/CoinHive.A",
+             "Severity Name": "Severe", "Category Name": "Trojan", "Source Name": "Real-Time Protection",
+             "Path": r"file:_C:\ProgramData\bettercap\caplets-master\crypto-miner\crypto-miner.js",
+             "Detection User": r"DESKTOP-0J3S8C2\John Doe", "Process Name": r"C:\Windows\System32\bettercap.exe",
+             "Action Name": "Not Applicable", "Error Code": "0x00000000",
              "Error Description": "The operation completed successfully. "}
     assert evtx.decode(_rec(defender, 1116, found)) == (
-        r"detected HackTool:Win32/Mimikatz (High, Tool); path file:_C:\Users\u\Downloads\m.zip; user PC\u; "
-        r"process C:\Windows\explorer.exe")
+        r"detected Trojan:JS/CoinHive.A (Severe, Trojan); by Real-Time Protection; path "
+        r"file:_C:\ProgramData\bettercap\caplets-master\crypto-miner\crypto-miner.js; user DESKTOP-0J3S8C2\John Doe; "
+        r"process C:\Windows\System32\bettercap.exe")
     acted = dict(found, **{"Action Name": "Quarantine", "Process Name": "Unknown"})
-    assert evtx.decode(_rec(defender, 1117, acted)) == (
-        r"acted on HackTool:Win32/Mimikatz (High, Tool); path file:_C:\Users\u\Downloads\m.zip; user PC\u; "
-        "action Quarantine; error The operation completed successfully.")
-    failed = dict(acted, **{"Error Description": "Access is denied."})
-    assert evtx.decode(_rec(defender, 1119, failed)).startswith("action failed (critical) on HackTool")
-    assert "error Access is denied." in evtx.decode(_rec(defender, 1118, failed))
+    assert evtx.decode(_rec(defender, 1117, acted)).endswith(r"user DESKTOP-0J3S8C2\John Doe; action Quarantine")
+    failed = dict(acted, **{"Error Code": "0x80070005", "Error Description": "Access is denied."})
+    assert evtx.decode(_rec(defender, 1119, failed)).startswith("action failed (critical) on Trojan:JS/CoinHive.A")
+    assert evtx.decode(_rec(defender, 1118, failed)).endswith("error Access is denied. (0x80070005)")
     assert evtx.decode(_rec(defender, 1116, {"Path": "x"})) is None              # no threat named: not decoded
     assert evtx.decode(_rec(defender, 5007, {"Old Value": "", "New Value": r"HKLM\SOFTWARE\Microsoft\Windows "
                                              r"Defender\Exclusions\Paths\C:\Temp = 0x0"})) == (

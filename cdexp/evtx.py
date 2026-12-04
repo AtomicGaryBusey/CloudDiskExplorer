@@ -606,22 +606,27 @@ def _security_4648(fields: dict) -> str | None:
 
 
 def _defender_threat(fields: dict, what: str) -> str | None:
-    """Defender's detection events, from their EventData's named fields: the threat, its severity and category, the
-    path as Defender writes it (with its "file:_" prefix, several joined by ";"), who and which process, and the
-    action. The MCP server's round r1203. Built on Microsoft's documented field names, not yet checked against a
-    real Microsoft-Windows-Windows Defender/Operational log here."""
+    """Defender's detection events, from their EventData's named fields: the threat, its severity and category, what
+    found it (Real-Time Protection, a scan), the path as Defender writes it (with its "file:_" prefix, several joined
+    by ";"), who and which process, the action, and the error where the code is not 0. The MCP server's round r1203.
+    Checked on the Africa DFIR CTF 2021 Windows 10 image's Defender/Operational log (Trojan:JS/CoinHive.A detected,
+    1116, and quarantined, 1117, by Real-Time Protection), whose field names are Microsoft's documented ones."""
     threat = _given(fields.get("Threat Name"))
     if threat is None:
         return None
     kind = ", ".join(filter(None, [_given(fields.get("Severity Name")), _given(fields.get("Category Name"))]))
     action, error = _given(fields.get("Action Name")), _given(fields.get("Error Description"))
+    code = _given(fields.get("Error Code"))
+    if code is not None and code.lower() in ("0x00000000", "0x0", "0"):
+        error = None                    # "The operation completed successfully.": no error
     user, process = _given(fields.get("Detection User")), _given(fields.get("Process Name"))
-    path = _given(fields.get("Path"))
+    path, source = _given(fields.get("Path")), _given(fields.get("Source Name"))
     return "; ".join(filter(None, [
-        f"{what} {threat}" + (f" ({kind})" if kind else ""), f"path {path}" if path else None,
+        f"{what} {threat}" + (f" ({kind})" if kind else ""), f"by {source}" if source else None,
+        f"path {path}" if path else None,
         f"user {user}" if user else None, f"process {process}" if process and process != "Unknown" else None,
         f"action {action}" if action and action != "Not Applicable" else None,
-        f"error {error}" if error and what != "detected" else None]))
+        f"error {error}" + (f" ({code})" if code else "") if error and what != "detected" else None]))
 
 
 def _defender_5007(fields: dict) -> str | None:

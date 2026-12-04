@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `evtx`'s Defender decoding checked on a real log (the Africa DFIR CTF 2021 Windows 10 image): it now says what
+  found the threat, and gives an error only where the code is not 0.
 - `cdexp launched` (API analysis `launched`): every program Windows recorded as run, one row each, across
   Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists; `ran` tells a run from a file Windows only saw.
 - `journal --lifecycles`: a recycled file that kept another name outside the bin (a hard link) says so in

@@ -3222,8 +3222,10 @@ Explorer gives; and Windows 2000 to XP's Dhcp 1007, from its strings: the networ
 it configured itself, a 169.254 one named as APIPA, which Windows gives when no DHCP server answers: on the CFReDS
 Hacking Case, `00:10:A4:93:3E:09` with `169.254.242.213`; Windows 2000 to XP's W32Time 35 (the time source the clock was set from, with this machine's and the server's addresses where the string has them: `time.windows.com`, 192.168.1.111 to 207.46.130.100, on the Hacking Case), Workstation 3260 (the workgroup or domain joined: workgroup `EVIL`) and EventLog 6011 (the computer's old and new names: `MACHINENAME` to `N-1A9ODN6ZXK4LQ`); and from Vista on, the Security log's logons, from their fields: 4624 and 4625 (the account, the logon type in words, the address and workstation it came from, the program, and for a failure the reason from `SubStatus` or `Status`), 4634 and 4647 (logoffs; `TargetLogonId` pairs each with its 4624) and 4648 (explicit credentials: whose, for which server). Windows Defender's 1116 (a threat detected: its name, severity and
 category, path, user and process), 1117 (an action taken), 1118 and 1119 (an action failed, with the error) and 5007
-(its configuration changed: the value before and after, where exclusions are added) are decoded from Microsoft's
-documented field names, not yet checked against a real Defender log here. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `chunk` (the 64 KiB chunk it was read from) and
+(its configuration changed: the value before and after, where exclusions are added) are decoded from their named
+fields (also what found it, and an error only where its code is not 0), checked on the Africa DFIR CTF 2021 Windows
+10 image's Defender log: `Trojan:JS/CoinHive.A` detected and quarantined by Real-Time Protection, and tamper
+protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
