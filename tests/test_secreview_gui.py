@@ -516,7 +516,10 @@ def test_a_request_whose_headers_do_not_come_is_closed_at_the_deadline(monkeypat
         _stop(httpd, app, worker)
 
 
-def test_connections_past_the_cap_are_closed_at_once(monkeypatch, tmp_path):
+def test_at_the_cap_the_longest_silent_connection_makes_room_for_a_request(monkeypatch, tmp_path):
+    """Connections that send nothing fill the cap; a real request then comes. It is answered at once: the connection
+    that has waited longest without its headers is closed for it, well before its own deadline. The first version
+    closed the newcomer, so silent connections could keep every real request out."""
     import socket
     import time
 
@@ -525,23 +528,15 @@ def test_connections_past_the_cap_are_closed_at_once(monkeypatch, tmp_path):
     try:
         for _ in range(4):                                     # four that send nothing: the cap is reached
             clients.append(socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5))
-        time.sleep(0.3)
-        extra = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
-        clients.append(extra)
-        try:
-            closed = extra.recv(1) == b""                      # closed at once: no thread, no waiting
-        except ConnectionError:
-            closed = True
-        assert closed and httpd.refused == 1
-        clients.pop(0).close()                                 # one leaves: its place is free again
-        deadline = time.monotonic() + 5
-        status = None
-        while status != 200 and time.monotonic() < deadline:
-            try:
-                status = _info(httpd, app)
-            except (ConnectionError, OSError):
-                time.sleep(0.1)
-        assert status == 200
+            time.sleep(0.1)
+        started = time.monotonic()
+        assert _info(httpd, app) == 200                        # a real request: served, not refused
+        assert time.monotonic() - started < 3                  # at once, not after the 30 s deadline
+        assert (httpd.evicted, httpd.refused) == (1, 0)
+        clients[0].settimeout(3)
+        assert clients[0].recv(1) == b""                       # the oldest silent connection was the one closed
+        for _ in range(10):                                    # and again and again: silence never keeps a request out
+            assert _info(httpd, app) == 200
     finally:
         for client in clients:
             client.close()
@@ -554,7 +549,7 @@ def test_the_servers_limits_are_the_documented_ones():
     assert (gui.HEADER_SECONDS, gui.REQUEST_SECONDS, gui.MAX_CONNECTIONS) == (10, 600, 64)
     policy = (Path(__file__).resolve().parent.parent / "SECURITY.md").read_text(encoding="utf-8")
     assert "within 10 seconds of the server beginning to wait" in policy
-    assert "each socket operation has 600 seconds. At most 64 connections" in policy
+    assert "each socket operation has 600 seconds. At most 64 connections are served at once." in policy
     assert gui.Handler.protocol_version == "HTTP/1.0"      # one request a connection: nothing waits between two
 
 
@@ -582,4 +577,23 @@ def test_headers_sent_a_byte_at_a_time_meet_the_same_deadline(monkeypatch, tmp_p
         assert _info(httpd, app) == 200
     finally:
         client.close()
+        _stop(httpd, app, worker)
+
+
+def test_only_when_every_connection_is_a_request_in_progress_is_a_newcomer_closed(monkeypatch, tmp_path):
+    import socket
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, cap=2)
+    mine, theirs = socket.socketpair()
+    try:
+        with httpd._open_lock:
+            httpd._open = 2                                    # two requests being answered: none waits for headers
+        httpd.process_request(theirs, ("127.0.0.1", 0))
+        assert (httpd.refused, httpd.evicted) == (1, 0)
+        mine.settimeout(3)
+        assert mine.recv(1) == b""                             # the newcomer: closed
+        with httpd._open_lock:
+            httpd._open = 0
+    finally:
+        mine.close()
         _stop(httpd, app, worker)

@@ -2056,14 +2056,8 @@ class Handler(BaseHTTPRequestHandler):
         socket operation of the request has REQUEST_SECONDS: a long download goes on, and a client that stops
         reading does not hold it for ever."""
         watch = getattr(self.server, "watch", None)
-        wait = HEADER_SECONDS
-        try:
-            self.connection.settimeout(wait)
-        except OSError:
-            self.close_connection = True
-            return
         if watch is not None:
-            watch(self.connection, wait)
+            watch(self.connection, HEADER_SECONDS)
         try:
             super().handle_one_request()
         finally:
@@ -2829,15 +2823,19 @@ MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a 
 
 
 class BoundedServer(ThreadingHTTPServer):
-    """The GUI's server, serving at most MAX_CONNECTIONS connections at once: one more is closed at once, without a
-    thread, so connections that send nothing cannot use up the process's threads. A client that goes away, or is
-    closed for sending no headers in time, is not a fault to print."""
+    """The GUI's server, serving at most MAX_CONNECTIONS connections at once, so connections that send nothing cannot
+    use up the process's threads. When one more comes at the cap, the connection that has waited longest without
+    sending its headers is closed to make room: connections that say nothing cannot keep a real request out (the
+    commit security review of the first version, which closed the newcomer). Only when every connection is a request
+    being answered is the newcomer closed. A client that goes away, or is closed for sending no headers in time, is
+    not a fault to print."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._open = 0
         self._open_lock = threading.Lock()
-        self.refused = 0            # connections closed for the cap, for the tests
+        self.refused = 0            # newcomers closed at the cap, every connection being a request in progress
+        self.evicted = 0            # connections closed at the cap for sending no headers, to make room
         self._watched: dict = {}    # connection -> the time (monotonic) its headers must be whole by
         self._watch_lock = threading.Lock()
         self._watcher = None
@@ -2870,11 +2868,21 @@ class BoundedServer(ThreadingHTTPServer):
                     connection.shutdown(socket.SHUT_RDWR)       # its handler's read ends, and its thread with it
 
     def process_request(self, request, client_address):
+        import socket
+
         with self._open_lock:
             if self._open >= MAX_CONNECTIONS:
-                self.refused += 1
-                self.shutdown_request(request)
-                return
+                with self._watch_lock:
+                    waiting = min(self._watched, key=self._watched.get, default=None)
+                    if waiting is not None:
+                        del self._watched[waiting]
+                if waiting is None:
+                    self.refused += 1           # every connection is a request being answered
+                    self.shutdown_request(request)
+                    return
+                self.evicted += 1
+                with contextlib.suppress(OSError):
+                    waiting.shutdown(socket.SHUT_RDWR)      # its handler's read ends, and its thread with it
             self._open += 1
         super().process_request(request, client_address)
 
