@@ -5024,7 +5024,11 @@ could still have had it. `likely_from` says which: `live in the last directory c
 only name heard ...`. Otherwise the inode's creation time decides: its times are its last file's, so a name already
 in a copy committed before that file was made is an earlier file's of the same inode number, and the one name first
 seen after it was made is its own (`the only name first seen after this inode's file was made`). When every name
-heard is older, none is given, and `likely_from` says so. Where the journal heard no name at all and one deleted
+heard is older, none is given, and `likely_from` says so. Then `earlier_name` gives the earlier file's name, the
+one before this inode's file: live in the last journal copy before this file was made (`earlier_name_basis`
+`live-before-reuse`), or with none live, the deleted entry first seen latest before then
+(`latest-deleted-entry-before-reuse`), with `earlier_name_seen` its time. On the OSDFCon 2019 webserver, inodes
+1177372 and 1177379 (gcc's temporaries) give `ofs-lib.c` and `ofs-lib.so`, the exploit's files, deleted at 11:04:43. Where the journal heard no name at all and one deleted
 entry in a live directory's slack names the inode (`names_now`, as `ls` shows it), that name is given, with
 `likely_basis` `only-name-in-slack-now` and `parent_dir` its directory: such an entry keeps no time, so an earlier
 file of the same inode number could have had it. `--name GLOB` (repeatable, any case) keeps only the inodes one of

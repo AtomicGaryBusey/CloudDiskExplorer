@@ -664,6 +664,10 @@ def test_a_name_live_before_the_file_was_made_is_an_earlier_files():
     later = _run(data, "ext-deleted")[0][0]
     assert later["likely_name"] is None and later["likely_seen"] is None
     assert later["likely_from"].startswith("none: every name heard was in a copy committed before this inode's file")
+    # the earlier file's name, by the same rule, its end being this file's making (the MCP server's round r1204: the
+    # webserver's 1177372 and 1177379, gcc's temporaries over the exploit's ofs-lib.so)
+    assert later["earlier_name"] == "notes.txt" and later["earlier_name_seen"].startswith("2019-10-16T")
+    assert live["earlier_name"] is None and live["earlier_name_seen"] is None      # its own name: none earlier
 
 
 def test_an_earlier_file_of_the_inode_number_is_a_row_of_its_own():
@@ -1170,3 +1174,21 @@ def test_diff_root_gives_the_bytes_the_files_take_on_disk(tmp_path, server):
     assert cut["allocated"]["files_read"] == 1 and cut["allocated"]["complete"] is False
     server.json("GET", vol_url("r", label, "diff-root", allocated=1, allocated_limit=0), expect=400)
     assert "diff-root-allocated" in server.json("GET", "/api/info")["features"]
+
+
+def test_the_earlier_files_name_live_or_the_latest_deleted_entry():
+    """The MCP server's round r1204 (the OSDFCon webserver: inodes 1177372 and 1177379, gcc's temporaries made a
+    second after the exploit's ofs-lib.c and ofs-lib.so were deleted): the earlier file's name, live before this
+    file was made, or else the deleted entry first seen latest; a tie names none."""
+    from cdexp import ops
+
+    def heard(name, state, second):
+        return types.SimpleNamespace(commit_ns=second * 10 ** 9), 1, {"name": name, "state": state}
+    made = 100 * 10 ** 9
+    assert ops._earlier_name([heard(b"old", "live", 10), heard(b"newer", "live", 50), heard(b"after", "live", 120)],
+                             made) == (b"newer", 50 * 10 ** 9, "live-before-reuse")
+    slack = [heard(b"landscape.tmp", "slack", 20), heard(b"ofs-lib.so", "slack", 90), heard(b"ofs-lib.so", "slack", 95),
+             heard(b"landscape.tmp", "slack", 96)]
+    assert ops._earlier_name(slack, made) == (b"ofs-lib.so", 90 * 10 ** 9, "latest-deleted-entry-before-reuse")
+    assert ops._earlier_name([heard(b"a", "slack", 90), heard(b"b", "slack", 90)], made) == (None, None, None)
+    assert ops._earlier_name([heard(b"later", "slack", 150)], made) == (None, None, None)

@@ -8500,7 +8500,9 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "link_target",
                        "names",
                        "names_json",
-                       "likely_name", "likely_from", "likely_basis", "likely_seen", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
+                       "likely_name", "likely_from", "likely_basis", "likely_seen", "earlier_name", "earlier_name_seen",
+                       "earlier_name_basis",
+                       "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
                        "names_now"]
@@ -8609,6 +8611,30 @@ def _ext_journal(fs, notes, log, external=None):
 
 def _tx_text(tx) -> str:
     return f"sequence {tx.sequence}, committed {_ext_time(tx.commit_ns) or '(no commit block)'}"
+
+
+def _earlier_name(heard, created: int):
+    """(name, when, basis) of an inode's earlier file, the one before the file made at `created`: the name live in
+    the last journal copy committed before then (live-before-reuse), or with none live, the deleted entry first seen
+    latest before then, a deleted entry appearing as its file is unlinked (latest-deleted-entry-before-reuse; a tie
+    names no one file). `heard`: (transaction, block, entry) of the names the journal's directory copies hold."""
+    name, when = None, None
+    for tx, _, entry in heard:
+        if entry["state"] == "live" and tx.commit_ns is not None and tx.commit_ns < created and \
+                (when is None or tx.commit_ns >= when):
+            name, when = entry["name"], tx.commit_ns
+    if name is not None:
+        return name, when, "live-before-reuse"
+    first_seen: dict = {}
+    for tx, _, entry in heard:
+        if tx.commit_ns is not None and tx.commit_ns < created:
+            first_seen[entry["name"]] = min(tx.commit_ns, first_seen.get(entry["name"], tx.commit_ns))
+    if not first_seen:
+        return None, None, None
+    latest = max(first_seen.values())
+    if list(first_seen.values()).count(latest) != 1:
+        return None, None, None
+    return next(n for n, t in first_seen.items() if t == latest), latest, "latest-deleted-entry-before-reuse"
 
 
 def run_ext_deleted(session, opts, log) -> Result:
@@ -8879,6 +8905,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 continue
             heard: dict = {}
             likely, likely_ns, likely_block = None, None, None
+            earlier_name, earlier_ns, earlier_basis = None, None, None
             created = now.get("crtime")
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 heard.setdefault((entry["name"], block, entry["state"]), []).append(tx)
@@ -8924,6 +8951,11 @@ def run_ext_deleted(session, opts, log) -> Result:
                     likely_from = (f"none: every name heard was in a copy committed before this inode's file was "
                                    f"made ({_ext_time(created)}), so they are earlier files' of the same inode "
                                    f"number (see names); this file's own name is not in the journal")
+                    # the earlier file's own name, by the same rule as likely_name, its end being this file's making:
+                    # live in the last copy committed before it (the MCP server's round r1204: on the OSDFCon
+                    # webserver, inodes 1177372 and 1177379 held gcc's temporaries, made a second after the
+                    # exploit's ofs-lib.so, whose name the agents dug out of names by hand)
+                    earlier_name, earlier_ns, earlier_basis = _earlier_name(names[number], created)
             if likely is None and likely_from is None and names.get(number):
                 # names heard, none chosen: say why, so an empty likely_name beside a list of names is not read as an
                 # oversight (the cdexp MCP server's eval runs of 2026-11-04)
@@ -9062,6 +9094,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "likely_name": extdeleted.name_text(likely) if likely is not None else
                    slack_name.rsplit("/", 1)[-1] if slack_name else None,
                    "likely_from": likely_from, "likely_basis": likely_basis, "likely_seen": likely_seen,
+                   "earlier_name": extdeleted.name_text(earlier_name) if earlier_name is not None else None,
+                   "earlier_name_seen": _ext_time(earlier_ns) if earlier_ns is not None else None,
+                   "earlier_name_basis": earlier_basis,
                    "parent_dir": parent if parent is not None or not slack_name else
                    slack_name.rsplit("/", 1)[0] or "/", "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
