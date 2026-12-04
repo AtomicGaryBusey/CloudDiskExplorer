@@ -534,6 +534,15 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the GUI's server. Each is validated on macOS, Windows x64 and Linux ARM64 (Windows ARM64 pending) and waits for
   the reviewers' own verification; merge after it. The MCP server's findings are its principal's. `stable-20261204`
   predates the fixes and its record says so; the next named build carries them.
+- **The security review's verdicts (2026-12-04) and what they leave.** The background-items bound and the GUI
+  server's limits are verified by the reviewers. The web-source change was not, as first made; it was changed (every
+  read asks the source unless the examiner chooses reuse: the owner's decision) and waits for the four machines and
+  the reviewers. The branch is merged once, when that is settled (the owner's choice). Hardening the reviewers
+  noted, not blocking, for after the merge:
+  - the GUI server's request head can pass its 256 KiB bound by the last receive: check the size after each one;
+  - live handler threads can briefly exceed the connection cap while evicted ones leave: measure sustained churn;
+  - a session's pages left by a killed process (reuse chosen) are never read again but stay: sweep them at a later
+    start, by owning process or age, without touching a live session (Windows x64's suggestion).
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Next: the macOS `.pkg` (needs the owner's Developer ID Installer certificate; signing only while the owner
