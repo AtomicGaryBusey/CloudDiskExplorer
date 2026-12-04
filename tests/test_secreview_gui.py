@@ -633,3 +633,32 @@ def test_no_thread_of_the_server_outlives_it_and_its_queue_holds_a_burst(monkeyp
     _stop(httpd, app, worker)
     left = [t.name for t in threading.enumerate() if t.ident not in before and t.is_alive() and t is not worker]
     assert not [name for name in left if "cdexp" in name or "process_request" in name], left
+
+
+def test_headers_that_never_end_are_closed_however_many_bytes_they_are(monkeypatch, tmp_path):
+    """The commit security review of the rewrite: a request that filled the header limit without ending its headers
+    was handed to the parser, which read on with the long per-read wait. It is closed, unanswered."""
+    import socket
+    import threading
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=30)
+    monkeypatch.setattr(gui, "MAX_HEAD", 4096)
+    before = threading.active_count()                          # before the connection, and so before its thread
+    sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=10)
+    try:
+        sock.sendall(b"GET /api/info HTTP/1.1\r\n" + b"X-Pad: " + b"a" * 8000 + b"\r\n")   # past the limit, no end
+        started = time.monotonic()
+        try:
+            closed = sock.recv(1) == b""
+        except ConnectionError:
+            closed = True
+        assert closed and time.monotonic() - started < 3      # closed at once: not at the 30 s deadline, not later
+        deadline = time.monotonic() + 3
+        while threading.active_count() > before and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert threading.active_count() <= before              # and its thread is gone
+        assert _info(httpd, app) == 200
+    finally:
+        sock.close()
+        _stop(httpd, app, worker)

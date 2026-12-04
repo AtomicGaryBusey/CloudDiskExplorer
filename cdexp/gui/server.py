@@ -2092,7 +2092,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not piece:
                     return None
                 data += piece
-            return data
+            # Only a request whose headers have ended goes on: one that filled MAX_HEAD without ending them would
+            # be read on by the parser with each wait at REQUEST_SECONDS, the deadline behind it (the commit
+            # security review of d41d10b2)
+            return data if (b"\r\n\r\n" in data or b"\n\n" in data) else None
         finally:
             if waiting is not None:
                 waiting(connection, False)
