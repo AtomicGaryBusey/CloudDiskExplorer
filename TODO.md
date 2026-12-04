@@ -527,6 +527,18 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
+- **Independent security review (2026-12-04), in progress.** Two reviewers examined cdexp and the MCP server; their
+  reports and the exchange with them are in the review's private repository, not here. Three findings in cdexp have
+  candidate fixes on the branch `security-fixes` (not merged to main): a bound on a macOS background-items store's
+  text and work, a version class for web sources with no strong ETag, and a header deadline and connection cap in
+  the GUI's server. Each is validated on macOS, Windows x64 and Linux ARM64 (Windows ARM64 pending) and waits for
+  the reviewers' own verification; merge after it. The MCP server's findings are its principal's. `stable-20261204`
+  predates the fixes and its record says so; the next named build carries them.
+- **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
+  guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
+  Next: the macOS `.pkg` (needs the owner's Developer ID Installer certificate; signing only while the owner
+  watches), then the Windows packages (Azure Artifact Signing, the owner's to set up), the Linux archive, and the
+  install wizard for third-party tools.
 - **Azure and Google Cloud commands on Windows (2026-12-04):** `az` and `gcloud` are batch files there (`az.cmd`,
   `gcloud.cmd`), which cdexp does not run with arguments (cmd.exe reads them as commands; 81cce82f). To support
   them, run each CLI's own Python entry point (the Azure CLI's `..\python.exe -IBm azure.cli`, the Cloud SDK's
