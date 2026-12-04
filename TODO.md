@@ -527,6 +527,10 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
+- **Azure and Google Cloud commands on Windows (2026-12-04):** `az` and `gcloud` are batch files there (`az.cmd`,
+  `gcloud.cmd`), which cdexp does not run with arguments (cmd.exe reads them as commands; 81cce82f). To support
+  them, run each CLI's own Python entry point (the Azure CLI's `..\python.exe -IBm azure.cli`, the Cloud SDK's
+  bundled Python with `lib\gcloud.py`), found from the batch file's folder; needs a Windows machine with each CLI.
 - **The MCP server's eval round r1205 (2026-12-03, MCP f21cfa9 on cdexp 7b1601b0; asked coverage 26 of 26 in every
   run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,
   scores/r1205/score-r1205.md section 4b).** Seen working: google-drive's lost-ino match (row 9 whole 3/3),
