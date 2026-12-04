@@ -57,7 +57,7 @@ def load_plist(raw: bytes):
 MAX_FIELD_TEXT = 64 << 10      # characters one field is rendered to
 MAX_FILE_TEXT = 8 << 20        # characters all the fields of one file are rendered to
 MIN_FIELD_TEXT = 256           # characters every field is given even when the file's budget is spent
-MAX_BTM_RECORDS = 100_000      # records of one store given (macOS writes a few hundred); more are counted in a note
+MAX_BTM_RECORDS = 10_000       # records of one store given (macOS writes a few hundred); more are counted in a note
 MAX_LISTED = 1000              # program arguments, and items, of one record given; more are counted
 CUT_URL = "[cut: its URL references join into more than 1 MiB of text]"
 MAX_ARCHIVE_TEXT = 1 << 20     # characters of the strings one keyed archive's references are joined into
@@ -279,18 +279,30 @@ def store_uuid(name: str) -> str | None:
     return parts[2].upper() if len(parts) == 3 else None
 
 
-def _items(value, text) -> list[str]:
-    """A record's items, each against the budget; past MAX_LISTED, how many more."""
-    listed = [i for i in value if isinstance(i, str)] if isinstance(value, list) else []
-    out = [t for t in (text(i) for i in listed[:MAX_LISTED]) if t]
-    return out + ([f"[and {len(listed) - MAX_LISTED} more]"] if len(listed) > MAX_LISTED else [])
+def _listed(value, text, budget: Budget) -> list[str]:
+    """A record's list of texts (its items, its program arguments), each against the file's budget. Unlike a record's
+    own fields, these get no minimum once the budget is spent: a store can name one long list from every record, and
+    a minimum for each member of each would have no bound of its own (the commit security review of 67c24637). Those
+    not given are counted in the list's last member."""
+    listed = [i for i in value if isinstance(i, (str, bytes, int, float))] if isinstance(value, list) else []
+    out = []
+    for n, item in enumerate(listed):
+        if n >= MAX_LISTED or budget.text <= 0:
+            out.append(f"[and {len(listed) - n} more]")
+            break
+        rendered = text(item)
+        if rendered:
+            out.append(rendered)
+    return out
 
 
 def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
     """The ItemRecords of a BTMUserStore archive, each with its fields as archived (dates as ns since 1970). The
     fields' text is rendered within one Budget for the file: a field past it is cut and says so, and `notes` (when a
     list) is told. Every record is given, with its numbers and dates whole and at least MIN_FIELD_TEXT characters of
-    each text field, whatever the records before it hold; only past MAX_BTM_RECORDS are records counted, not given."""
+    each of its own text fields, whatever the records before it hold; only past MAX_BTM_RECORDS are records counted,
+    not given. So a store's text is bounded: MAX_FILE_TEXT, and at most MAX_BTM_RECORDS records' minimums past it
+    (11 text fields each)."""
     cut_urls: list = []
     store = unarchive(raw, cut_urls)
     if not isinstance(store, dict) or not isinstance(store.get("records"), list):
@@ -319,16 +331,14 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             "bundle_id": _text(r.get("bundleIdentifier")), "container": _text(r.get("container")),
             "url": url, "path": path.rstrip("/") if path and path != "/" else path,
             "executable": _text(r.get("executablePath")),
-            "arguments": shlex.join([_text(a) or "" for a in args[:MAX_LISTED]]
-                                    + ([f"[and {len(args) - MAX_LISTED} more]"] if len(args) > MAX_LISTED else []))
-            if isinstance(args, list) and args else None,
+            "arguments": shlex.join(_listed(args, _text, budget)) if isinstance(args, list) and args else None,
             "requirement": _text(r.get("designatedRequirement")),
             "last_used": cocoa_ns(r.get("lastUseDate")), "modified": cocoa_ns(r.get("modificationDate")),
             "executable_modified": cocoa_ns(r.get("executableModificationDate")),
             "generation": r.get("generation") if isinstance(r.get("generation"), int) else None,
             # each item against the budget, as every other field (the commit security review of 0185255d: items,
             # url and path were given outside it, and a record without text cost nothing)
-            "items": _items(r.get("items"), _text), "uuid": _text(r.get("uuid"))})
+            "items": _listed(r.get("items"), _text, budget), "uuid": _text(r.get("uuid"))})
     if cut_urls and notes is not None:
         notes.append(f"{len(cut_urls)} URL(s) not given: the store's URL references join into more than "
                      f"{MAX_ARCHIVE_TEXT} characters (crafted or damaged); the records' other fields are")

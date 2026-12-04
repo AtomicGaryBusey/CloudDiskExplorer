@@ -636,15 +636,33 @@ def test_items_url_and_arguments_count_against_the_files_budget():
     assert len(records) == 50
     total = sum(len(i) for r in records for i in r["items"]) + sum(
         len(r["url"] or "") + len(r["path"] or "") + len(r["arguments"] or "") for r in records)
-    assert total <= P.MAX_FILE_TEXT + 50 * 2010 * (P.MIN_FIELD_TEXT + 100)
-    assert records[0]["url"].startswith("file:///iii") and records[0]["items"][0].startswith("iiii")
-    assert records[0]["items"][-1] == "[and 500 more]" and records[0]["arguments"].endswith("'[and 500 more]'")
-    assert len(records[0]["items"]) == P.MAX_LISTED + 1 and any("field(s) cut" in n for n in notes)
+    assert total <= P.MAX_FILE_TEXT + 2 * P.MAX_FIELD_TEXT + 50 * 11 * (P.MIN_FIELD_TEXT + 100)
+    assert records[0]["url"].startswith("file:///iii") and records[0]["arguments"].startswith("iiii")
+    assert records[0]["arguments"].endswith("more]'") and records[0]["items"] == ["[and 1500 more]"]   # spent by then
+    assert records[-1]["items"] == ["[and 1500 more]"] and records[-1]["identifier"] == "x"
+    assert any("field(s) cut" in n for n in notes)
+
+
+def test_a_list_named_by_every_record_does_not_get_a_minimum_for_each_member():
+    """The commit security review of the second fix: a minimum for every member of every record's lists had no bound
+    of its own (10,000 records naming one 1,000-member list). The whole store's text stays under a fixed bound."""
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * P.MAX_BTM_RECORDS},
+               {"identifier": U(5), "name": U(5), "items": U(4), "programArguments": U(4)},
+               {"NS.objects": [U(5)] * 1000}, "m" * 300]
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+    records = P.btm_records(raw)
+    assert len(records) == P.MAX_BTM_RECORDS
+    total = sum(len(r["name"] or "") + len(r["identifier"] or "") + len(r["arguments"] or "")
+                + sum(len(i) for i in r["items"]) for r in records)
+    assert total < P.MAX_FILE_TEXT + P.MAX_BTM_RECORDS * 11 * (P.MIN_FIELD_TEXT + 100)       # about 47 MB at most
+    assert total < 16 << 20                                                                  # and here far less
+    assert records[-1]["items"] == ["[and 1000 more]"] and records[-1]["name"].startswith("mmm")
 
 
 def test_the_bounds_are_the_documented_ones():
     """docs/user-guide/cli.md, "persistence", states them: a change here is a change there."""
     assert (P.MAX_FIELD_TEXT, P.MAX_FILE_TEXT, P.MAX_ARCHIVE_TEXT) == (65_536, 8 << 20, 1 << 20)
-    assert (P.MIN_FIELD_TEXT, P.MAX_BTM_RECORDS, P.MAX_LISTED) == (256, 100_000, 1000)
+    assert (P.MIN_FIELD_TEXT, P.MAX_BTM_RECORDS, P.MAX_LISTED) == (256, 10_000, 1000)
     guide = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
     assert "each field to 65,536 characters, a store's fields to\n8 MiB of text in all" in guide
