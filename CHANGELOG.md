@@ -31,6 +31,8 @@
   `collapsed` (lines folded in) and `last_time`; access-log and "message repeated" lines never folded.
 - `evtx`'s `decoded`: Windows Defender's 1116, 1117, 1118, 1119 (threat, severity, category, path, user,
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
+- `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
+  staying a list's.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

@@ -5666,7 +5666,8 @@ def run_logins(session, opts, log) -> Result:
 PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
                     "executable_relative", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
-PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified"]
+PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified", "run_count",
+                         "last_run", "note"]
 PREFETCH_ONLY_HERE = 20     # files of loaded_only_here given at most
 PREFETCH_DEFAULT = "/Windows/Prefetch"
 
@@ -5711,21 +5712,51 @@ def run_prefetch(session, opts, log) -> Result:
         # --list: which programs have a prefetch file, from the files' own names and times in the index, with no
         # file read (the cdexp MCP server's rounds to r1113: a whole read of Windows 10's Prefetch was refused for
         # its cost, and the runs guessed --name patterns, missing ARP, NETSH and others on the first try)
+        counted = bool(getattr(opts, "run_counts", False))
+
+        def run_count_of(path, row):
+            """--run-counts: (run count, last run, note) read from the file itself; the row stays a list's row (the
+            MCP server's round r1203: a prefetch list with run counts, without every file's volumes and loaded
+            files)."""
+            if (row["size"] or 0) > prefetch.MAX_PF:
+                return None, None, f"{row['size']} bytes, larger than {prefetch.MAX_PF}: not read"
+            try:
+                pf = prefetch.parse(b"".join(files.stream(session.volume, session.disk, row)))
+            except Exception as exc:     # PrefetchError, or the file's contents unavailable
+                return None, None, f"not read: {cli._printable(str(exc))[:200]}"
+            last = cli._time_full(pf.run_times_ns[0]) if pf.run_times_ns else None
+            return pf.run_count, last, "; ".join(pf.notes) or None
+
         def listed(result):
-            for path, row in sorted(found.items()):
+            unread = 0
+            for done, (path, row) in enumerate(sorted(found.items())):
                 stem = row["name"][:-3] if row["name"].lower().endswith(".pf") else row["name"]
                 name, _, digest = stem.rpartition("-")
                 known = bool(name) and re.fullmatch(r"[0-9A-Fa-f]{8}", digest) is not None
+                runs, last, note = None, None, None
+                if counted:
+                    if done:
+                        log(f"read {done} of {len(found)} prefetch files")
+                    runs, last, note = run_count_of(path, row)
+                    unread += runs is None
                 yield {"executable": name if known else stem, "prefetch_hash": digest.upper() if known else None,
                        "file": path, "size": row["size"], "file_created": cli._time_full(row["btime"]),
-                       "file_modified": cli._time_full(row["mtime"])}
-            result.summary.update(files=len(found), listed_only=True, **({"skipped_by_name": skipped} if wanted else {}))
+                       "file_modified": cli._time_full(row["mtime"]), "run_count": runs, "last_run": last,
+                       "note": note}
+            result.summary.update(files=len(found), listed_only=not counted,
+                                  **({"unreadable": unread} if counted else {}),
+                                  **({"skipped_by_name": skipped} if wanted else {}))
+            if counted:
+                result.notes.append(f"--run-counts: each file read for its run count and last run (UTC); "
+                                    f"{unread} not read, each with its reason in note")
             result.notes.append(
-                f"{len(found)} prefetch file(s) listed by their names, none read: executable and prefetch_hash are "
+                f"{len(found)} prefetch file(s) listed by their names" + ("" if counted else ", none read") +
+                f": executable and prefetch_hash are "
                 f"the file name's two parts (NAME-HASH.pf; the name is cut at 29 characters), and file_created and "
                 f"file_modified are the .pf file's own times, which Windows sets when the program is first run and "
-                f"when it is last run (as a rule: copying or restoring the file changes them). Run counts, run "
-                f"times and loaded files are in the files: read the ones wanted with --name (API name)")
+                f"when it is last run (as a rule: copying or restoring the file changes them). Run counts and "
+                f"the last run are read with --run-counts (API run_counts); all run times and loaded files with "
+                f"--name (API name), without --list")
             result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         return _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed)
     log(f"reading {len(found)} prefetch file(s)")

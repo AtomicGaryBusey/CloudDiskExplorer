@@ -5447,6 +5447,8 @@ def cmd_prefetch(args):
     """Windows Prefetch files (see ops.run_prefetch)."""
     from . import ops
 
+    if args.run_counts and not args.list_only:
+        raise SystemExit("--run-counts adds run counts to --list; without --list every row has them")
     session = Session(args)
     _emit(ops.run_prefetch(session, args, log), args.format, args.output)
     session.close()
@@ -7477,6 +7479,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--list", dest="list_only", action="store_true",
                    help="only list the prefetch files by their names and times, reading none: which programs have "
                         "one, to choose --name patterns from")
+    p.add_argument("--run-counts", action="store_true",
+                   help="with --list: also read each file for its run count and last run (rows stay a list's)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

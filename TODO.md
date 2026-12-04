@@ -528,7 +528,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   continuation lines inherit an earlier line's time (error.log lines 196-197 dated 09:41:58 hold the 11:01 exploit's
   notices). 5. ext-deleted: names searchable; `likely_name` null where ls shows the name. 6. an "ever launched"
   summary across prefetch, UserAssist, BAM, Shimcache and jump lists; (done 2026-12-03: executable_volume, _serial, _relative) prefetch `executable_path` with \VOLUME{...}
-  prefixes; prefetch list with run counts. 7. journal lifecycles keyed by segment and sequence (Desktop\temp rows
+  prefixes; prefetch list with run counts (done 2026-12-04: --list --run-counts). 7. journal lifecycles keyed by segment and sequence (Desktop\temp rows
   "recycled ... as $R...jpg" with created and deleted null while a shadow copy shows the file live later); a reason
   filter keeping whole lifecycles. 8. (done 2026-12-03: members, members_total) recycle-bin: a recycled folder's members inline. 9. (done 2026-12-03: queued_files, from the Burn folders' deletions) burns: the staged files
   named per burn. 10. doc-meta: PDF text, and a per-file preview cap (done 2026-12-03: --preview N). 11. evtx: Defender's decoded fields (done 2026-12-03: 1116-1119, 5007; unchecked against a real log); (done 2026-12-03: --event PROVIDER:ID) a

@@ -691,3 +691,18 @@ def test_prefetch_list_names_the_programs_and_reads_no_file(tmp_path, monkeypatc
             analysis.Analyses._options("prefetch", bad)
     args = cli.build_parser().parse_args(["prefetch", "disk", "--list"])
     assert args.list_only is True
+    # The MCP server's round r1203: --run-counts reads each file for its run count and last run, the rows staying a
+    # list's; a file that is not read says why
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    counted = ops.run_prefetch(session, types.SimpleNamespace(path=None, list_only=True, run_counts=True),
+                               lambda m: None)
+    rows = list(counted.rows)
+    assert [(r["executable"], r["run_count"]) for r in rows] == [("NETSH.EXE", 7), ("RUNDLL32.EXE", 7),
+                                                                 ("odd name", None)]
+    assert rows[0]["last_run"] is not None and rows[2]["note"].startswith("not read")
+    assert counted.summary == {"files": 3, "listed_only": False, "unreadable": 1}
+    assert analysis.Analyses._options("prefetch", {"list": True, "run_counts": True}).run_counts is True
+    with pytest.raises(ApiError, match="run_counts adds run counts to list"):
+        analysis.Analyses._options("prefetch", {"run_counts": True})
+    with pytest.raises(SystemExit, match="--run-counts adds"):
+        cli.cmd_prefetch(cli.build_parser().parse_args(["prefetch", "disk", "--run-counts"]))
