@@ -59,6 +59,9 @@ agent session installs each build, runs the suite, the GUI sweep and the MCP ser
 to it, gathered from the rows here:
 
 - python.org's ARM64 Python, not uv's managed CPython (OpenSSL about 3.8 times slower: "Python and its libraries").
+  Measured 2026-12-03 on suite part 1 (same files and temp folder): uv's 1,813 s, python.org's 1,032 s, and
+  python.org's with Defender folder exclusions (the repository, pytest's temp folder) 1,053 s: the exclusions gave
+  nothing measurable there; the gain is the Python build's.
 - No `win_arm64` wheel for `awscrt`, `lzfse`, `indexed-gzip` and `psycopg-binary`: skipped by marker in the locks.
   LZFSE is decoded in Python there (slower), so LZFSE DMGs and the `images` validation report still work.
 - x64-only helpers that run emulated: PhotoRec and TestDisk (7.3-WIP), RARLAB's unrar (7.30), Playwright's
