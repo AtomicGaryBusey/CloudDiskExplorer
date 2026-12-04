@@ -5386,24 +5386,6 @@ def run_burns(session, opts, log) -> Result:
             got["deleted"] |= "FILE_DELETE" in row["reasons"]
     except SystemExit as exc:
         notes.append(f"no change journal read ({exc}): staging files not looked for")
-    log("reading the change journal for files deleted from the Burn folders")
-    queued = []                     # (time, name, folder) of files deleted from a Burn folder
-    try:
-        journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
-        for row in run_journal(session, journal_opts, lambda m: None).rows:
-            found = BURN_QUEUE.search(row.get("path") or "")
-            if found and "FILE_DELETE" in (row.get("reasons") or []) and len(queued) < MAX_BURN_QUEUED:
-                queued.append((seconds(row["time"]), found.group(1), row["path"][:found.start(1) - 1]))
-    except SystemExit:
-        pass                        # said once, by the staging files' pass
-    log("reading System.evtx for the cdrom driver's events")
-    events = []
-    try:
-        evtx_opts = _types.SimpleNamespace(**{**KINDS["evtx"][1], "path": ["/Windows/System32/winevt/Logs/System.evtx"],
-                                              "ids": ["133", "113"], "providers": ["cdrom"]})
-        events = [r for r in run_evtx(session, evtx_opts, lambda m: None).rows]
-    except SystemExit as exc:
-        notes.append(f"System.evtx not read ({exc}): no drive events")
     burns = []
     for item in sorted(staged.values(), key=lambda i: i["first"] or 0):
         if burns and item["first"] is not None and burns[-1]["ended"] is not None and \
@@ -5413,6 +5395,39 @@ def run_burns(session, opts, log) -> Result:
         else:
             burns.append({"started": item["first"], "ended": item["last"] or item["first"], "files": [item],
                           "events": []})
+    log("reading the change journal for files deleted from the Burn folders")
+    queued = []                     # (time, name, folder) of files deleted from a Burn folder during a burn
+    dropped = 0
+
+    def in_a_burn(when) -> bool:
+        return when is not None and any(b["started"] is not None and b["started"] - BURN_GAP_SECONDS <= when
+                                        <= (b["ended"] or b["started"]) + BURN_GAP_SECONDS for b in burns)
+    try:
+        journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
+        for row in run_journal(session, journal_opts, lambda m: None).rows if burns else ():
+            found = BURN_QUEUE.search(row.get("path") or "")
+            if not found or "FILE_DELETE" not in (row.get("reasons") or []):
+                continue
+            when = seconds(row["time"])
+            if not in_a_burn(when):     # only deletions near a burn are kept, so others cannot crowd them out
+                continue
+            if len(queued) >= MAX_BURN_QUEUED:
+                dropped += 1            # counted and said, never dropped in silence
+                continue
+            queued.append((when, found.group(1), row["path"][:found.start(1) - 1]))
+    except SystemExit:
+        pass                        # said once, by the staging files' pass
+    if dropped:
+        notes.append(f"{dropped} more deletion(s) from the Burn folders during burns past the first "
+                     f"{MAX_BURN_QUEUED}: not in queued_files")
+    log("reading System.evtx for the cdrom driver's events")
+    events = []
+    try:
+        evtx_opts = _types.SimpleNamespace(**{**KINDS["evtx"][1], "path": ["/Windows/System32/winevt/Logs/System.evtx"],
+                                              "ids": ["133", "113"], "providers": ["cdrom"]})
+        events = [r for r in run_evtx(session, evtx_opts, lambda m: None).rows]
+    except SystemExit as exc:
+        notes.append(f"System.evtx not read ({exc}): no drive events")
     loose = []
     for event in events:
         when = seconds(event["time_created"])
@@ -5452,7 +5467,7 @@ def run_burns(session, opts, log) -> Result:
                    "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
                            "another program's exclusive use of the drive"}
         result.summary.update(burns=len(burns), drive_events=len(events), events_without_staging=len(loose),
-                              staging_files=len(staged))
+                              staging_files=len(staged), **({"queued_dropped": dropped} if dropped else {}))
         result.notes.append(f"{len(burns)} likely burn(s): {len(staged)} staging file(s) in the change journal, "
                             f"grouped by their names and times (an inference, not a record of a burn); "
                             f"{len(events)} cdrom event(s) (133, 113) in System.evtx, {len(loose)} with no staging "

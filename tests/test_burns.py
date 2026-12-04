@@ -63,3 +63,23 @@ def test_no_journal_is_said(monkeypatch):
     monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
     result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
     assert list(result.rows) == [] and any("no change journal read" in n for n in result.notes)
+
+
+def test_a_flood_of_deletions_crowds_out_nothing_and_a_cap_is_said(monkeypatch):
+    """Deletions from a Burn folder outside every burn's window are not kept, so a flood of them before a burn cannot
+    push its own out; past the cap during burns, the rest are counted and said, never dropped in silence."""
+    burn = "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn"
+    flood = [{"file": "2-2", "name": f"f{n}", "path": f"{burn}/f{n}", "time": "2015-03-24T10:00:00.0000000Z",
+              "reasons": ["FILE_DELETE"]} for n in range(50)]
+    monkeypatch.setattr(ops, "MAX_BURN_QUEUED", 3)
+    monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=flood + _journal_rows()))
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    burns = [r for r in result.rows if r["session"]]
+    assert burns[0]["queued_files"] == "plans.docx | photo.jpg"        # the flood hours before: not kept
+    assert "queued_dropped" not in result.summary
+    monkeypatch.setattr(ops, "MAX_BURN_QUEUED", 1)
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert result.summary["queued_dropped"] == 1
+    assert any("1 more deletion(s) from the Burn folders during burns past the first 1" in n for n in result.notes)
