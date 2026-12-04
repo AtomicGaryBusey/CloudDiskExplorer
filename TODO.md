@@ -531,7 +531,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,
   scores/r1205/score-r1205.md section 4b).** Seen working: google-drive's lost-ino match (row 9 whole 3/3),
   forte-agent (3/3), diff-root's largest (USB diffs of a minute). Asks: 1. diff --hash with a size cap (hash only
-  files up to N bytes) (done 2026-12-03: --hash-max-size BYTES). 2. inner disks inherit their parents' order in diff's sides_order. 3. exFAT offsets macOS
+  files up to N bytes) (done 2026-12-03: --hash-max-size BYTES). 2. inner disks inherit their parents' order in diff's sides_order (answered 2026-12-03: it is already
+  given, as images_older with its note, in every run's result; older stays null by design, since an inner disk's
+  contents can be older than its image, and likely_older adds the contents' evidence: nothing to build). 3. exFAT offsets macOS
   wrote: the offset with its real sign beside utc_offsets in find rows. 4. doc-meta's 8 MiB text cap: an option to
   raise it (a 35 MB document had no preview) (done 2026-12-03: the parts read as a stream, so a preview comes from the start; no option needed). 5. fat-orphans: the orphan directory's own "." times, a per-directory
   entry count, a warning when a zeroed root and an overwritten FAT make recovery unlikely. 6. owner on unread UDF
