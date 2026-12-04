@@ -4894,10 +4894,16 @@ def run_fsevents(session, opts, log) -> Result:
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?"
         + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)) if fsevents.NAME.match(r["name"])),
         key=lambda r: int(r["name"], 16))
-    log(f"reading {len(pages)} FSEvents page file(s) in {folder}")
+    none_here = (f"no FSEvents page files in {folder} (each volume macOS mounts keeps its own: open the Data volume "
+                 "for the user's files, or an external drive's volume)")
+    # said as the run starts, in its first progress message, not only in the result's notes (the MCP server's
+    # round r1203: agents ran it to learn the volume had none)
+    log(none_here if not pages else f"reading {len(pages)} FSEvents page file(s) in {folder}")
 
     def rows(result):
         counts: Counter = Counter()
+        if not pages:
+            result.notes.append(none_here)
         notes, found = [], []
         before = None
         for row in pages:
@@ -4946,9 +4952,6 @@ def run_fsevents(session, opts, log) -> Result:
             "before, while that page was being written: up to 15 on the VM); anyone able to write the volume can "
             "change both; paths are relative to this volume's root; rename_pair is the other name of a rename "
             "whose two records are adjacent (in a macOS 27 VM's test, the lower event ID's was the old name)")
-        if not pages:
-            result.notes.append(f"no FSEvents page files in {folder} (each volume macOS mounts keeps its own: open "
-                                "the Data volume for the user's files, or an external drive's volume)")
         result.notes.extend(notes)
 
     return _simple_result("fsevents", FSEVENTS_COLUMNS, rows)

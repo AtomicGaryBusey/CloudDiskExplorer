@@ -12,6 +12,8 @@
 - `text-logs`: a continuation line (no time of its own) gives `time_before`, the next timed line's time, so the
   interval it was written in is known; after an Apache error line its note says such a line may be a CGI script's
   own output, written when it ran (the MCP server's round r1203: an exploit's output dated 80 minutes early).
+- `fsevents` on a volume with no page files says so as it starts (its first progress message, an API job's
+  message) and first among its notes.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

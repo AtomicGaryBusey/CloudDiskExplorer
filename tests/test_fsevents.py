@@ -158,3 +158,13 @@ def test_cli_and_gui_registration():
     assert opts.flags == ["removed"] and opts.path == "/.fseventsd"
     with pytest.raises(Exception, match="unknown value"):
         analysis.Analyses._options("fsevents", {"flags": ["deleted"]})
+
+
+def test_a_volume_with_no_page_files_says_so_as_the_run_starts(tmp_path, monkeypatch):
+    """The MCP server's round r1203: agents ran fsevents to learn a volume had no page files. It is said in the run's
+    first progress message (an API job's message while it runs), and first among the result's notes."""
+    session = _session(tmp_path, monkeypatch, {"/Users/x/a.txt": b"x"}, {})
+    said = []
+    result = ops.run_fsevents(session, types.SimpleNamespace(), said.append)
+    assert said and said[0].startswith("no FSEvents page files in /.fseventsd (each volume macOS mounts keeps its own")
+    assert list(result.rows) == [] and result.notes[0] == said[0]
