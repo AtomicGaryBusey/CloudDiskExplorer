@@ -836,3 +836,66 @@ def test_a_reader_that_does_not_report_cuts_refuses_an_archive_nested_too_deep()
     with pytest.raises(ValueError, match="nested deeper than 64 references"):
         P.unarchive(raw)
     assert P.btm_enablement(raw) == {}
+
+
+def test_many_different_values_cut_for_depth_cost_time_in_proportion():
+    """The security review's second verification: each object cut for depth was looked up in a growing list, so
+    40,000 of them took 16 times as long as 10,000. Their number is counted in time that grows with it, not with
+    its square (four times the values: well under eight times the time; with the list it was sixteen)."""
+    import time
+
+    U = plistlib.UID
+
+    def seconds(count: int) -> float:
+        objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)]}, {"name": U(4)}]
+        for i in range(60):
+            objects.append({"NS.objects": [U(5 + i)]})
+        objects.append({"NS.objects": [U(65 + i) for i in range(count)]})
+        objects.extend(["x"] * count)
+        raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+        best = None
+        for _ in range(3):                                  # the best of three: other work on the machine aside
+            notes: list = []
+            started = time.perf_counter()
+            records = P.btm_records(raw, notes)
+            took = time.perf_counter() - started
+            best = took if best is None else min(best, took)
+            assert len(records) == 1 and notes[0].startswith(f"{count} value(s) cut")
+        return best
+
+    small, large = seconds(20_000), seconds(80_000)
+    assert large < 8 * max(small, 0.005), (small, large)
+    assert large < 5                                        # and little in itself: it was 10 s and more
+
+
+def test_a_wide_array_reached_at_many_depths_is_bounded_work_and_the_next_record_is_given():
+    """Found after the security review's second verification: an array of 400,000 references, reached at each of 59
+    depths with a depth cut below it, cost 59 times its size (5 s for 800 KB of archive). The references followed
+    for one store are bounded; past the bound a value is cut and said so, and each record after is still resolved
+    with a minimum of its own."""
+    import time
+
+    U = plistlib.UID
+    fan, chain = 400_000, 59
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3), U(4)]}, {"name": U(8), "type": 2},
+               {"name": U(5), "identifier": U(6), "type": 8, "url": U(7)}, "later benign", "16.org.example.later",
+               {"NS.relative": U(5), "NS.base": U(0)}]
+    wide = 8 + chain
+    for i in range(chain):                                  # 8..66: each names the wide array, and the next
+        objects.append({"NS.objects": [U(wide), U(9 + i) if i < chain - 1 else U(wide)]})
+    objects.append({"NS.objects": [U(wide + 1)] * fan})     # the wide array: every member the top of a deep chain
+    objects += [{"NS.objects": [U(wide + 2 + i)]} for i in range(70)] + ["x"]
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+    notes: list = []
+    started = time.perf_counter()
+    first, later = P.btm_records(raw, notes)
+    assert time.perf_counter() - started < 4                # it was 5 s and growing with the array
+    assert first["type"] == 2 and first["name"].endswith("the rest is not shown]")
+    assert (later["name"], later["identifier"], later["type"]) == ("later benign", "16.org.example.later", 8)
+    assert any(f"more than {P.MAX_ARCHIVE_WORK} references to follow" in n for n in notes)
+    assert (P.MAX_ARCHIVE_WORK, P.MIN_RECORD_WORK) == (2_000_000, 2_000)
+    with pytest.raises(ValueError, match="not an archive macOS wrote"):
+        P.unarchive(raw)                                    # a reader that reports no cuts: refused (here for depth)
+    flat = ["$null", {"NS.objects": [U(2)] * (P.MAX_ARCHIVE_WORK + 10)}, "x"]
+    with pytest.raises(ValueError, match=f"more than {P.MAX_ARCHIVE_WORK} references to follow"):
+        P.unarchive(plistlib.dumps({"$objects": flat, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))

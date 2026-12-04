@@ -62,6 +62,9 @@ MAX_LISTED = 1000              # program arguments, and items, of one record giv
 CUT_URL = "[cut: its URL references join into more than 1 MiB of text]"
 MAX_ARCHIVE_DEPTH = 64         # references followed one inside another (macOS's stores nest a handful deep)
 CUT_DEEP = "[cut: nested deeper than 64 references]"
+MAX_ARCHIVE_WORK = 2_000_000   # references followed resolving one archive (a store macOS wrote: some thousands)
+MIN_RECORD_WORK = 2_000        # and each record is still given this many once that is spent
+CUT_WORK = "[cut: the archive's references are past the bound followed]"
 MAX_ARCHIVE_TEXT = 1 << 20     # characters of the strings one keyed archive's references are joined into
 CUT = " [cut: more than {limit} characters; the rest is not shown]"
 
@@ -175,22 +178,47 @@ def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
     if not isinstance(archive, dict) or not isinstance(archive.get("$objects"), list) or \
             not isinstance(archive.get("$top"), dict):
         return None
-    objects, done, busy = archive["$objects"], {}, set()
+    roots = list(archive["$top"].values())
+    return _resolver(archive["$objects"], cut, deep, [MAX_ARCHIVE_WORK])(roots[0]) if roots else None
+
+
+def _resolver(objects: list, cut: list | None, deep: list | None, work: list, spent: list | None = None,
+              above: int = 0):
+    """get(reference) for an archive's objects. `work` is [references still followed]: a caller resolving one
+    record at a time tops it up between them. Past it a value is CUT_WORK (counted in `spent`); for a caller that
+    gives no `deep` list, which reports no cuts, the archive is refused instead. `above`: the references already
+    followed to reach what the caller resolves (a store's records lie two below its root), counted in the depth."""
+    done, busy = {}, set()
     joined = [0]        # characters of the strings NS.base and NS.relative were joined into, in all
     after = [0]         # and of the ordinary-length ones still given once that allowance is spent
 
     by_depth: dict = {}  # (object, depth it was reached at) -> its value, where a depth cut lies below it
     touched = [0]       # depth cuts met so far, at first hand or through `by_depth`
+    cut_seen: set = set()   # the objects cut for depth, each counted once
+    unkept = [0]        # work cuts met so far: a value with one below it is kept for no later use at all
 
     def get(ref):
         if not isinstance(ref, plistlib.UID):
             return ref
         n = ref.data
+        # Every reference followed counts, the ones answered from memory too: a wide array reached at each of 64
+        # depths, a depth cut below it, cost 64 times its size (800 KB of archive: 5 s, measured after the security
+        # review's second verification). Past the bound the value is cut and said so; it is not kept, so the same
+        # object is resolved once there is work to do it with.
+        work[0] -= 1
+        if work[0] < 0:
+            if deep is None:
+                raise ValueError(f"more than {MAX_ARCHIVE_WORK} references to follow: not an archive macOS wrote "
+                                 f"(crafted or damaged)")
+            if spent is not None:
+                spent.append(n)
+            unkept[0] += 1
+            return CUT_WORK
         if n in done:
             return done[n]
         if n in busy or not 0 <= n < len(objects):
             return None                     # a reference back to an object being resolved (a cycle), or to none
-        depth = len(busy)
+        depth = len(busy) + above
         if depth >= MAX_ARCHIVE_DEPTH:
             # A chain of references deeper than any store macOS writes: this value alone is cut, and said so, and
             # the objects around it are still resolved (the security review's verification of the first fix: a
@@ -199,18 +227,21 @@ def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
             if deep is None:
                 raise ValueError(f"nested deeper than {MAX_ARCHIVE_DEPTH} references: not an archive macOS "
                                  f"wrote (crafted or damaged)")     # a caller that does not report cuts: refused
-            if n not in deep:
-                deep.append(n)
+            if n not in cut_seen:           # a set: `deep` is the caller's list, and looking each one up in a
+                cut_seen.add(n)             # list made 40,000 cuts take seconds (the security review's second
+                deep.append(n)              # verification: the time grew with the square of their number)
             touched[0] += 1
             return CUT_DEEP
         if (n, depth) in by_depth:
             touched[0] += 1
             return by_depth[n, depth]
-        before = touched[0]
+        before, unkept_before = touched[0], unkept[0]
         busy.add(n)
         value = resolve(objects[n])
         busy.discard(n)
-        if touched[0] == before:
+        if unkept[0] != unkept_before:
+            pass                            # a work cut below: what it is depends on the work left, so not kept
+        elif touched[0] == before:
             done[n] = value
         else:
             # A cut lies below: the value holds for this depth only. Kept for every way of reaching the object
@@ -262,8 +293,7 @@ def unarchive(raw: bytes, cut: list | None = None, deep: list | None = None):
         out["$class"] = name
         return out
 
-    roots = list(archive["$top"].values())
-    return get(roots[0]) if roots else None
+    return get
 
 
 def cocoa_ns(value) -> int | None:
@@ -363,9 +393,19 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
     (11 text fields each)."""
     cut_urls: list = []
     cut_deep: list = []
-    store = unarchive(raw, cut_urls, cut_deep)
-    if not isinstance(store, dict) or not isinstance(store.get("records"), list):
+    cut_work: list = []
+    archive = load_plist(raw)
+    objects = archive.get("$objects") if isinstance(archive, dict) else None
+    top = list(archive["$top"].values()) if isinstance(archive, dict) and isinstance(archive.get("$top"), dict) else []
+    root = objects[top[0].data] if isinstance(objects, list) and top and isinstance(top[0], plistlib.UID) and \
+        0 <= top[0].data < len(objects) else None
+    listed = root.get("records") if isinstance(root, dict) else None
+    holder = objects[listed.data] if isinstance(listed, plistlib.UID) and 0 <= listed.data < len(objects) else None
+    members = holder.get("NS.objects") if isinstance(holder, dict) and "NS.keys" not in holder else None
+    if not isinstance(members, list):
         raise ValueError("not a background items store (no BTMUserStore records)")
+    work = [MAX_ARCHIVE_WORK]
+    get = _resolver(objects, cut_urls, cut_deep, work, cut_work, above=2)
     out = []
     budget = Budget()
 
@@ -374,16 +414,22 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
 
     seen: set = set()       # records already given: an archive can name one record any number of times
     repeats = left_out = 0
-    for r in store["records"]:
-        if not isinstance(r, dict):
-            continue
-        if id(r) in seen:
+    for member in members:
+        key = member.data if isinstance(member, plistlib.UID) else None
+        if key is not None and key in seen:
             repeats += 1    # the same record again: counted, so padding with one record hides no other
             continue
         if len(seen) >= MAX_BTM_RECORDS:
             left_out += 1
             continue
-        seen.add(id(r))
+        # Each record is resolved by itself, with at least MIN_RECORD_WORK references to follow whatever the
+        # records before it used: one record cannot use up what the next needs to be shown at all.
+        work[0] = max(work[0], MIN_RECORD_WORK)
+        r = get(member)
+        if not isinstance(r, dict):
+            continue
+        if key is not None:
+            seen.add(key)
         url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
         path = url[len("file://"):] if url and url.startswith("file://") else None
         args = r.get("programArguments")
@@ -408,6 +454,10 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
         notes.append(f"{left_out} more different record(s) NOT GIVEN: only the first {MAX_BTM_RECORDS} of a store "
                      f"are, and macOS writes a few hundred. Take this store as crafted or damaged, and read it with "
                      f"another tool as well")
+    if cut_work and notes is not None:
+        notes.append(f"{len(cut_work)} value(s) cut: the store has more than {MAX_ARCHIVE_WORK} references to "
+                     f"follow, which no store macOS wrote has (crafted or damaged); each record is still given, "
+                     f"with at least {MIN_RECORD_WORK} of its own")
     if cut_deep and notes is not None:
         notes.append(f"{len(cut_deep)} value(s) cut: nested deeper than {MAX_ARCHIVE_DEPTH} references, which no "
                      f"store macOS wrote is (crafted or damaged); the fields and records around them are given")
