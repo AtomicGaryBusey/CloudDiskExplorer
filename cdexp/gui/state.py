@@ -642,6 +642,10 @@ class VolumeState:
             offset = int((at or udf)[1])   # UDF: the File Entry at that byte (udf-history's entry_offset)
         elif ref is not None and re.fullmatch(r"\d+", str(ref)) and path.startswith(f"/(directory entry at {ref})/"):
             offset = int(ref)           # the path and ref such an entry was given as (a download ticket keeps both)
+        elif ref is not None and re.fullmatch(r"\d+", str(ref)) and path == f"/(inode {ref})":
+            # ext: a deleted inode as carved_ext_entry names it, given back with its ref by a download ticket (the
+            # MCP server's round r1204: reading @1177370 gave not_found when its ticket was redeemed)
+            offset = int(ref)
         else:
             return None
         with fs_locked(self):       # (503 source_waiting, not a queue behind a read that waits out an outage)

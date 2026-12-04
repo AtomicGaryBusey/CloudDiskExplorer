@@ -528,7 +528,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   deleted at 20:43:20; the ones of 19:46 were namesakes) burns queued_files: burn 4 lists folders the journal shows were recycled 50 minutes earlier: give each queued
   file its deletion time and source. 3. (done 2026-12-03: forte-agent; posted articles: none kept on that laptop) Forte Agent's stores (the Hacking Case): subscribed groups and posted
   articles. The rest of section 4b: 4. ext-deleted: likely_name null where ls and the journal name the file; slack
-  rows show the inode's later owner's metadata; `@inode` of an inode with inline symlink data gives not_found.
+  rows show the inode's later owner's metadata; `@inode` of an inode with inline symlink data gives not_found (done 2026-12-03: the download ticket's `/(inode N)` was not recognised when redeemed).
   5. browser-history has no clock_corrected. 6. IE double rows: mark the MSHist twin and the local-time "modified"
   twin. 7. text-logs continuation lines' inherited time; logins' btmp rows typed LOGIN_PROCESS. 8. USB volume to
   device pairing (link LNK volume serials to devices). 9. installed then removed programs (CCleaner left no Uninstall

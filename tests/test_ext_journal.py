@@ -803,6 +803,12 @@ def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, serve
     assert all("owner" not in e for e in server.json("GET", vol_url("x", label, "ls", path="/home/alice")))
     entry = server.json("GET", vol_url("x", label, "entry", path=f"@{facts['inode']}"))
     assert entry["path"] == f"/(inode {facts['inode']})" and entry["carved"].startswith("not in the index: the inode")
+    # a download of it, by a ticket: the ticket keeps the entry's path and ref, and redeeming them found nothing (the
+    # MCP server's round r1204: reading @1177370 on the OSDFCon webserver gave not_found)
+    ticket = server.json("POST", vol_url("x", label, "download-ticket"), {"path": f"@{facts['inode']}"},
+                         expect=201)["ticket"]
+    response, _ = server.request("GET", vol_url("x", label, "download", ticket=ticket), token=False)
+    assert response.status == 200
     found = server.json("GET", vol_url("x", label, "find", pattern="*", owner=1))
     found = found["entries"] if isinstance(found, dict) else found
     assert found and all(e["owner"] is not None for e in found if e["path"].startswith("/home"))
