@@ -96,7 +96,14 @@ def test_result_download_error_after_headers_fails(server, monkeypatch):
     monkeypatch.setattr(server.app.analyses, "redeem", lambda *a, **k: (stored, "csv", "result.csv"))
     conn = http.client.HTTPConnection("127.0.0.1", server.app.port, timeout=30)
     conn.request("GET", "/api/jobs/j1/result/download?ticket=t", headers={"Host": f"127.0.0.1:{server.app.port}"})
-    response = conn.getresponse()
+    # The download must fail. On Windows the reset can also take what the client had not read yet, the status line
+    # included, so the failure comes at getresponse() instead (1 run in 40 on Windows 11 ARM64, at stable-20261204
+    # and after; docs/platforms.md, "A download cut short after its headers").
+    try:
+        response = conn.getresponse()
+    except ConnectionError:
+        conn.close()
+        return
     assert response.status == 200
     with pytest.raises((http.client.IncompleteRead, ConnectionError)):
         response.read()
