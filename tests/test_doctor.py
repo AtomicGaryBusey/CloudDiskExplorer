@@ -81,3 +81,29 @@ def test_the_command_in_text_and_json(capsys):
     text = capsys.readouterr().out
     assert "required libraries: all installed" in text and text.rstrip().splitlines()[-1].endswith(
         "not on this platform")
+
+
+def test_psycopg_without_libpq_says_so_not_pip():
+    """RTX (Windows ARM64, 2026-12-04): psycopg is installed there without psycopg-binary, so its import fails for
+    want of libpq, and a pip hint cannot help."""
+    def importer(module):
+        if module == "psycopg":
+            raise ImportError("no pq wrapper available.\nAttempts made:\n- couldn't import psycopg 'python' "
+                              "implementation: libpq library not found")
+    found = {f["item"]: f for f in doctor.library_findings(importer, arm64=True)}["postgres"]
+    assert found["found"] == "psycopg (without libpq)" and "pip install" not in found["means"]
+    assert "install it and put its folder on the PATH" in found["means"]
+
+
+def test_photorec_found_but_not_running_is_a_warning_not_missing(monkeypatch):
+    from cdexp import carve
+    from cdexp.archive import external
+
+    monkeypatch.setattr(external, "bsdtar", lambda: None)
+    monkeypatch.setattr(external, "seven_zip", lambda: None)
+    monkeypatch.setattr(external, "unrar", lambda: None)
+    monkeypatch.setattr(carve, "photorec", lambda: "C:/WinGet/Links/photorec_win.exe")
+    monkeypatch.setattr(carve, "version", lambda p: (_ for _ in ()).throw(carve.CarveError("said no version")))
+    found = [f for f in doctor.program_findings(which=lambda p: None) if f["item"] == "PhotoRec"]
+    assert len(found) == 1 and found[0]["status"] == doctor.WARNING
+    assert found[0]["means"] == "found, but it did not run: said no version"

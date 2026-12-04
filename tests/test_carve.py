@@ -268,3 +268,21 @@ def test_photorec_runs_as_the_examiner_on_windows_and_is_found_by_its_windows_na
     monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
     monkeypatch.setattr(winpath, "program", lambda name: str(program) if name == "photorec_win" else None)
     assert carve.photorec() == str(program)
+
+
+def test_photorec_through_a_link_runs_the_program_itself(tmp_path, monkeypatch):
+    """RTX (Windows 11 ARM64, 2026-12-04): winget puts a symbolic link to photorec_win.exe on the PATH, and started
+    through it PhotoRec finds none of its DLLs (Windows looks beside the link): the link's target is run."""
+    import os
+
+    package, links = tmp_path / "package", tmp_path / "links"
+    package.mkdir()
+    links.mkdir()
+    real = package / "photorec"
+    real.write_bytes(b"")
+    try:
+        (links / "photorec").symlink_to(real)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link to a file")
+    monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
+    assert carve.photorec(str(links / "photorec")) == os.path.realpath(real)

@@ -129,13 +129,19 @@ def library_findings(importer=importlib.import_module, arm64: bool | None = None
             found.append(_finding("libraries", name, MISSING, None, "required: reinstall cdexp (pip install -e .)"))
     arm64 = _windows_arm64() if arm64 is None else arm64
     for extra, (modules, loses) in EXTRAS.items():
-        missing = []
+        missing, reasons = [], []
         for module in modules:
             try:
                 importer(module)
-            except Exception:       # an ImportError, or a native library that will not load (libpq for psycopg)
+            except Exception as exc:  # an ImportError, or a native library that will not load (libpq for psycopg)
                 missing.append(module)
-        if not missing:
+                reasons.append(str(exc))
+        if extra == "postgres" and missing and any("libpq" in r or "pq wrapper" in r for r in reasons):
+            # psycopg itself is there, its C library is not (Windows ARM64: no psycopg-binary build): pip cannot help
+            found.append(_finding("extras", extra, MISSING, "psycopg (without libpq)",
+                                  f"without it: {loses}. psycopg is installed but PostgreSQL's client library (libpq) "
+                                  f"was not found: install it and put its folder on the PATH"))
+        elif not missing:
             found.append(_finding("extras", extra, OK, ", ".join(modules)))
         elif arm64 and extra in NO_WINDOWS_ARM64:
             found.append(_finding("extras", extra, NOT_HERE, None, f"no Windows ARM64 build exists; without it: {loses}"))
@@ -184,10 +190,17 @@ def program_findings(which=None, first_line=_first_line) -> list[dict]:
     add("unrar", rar, first_line([rar]) if rar else None)
     try:
         photorec = carve.photorec()
-        version = carve.version(photorec)
     except Exception:
-        photorec = version = None
-    add("PhotoRec", photorec, f"PhotoRec {version}" if version else None)
+        photorec = None
+    version = None
+    if photorec is not None:
+        try:
+            version = carve.version(photorec)
+        except Exception as exc:     # found, but it does not run: said so, not "missing" (RTX's winget link)
+            found.append(_finding("programs", "PhotoRec", WARNING, photorec,
+                                  f"found, but it did not run: {str(exc)[:200]}"))
+    if photorec is None or version is not None:
+        add("PhotoRec", photorec, f"PhotoRec {version}" if version else None)
     for program, args in (("git", ["--version"]), ("az", None), ("aws", ["--version"]), ("gcloud", None)):
         path = which(program)
         add(program, path, first_line([path, *args]) if path and args else None)

@@ -45,6 +45,11 @@ def photorec(path: str | None = None) -> str:
     """The PhotoRec program: `path`, else CDEXP_PHOTOREC, else `photorec` on the PATH (TestDisk's Windows build names
     it `photorec_win.exe`)."""
     found = path or os.environ.get("CDEXP_PHOTOREC") or program("photorec") or program("photorec_win")
+    if found:
+        # The program itself, not a link to it: winget's install puts a symbolic link on the PATH
+        # (WinGet\Links\photorec_win.exe), and started through it PhotoRec finds none of its DLLs, which Windows
+        # looks for beside the link (STATUS_DLL_NOT_FOUND, no output; Windows 11 ARM64, 2026-12-04)
+        found = os.path.realpath(found)
     if not found or not Path(found).is_file():
         raise CarveError("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
                          "`brew install testdisk`), or give its path with --photorec")

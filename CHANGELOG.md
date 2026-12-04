@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `carve` on Windows: PhotoRec installed by winget (a link on the PATH) runs; it found none of its DLLs through the
+  link. `doctor` says a program that is found but does not run, and psycopg without libpq.
 - Security: on Windows, a helper program (git, bsdtar, 7-Zip, unrar, PhotoRec, az, gcloud) is never taken from the
   current folder, and is run by its full path: a planted copy in the folder cdexp started from no longer runs.
 - `cdexp doctor`: what this machine's cdexp has and lacks (the Python build and its hashing speed, libraries,
