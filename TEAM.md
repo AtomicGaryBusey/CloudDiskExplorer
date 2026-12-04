@@ -15,7 +15,7 @@ change to the team is a change to this file, made by the cdexp principal on the 
 | **Cloud Disk Explorer MCP (Mac)** | the MacBook, macOS | **Principal for the MCP server.** The same for CloudDiskExplorer-MCP; runs the evaluation rounds; names `mcp-stable-*` builds |
 | **Cloud Disk Explorer (Windows x86)** | the Windows 11 x64 laptop | **Platform engineer, Windows x64, for both products.** Tier 1 |
 | **Cloud Disk Explorer (RTX Windows ARM64)** | the RTX laptop, Windows 11 ARM64 | **Platform engineer, Windows ARM64, for both products.** Tier 2 |
-| **Cloud Disk Explorer (Linux ARM64)** | the ZGX, Linux | **Platform engineer, Linux ARM64, for both products.** Tier 2 |
+| **Cloud Disk Explorer (ZGX Linux ARM64)** | the ZGX, Linux | **Platform engineer, Linux ARM64, for both products.** Tier 2 |
 
 **One agent per platform machine, for both products** (the owner's decision, 2026-12-04). Only the Mac has two
 sessions, because each is the lead developer of one repository. A platform session develops neither. On its
