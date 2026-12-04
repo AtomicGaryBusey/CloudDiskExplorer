@@ -924,6 +924,16 @@ def test_two_live_disks_of_one_source_each_say_how_they_themselves_read(tmp_path
         assert state._not_pinned(url, wrapped) == state._not_pinned(url, asker)
         assert state._not_pinned(url, reuser) == [f"{blob.where(url)}: {blob.said(blob.UNVERSIONED, True)}"]
         assert blob.BOTH_WAYS not in state._not_pinned(url, reuser)[0]
+        # a disk the search finds no reader under (a class it does not know), or only another source's reader:
+        # the server's record of this source still speaks, so a search that falls short never hides the marking
+        hidden = type("Unknown", (), {"elsewhere": asker})()
+        assert state._not_pinned(url, hidden) == blob.not_pinned_lines()
+        other = "http://127.0.0.1:9/other"
+        blob.NOT_PINNED[blob.where(other)] = {(blob.WEAK, False)}
+        both = state._not_pinned(f"{url}+{other}", asker)
+        assert both[0] == state._not_pinned(url, asker)[0] and len(both) == 2
+        assert both[1] == f"{blob.where(other)}: {blob.said(blob.WEAK, False)}"
+        del blob.NOT_PINNED[blob.where(other)]
         # what is said for the process as a whole: both ways, and that an output does not say which
         lines = blob.not_pinned_lines()
         assert len(lines) == 2 and all(line.endswith(blob.BOTH_WAYS) for line in lines)

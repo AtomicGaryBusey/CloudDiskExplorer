@@ -403,11 +403,16 @@ def _not_pinned(source: str, disk=None) -> list[str]:
     another disk of the same source may read it the other way); else what this server opened of that source."""
     from ..blob import NOT_PINNED, disk_lines, not_pinned_lines, where
 
-    own = disk_lines(disk) if disk is not None else None
-    if own is not None:
-        return own
+    own = (disk_lines(disk) if disk is not None else None) or []
+    # The search for a disk's readers is by the attributes the disk classes are known to keep them in, and it stops
+    # at a bound. So it only ever sharpens what is said: a source this disk names that the search did not reach
+    # (a class it does not know, a set with more parts than it follows) is still spoken for by the server's own
+    # record of what it opened. A partial search never replaces that record (the commit security review).
+    reached = {line.split(": ", 1)[0] for line in own}
     named = {where(part) for part in str(source).split("+") if part.startswith(("http://", "https://"))}
-    return [line for line in not_pinned_lines() if line.split(": ", 1)[0] in named and line.split(": ", 1)[0] in NOT_PINNED]
+    rest = [line for line in not_pinned_lines()
+            if line.split(": ", 1)[0] in named - reached and line.split(": ", 1)[0] in NOT_PINNED]
+    return own + rest
 
 
 class DiskView(io.RawIOBase):
