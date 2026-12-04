@@ -131,6 +131,14 @@ def test_values_that_are_not_valid():
     zero = _read(jpeg(tiff([], [], [(0x0001, ASCII, "N"), (0x0002, RATIONAL, [(0, 1)] * 3), (0x0003, ASCII, "E"),
                                     (0x0004, RATIONAL, [(0, 1)] * 3)])))
     assert (zero.latitude, zero.longitude) == (0, 0) and any("without a fix" in n for n in zero.notes)
+    # r1205: an altitude with no position (a camera with no fix writes 0): kept as the file has it, and said so
+    alone = _read(jpeg(tiff([], [], [(0x0006, RATIONAL, [(0, 1)])])))
+    assert (alone.latitude, alone.altitude) == (None, 0) and \
+        "GPS altitude 0 m with no position (no latitude and longitude): likely not a measurement" in " ".join(alone.notes)
+    placed = _read(jpeg(tiff([], [], [(0x0001, ASCII, "N"), (0x0002, RATIONAL, [(31, 1), (0, 1), (0, 1)]),
+                                      (0x0003, ASCII, "E"), (0x0004, RATIONAL, [(35, 1), (0, 1), (0, 1)]),
+                                      (0x0006, RATIONAL, [(0, 1)])])))
+    assert placed.altitude == 0 and not any("no position" in n for n in placed.notes)    # with a position: no note
 
 
 def _damaged():

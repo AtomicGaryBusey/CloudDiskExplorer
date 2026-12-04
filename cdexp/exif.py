@@ -293,6 +293,12 @@ def _gps(tags: dict, photo: Photo) -> None:
         reference = tags.get("GPS GPSAltitudeRef")
         below = reference is not None and (_first(reference) == 1 or reference.values in (b"\x01", "\x01"))
         photo.altitude = None if metres is None else round(-metres if below else metres, 3)
+        if photo.altitude is not None and photo.latitude is None:
+            # kept as the file has it, and said: with no position, an altitude (most often 0) is what a camera
+            # writes when it has no fix, not a measurement (the MCP server's round r1205: "altitude: 0 for photos
+            # with no GPS, which looks like a real value")
+            notes.append(f"GPS altitude {photo.altitude:g} m with no position (no latitude and longitude): likely "
+                         f"not a measurement; cameras write the GPS tags without a fix")
     photo.map_datum = _text(tags.get("GPS GPSMapDatum"))
     date = _text(tags.get("GPS GPSDate"))
     stamp = tags.get("GPS GPSTimeStamp")

@@ -3777,7 +3777,8 @@ images read, which is also where a GUI job's cancel takes effect. One row per fi
 - `latitude`, `longitude`: signed decimal degrees (south and west negative); `latitude_dms`, `longitude_dms`: as
   stored, degrees, minutes and seconds with the N/S or E/W reference, then the three rationals themselves (`16° 0' 0"
   S (16/1 0/1 0/1)`: whole degrees, as an editor leaves them); `altitude`: metres (below sea level
-  negative); `gps_time`: the GPS date and time stamp, UTC by the standard (`Z`); `map_datum` as recorded (usually
+  negative; one with no latitude and longitude, most often 0, is given with a note that it is likely not a
+  measurement: cameras write the GPS tags without a fix); `gps_time`: the GPS date and time stamp, UTC by the standard (`Z`); `map_datum` as recorded (usually
   `WGS-84`). A position outside ±90/±180 or with a zero denominator is not given; `0, 0` is given with a note (a
   receiver without a fix often writes it);
 - `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in

@@ -542,7 +542,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   persistence for shell start files, PAM and setuid files; a find filter by mode; a reused inode's live owner
   named; text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null; a
   per-store summary; a mIRC parser; a Sent copy's missing attachment in a column. 10. Windows: Java Prefs'
-  escaped names decoded; PSReadLine lines tied to run times; exif altitude 0 as no GPS; usb volume names, LNK
+  escaped names decoded; PSReadLine lines tied to run times; exif altitude 0 as no GPS (done 2026-12-03: kept, as the file has it, with a note that it has no position); usb volume names, LNK
   serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read
   "no delete record"; lnk "not a shortcut" with no type; jump list duplicates; programs installed and removed
   between the shadow copy and the image. 12. well-known shell CLSIDs and a MAC vendor lookup. 13. pcap: the
