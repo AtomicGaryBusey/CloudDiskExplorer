@@ -5348,9 +5348,14 @@ def cmd_evtx(args):
     """Windows event log records (see ops.run_evtx)."""
     from . import ops
 
-    if args.ranges and (args.ids or args.providers or args.after or args.before or args.free or args.sort != "record"):
-        raise SystemExit("--ranges gives one row per log, from its headers: it takes no --id, --provider, --after, "
-                         "--before, --sort or --free")
+    if args.ranges and (args.ids or args.providers or args.events or args.after or args.before or args.free
+                        or args.sort != "record"):
+        raise SystemExit("--ranges gives one row per log, from its headers: it takes no --id, --provider, --event, "
+                         "--after, --before, --sort or --free")
+    try:
+        ops.evtx_pairs(args.events)
+    except ValueError as exc:
+        raise SystemExit(f"--event: {exc}")
     session = Session(args)
     _emit(ops.run_evtx(session, args, log), args.format, args.output)
     session.close()
@@ -7345,6 +7350,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--id", dest="ids", type=int, action="append", metavar="N", help="only this event ID (repeatable)")
     p.add_argument("--provider", dest="providers", action="append", metavar="NAME",
                    help="only this provider (source), any case (repeatable)")
+    p.add_argument("--event", dest="events", action="append", metavar="PROVIDER:ID",
+                   help="only this provider's event ID, the pair matched whole (repeatable): e.g. "
+                        "'Microsoft-Windows-Windows Defender:1116'")
     p.add_argument("--after", metavar="TIME", help="only records created at or after this ISO 8601 time (UTC unless "
                                                    "it says otherwise)")
     p.add_argument("--before", metavar="TIME", help="only records created before this ISO 8601 time")

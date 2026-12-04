@@ -97,8 +97,8 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
-def _opts(path=None, ids=None, providers=None, after=None, before=None):
-    return types.SimpleNamespace(path=path, ids=ids, providers=providers, after=after, before=before)
+def _opts(path=None, ids=None, providers=None, after=None, before=None, events=None):
+    return types.SimpleNamespace(path=path, ids=ids, providers=providers, after=after, before=before, events=events)
 
 
 def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
@@ -125,6 +125,14 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     assert [r["event_id"] for r in rows] == [2, 65534] and result.summary["records"] == 5
     assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["testappx"])[1].summary["shown"] == 5
     assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["Other"])[0] == []
+    # The MCP server's round r1203: a provider and an ID matched as a pair, any case; a pair of another provider's
+    # name matches nothing; a malformed one is refused
+    rows, _ = run(path=[f"{LOGS}/TestLogX.evtx"], events=["testappx:2", "TestAppX:65534"])
+    assert [r["event_id"] for r in rows] == [2, 65534]
+    assert run(path=[f"{LOGS}/TestLogX.evtx"], events=["Other:2"])[0] == []
+    assert run(path=[f"{LOGS}/TestLogX.evtx"], events=["TestAppX:2"], ids=[65534])[0] == []     # all must hold
+    with pytest.raises(ValueError, match="is not PROVIDER:ID"):
+        run(path=[f"{LOGS}/TestLogX.evtx"], events=["TestAppX"])
     # --after is inclusive, --before is not (records 4 and 5 share a time)
     rows, _ = run(path=[f"{LOGS}/TestLogX.evtx"], after="2021-07-22T15:45:44.663879Z",
                   before="2021-07-22T15:50:23.212521Z")

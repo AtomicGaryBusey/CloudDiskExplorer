@@ -60,7 +60,7 @@ KINDS = {
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
-    "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
+    "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
                                "format": "csv",
@@ -394,18 +394,24 @@ class Analyses:
             if not isinstance(body.get("ranges", False), bool):     # "true" or 1 ran the whole read in silence
                 raise ApiError(400, "ranges must be true or false", "bad_request")
             opts["ranges"] = body.get("ranges") is True
-            if opts["ranges"] and (body.get("ids") or body.get("providers") or body.get("after") or body.get("before")
-                                   or opts["free"] or opts["sort"] != "record"):
+            if opts["ranges"] and (body.get("ids") or body.get("providers") or body.get("events") or body.get("after")
+                                   or body.get("before") or opts["free"] or opts["sort"] != "record"):
                 raise ApiError(400, "ranges gives one row per log, from its headers: it takes no ids, providers, "
-                                    "after, before, sort or free", "bad_request")
+                                    "events, after, before, sort or free", "bad_request")
+            try:
+                from ..ops import evtx_pairs
+
+                evtx_pairs(strings("events"))
+            except ValueError as exc:
+                raise ApiError(400, f"events: {exc}", "bad_request")
             for key in ("after", "before"):
                 try:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             body = dict(body, path=path)
-            opts.update(path=strings("path"), ids=ids or None, providers=strings("providers"), after=text("after"),
-                        before=text("before"))
+            opts.update(path=strings("path"), ids=ids or None, providers=strings("providers"),
+                        events=strings("events"), after=text("after"), before=text("before"))
         elif kind == "browser-history":
             path = body.get("path")
             if isinstance(path, str):

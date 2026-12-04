@@ -21,6 +21,8 @@
   chain included) or the GPT's, as written, beside the volumes found (feature `partition-table`).
 - `recycle-bin`: a recycled folder's row lists its files on the volume, `members` (path within it and size, at
   most 100) and `members_total`.
+- `evtx --event PROVIDER:ID` (API `events`): a provider and an event ID matched as a pair, so Defender's 20001 is
+  kept without other providers' 20001s.
 
 ### Windows dynamic disks (LDM) (2026-12-03)
 - New `ldm:DISK1+DISK2[#VOLUME]` source: cdexp reads a dynamic disk group's LDM database and assembles its simple,

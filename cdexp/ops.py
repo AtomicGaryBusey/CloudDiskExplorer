@@ -1408,6 +1408,19 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
     return result
 
 
+def evtx_pairs(items) -> set[tuple[str, int]]:
+    """`--event PROVIDER:ID` pairs as (provider in lower case, event ID): a record must match one pair whole (the MCP
+    server's round r1203: by ID alone, Defender's 20001 and 20003 came with other providers' events of those IDs).
+    The ID is after the last colon, so a provider name may hold one. ValueError for one that is not PROVIDER:ID."""
+    pairs = set()
+    for item in items or []:
+        provider, colon, number = str(item).rpartition(":")
+        if not colon or not provider.strip() or not number.strip().isdigit():
+            raise ValueError(f"{item!r} is not PROVIDER:ID (e.g. Microsoft-Windows-Windows Defender:1116)")
+        pairs.add((provider.strip().lower(), int(number)))
+    return pairs
+
+
 def run_evtx(session, opts, log) -> Result:
     """Windows event log records (evtx.py; evt.py for Windows NT to XP and Server 2003's .evt): each file named, or
     under each folder named, record by record, filtered by event ID, provider and time as it is read; damaged chunks
@@ -1417,6 +1430,7 @@ def run_evtx(session, opts, log) -> Result:
     index = session.index
     ids = {int(i) for i in opts.ids or []}
     providers = {p.lower() for p in opts.providers or []}
+    pairs = evtx_pairs(getattr(opts, "events", None))
     after, before = cli._when(opts.after), cli._when(opts.before)
     found, missing = {}, []
     default = not opts.path
@@ -1498,7 +1512,8 @@ def run_evtx(session, opts, log) -> Result:
                 elif rec.time_created is not None:
                     delta = rec.time_created - cli._EPOCH
                     ns = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
-                if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers:
+                if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers \
+                        or pairs and ((rec.provider or "").lower(), rec.event_id) not in pairs:
                     continue
                 if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
                     continue
@@ -1524,7 +1539,7 @@ def run_evtx(session, opts, log) -> Result:
         other = {pair: n for pair, n in cleared.items() if pair[0].lower() not in CLEARING_PROVIDERS}
         # Which records the check saw (the cdexp MCP server's round 31: with a provider filter, was it only those?)
         result.summary["clearings_checked"] = counts["records"]
-        filtered = bool(ids or providers or after is not None or before is not None)
+        filtered = bool(ids or providers or pairs or after is not None or before is not None)
         seen = (f"among all {counts['records']} record(s) read, not only those shown (the clearing check comes before "
                 f"--id, --provider, --after and --before)" if filtered else
                 f"among the {counts['records']} record(s) read")

@@ -3182,11 +3182,13 @@ record on the same `line`.
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--event PROVIDER:ID ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
 the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any case) can be given more than once;
+`--event PROVIDER:ID` (repeatable) matches a provider and an event ID as a pair, so one provider's 1116 is kept
+without every other provider's 1116 (the ID is after the last colon; all filters given must hold);
 `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC unless they say otherwise. Rows come file
 by file in record order, which is not always time order (a log that wrapped, a clock that was changed); `--sort time`
 gives every file's rows together by `time_created` (up to a million rows or 512 MiB of them; past that, record
