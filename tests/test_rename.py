@@ -57,11 +57,16 @@ def test_folder_named_by_environment_is_left_alone(home, monkeypatch):
 
 
 def test_old_environment_variables_still_work(monkeypatch, tmp_path):
+    """Compared through winpath.root, the rule cdexp gives its own folders: a folder past ROOT_LONG characters is in
+    its extended form on Windows (the RTX laptop, 2026-12-03: with a 130-character --basetemp this failed though
+    cdexp did as designed); elsewhere the same path."""
+    from cdexp import winpath
+
     monkeypatch.delenv("CDEXP_CONFIG", raising=False)
     monkeypatch.setenv("AZVHD_CONFIG", str(tmp_path / "old"))
-    assert cli._app_dir("config", "CONFIG") == tmp_path / "old"
+    assert cli._app_dir("config", "CONFIG") == winpath.root(tmp_path / "old")
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "new"))
-    assert cli._app_dir("config", "CONFIG") == tmp_path / "new"
+    assert cli._app_dir("config", "CONFIG") == winpath.root(tmp_path / "new")
 
 
 def test_snapshot_recorded_before_the_rename_can_still_be_deleted(home, monkeypatch):

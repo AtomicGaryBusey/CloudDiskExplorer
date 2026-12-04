@@ -461,7 +461,9 @@ A tested platform: the suite, the GUI sweep and the MCP server are run on a Wind
 - **Python:** use python.org's ARM64 build, not uv's own CPython there.
   `winget install --id Python.Python.3.13 --architecture arm64` installs it to
   `%LOCALAPPDATA%\Programs\Python\Python313-arm64\python.exe`; then `uv venv --python` that path, or run it with
-  `-m venv .venv`. Why: uv's build hashes about 3.8 times slower (its OpenSSL), which slows every unlock and every hash.
+  `-m venv .venv`. Why: uv's build hashes about 3.4 to 3.8 times slower (its OpenSSL: SHA-256 125 against 423 MB/s,
+  MD5 158 against 536 on a Surface Laptop Ultra), which slows every unlock and every hash; the first part of the
+  test suite took 1,813 s with it and 1,032 s with python.org's (2026-12-03).
 - **Extras:** four optional packages have no Windows ARM64 wheel, so the lock files skip them there: `awscrt`
   (credentials from `aws login`; profiles, SSO and the environment still work), `lzfse` (LZFSE-compressed DMGs and APFS files are then decoded in Python, about 200 times slower),
   `indexed-gzip` (saved gzip seek points) and `psycopg-binary` (Postgres hash sets then need a libpq on the PATH).
