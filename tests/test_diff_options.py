@@ -760,3 +760,34 @@ def test_an_inner_comparisons_progress_lines_do_not_move_the_jobs():
 
     assert progress_of("checked 5 of 10 files") == 0.5
     assert progress_of("inside image 1 of 3: checked 5 of 10 files") is None
+
+
+def test_hash_max_size_leaves_large_files_unread_and_says_so(tmp_path, monkeypatch):
+    """The MCP server's round r1205, item 1: --hash read every compared file, a few large ones taking the time.
+    --hash-max-size BYTES hashes only files up to that size; the larger say so in their hash column, as a modified
+    pair and as a move, and a move by contents is not looked for among them."""
+    # /docs/copy.bin: a large file only its contents could match (a new record, no created time)
+    a = _index(tmp_path / "a", [("/small.txt", "file", 4, 60, SEC, SEC, 0), ("/big.vhdx", "file", 900, 61, SEC, SEC, 0),
+                                ("/docs", "dir", 0, 30, None, None, 0), ("/docs/big.iso", "file", 800, 62, SEC, SEC, 0),
+                                ("/docs/copy.bin", "file", 700, 70, None, SEC, 0)])
+    b = _index(tmp_path / "b", [("/small.txt", "file", 4, 60, SEC, SEC, 0), ("/big.vhdx", "file", 900, 61, SEC, SEC, 0),
+                                ("/docs", "dir", 0, 30, None, None, 0), ("/old", "dir", 0, 31, None, None, 0),
+                                ("/old/big.iso", "file", 800, 62, SEC, SEC, 0),
+                                ("/old/copy.bin", "file", 700, 71, None, SEC, 0)])
+    read = []
+
+    def stream(volume, disk, row):
+        read.append(row["path"])
+        return iter([b"x" if row["path"] != "/small.txt" or volume.label == "a" else b"y"])
+    monkeypatch.setattr(files, "stream", stream)
+    _, rows, result = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True, hash_max_size=100)
+    status = {r["path"]: r["hash"] for r in rows}
+    cap = "not hashed: larger than 100 bytes (--hash-max-size)"
+    assert status == {"/small.txt": "differs", "/old": None, "/old/big.iso": cap,    # /old: a folder added
+                      "/docs/copy.bin": None, "/old/copy.bin": None}       # no move by contents looked for
+    assert sorted(set(read)) == ["/small.txt"]                           # nothing over the cap was read
+    assert result.summary["hash"] == {"differs": 1, cap: 1}
+    _, rows, _ = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True)
+    status = {r["path"]: (r["change"], r["hash"]) for r in rows}
+    assert status["/old/big.iso"] == ("moved", "same")                   # without the cap: read as before
+    assert status["/old/copy.bin"] == ("moved", "same")                  # and moved by its contents

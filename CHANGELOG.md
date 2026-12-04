@@ -33,6 +33,7 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- `diff --hash-max-size BYTES`: with `--hash`, larger files are not read, and their hash column says so.
 - `tools/ci.py run --jobs N`: the suite's parts N at a time (default 1), and the parts dealt by the latest earlier
   run's test times, so they take about as long as each other.
 - `doc-meta`: an OOXML document whose body is past the 8 MiB read for a preview gives its preview from its start

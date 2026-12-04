@@ -125,7 +125,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
                     "label_a": None,
                     "label_b": None, "json": False}),
 }

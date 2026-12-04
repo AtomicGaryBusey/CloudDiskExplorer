@@ -10748,6 +10748,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     slack = TM_TIME_SLACK if in_backup else 0
     with_deleted = bool(getattr(opts, "deleted", False))
     hashing = bool(getattr(opts, "hash", False))
+    # --hash-max-size: files larger than this are not read for --hash (the MCP server's round r1205, item 1: a hashed
+    # diff of two large images spent its time on a few big files); each says so in its hash column
+    hash_cap = getattr(opts, "hash_max_size", None)
+    over_cap = f"not hashed: larger than {hash_cap} bytes (--hash-max-size)"
+
+    def too_big(row) -> bool:
+        return hash_cap is not None and (row["size"] or 0) > hash_cap
     # --under and --exclude, on paths as compared (relative to the roots), as find's filters are.
     keep = cli.find_filter(getattr(opts, "under", None), None, getattr(opts, "exclude", None) or (), case_insensitive)
     labels = (getattr(opts, "label_a", None) or f"A (volume {getattr(a.volume, 'label', '?')})",
@@ -10942,6 +10949,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append("streams changed")
                 if hashing and before["kind"] == after["kind"] == "file" and before["size"] != after["size"]:
                     hashed[id(after)] = "not hashed: sizes differ"
+                elif hashing and before["kind"] == after["kind"] == "file" and too_big(after):
+                    hashed[id(after)] = over_cap
                 elif hashing and before["kind"] == after["kind"] == "file":
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
@@ -10986,7 +10995,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                                    " (no created time on both sides to check it by)" if found else "")
         if not found and row["btime"] is not None:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
-        if not found and hashing and candidates and len(candidates) <= 16:
+        if not found and hashing and candidates and len(candidates) <= 16 and not too_big(row):
             mine = digest(b if gone[0] == "deleted" else a, row)   # a deleted row is B's
             found = [c for c in candidates if mine is not None and digest(b, c[1]) == mine]
             how = "same contents (SHA-256) and size"
@@ -11002,9 +11011,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             # Side A's copy: the removed row itself, or, for a file deleted in B, the live row A had (B's deleted
             # entry is often unreadable). A file made after A and moved before B has no copy on side A at all.
             source = gone[1] if gone[0] == "removed" else in_a.get(id(gone[1]))
-            first = digest(a, source) if source is not None else None
-            second = digest(b, arrived[1])
-            if source is None:
+            first = digest(a, source) if source is not None and not too_big(arrived[1]) else None
+            second = digest(b, arrived[1]) if not too_big(arrived[1]) else None
+            if too_big(arrived[1]):
+                hashed[id(arrived[1])] = over_cap
+            elif source is None:
                 hashed[id(arrived[1])] = "not on side A: made after A"
             elif first is None or second is None:
                 hashed[id(arrived[1])] = "unreadable on " + (
