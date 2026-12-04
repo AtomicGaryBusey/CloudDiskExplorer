@@ -178,6 +178,11 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   b0086446, on every platform), 38 skipped; validation the same in all 159 outcomes; sweep 457 of 457.
 - Again at 2cfa5609: suite 4,114 passed, 0 failed, 38 skipped; validation the same in all 159 outcomes; sweep 457 of
   457.
+- At 2cfa5609 (71.7 minutes, the first whole run with Defender folder exclusions for the checkouts and run folders):
+  4,135 passed, 0 failed, 12 skipped, 0 ResourceWarnings; validation 15 of 15 met; sweep 457 of 457. The suite took
+  49.5 minutes against c008732d's 59.0 (parts 2 to 5 16 to 25% shorter, part 1 8%: compute-bound by Dedup and Spaces
+  parity); the commits differ slightly, so this indicates rather than proves the exclusions' gain. On ARM64 the same
+  exclusions gave none (above).
 - bsdtar (Ubuntu 24.04's libarchive-tools: bsdtar and libarchive 3.7.2), installed by the owner: the three tests it
   gates, in `tests/test_secreview_archives.py`, pass (36 passed, 0 skipped, at 8e5943f5); whole runs skip 39, not 42.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving
