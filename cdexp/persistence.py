@@ -54,15 +54,80 @@ def load_plist(raw: bytes):
         return None
 
 
-def _text(value) -> str | None:
+MAX_FIELD_TEXT = 64 << 10      # characters one field is rendered to
+MAX_FILE_TEXT = 8 << 20        # characters all the fields of one file are rendered to
+RECORD_COST = 64               # characters of the file's budget each record costs, whatever its fields hold
+MAX_ARCHIVE_TEXT = 1 << 20     # characters of the strings one keyed archive's references are joined into
+CUT = " [cut: more than {limit} characters; the rest is not shown]"
+
+
+class Budget:
+    """What rendering one file's fields may cost, in characters, counted across the whole file. A keyed archive's
+    objects are shared, not copied, so a few hundred bytes can name a value whose text is millions of characters
+    (each level of a nested array naming the level below twice): the text is counted before it is built. Every
+    member after a list's or a dictionary's first costs at least its separator, so the characters bound the values
+    visited too."""
+
+    def __init__(self, text: int = MAX_FILE_TEXT):
+        self.text, self.cut = text, 0
+
+    def spent(self) -> bool:
+        return self.text <= 0
+
+
+def _text(value, budget: Budget | None = None) -> str | None:
+    """A value as text: a field's own, or a dictionary's or a list's members joined. At most MAX_FIELD_TEXT characters
+    and no more than the file's budget allows; a text cut short ends with CUT, and the budget counts it."""
     if value is None or value == "":
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (dict, list)):
-        return "; ".join(f"{k}={_text(v)}" for k, v in value.items()) if isinstance(value, dict) \
-            else ", ".join(str(_text(v)) for v in value)
-    return str(value)
+    budget = budget if budget is not None else Budget()
+    left = [min(MAX_FIELD_TEXT, max(budget.text, 0))]
+    parts: list = []
+
+    class _Full(Exception):
+        pass
+
+    def put(text: str) -> None:
+        if len(text) > left[0]:
+            parts.append(text[:left[0]])
+            left[0] = 0
+            raise _Full()
+        parts.append(text)
+        left[0] -= len(text)
+
+    def walk(v) -> None:
+        if isinstance(v, dict):
+            for i, (k, item) in enumerate(v.items()):
+                put(("; " if i else "") + f"{k}=")
+                walk(item)
+        elif isinstance(v, list):
+            for i, item in enumerate(v):
+                if i:
+                    put(", ")
+                walk(item)
+        elif v is None or v == "":
+            put("None")
+        elif isinstance(v, bool):
+            put("true" if v else "false")
+        else:
+            put(str(v) if not isinstance(v, str) else v)
+
+    cut = False
+    try:
+        walk(value)
+    except (_Full, RecursionError):
+        cut = True
+    text = "".join(parts)
+    budget.text -= len(text)
+    if cut:
+        budget.cut += 1
+        text += CUT.format(limit=MAX_FIELD_TEXT)
+    return text
+
+
+_render = _text
 
 
 def job(raw: bytes) -> dict | None:
@@ -103,6 +168,7 @@ def unarchive(raw: bytes):
             not isinstance(archive.get("$top"), dict):
         return None
     objects, done, busy = archive["$objects"], {}, set()
+    joined = [0]        # characters of the strings NS.base and NS.relative were joined into, in all
 
     def get(ref):
         if not isinstance(ref, plistlib.UID):
@@ -136,7 +202,16 @@ def unarchive(raw: bytes):
             return f"{b[:8]}-{b[8:12]}-{b[12:16]}-{b[16:20]}-{b[20:]}"
         if "NS.relative" in obj:
             rel, base = get(obj["NS.relative"]), get(obj.get("NS.base"))
-            return f"{base or ''}{rel or ''}" if isinstance(rel, str) else None
+            if not isinstance(rel, str):
+                return None
+            base = base if isinstance(base, str) else ""
+            # counted before the two are joined: a chain of URLs each based on the one before, and relative to
+            # it too, doubles at every link
+            joined[0] += len(base) + len(rel)
+            if joined[0] > MAX_ARCHIVE_TEXT:
+                raise ValueError(f"its URL references join into more than {MAX_ARCHIVE_TEXT} characters: not a "
+                                 f"store macOS wrote (crafted or damaged)")
+            return base + rel
         if "NS.string" in obj:
             return get(obj["NS.string"])
         out = {k: get(v) for k, v in obj.items() if k != "$class"}
@@ -193,16 +268,29 @@ def store_uuid(name: str) -> str | None:
     return parts[2].upper() if len(parts) == 3 else None
 
 
-def btm_records(raw: bytes) -> list[dict]:
-    """The ItemRecords of a BTMUserStore archive, each with its fields as archived (dates as ns since 1970)."""
+def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
+    """The ItemRecords of a BTMUserStore archive, each with its fields as archived (dates as ns since 1970). The
+    fields' text is rendered within one Budget for the file: a field past it is cut and says so, records past a spent
+    budget are not given, and `notes` (when a list) is told either."""
     store = unarchive(raw)
     if not isinstance(store, dict) or not isinstance(store.get("records"), list):
         raise ValueError("not a background items store (no BTMUserStore records)")
     out = []
-    for r in store["records"]:
+    budget = Budget()
+
+    def _text(value):                       # every field of this file against the one budget
+        return _render(value, budget)
+
+    for n, r in enumerate(store["records"]):
+        if budget.spent():
+            if notes is not None:
+                notes.append(f"{len(store['records']) - n} more record(s) not given: the file's text is past "
+                             f"{MAX_FILE_TEXT} characters (crafted or damaged)")
+            break
         if not isinstance(r, dict):
             continue
-        url = r.get("url") if isinstance(r.get("url"), str) else None
+        budget.text -= RECORD_COST          # a record with no text at all still costs: their number is bounded
+        url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
         path = url[len("file://"):] if url and url.startswith("file://") else None
         args = r.get("programArguments")
         out.append({
@@ -212,12 +300,21 @@ def btm_records(raw: bytes) -> list[dict]:
             "bundle_id": _text(r.get("bundleIdentifier")), "container": _text(r.get("container")),
             "url": url, "path": path.rstrip("/") if path and path != "/" else path,
             "executable": _text(r.get("executablePath")),
-            "arguments": shlex.join(str(a) for a in args) if isinstance(args, list) and args else None,
+            "arguments": shlex.join(_text(a) or "" for a in args[:1000]) if isinstance(args, list) and args
+            else None,
             "requirement": _text(r.get("designatedRequirement")),
             "last_used": cocoa_ns(r.get("lastUseDate")), "modified": cocoa_ns(r.get("modificationDate")),
             "executable_modified": cocoa_ns(r.get("executableModificationDate")),
             "generation": r.get("generation") if isinstance(r.get("generation"), int) else None,
-            "items": [str(i) for i in r.get("items") or [] if isinstance(i, str)], "uuid": _text(r.get("uuid"))})
+            # each item against the budget, as every other field (the commit security review of 0185255d: items,
+            # url and path were given outside it, and a record without text cost nothing)
+            "items": [text for text in (_text(i) for i in (r.get("items") if isinstance(r.get("items"), list)
+                                                           else [])[:1000] if isinstance(i, str)) if text],
+            "uuid": _text(r.get("uuid"))})
+    if budget.cut and notes is not None:
+        notes.append(f"{budget.cut} field(s) cut: each is given to {MAX_FIELD_TEXT} characters at most, and the "
+                     f"file's fields to {MAX_FILE_TEXT} in all (a crafted or damaged store names the same values "
+                     f"many times over)")
     return out
 
 

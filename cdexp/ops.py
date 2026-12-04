@@ -4839,7 +4839,11 @@ def run_persistence(session, opts, log) -> Result:
         owner = (users.get(uid, f"uid {uid}") if uid is not None else guids.get(uuid, f"account {uuid}"))
         try:
             raw = read(row, P.MAX_BTM)
-            for r in P.btm_records(raw):
+            cut: list = []
+            records = P.btm_records(raw, cut)
+            for note in cut:
+                told(row, note)
+            for r in records:
                 if r["type"] == 0x20:
                     developers += 1
                     continue

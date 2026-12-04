@@ -5,6 +5,7 @@ them, and root's login hook as `defaults write com.apple.loginwindow LoginHook` 
 
 import plistlib
 import types
+from pathlib import Path
 
 import pytest
 
@@ -483,3 +484,119 @@ def test_background_task_management_s_cron_switch(tmp_path, monkeypatch, on):
 
 def test_a_store_with_no_settings_gives_no_switch():
     assert P.btm_enablement(_store([DAEMON], USER)) == {}
+
+
+def _shared(depth: int, leaf="x", records: int = 1, relative: bool = False) -> bytes:
+    """A keyed archive whose `name` is `depth` levels of values, each naming the level below twice: a few hundred bytes
+    whose text is 2**depth leaves. With `relative`, a chain of URLs each based on, and relative to, the one before."""
+    record = 3
+    objects = ["$null", {"records": plistlib.UID(2)}, {"NS.objects": [plistlib.UID(record)] * records},
+               {"name": plistlib.UID(4), "identifier": plistlib.UID(4)}]
+    for i in range(depth):
+        below = plistlib.UID(5 + i)
+        objects.append({"NS.relative": below, "NS.base": below} if relative else {"NS.objects": [below, below]})
+    objects.append(leaf)
+    return plistlib.dumps({"$objects": objects, "$top": {"root": plistlib.UID(1)}}, fmt=plistlib.FMT_BINARY)
+
+
+@pytest.mark.parametrize("depth", [20, 60, 400])
+def test_a_store_naming_the_same_values_many_times_over_is_cut_and_says_so(depth):
+    """A keyed archive's objects are shared, so its text can be far larger than the file: each field is given to
+    MAX_FIELD_TEXT characters, counted before the text is built, whatever the depth; the cut is said in the field and
+    in a note."""
+    import time
+
+    notes: list = []
+    started = time.perf_counter()
+    record = P.btm_records(_shared(depth), notes)[0]
+    assert time.perf_counter() - started < 5
+    cut = P.CUT.format(limit=P.MAX_FIELD_TEXT)
+    assert record["name"].endswith(cut) and len(record["name"]) == P.MAX_FIELD_TEXT + len(cut)
+    assert record["name"].startswith("x, x, x")
+    assert notes == [f"2 field(s) cut: each is given to {P.MAX_FIELD_TEXT} characters at most, and the file's fields "
+                     f"to {P.MAX_FILE_TEXT} in all (a crafted or damaged store names the same values many times over)"]
+
+
+def test_values_with_no_text_are_bounded_by_their_separators():
+    """Shared arrays of nothing have no text of their own, but every member after the first costs its separator, so
+    the same bound stops them."""
+    import time
+
+    objects = ["$null", {"records": plistlib.UID(2)}, {"NS.objects": [plistlib.UID(3)]}, {"name": plistlib.UID(4)}]
+    for i in range(60):
+        objects.append({"NS.objects": [plistlib.UID(5 + i), plistlib.UID(5 + i)]})
+    objects.append({"NS.objects": []})
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": plistlib.UID(1)}}, fmt=plistlib.FMT_BINARY)
+    started = time.perf_counter()
+    record = P.btm_records(raw)[0]
+    assert time.perf_counter() - started < 5 and record["name"].endswith("the rest is not shown]")
+    assert len(record["name"]) == P.MAX_FIELD_TEXT + len(P.CUT.format(limit=P.MAX_FIELD_TEXT))
+
+
+def test_many_records_of_one_large_value_stop_at_the_files_budget():
+    notes: list = []
+    records = P.btm_records(_shared(30, records=2000), notes)
+    assert 0 < len(records) < 2000
+    assert sum(len(r["name"] or "") + len(r["identifier"] or "") for r in records) <= P.MAX_FILE_TEXT + 2 * (
+        P.MAX_FIELD_TEXT + 200)
+    assert any(n.startswith(f"{2000 - len(records)} more record(s) not given: the file's text is past") for n in notes)
+
+
+def test_urls_joined_past_the_archives_bound_refuse_the_file():
+    """Each URL based on, and relative to, the one before doubles at every link: counted before the join."""
+    assert P.btm_records(_shared(10, leaf="u", relative=True))[0]["name"] == "u" * 1024     # within the bound
+    with pytest.raises(ValueError, match="URL references join into more than"):
+        P.btm_records(_shared(22, leaf="u", relative=True))
+
+
+def test_a_cut_store_is_noted_and_the_stores_after_it_are_still_read(tmp_path, monkeypatch):
+    btm = "/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18-"
+    first, second = "11111111-2222-3333-4444-555555555555", USER
+    contents = {
+        btm + first + ".btm": _shared(200),
+        btm + "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFD.btm": _shared(22, leaf="u", relative=True),
+        btm + second + ".btm": _store([AGENT, CALCULATOR], USER),
+        "/private/var/db/dslocal/nodes/Default/users/anone.moose.plist": plistlib.dumps(
+            {"name": ["anone.moose"], "uid": ["501"], "generateduid": [USER]})}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    result = ops.run_persistence(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    said = "\n".join(result.notes)
+    assert f"{first}.btm: 2 field(s) cut" in said                                   # cut, and said per file
+    assert "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFD.btm: not read: its URL references join into more than" in said
+    assert any(r["label"] == "com.apple.calculator" for r in rows)                  # the store after them: read
+    assert all(len(str(v)) < P.MAX_FIELD_TEXT + 300 for r in rows for v in r.values())
+
+
+def test_every_field_and_every_record_counts_against_the_files_budget():
+    """The commit security review of the first fix: items, url and path were given outside the budget, and a record
+    with no text cost nothing, so a store of very many records, or of one long string named by every record's items,
+    was not bounded."""
+    U = plistlib.UID
+    long = "i" * 40_000
+    # one long string, named 1,000 times by one items array, and that record named 50 times: about 40 KB of file
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 50},
+               {"identifier": U(6), "items": U(4), "url": U(7)}, {"NS.objects": [U(5)] * 1000}, long, "x",
+               {"NS.relative": U(5), "NS.base": U(8)}, "file:///"]
+    raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
+    assert len(raw) < 100_000
+    notes: list = []
+    records = P.btm_records(raw, notes)
+    total = sum(len(i) for r in records for i in r["items"]) + sum(len(r["url"] or "") + len(r["path"] or "")
+                                                                   for r in records)
+    assert total <= P.MAX_FILE_TEXT + 2 * P.MAX_FIELD_TEXT + 1000 and 0 < len(records) < 50
+    assert records[0]["url"].startswith("file:///iii") and records[0]["items"][0] == long
+    assert any("more record(s) not given" in n for n in notes)
+    empty = ["$null", {"records": U(2)}, {"NS.objects": [U(3)] * 200_000}, {}]     # records with no text at all
+    notes = []
+    kept = P.btm_records(plistlib.dumps({"$objects": empty, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY), notes)
+    assert len(kept) == P.MAX_FILE_TEXT // P.RECORD_COST and any("more record(s) not given" in n for n in notes)
+
+
+def test_the_bounds_are_the_documented_ones():
+    """docs/user-guide/cli.md, "persistence", states them: a change here is a change there."""
+    assert (P.MAX_FIELD_TEXT, P.MAX_FILE_TEXT, P.MAX_ARCHIVE_TEXT) == (65_536, 8 << 20, 1 << 20)
+    guide = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
+    assert "each field to 65,536 characters, a store's fields to\n8 MiB of text in all" in guide

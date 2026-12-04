@@ -2467,6 +2467,10 @@ Persistence: what starts by itself. On macOS, with what macOS recorded about it 
 it boots); on a Linux root, its cron jobs, systemd units, init scripts and the like, and its SSH authorized keys
 (below).
 
+A background items store's fields are shown within bounds: each field to 65,536 characters, a store's fields to
+8 MiB of text in all, and a store whose URL references join into more than 1 MiB of text is not read. A field cut
+short ends `[cut: ...]`, and a note names the file. The stores after it are still read.
+
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
