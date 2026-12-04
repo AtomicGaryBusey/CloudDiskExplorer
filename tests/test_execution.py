@@ -798,6 +798,14 @@ def test_launched_names_the_uninstall_entry_or_none():
     assert ops._uninstall_of(["D:\\Program Files\\Eraser\\Eraser.exe"], "zz.exe", eraser) == (None, None)
     entry, how = ops._uninstall_of(["\\Device\\HarddiskVolume2\\Program Files\\Eraser\\Eraser.exe"], "zz.exe", eraser)
     assert entry == "Eraser" and "which volume was not checked" in how
+    # a folder outside the standard program folders matches, said as an inference; Windows.old claims nothing
+    games = [{"name": "Foo", "install_location": "C:\\Games\\Foo"}]
+    entry, how = ops._uninstall_of(["C:\\Games\\Foo\\foo.exe"], "zz.exe", games)
+    assert entry == "Foo" and "outside the standard program folders" in how and "an inference" in how
+    assert "outside the standard" not in ops._uninstall_of(["C:\\Program Files\\Eraser\\Eraser.exe"], "zz.exe",
+                                                           eraser)[1]
+    old = [{"name": "Old", "install_location": "C:\\Windows.old\\Program Files"}]
+    assert ops._uninstall_of(["C:\\Windows.old\\Program Files\\x.exe"], "zz.exe", old) == (None, None)
     # by name, an entry whose InstallLocation holds none of its paths is not taken, and several are named
     elsewhere = [{"name": "Tool", "install_location": "D:\\Apps\\Tool"}]
     assert ops._uninstall_of(["C:\\Program Files\\Other\\tool.exe"], "tool.exe", elsewhere) == (None, None)

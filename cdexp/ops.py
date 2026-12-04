@@ -5948,8 +5948,11 @@ KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "c:\\program files",
 # 3193e1d3 to f82870af: a drive's root, Windows, profiles, AppData, ProgramData, device forms each claimed programs)
 PROGRAM_FOLDER = re.compile(
     r"\\(?:program files(?: \(x86\))?\\(?!common files(?:\\|$))|users\\[^\\]+\\appdata\\local\\programs\\)[^\\]+(?:\\.+)?"
-    r"|\\(?!(?:windows|users|programdata|program files(?: \(x86\))?|documents and settings|temp|perflogs|"
+    r"|\\(?!(?:windows(?:\.old)?|users|programdata|program files(?: \(x86\))?|documents and settings|temp|perflogs|"
     r"recovery|system volume information|\$recycle\.bin|onedrive)(?:\\|$))[^\\]+\\[^\\]+(?:\\.+)?")
+# the folders programs are installed to as a rule; one elsewhere (a drive's other folders) is matched as an inference
+STANDARD_PROGRAM_FOLDER = re.compile(
+    r"\\(?:program files(?: \(x86\))?\\(?!common files(?:\\|$))|users\\[^\\]+\\appdata\\local\\programs\\)[^\\]+(?:\\.+)?")
 DEVICE_PREFIX = re.compile(r"^\\(?:device\\harddiskvolume\d+|volume\{[0-9a-f-]+\})(?=\\|$)")
 
 
@@ -5987,16 +5990,20 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
             continue                    # no drive letter, or not a folder one program can own
         for drive, path in runs:
             if path.startswith(place[1] + "\\") and (drive is None or drive == place[0]):
-                held.append((len(place[1]), program))
+                held.append((len(place[1]), program, bool(STANDARD_PROGRAM_FOLDER.fullmatch(place[1]))))
                 unchecked |= drive is None
                 break
     if held:
         held.sort(key=lambda item: -item[0])
-        names = [p["name"] for _, p in held]
+        standard = all(item[2] for item in held)
+        names = [item[1]["name"] for item in held]
         shown = " | ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         how = (f"its folder: InstallLocation {held[0][1]['install_location']}" if len(held) == 1 else
                f"its folder, held by {len(held)} entries' InstallLocations, the most specific first "
                f"({held[0][1]['install_location']})")
+        if not standard:
+            how += ("; a folder outside the standard program folders (Program Files, AppData\\Local\\Programs): "
+                    "an inference, as anyone can name any folder there")
         if unchecked:
             how += "; its path names a device, not a drive, so which volume was not checked"
         return shown, how
