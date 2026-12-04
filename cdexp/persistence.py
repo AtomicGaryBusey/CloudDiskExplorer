@@ -284,24 +284,44 @@ def store_uuid(name: str) -> str | None:
     return parts[2].upper() if len(parts) == 3 else None
 
 
-def _listed(value, text, budget: Budget, every: bool = False) -> list[str]:
-    """A record's list of texts (its items, its program arguments), each against the file's budget. Unlike a record's
-    own fields, these get no minimum once the budget is spent: a store can name one long list from every record, and
-    a minimum for each member of each would have no bound of its own (the commit security review of 67c24637). Those
-    not given are counted in the list's last member."""
-    # `every` (program arguments): each member has its place on the command line, so none is left out: one that is
-    # not text is rendered, and an empty one stays an empty argument. Items: the texts, as before.
-    listed = list(value) if isinstance(value, list) and every else \
-        [i for i in value if isinstance(i, str)] if isinstance(value, list) else []
+def _items(value, text, budget: Budget) -> list[str]:
+    """A record's items: the texts among them, each against the file's budget. Unlike a record's own fields, a list's
+    members get no minimum once the budget is spent: a store can name one long list from every record, and a minimum
+    for each member of each would have no bound of its own (the commit security review of 67c24637). Members not
+    given, and members that are not text, are counted in the list's last members."""
+    members = value if isinstance(value, list) else []
+    listed = [i for i in members if isinstance(i, str)]
     out = []
     for n, item in enumerate(listed):
         if n >= MAX_LISTED or budget.text <= 0:
             out.append(f"[and {len(listed) - n} more]")
             break
         rendered = text(item)
-        if rendered or every:
-            out.append(rendered or "")
+        if rendered:
+            out.append(rendered)
+    if len(members) > len(listed):
+        out.append(f"[and {len(members) - len(listed)} that are not text]")
     return out
+
+
+def _arguments(args: list, text, budget: Budget) -> str:
+    """A record's program arguments as one command line, every member in its place. A text member is quoted as a
+    shell would need it. A member that is not text (a number, data, an array) is given as <kind: its text>, outside
+    any quoting: a text member holding the same characters is quoted, so the two cannot be taken for each other (the
+    commit security review of 4a8fcfdb). Each member costs the budget at least its separator."""
+    out = []
+    for n, item in enumerate(args):
+        if n >= MAX_LISTED or budget.text <= 0:
+            out.append(f"<and {len(args) - n} more>")
+            break
+        budget.text -= 3                    # an empty argument is shown too, as '', and counts
+        if isinstance(item, str):
+            out.append(shlex.quote(text(item) or ""))
+        else:
+            kind = "none" if item is None else "array" if isinstance(item, list) else "dictionary" \
+                if isinstance(item, dict) else type(item).__name__
+            out.append(f"<{kind}: {text(item) or ''}>" if item is not None else "<none>")
+    return " ".join(out)
 
 
 def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
@@ -343,14 +363,14 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             "bundle_id": _text(r.get("bundleIdentifier")), "container": _text(r.get("container")),
             "url": url, "path": path.rstrip("/") if path and path != "/" else path,
             "executable": _text(r.get("executablePath")),
-            "arguments": shlex.join(_listed(args, _text, budget, every=True)) if isinstance(args, list) and args else None,
+            "arguments": _arguments(args, _text, budget) if isinstance(args, list) and args else None,
             "requirement": _text(r.get("designatedRequirement")),
             "last_used": cocoa_ns(r.get("lastUseDate")), "modified": cocoa_ns(r.get("modificationDate")),
             "executable_modified": cocoa_ns(r.get("executableModificationDate")),
             "generation": r.get("generation") if isinstance(r.get("generation"), int) else None,
             # each item against the budget, as every other field (the commit security review of 0185255d: items,
             # url and path were given outside it, and a record without text cost nothing)
-            "items": _listed(r.get("items"), _text, budget), "uuid": _text(r.get("uuid"))})
+            "items": _items(r.get("items"), _text, budget), "uuid": _text(r.get("uuid"))})
     if repeats and notes is not None:
         notes.append(f"{repeats} record(s) are one already given, named again by the store: each is given once")
     if left_out and notes is not None:

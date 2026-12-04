@@ -664,7 +664,7 @@ def test_items_url_and_arguments_count_against_the_files_budget():
         len(r["url"] or "") + len(r["path"] or "") + len(r["arguments"] or "") for r in records)
     assert total <= P.MAX_FILE_TEXT + 2 * P.MAX_FIELD_TEXT + 50 * 11 * (P.MIN_FIELD_TEXT + 100)
     assert records[0]["url"].startswith("file:///iii") and records[0]["arguments"].startswith("iiii")
-    assert records[0]["arguments"].endswith("more]'") and records[0]["items"] == ["[and 1500 more]"]   # spent by then
+    assert records[0]["arguments"].endswith("more>") and records[0]["items"] == ["[and 1500 more]"]   # spent by then
     assert records[-1]["items"] == ["[and 1500 more]"] and records[-1]["identifier"] == "x"
     assert any("field(s) cut" in n for n in notes)
 
@@ -709,4 +709,27 @@ def test_every_program_argument_keeps_its_place():
                {"NS.objects": [U(5), U(6), U(7), U(8), U(9)]}, "/bin/sh", "", {"NS.objects": [U(10), U(10)]}, 7,
                "-c", "x"]
     record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
-    assert record["arguments"] == "/bin/sh '' 'x, x' 7 -c"
+    assert record["arguments"] == "/bin/sh '' <array: x, x> <int: 7> -c"
+    # a text argument that copies a marker is quoted, so it cannot be taken for one
+    objects[8] = "<int: 7>"
+    record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
+    assert record["arguments"] == "/bin/sh '' <array: x, x> '<int: 7>' -c"
+
+
+def test_items_that_are_not_text_are_counted():
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)]}, {"items": U(4), "type": 2},
+               {"NS.objects": [U(5), U(6), U(7)]}, "16.org.example.item", 7, {"NS.objects": []}]
+    record = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))[0]
+    assert record["items"] == ["16.org.example.item", "[and 2 that are not text]"]
+
+
+def test_empty_arguments_count_against_the_files_budget():
+    U = plistlib.UID
+    objects = ["$null", {"records": U(2)}, {"NS.objects": [U(5 + n) for n in range(P.MAX_BTM_RECORDS)]},
+               {"NS.objects": [U(4)] * 1000}, ""]
+    objects += [{"programArguments": U(3), "type": n} for n in range(P.MAX_BTM_RECORDS)]
+    records = P.btm_records(plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY))
+    assert len(records) == P.MAX_BTM_RECORDS and records[0]["arguments"].startswith("'' '' ''")
+    assert sum(len(r["arguments"]) for r in records) < P.MAX_FILE_TEXT * 2 and records[-1]["arguments"] == \
+        "<and 1000 more>"
