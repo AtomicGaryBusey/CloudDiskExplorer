@@ -59,7 +59,8 @@ KINDS = {
     "logins": (None, {"path": None, "format": "csv", "output": None}),
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "preview": None, "format": "csv", "output": None}),
-    "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
+    "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "collapse": False, "format": "csv",
+                         "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
@@ -378,7 +379,10 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            opts.update(path=strings("path"), grep=grep, after=text("after"), before=text("before"))
+            if not isinstance(body.get("collapse", False), bool):
+                raise ApiError(400, "collapse must be true or false", "bad_request")
+            opts.update(path=strings("path"), grep=grep, after=text("after"), before=text("before"),
+                        collapse=body.get("collapse") is True)
         elif kind == "evtx":
             path = body.get("path")
             if isinstance(path, str):

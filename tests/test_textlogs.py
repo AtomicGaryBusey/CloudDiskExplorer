@@ -114,6 +114,8 @@ def test_the_command_reads_the_logs_with_the_volumes_zone_and_wtmp(tmp_path, mon
     grep = ops.run_text_logs(session, types.SimpleNamespace(path=None, grep="vim /etc/passwd",
                                                             after="2019-01-01T00:00:00Z"), lambda m: None)
     assert [r["line"] for r in grep.rows] == [5]
+    folded = ops.run_text_logs(session, types.SimpleNamespace(path=None, collapse=True), lambda m: None)
+    assert len(list(folded.rows)) <= len(found) and "collapsed_lines" in folded.summary     # --collapse reaches it
 
 
 # The remote address and the user of login lines (the cdexp MCP server's round 24: `address` was empty on sshd lines
@@ -247,3 +249,35 @@ def test_last_message_repeated_takes_the_line_before():
     assert lines[4].fields["repeated"] == 2 and "is not in this file" in lines[4].fields["message"]
     assert "address" not in lines[4].fields and "repeats_line_before" not in again
     assert lines[5].fields.get("repeated") is None          # more digits than any count
+
+
+def test_collapse_folds_a_run_of_one_message_and_nothing_else():
+    """The MCP server's round r1203: a service logging one message over and over. A run of lines with the same file,
+    host, program and message is one row; access-log lines, lines with no form and "message repeated" lines are
+    never folded; every folded line is counted."""
+    def row(line, message, kind="syslog", host="web", program="cron", repeated=None, file="/var/log/syslog"):
+        return {"file": file, "line": line, "time": f"t{line}", "kind": kind, "host": host, "program": program,
+                "message": message, "repeated": repeated, "collapsed": None, "last_time": None}
+    lines = [row(1, "tick"), row(2, "tick"), row(3, "tick"),
+             row(4, "tick", host="other"),                       # another host: a run of its own
+             row(5, "tick", host="other", repeated=2),            # stands for 2 more: kept whole
+             row(6, "tick", host="other"),
+             row(7, "GET /", kind="apache-access"), row(8, "GET /", kind="apache-access"),
+             row(9, "x", kind=None), row(10, "x", kind=None),
+             row(11, "tick", file="/var/log/syslog.1")]          # another file: not folded across
+    result = types.SimpleNamespace(summary={}, notes=[])
+    out = list(ops._collapsed(lambda _r: iter(lines))(result))
+    assert [(r["line"], r["collapsed"], r["last_time"]) for r in out] == [
+        (1, 2, "t3"), (4, None, None), (5, None, None), (6, None, None), (7, None, None), (8, None, None),
+        (9, None, None), (10, None, None), (11, None, None)]
+    assert result.summary["collapsed_lines"] == 2 and "2 line(s) folded" in result.notes[0]
+    assert lines[0]["collapsed"] is None                          # the rows given are not changed
+
+
+def test_collapse_is_checked_in_the_api():
+    from cdexp.gui import analysis
+
+    assert analysis.Analyses._options("text-logs", {"collapse": True}).collapse is True
+    assert analysis.Analyses._options("text-logs", {}).collapse is False
+    with pytest.raises(Exception, match="collapse must be true or false"):
+        analysis.Analyses._options("text-logs", {"collapse": "yes"})

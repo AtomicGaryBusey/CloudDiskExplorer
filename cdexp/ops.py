@@ -5151,7 +5151,7 @@ def run_srum(session, opts, log) -> Result:
 
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "time_before", "year_from", "kind", "host",
                     "program", "pid", "address", "user", "request", "status", "size", "referrer", "agent", "message",
-                    "repeated", "note"]
+                    "repeated", "collapsed", "last_time", "note"]
 def _continuation_note(ln) -> str:
     """A continuation line's note: whose time it has, and the interval it was written in."""
     said = f"time of the previous line (line {ln.continued_from}): this line has none of its own"
@@ -5311,7 +5311,7 @@ def run_text_logs(session, opts, log) -> Result:
                        "agent": f.get("agent"),
                        "message": f.get("message") if ln.kind not in (None, "apache-access", "continuation") else
                        (ln.text if ln.kind in (None, "continuation") else None),
-                       "repeated": f.get("repeated"),
+                       "repeated": f.get("repeated"), "collapsed": None, "last_time": None,
                        # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
                        "note": "; ".join(filter(None, [
                            _continuation_note(ln) if ln.kind == "continuation" else None, ln.note])) or None}
@@ -5331,7 +5331,37 @@ def run_text_logs(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
-    return _simple_result("text-logs", TEXT_LOG_COLUMNS, rows)
+    return _simple_result("text-logs", TEXT_LOG_COLUMNS,
+                          _collapsed(rows) if getattr(opts, "collapse", False) else rows)
+
+
+def _collapsed(rows):
+    """--collapse: consecutive lines of one file with the same host, program and message (a service's message
+    logged over and over) as one row, `collapsed` the lines folded into it and `last_time` the last one's time (the
+    MCP server's round r1203). Access-log lines are never collapsed: each is a request of its own; nor are lines
+    with no form of their own, or "message repeated" lines. Every folded line is counted (collapsed_lines)."""
+    def wrapped(result):
+        held, folded = None, 0
+        for row in rows(result):
+            # a "message repeated N times" line stands for N more: never folded, and it ends a run, so its count
+            # stays on a row of its own
+            same = held is not None and row["kind"] not in (None, "continuation", "apache-access") \
+                and not row["repeated"] and not held["repeated"] and all(
+                    row[k] == held[k] for k in ("file", "kind", "host", "program", "message"))
+            if same:
+                held["collapsed"] = (held["collapsed"] or 0) + 1
+                held["last_time"] = row["time"]
+                folded += 1
+                continue
+            if held is not None:
+                yield held
+            held = dict(row)
+        if held is not None:
+            yield held
+        result.summary["collapsed_lines"] = folded
+        result.notes.append(f"--collapse: {folded} line(s) folded into the row before them (the same host, "
+                            "program and message, one after another): collapsed counts them, last_time is the last")
+    return wrapped
 
 
 LOGIN_FOLDERS = ("/var/log",)

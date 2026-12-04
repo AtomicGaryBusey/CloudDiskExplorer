@@ -7347,6 +7347,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--grep", metavar="REGEX", help="only lines matching this (any case)")
     p.add_argument("--after", metavar="TIME", help="only lines at or after this ISO 8601 time (UTC unless it says)")
     p.add_argument("--before", metavar="TIME", help="only lines before this ISO 8601 time")
+    p.add_argument("--collapse", action="store_true",
+                   help="one row for a run of lines with the same host, program and message, one after another: "
+                        "collapsed counts the lines folded in, last_time is the last one's time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

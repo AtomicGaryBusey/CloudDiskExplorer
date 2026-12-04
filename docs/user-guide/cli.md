@@ -3097,13 +3097,17 @@ the file system's.
 List the lines of a Linux system's text logs, each with its time in UTC.
 
 ```
-cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--collapse] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH: `auth.log`, `syslog`, `messages`, `secure`, `kern.log`, `mail.log`, `daemon.log`, `cron`, `user.log` in
 `/var/log`, and the access and error logs in `/var/log/apache2`, `httpd` and `nginx`, with their rotated and `.gz`
 copies. A PATH is a log file, or a folder for the logs in it. `--grep` keeps the lines a regular expression matches
 (any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
+`--collapse` gives one row for a run of lines, one after another in a file, with the same host, program and
+message (a service logging one message over and over): `collapsed` counts the lines folded into it and `last_time`
+is the last one's time. Access-log lines, lines of no known form and "message repeated N times" lines are never
+folded; the summary's `collapsed_lines` counts every folded line.
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which
