@@ -33,6 +33,8 @@
   process, action, error) and 5007 (configuration before and after), from Microsoft's documented field names.
 - `prefetch --list --run-counts` (API `run_counts`): each listed file's `run_count` and `last_run`, the rows
   staying a list's.
+- EWF: a media type the format's documentation does not name (the DL case's rm#2: 0x11) is said to be one, not
+  shown as a bare number.
 - `partition_table`: where sector 0 is also a file system's boot sector (exFAT, NTFS, FAT) and every MBR entry starts
   at 0 or runs past the disk's end, the entries are flagged `likely_boot_code` (a whole-disk exFAT USB drive read as
   four partitions of type 0xF4); entries are always listed.

@@ -54,6 +54,18 @@ CACHE_BYTES = 256 << 20         # decompressed chunks kept in memory
 
 MEDIA_TYPES = {0x00: "removable media", 0x01: "fixed disk", 0x03: "optical disc", 0x0E: "logical evidence",
                0x10: "physical memory (RAM)"}
+
+
+UNNAMED_MEDIA = "a value the EWF format's documentation does not name: written so by the acquiring tool"
+
+
+def media_name(media_type: int) -> str:
+    """The media type in words; a value libewf's format documentation does not name is said to be one (the MCP
+    server's round r1204: the Data Leakage case's rm#2 showed a bare "0x11"), never given a guessed meaning."""
+    known = MEDIA_TYPES.get(media_type)
+    if known:
+        return known
+    return f"media type {media_type:#x} ({UNNAMED_MEDIA})"
 HEADER_FIELDS = {"a": "description", "c": "case number", "n": "evidence number", "e": "examiner", "t": "notes",
                  "md": "model", "sn": "serial number", "l": "device label", "av": "acquired with",
                  "ov": "acquired on", "m": "acquired", "u": "system time", "p": "password hash"}
@@ -497,7 +509,7 @@ class EwfDisk(io.RawIOBase):
         kind = "SMART image (EWF-S01" if getattr(self, "smart", False) else \
             "EnCase logical evidence file (L01" if getattr(self, "logical", False) else "EnCase image (EWF-E01"
         parts = [f"{kind}, {e.segments} segment file{'s' if e.segments > 1 else ''}",
-                 MEDIA_TYPES.get(e.media.media_type, f"media type {e.media.media_type:#x}")]
+                 media_name(e.media.media_type)]
         for key in ("case number", "evidence number", "examiner", "acquired"):
             if key in e.details:
                 parts.append(f"{key} {e.details[key]!r}" if key != "acquired" else f"acquired {e.details[key]}")

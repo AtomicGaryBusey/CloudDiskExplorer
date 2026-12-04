@@ -593,3 +593,12 @@ def test_dissects_read_size_is_pinned_whatever_pythons_buffer_size():
             "import cdexp, dissect.util.stream as s; print(s.STREAM_BUFFER_SIZE)")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True)
     assert done.stdout.strip() == "8192"
+
+
+def test_a_media_type_the_format_does_not_name_is_said_to_be_one():
+    """The MCP server's round r1204: the Data Leakage case's rm#2 showed a bare "0x11" as its media type."""
+    from cdexp import ewf
+
+    assert ewf.media_name(0x01) == "fixed disk" and ewf.media_name(0x03) == "optical disc"
+    assert ewf.media_name(0x11) == ("media type 0x11 (a value the EWF format's documentation does not name: written "
+                                    "so by the acquiring tool)")

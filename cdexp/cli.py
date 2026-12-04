@@ -891,16 +891,16 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
     evidence = getattr(disk, "evidence", None)
     if evidence is None:
         return []
-    from .ewf import MEDIA_TYPES
+    from .ewf import media_name as ewf_media_name
 
     media = evidence.media
     lines = [(key, value) for key, value in evidence.details.items()]
     if getattr(disk, "l01", None) is not None:      # EnCase 7 declares 524160 sectors in any L01
-        lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, {disk.size} bytes of "
+        lines.append(("media", f"{ewf_media_name(media.media_type)}, {disk.size} bytes of "
                                f"files' data (the ltree's total; the volume section declares {media.sector_count} "
                                f"sectors of {media.bytes_per_sector} bytes)"))
     else:
-        lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, "
+        lines.append(("media", f"{ewf_media_name(media.media_type)}, "
                                f"{media.sector_count} sectors of {media.bytes_per_sector} bytes"))
     lines.append(("segment files", str(evidence.segments)))
     if media.guid:
