@@ -1151,15 +1151,35 @@ class Sweep:
             self.record("export", f"{row['path']}: the manifest's SHA-256, the file and `cdexp cat` agree",
                         row["sha256"] == hashlib.sha256(data).hexdigest() == hashlib.sha256(self.cli("cat", "meta", row["path"])).hexdigest())
 
+    def _member_disks(self) -> tuple[list[str], list[str]]:
+        """A Windows dynamic mirror's two disks (libldm's) and a Linux RAID1's two members, as files of their own."""
+        import tarfile
+
+        folder = self.work / "img" / "joined"
+        folder.mkdir(parents=True, exist_ok=True)
+        ldm = [folder / f"ldm-2008r2-mirrored-{n}.img" for n in (1, 2)]
+        if not all(p.exists() for p in ldm):
+            with tarfile.open(FIXTURES / "ldm" / "ldm-data.tar.xz") as tar:
+                for p in ldm:
+                    p.write_bytes(tar.extractfile(p.name).read())
+        md = [folder / f"fs-raid1-{n}.img" for n in (0, 1)]
+        for p in md:
+            if not p.exists():
+                p.write_bytes(gzip.open(FIXTURES / "md" / f"{p.name}.gz").read())
+        return [str(p) for p in ldm], [str(p) for p in md]
+
     def step_add_forms(self, page):
         split = FIXTURES / "archives" / "split"
         child, vms = self.chain
+        ldm, md = self._member_disks()
         forms = [("chain", f"chain:{child}+{vms}/{os.path.basename(sorted(glob.glob(f'{vms}/*.avhdx'))[0])}+{vms}/base.vhdx", True),
                  ("parts", "parts:" + "+".join(str(split / f"set.7z.00{i}") for i in range(1, 5)), True),
                  ("inner", f"inner:{self.work / 'img' / 'evidence.zip'}#/ntfs-meta.img", True),
                  ("url-file", f"@{self.work / 'img' / 'url.txt'}", True),
                  ("bad-ebs", "ebs://not-a-snapshot", False), ("gcp", "gcp://whatever", False),
-                 ("bad-spaces", "spaces:", False), ("missing-path", str(self.work / "img" / "no-such-file.vhd"), False)]
+                 ("ldm", "ldm:" + "+".join(ldm), True), ("md", "md:" + "+".join(md), True),
+                 ("bad-spaces", "spaces:", False), ("bad-ldm", "ldm:", False),
+                 ("missing-path", str(self.work / "img" / "no-such-file.vhd"), False)]
         for name, source, accepted in forms:
             page.get_by_role("button", name="Add disk").first.click()
             page.wait_for_timeout(400)
