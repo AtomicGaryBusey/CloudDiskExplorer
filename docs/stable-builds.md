@@ -112,6 +112,51 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261204b: 39843d71 (named 2026-12-04)
+
+The second named build, and the first with the security review's three fixes in cdexp. Commit
+`39843d71d58cdd698a732fa6272c1f7d55958170`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,212 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met, as the run before | 490 of 490 | about 41 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,223 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met, as `stable-20261204` | 490 of 490 | 26.4 min (suite 13.6, validation 3.5, sweep 9.3) |
+| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 | 2 | (pending) | | | | |
+
+Windows x64's 17 skips are the same list as `stable-20261204`'s; Developer Mode was on there during this run and
+changed none of them. The sweep has 245 checks a window size (one more than before: the new setting).
+
+**What it carries since `stable-20261204`:**
+
+- The security review's three findings in cdexp, each verified by the reviewers for its focused path (the review's
+  private repository has the detail and the verdicts):
+  - a macOS background-items store is read within bounds of text and work;
+  - a web source with no strong ETag is asked again at every read, unless the examiner chooses reuse (the GUI's
+    Settings, `--reuse-unversioned`); how it was read is said wherever its bytes go, for each opened disk;
+  - the GUI's server closes a connection whose request headers do not come within 10 seconds, and serves at most 64
+    connections at once.
+- `reg` gives a Java program's preference names and values as the program wrote them; `lnk` says what a file that
+  is not a shortcut holds; `jumplists` gives the same entry of one file once, with `times`.
+- A helper program's name is matched whatever its case (Linux ARM64's two failures on the last build).
+
+**A regression that reached `main` and is not in this build:** the merge of the security fixes (`52aafe18`) broke
+every read of an AWS EBS snapshot, for one commit; this build's own commit is the repair. The focused tests of the
+fix had not included the AWS reader's; the Mac's whole run on the merge found it. Since then the platform sessions'
+per-commit sets include the cloud readers' tests.
+
+**Open at this build:**
+
+- The MCP server's findings are its own builds' matter: this build is paired by the MCP principal's record, not
+  here. The cross-account test of a private export root has not been run.
+- An export still writes by the output folder's path. The option that writes relative to a checked, open folder is
+  being built on `main` after this commit, and is not in this build.
+- The `azure` and `gcp` commands do not run on Windows (their CLIs are batch files there: TODO.md).
+
+Not verified by any run: the cloud commands against live accounts; a running GUI with two disks of one web source;
+a real remote web server without version markers; a signed or packaged build (none exists yet).
+
+
 ### stable-20261204: 9f61b4e6 (named 2026-12-04)
 
 The first named build. Commit `9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7`.
