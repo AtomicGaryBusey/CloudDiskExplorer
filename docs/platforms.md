@@ -152,6 +152,8 @@ cdexp prefers to the `zstandard` package (a path the Mac's 3.13 does not run).
   of 453. The one failure, aff4-check at 1100x750, was a GUI race: a job of 0 s was already "done" in its start reply,
   so the client never saw it finish and its results tab did not open (passed in three reruns). Fixed in the client,
   with a sweep check (fast-job) that makes every start reply say "done".
+- Again at 1e04b1d5: suite 4,102 passed, 0 failed, 38 skipped; validation the same in all 159 outcomes; sweep 453 of
+  453 (the race did not show; d9ed1081 is its fix).
 - bsdtar (Ubuntu 24.04's libarchive-tools: bsdtar and libarchive 3.7.2), installed by the owner: the three tests it
   gates, in `tests/test_secreview_archives.py`, pass (36 passed, 0 skipped, at 8e5943f5); whole runs skip 39, not 42.
 - Carving (`tests/test_carve.py`, CDEXP_NETWORK_TESTS=1, at 3200b643): 12 passed, all seven of NIST's graphic carving

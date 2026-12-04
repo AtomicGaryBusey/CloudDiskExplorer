@@ -518,6 +518,14 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   looked up in place, RDS 2.x and hashdeep CSVs, md5sum-style lists; known-good and known-bad. Run on a real RDS v3 download done 2026-11-05
   (7f501f8): NIST's 2026.03.1 iOS minimal set; its layout matched, but the SHA-256 lookup scanned the 35 GB table (91 s); now through
   the index, 1 ms. Still: a shared database backend: done 2026-11-05 (Postgres, `hashsets import` then lookups; the owner chose that cdexp imports and reads; psycopg the [postgres] extra; checked on a million NIST rows).) Case notes and bookmarks kept per case: CLI done 2026-12-03 (`case note`, `case bookmark`, `case notes`, the owner's pick that day); API routes done the same day (feature `case-notes`); the GUI's **Notes** and **Bookmark…** the same day; `case report` lists the bookmarks and counts the notes (their text not copied), the same day.
+- **The MCP server's eval round r1204 (2026-12-03, 18 runs, MCP 85bae39 on cdexp d5e4b5e4; asked 98.1%, 0 leaks, 0
+  invented facts; evidence in the server's private eval data, scores/r1204/score-r1204.md section 4b).** `launched` was
+  used in 4 runs and `lifecycle_reason` in every Windows 10 run; no NetHood friction. Asks, by runs: 1. google-drive:
+  on the DL PC's 1@vss1, happy_holiday.jpg's deleted cloud_entry record has its first bytes overwritten and is given
+  only as a deleted local entry with no doc ID: read a record as cloud_entry where its payload fits that table.
+  2. burns queued_files: burn 4 lists folders the journal shows were recycled 50 minutes earlier: give each queued
+  file its deletion time and source. 3. Forte Agent's stores (the Hacking Case): subscribed groups and posted
+  articles. The rest in section 4b.
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
   Ranked by runs affected: 1. (done 2026-12-03: the Desktops and NetHood read by default, elsewhere_by_folder in the
