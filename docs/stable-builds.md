@@ -126,7 +126,7 @@ The third named build: the first in which an export can be tied to the folder a 
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,234 passed, 0 failed, 0 errors, 35 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | about 36 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,236 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15, as `stable-20261204b` | 492 of 492 | 26.4 min (suite 13.5, validation 3.5, sweep 9.4) |
 | Windows 11 ARM64 | 2 | (pending) | | | | |
-| Linux ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,224 passed, 0 failed, 0 errors, 45 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | 16.6 min |
 
 Windows x64's 33 skips are the 17 of `stable-20261204b`, 11 that belong to the new export code's other platform
 (the POSIX half's tests, and the cases that rename a held folder or need a symbolic link), and 5 link tests that ran
@@ -189,7 +189,7 @@ only) and the handle code's fixes; it does not yet send `output_identity`.
 |---|---|---|
 | Windows 11 x64 | 2026-12-04 | both tags verified; `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registration unchanged; over stdio `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers. The owner's `/mcp` reconnect is still to do |
 | Windows 11 ARM64 | (to do) | |
-| Linux ARM64 | (to do) | |
+| Linux ARM64 | 2026-12-04 | the pair is in place on disk; the check from a reconnected session waits for the owner's `/mcp` |
 | macOS | 2026-12-04 | by the owner's decision: stable checkouts of both, both tags verified; `doctor` 22 ok, 1 missing (unrar), 1 warning (the Python version); the user-scope registration moved to the stable server; over stdio `cdexp_server_info` shows both commits and the MCP tag, and the saved disks are as before. Sessions need `/mcp` |
 
 **What it carries since `stable-20261204`:**
