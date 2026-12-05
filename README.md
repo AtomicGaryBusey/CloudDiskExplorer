@@ -1019,7 +1019,8 @@ published, thanks to the people who build, curate and share it. Thank you.
 - **NIST's [National Software Reference Library](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl)
   (NSRL)**, whose Reference Data Set (RDS) of known software's file hashes is what `hashset` sets aside as
   known-good. cdexp reads NIST's RDS version 3 databases in place and imports them into PostgreSQL; it was checked
-  against the RDS 2026.03.1 iOS and Modern Minimal sets, each verified against the hashes NIST publishes with it.
+  against two of the RDS 2026.03.1 sets, each verified against the hashes NIST publishes with it: iOS Minimal (on
+  macOS) and Modern Minimal (on Windows ARM64).
   The sets are NIST's and are not distributed with cdexp.
 - **[Digital Corpora](https://digitalcorpora.org)**, founded by **Simson Garfinkel**, and the **Naval Postgraduate
   School (NPS)**, whose realistic scenarios and drive images (hosted by Digital Corpora) are most of the images
