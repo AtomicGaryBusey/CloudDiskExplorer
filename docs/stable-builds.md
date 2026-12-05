@@ -125,14 +125,17 @@ The third named build: the first in which an export can be tied to the folder a 
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,234 passed, 0 failed, 0 errors, 35 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | about 36 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,236 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15, as `stable-20261204b` | 492 of 492 | 26.4 min (suite 13.5, validation 3.5, sweep 9.4) |
-| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Windows 11 ARM64 (the RTX laptop, python.org 3.13.17) | 2 | `tools/ci.py run`, tag verified; beside other heavy work | 4,225 passed, 0 failed, 0 errors, 37 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | 55 min (suite 41.1, validation 4.0, sweep 9.8) |
 | Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,224 passed, 0 failed, 0 errors, 45 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | 16.6 min |
 
 Windows x64's 33 skips are the 17 of `stable-20261204b`, 11 that belong to the new export code's other platform
 (the POSIX half's tests, and the cases that rename a held folder or need a symbolic link), and 5 link tests that ran
 there before and skip now because Developer Mode was turned off on that machine: PhotoRec through a link, and the
 four tests that a planted symbolic link to a file is refused (`test_dmg`, `test_release`, `test_secreview_cloud`,
-`test_parallels`). On Windows those five now run only on the ARM64 laptop, where the account can make such a link.
+`test_parallels`). On Windows those five now run only on the ARM64 laptop, where the account can make such a link. They ran and passed
+there in its tier-2 run, with `test_winat`'s own symbolic-link test. One link test of the new export code skipped on
+every Windows machine, that one included, because its skip did not ask whether the account can make a link: fixed
+after this build.
 The sweep has 246 checks a window size (one more: the new analysis in the menu).
 
 **Its pair** is the MCP server's `mcp-stable-20261204c` (`81c87f35`), signed with the same release key (checked here

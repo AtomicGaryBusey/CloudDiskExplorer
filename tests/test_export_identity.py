@@ -128,13 +128,15 @@ def test_a_swap_during_the_export_moves_nothing(server, env, disk, monkeypatch):
     assert f"device {identity['device']}, inode {identity['inode']}" in done["message"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege there: test_winat.py")
 def test_a_manifest_that_is_a_link_stops_the_export_and_nothing_is_written_outside(server, env, disk):  # noqa: F811
     label, rows = disk
     out, outside = env / "export", env / "outside"
     out.mkdir()
     outside.mkdir()
-    os.symlink(outside / "manifest.csv", out / "cdexp-manifest.csv")
+    try:
+        os.symlink(outside / "manifest.csv", out / "cdexp-manifest.csv")
+    except OSError as exc:      # Windows without Developer Mode; it skipped on every Windows machine before, the
+        pytest.skip(f"this account cannot make a symbolic link here ({exc})")    # one that can make links included
     body = {"paths": [rows[0]["path"]], "output": str(out), "output_identity": outdir.identity_of(out)}
     done = server.wait_job(_post(server, label, body, 202)["job"]["id"])
     assert done["status"] == "error" and "link" in done["message"], done
