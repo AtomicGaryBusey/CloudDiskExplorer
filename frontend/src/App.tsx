@@ -413,7 +413,7 @@ function Explorer() {
       <header className="titlebar">
         <HardDrive16Regular />
         <span className="title">Cloud Disk Explorer</span>
-        <span className="subtitle">read-only disk image browser{info ? ` · v${info.version}` : ""}</span>
+        <span className="subtitle">read-only disk image browser{info ? ` · v${info.about?.version ?? info.version}` : ""}</span>
         <span className="spacer" />
         {caseStatus && (
           <Tooltip

@@ -1396,6 +1396,10 @@ class Sweep:
         text = page.get_by_role("dialog").inner_text() if page.get_by_role("dialog").count() else ""
         self.record("about", "the About dialog names the exact build", bool(want) and f"Cloud Disk Explorer {want}" in text,
                     f"wanted {want!r}")
+        # the header names the same exact build (the owner read the bare version there and could not tell builds apart)
+        header = page.locator(".subtitle").first.inner_text() if page.locator(".subtitle").count() else ""
+        self.record("about", "the header names the exact build", bool(want) and f"v{want}" in header,
+                    f"wanted v{want!r} in {header!r}")
 
     def step_known_bad(self, page):
         """Self-serve item 15: a file a hash-set job matched to a known-bad set is marked in the folder view, and its

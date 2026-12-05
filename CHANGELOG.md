@@ -48,6 +48,8 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- GUI: the header names the exact build (`v0.1.1.dev0+g<commit>`, as About and `cdexp about` do), not the bare version,
+  which every build between releases shares.
 - Docs: Postgres hash sets on Windows ARM64 (an ARM64 libpq has to be built: docs/platforms.md), NIST's NSRL Modern
   Minimal set as one shared table with measured sizes and times (the user guide, `hashset`), and NIST's NSRL credited
   in the README.
