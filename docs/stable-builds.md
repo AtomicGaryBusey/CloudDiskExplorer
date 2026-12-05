@@ -69,7 +69,11 @@ platform engineer on each machine does it (`TEAM.md`): one session for both prod
    key's fingerprint was checked once against docs/releasing.md ("Trusting the key"). A signers file taken from the
    tag being checked proves nothing.
 3. **Check out the tag**: `git -C cdexp-stable checkout stable-YYYYMMDD`.
-4. **Its own environment**, from the lock files, from wheels only, with every hash checked:
+4. **Its own environment**, from the lock files, from wheels only, with every hash checked. **On Windows, stop the
+   deployed server's processes first** (the MCP server and the `cdexp gui` it starts), or disconnect its
+   registration: Windows cannot replace a running `.exe`, so the install fails part-way (WinError 32 on
+   `Scripts\cdexp.exe`) and leaves folders whose names begin `~` in `site-packages`, to be removed by hand (found
+   on Windows x64, 2026-12-04):
 
    ```sh
    python -m venv .venv
@@ -140,7 +144,7 @@ only) and the handle code's fixes; it does not yet send `output_identity`.
 
 | Machine | Date | Checks |
 |---|---|---|
-| Windows 11 x64 | (to do) | |
+| Windows 11 x64 | 2026-12-04 | both tags verified; `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registration unchanged; over stdio `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers. The owner's `/mcp` reconnect is still to do |
 | Windows 11 ARM64 | (to do) | |
 | Linux ARM64 | (to do) | |
 | macOS | (the MCP principal asks the owner first) | |
