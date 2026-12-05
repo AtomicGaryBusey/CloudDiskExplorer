@@ -397,3 +397,22 @@ def test_the_fifth_reviews_cases():
         assert said(bad) and said(bad)[0].startswith(meaning), bad
     for quiet in ("cmd # comment &", "cmd |& tee x", "alias ls='ls --color=auto'", 'eval "$(lesspipe)"  # ok'):
         assert said(quiet) == [], quiet
+
+
+def test_the_sixth_reviews_cases():
+    """The commit review of 14a67748: ANSI-C quoting ($'...', where a backslash escapes a quote) was read as plain
+    single quotes; an escaped & before & made a lone & look like &&; an alias option carrying a value without an =
+    passed. The last are now an explicit list of stock option words."""
+    def said(line):
+        return [meaning for test, meaning in linuxpersist.SHELL_NOTABLE if test.search(line)]
+
+    assert said("echo $'it\\'s' & beacon")[0].startswith("starts a program in the background")
+    assert said("echo \\&& /tmp/beacon")[0].startswith("starts a program in the background")
+    assert said("alias ls='ls -I secret'")[0].startswith("replaces a common command")
+    assert said("alias df='df -x tmpfs'")[0].startswith("replaces a common command")
+    assert said('echo "$(/tmp/beacon &)"')[0].startswith("starts a program in the background")
+    assert said('echo "`/tmp/beacon &`"')[0].startswith("starts a program in the background")
+    assert said('echo "$(date) & more"') == []          # the & is in the quoted text, after the substitution
+    for quiet in ("alias ls='ls -alF'", "alias ls='ls --color=auto'", "alias df='df -h'", "echo $'a\\tb'",
+                  "a && b"):
+        assert said(quiet) == [], quiet

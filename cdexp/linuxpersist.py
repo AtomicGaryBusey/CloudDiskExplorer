@@ -123,10 +123,9 @@ def _alias_away(line: str) -> bool:
     # options can run a program (ProxyCommand, -A) (the commit review of 9912eae1)
     if first != m.group("name") or any(not w.startswith("-") for w in words[1:]):
         return True
-    if m.group("name") in ("ssh", "sudo", "su") and len(words) > 1:
-        return True
-    return any("=" in w and not re.fullmatch(r"--(?:color|colour)=(?:auto|always|never|tty)|--group-directories-first"
-                                             r"|--time-style=\S+|--indicator-style=\S+", w) for w in words[1:])
+    # only the stock option words of a few commands; any other option, or any on another command, is said (the
+    # commit review of 14a67748: an option can carry a value without an =)
+    return not all(_stock_option(m.group("name"), w) for w in words[1:])
 
 
 def _fetches(line: str) -> str | None:
@@ -147,33 +146,69 @@ def _scan(line: str) -> tuple[bool, bool]:
     of its own: shlex read a quoted # as a comment in one mode and PS1='# ' as unclosed in the other (the commit
     reviews of 7e222a36 and 9912eae1, and the OSDFCon web server's stock files)."""
     state, prev, background = None, " ", False
+    escaped_at = -2                 # the index of the last character a backslash escaped: no operator
+    inside, backquoted = 0, False   # command substitutions open inside double quotes (the commit review of 14a67748)
     text = line[:MAX_LINE]
     n = 0
     while n < len(text):
         ch = text[n]
-        if state == "'":
+        if state == "$'":           # ANSI-C quoting: a backslash escapes the next character (the commit review)
+            if ch == "\\":
+                n += 1
+            elif ch == "'":
+                state = None
+        elif state == "'":
             if ch == "'":
                 state = None
         elif state == '"':
             if ch == "\\":
                 n += 1
-            elif ch == '"':
+            elif ch == '"' and not inside:
                 state = None
+            elif ch == "$" and text[n + 1:n + 2] == "(":
+                inside += 1         # a command substitution inside double quotes runs as unquoted text
+                n += 1
+            elif ch == "`":
+                inside += -1 if backquoted else 1
+                backquoted = not backquoted
+            elif ch == ")" and inside:
+                inside -= 1
+            elif ch == "&" and inside:
+                before = text[n - 1] if n and escaped_at != n - 1 else ""
+                after = text[n + 1] if n + 1 < len(text) else ""
+                if before not in ("&", "|", ">") and after not in ("&", ">"):
+                    background = True
         else:
             if ch == "\\":
                 n += 1
+                escaped_at = n
+            elif ch == "'" and prev == "$" and escaped_at != n - 1:
+                state = "$'"
             elif ch in ("'", '"'):
                 state = ch
             elif ch == "#" and (prev.isspace() or prev in ";&|()"):
                 break
             elif ch == "&":
-                before = text[n - 1] if n else ""
+                # an operator's & joins the character before it only when that one was not escaped (\&& is a
+                # literal & and then a lone &: the commit review of 14a67748)
+                before = text[n - 1] if n and escaped_at != n - 1 else ""
                 after = text[n + 1] if n + 1 < len(text) else ""
                 if before not in ("&", "|", ">") and after not in ("&", ">"):
                     background = True
         prev = ch
         n += 1
     return state is not None, background
+
+
+def _stock_option(command: str, word: str) -> bool:
+    """Whether `word` is an option a distribution's or a user's ordinary alias gives `command`: ls's listing and colour
+    options, df's and du's size ones. An explicit list: anything else is not stock."""
+    if command == "ls":
+        return bool(re.fullmatch(r"-[aAlhFCt1rSsXdpGv]+|--(?:color|colour)=(?:auto|always|never|tty)"
+                                 r"|--group-directories-first|--classify|--human-readable", word))
+    if command in ("df", "du"):
+        return bool(re.fullmatch(r"-[hHTc]+|--si|--human-readable", word))
+    return False
 
 
 def _background(line: str) -> bool:
