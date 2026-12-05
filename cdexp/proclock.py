@@ -2,7 +2,9 @@
 operating system lets it go when the process ends, however it ends (killed, crashed). Used to tell a dead session's
 cache folder from a live one's (blob.sweep_ended_sessions). On Windows a byte-range lock (msvcrt), on one byte far
 past any content, as the examination record's (case.py); elsewhere flock, which is per open file, so it is seen even
-by another open of the same file in the same process."""
+by another open of the same file in the same process. A flock is shared with a child made by fork that does not exec
+(the Linux ARM64 engineer's note, 2026-12-05): such a child would keep a dead session's folder counted as live (the
+safe way to be wrong: nothing removed). cdexp has no fork-based workers today; subprocess execs and closes the file."""
 
 from __future__ import annotations
 
