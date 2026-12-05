@@ -8,6 +8,7 @@ const config = {
   title: "Cloud Disk Explorer",
   tagline: "Read cloud and local disk images in place, without downloading them",
   favicon: "img/favicon.svg",
+  staticDirectories: ["static", "build-input/static"], // llms.txt and llms-full.txt, written by the staging
   url: "http://localhost",
   baseUrl: "/",
   trailingSlash: false,

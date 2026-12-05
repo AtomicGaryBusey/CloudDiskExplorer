@@ -75,7 +75,8 @@ staged, and no link leads into the repository.
    light and dark themes, Mermaid; no broken links or anchors; looked at on desktop and phone sizes. The search
    plugin also honours the pages' no-index marker (kept so a copy found elsewhere is not indexed), so it is told
    to index them anyway (`forceIgnoreNoIndex`).
-2. **Generated pages and checks.** Command syntax from the parser, the capability matrix, `llms.txt`, a link
+2. **Generated pages and checks.** Begun 2026-12-05: the command-syntax page from the parser (`cli/syntax`, marked
+   generated) and `llms.txt` / `llms-full.txt` from the same stage. Left: Command syntax from the parser, the capability matrix, `llms.txt`, a link
    check, and the build in `tools/ci.py` and a hand-started workflow. The offline archive, tested with the network
    off.
 3. **Hosting.** Only once the owner decides: Bicep for a Static Web App on the Free tier, the domain, headers,
