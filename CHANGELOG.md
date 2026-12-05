@@ -48,6 +48,8 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- `ps-history`: PowerShell's command history (PSReadLine), one row per command, with the program it would start
+  and that program's Prefetch run times beside it as candidates (the history records no times).
 - The GUI API's `export` takes `output_identity` (feature `export-output-identity`): the output folder must exist
   and be the object the caller names, is opened once, and everything is written relative to it; anything else is
   `409 output_changed` with nothing written. Without the field an export is by path, as before.

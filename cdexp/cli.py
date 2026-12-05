@@ -5543,6 +5543,15 @@ def cmd_lnk(args):
     session.close()
 
 
+def cmd_ps_history(args):
+    """PowerShell's command history (see ops.run_ps_history)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ps_history(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_jumplists(args):
     """Jump lists (see ops.run_jumplists)."""
     from . import ops
@@ -7607,6 +7616,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "last access, pinned, access count) and its shortcut's target")
     p.add_argument("path", nargs="*", metavar="PATH", help="a jump list file, or a folder for every one under it "
                                                            "(default every user's Recent folder)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("ps-history", cmd_ps_history, "PowerShell's command history (PSReadLine): one row per command, "
+                                                   "with the program it would start and that program's Prefetch "
+                                                   "run times as candidates (the history records no times)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a history file, or a folder for every *_history.txt "
+                                                           "under it (default every user's PSReadLine folder)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

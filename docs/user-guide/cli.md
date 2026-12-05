@@ -3756,6 +3756,48 @@ Verified on the Data Leakage Case PC (Windows 7): 25 jump lists, 104 rows, among
 CD `IAMAN CD`, the USB drives `Authorized USB` (`5C75-4D3E`) and `IAMAN $_@` (`9E6A-5B82`), and the share
 `\\10.11.11.128\secured_drive`.
 
+### ps-history
+
+List PowerShell's command history: what was typed at a PowerShell prompt, as PSReadLine kept it.
+
+```
+cdexp ps-history [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is a history file, or a folder for every `*_history.txt` under it. With no PATH it reads every user's
+`Users\NAME\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\*_history.txt`, live and deleted:
+`ConsoleHost_history.txt` for `powershell.exe` and `pwsh.exe`, and one file for each other host program (Visual
+Studio Code's).
+
+One row per command, in the order entered: `history`, `user`, `deleted`, `history_modified`, `line` (where the
+command starts in the file), `command` (a command of several lines, which PSReadLine writes with a backtick at each
+line's end, is one row), `first_word`, `program`, `prefetch_executables`, `prefetch_run_count`,
+`prefetch_run_times` and `note`.
+
+**The history records no times.** What the row can say about when:
+
+| Column | What it is | What it is not |
+|---|---|---|
+| `history_modified` | The file's own modified time: when its last line was written | The time of any line before the last |
+| `prefetch_run_times` | The last runs Prefetch kept (eight at most, newest first, UTC) of the program the command would start | The command's own time: the program may have been started by anything, any number of times. They are candidates |
+
+`first_word` says what the command begins with, and so whether a program can be looked for at all:
+
+| `first_word` | Meaning | `program` |
+|---|---|---|
+| `program` | An `.exe` or `.com`, by path or by name; or a bare name that is no cmdlet, alias or keyword, which PowerShell looks up on the PATH | Its file name in lower case, without the folder (`bettercap`, `nmap.exe`) |
+| `script` | A `.ps1`, `.bat`, `.cmd`, `.vbs`, `.js` or `.py` file | Its file name; Prefetch records the interpreter, not the script, so no run times are given |
+| `cmdlet` | A `Verb-Noun` name | empty: it runs inside PowerShell |
+| `built-in` | An alias or keyword (`cd`, `ls`, `if`) | empty |
+| `expression` | A variable, a bracket, a number, or a quoted string that is no path | empty |
+
+Only the first command of a pipeline or of a `;`-separated line is looked at. A bare name is matched against
+Prefetch as `NAME.exe` and `NAME.com`; Prefetch cuts a program's name at 29 characters, and so does the match.
+Where Prefetch cannot be read, or is off (Windows Server, some SSD setups), the rows come without run times and a
+note says so. A command of more than 16,384 characters is cut there, with a note; a file of more than 200,000
+commands gives the first 200,000, and a note counts the rest.
+
+
 ### shellbags
 
 List the folders Explorer kept view settings for: shellbags, which remain after the folders, drives and shares are

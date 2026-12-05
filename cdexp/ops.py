@@ -7175,6 +7175,101 @@ def run_jumplists(session, opts, log) -> Result:
     return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
 
 
+PS_HISTORY_COLUMNS = ["history", "user", "deleted", "history_modified", "line", "command", "first_word", "program",
+                      "prefetch_executables", "prefetch_run_count", "prefetch_run_times", "note"]
+
+
+def run_ps_history(session, opts, log) -> Result:
+    """PowerShell's command history (pshistory.py): each PSReadLine history file named, or under each folder named,
+    or with none every user's, live and deleted: one row per command, in the file's order, with the program it would
+    start and, where Prefetch has that program, its run count and last run times. The history records no times: the
+    run times are the PROGRAM's, from any shell or script, set beside the line as candidates (the MCP server's eval
+    round r1205: an agent lined them up by hand)."""
+    from . import pshistory
+
+    found, missing = _artifact_files(session, opts, pshistory.HISTORY,
+                                     lambda name: name.lower().endswith("_history.txt"))
+    log(f"reading {len(found)} history file(s)")
+    runs: dict = {}                 # a program's file name, lower case -> {"names", "count", "times"}
+    prefetch_note = None
+    if found and session.volume.fs_type in ("ntfs", "refs", "fat", "exfat"):
+        import types as _types
+
+        from .gui.analysis import KINDS
+
+        try:
+            for row in run_prefetch(session, _types.SimpleNamespace(**KINDS["prefetch"][1]), lambda m: None).rows:
+                name = str(row.get("executable") or "").lower()
+                if not name:
+                    continue
+                got = runs.setdefault(name, {"names": set(), "count": 0, "times": set()})
+                got["names"].add(row["executable"])
+                got["count"] += row.get("run_count") or 0
+                got["times"].update(t for t in row.get("run_times") or [] if t)
+        except (SystemExit, Exception) as exc:
+            prefetch_note = f"Prefetch not read, so no run times are given: {cli._printable(str(exc))[:200]}"
+    problems = []
+
+    def ran(program: str):
+        """The Prefetch entries of a program's name: NAME itself, or NAME.exe and NAME.com for a bare name; Prefetch
+        cuts a name at 29 characters."""
+        wanted = [program] if "." in program else [program + ".exe", program + ".com"]
+        hit = [runs[w[:29]] for w in wanted if w[:29] in runs]
+        if not hit:
+            return None
+        return (sorted(n for h in hit for n in h["names"]), sum(h["count"] for h in hit),
+                sorted({t for h in hit for t in h["times"]}, reverse=True))
+
+    def rows(result):
+        commands = programs = with_runs = 0
+        for (path, _deleted), row in sorted(found.items()):
+            try:
+                if (row["size"] or 0) > pshistory.MAX_HISTORY:
+                    raise ValueError(f"{row['size']} bytes, larger than {pshistory.MAX_HISTORY}")
+                raw = _read_capped(session, row, pshistory.MAX_HISTORY)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            listed, more = pshistory.commands(raw.decode("utf-8-sig", "replace"))
+            if more:
+                problems.append(f"{cli._printable(path)}: {more} more command(s) NOT GIVEN: only the first "
+                                f"{pshistory.MAX_COMMANDS} of a file are")
+            for line, command in listed:
+                program, kind = pshistory.program(command)
+                seen = ran(program) if program and kind == "program" else None
+                note = None
+                if len(command) > pshistory.MAX_COMMAND:
+                    note = f"the command is {len(command)} characters: the first {pshistory.MAX_COMMAND} are given"
+                    command = command[:pshistory.MAX_COMMAND]
+                commands += 1
+                programs += kind == "program"
+                with_runs += seen is not None
+                yield {"history": path, "user": shortcuts_user(path), "deleted": bool(row["deleted"]),
+                       "history_modified": _ns_text(row["mtime"]), "line": line, "command": command,
+                       "first_word": kind, "program": program,
+                       "prefetch_executables": seen[0] if seen else None,
+                       "prefetch_run_count": seen[1] if seen else None,
+                       "prefetch_run_times": seen[2] if seen else None, "note": note}
+        result.summary.update(files=len(found), commands=commands, programs=programs, with_run_times=with_runs,
+                              problems=len(problems))
+        result.notes.append(
+            f"{len(found)} history file(s), {commands} command(s); the history records NO times: history_modified "
+            f"is when the file's last line was written (the file's own modified time, UTC), and nothing dates the "
+            f"lines before it; a file's lines are in the order they were entered")
+        result.notes.append(
+            "prefetch_run_times are the PROGRAM's last runs (Prefetch keeps eight, newest first, UTC), whoever or "
+            "whatever started it: candidates for when a line ran, never the line's own time; a line with no run "
+            "times ran no program Prefetch has (a cmdlet, an alias, a program that never started, or Prefetch off)")
+        if prefetch_note:
+            result.notes.append(prefetch_note)
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    from .shortcuts import user_of as shortcuts_user
+
+    return _simple_result("ps-history", PS_HISTORY_COLUMNS, rows)
+
+
 def run_shellbags(session, opts, log) -> Result:
     """Shellbags (shortcuts.py): the BagMRU keys of each NTUSER.DAT and UsrClass.dat named (or under each folder
     named), or with none of every user's, with their transaction logs replayed: one row per folder, with its shell

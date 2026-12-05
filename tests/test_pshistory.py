@@ -1,0 +1,109 @@
+"""PowerShell's PSReadLine history (pshistory.py)."""
+
+from cdexp import pshistory
+
+
+def test_commands_join_continued_lines_and_keep_their_first_line_number():
+    text = "whoami\r\nGet-ChildItem `\r\n  -Recurse `\r\n  C:\\x\r\n\r\nping 10.0.2.2\nunfinished `\n"
+    found, more = pshistory.commands(text)
+    assert found == [(1, "whoami"), (2, "Get-ChildItem \n  -Recurse \n  C:\\x"), (6, "ping 10.0.2.2"), (7, "unfinished ")]
+    assert more == 0 and pshistory.commands("") == ([], 0) and pshistory.commands("\n \n") == ([], 0)
+
+
+def test_commands_past_the_bound_are_counted(monkeypatch):
+    monkeypatch.setattr(pshistory, "MAX_COMMANDS", 3)
+    found, more = pshistory.commands("a\nb\nc\nd\ne `\nf\n")
+    assert [c for _, c in found] == ["a", "b", "c"] and more == 2
+
+
+def test_the_program_a_command_would_start():
+    cases = {
+        "bettercap -eval \"caplets.update; q\"": ("bettercap", "program"),
+        ".\\Tools\\nmap.exe -sS 10.0.2.0/24": ("nmap.exe", "program"),
+        "& 'C:\\Program Files\\7-Zip\\7z.exe' a x.7z": ("7z.exe", "program"),
+        "C:/Windows/System32/PING.EXE dfir.science | Out-File p.txt": ("ping.exe", "program"),
+        "ipconfig /flushdns; arp -a": ("ipconfig", "program"),
+        ". .\\profile.ps1": ("profile.ps1", "script"),
+        "python script.py": ("python", "program"),
+        "Get-ChildItem -Recurse": (None, "cmdlet"),
+        "cd C:\\Users": (None, "built-in"),
+        "if ($x) { ping a }": (None, "built-in"),
+        "$x = 1": (None, "expression"),
+        "[System.IO.File]::ReadAllText('a')": (None, "expression"),
+        "'just a string'": (None, "expression"),
+        "42": (None, "expression"),
+        "   ": (None, "empty"),
+        "&": (None, "empty"),
+    }
+    for command, expected in cases.items():
+        assert pshistory.program(command) == expected, command
+
+
+def test_only_psreadline_history_files_match():
+    base = "/Users/x/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/"
+    assert pshistory.HISTORY.match(base + "ConsoleHost_history.txt")
+    assert pshistory.HISTORY.match(base.upper() + "Visual Studio Code Host_history.txt")
+    assert not pshistory.HISTORY.match(base + "notes.txt")
+    assert not pshistory.HISTORY.match(base + "sub/ConsoleHost_history.txt")
+
+
+def test_the_analysis_sets_a_programs_run_times_beside_its_lines(tmp_path, monkeypatch):
+    """The MCP server's eval round r1205: PSReadLine's history has no times, and an agent lined its lines up with
+    Prefetch by hand. Each command gets the program it would start and that program's Prefetch runs: candidates,
+    said to be the program's and not the line's."""
+    import types
+
+    from cdexp import ops
+    from test_shortcuts import _session
+
+    base = "/Users/x/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine"
+    history = ("bettercap -version\r\nGet-Date\r\n& 'C:\\Tools\\A Very Long Program Name Indeed Here.exe' go\r\n"
+               "ping 10.0.2.2 `\r\n  -n 1\r\nnever-ran-anything.exe\r\n" + "x" * 20000 + "\r\n")
+    contents = {f"{base}/ConsoleHost_history.txt": history.encode("utf-8-sig"),
+                f"{base}/notes.txt": b"not a history",
+                "/Users/y/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt": b"whoami\n"}
+    session = _session(tmp_path, monkeypatch, contents)
+    prefetch = [
+        {"executable": "BETTERCAP.EXE", "run_count": 5, "run_times": ["2021-04-28T17:24:05Z", "2021-04-28T17:17:44Z"]},
+        {"executable": "BETTERCAP.EXE", "run_count": 2, "run_times": ["2021-04-28T17:20:00Z"]},      # another path
+        {"executable": "PING.EXE", "run_count": 3, "run_times": ["2021-04-30T01:07:08Z"]},
+        {"executable": "A VERY LONG PROGRAM NAME INDE", "run_count": 1, "run_times": ["2021-04-29T00:00:00Z"]},
+    ]
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+    result = ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None)
+    rows = list(result.rows)
+    mine = [r for r in rows if r["user"] == "x"]
+    assert [r["line"] for r in mine] == [1, 2, 3, 4, 6, 7]
+    by = {r["line"]: r for r in mine}
+    assert (by[1]["program"], by[1]["first_word"]) == ("bettercap", "program")
+    assert by[1]["prefetch_executables"] == ["BETTERCAP.EXE"] and by[1]["prefetch_run_count"] == 7
+    assert by[1]["prefetch_run_times"] == ["2021-04-28T17:24:05Z", "2021-04-28T17:20:00Z", "2021-04-28T17:17:44Z"]
+    assert (by[2]["first_word"], by[2]["program"], by[2]["prefetch_run_times"]) == ("cmdlet", None, None)
+    assert by[3]["prefetch_executables"] == ["A VERY LONG PROGRAM NAME INDE"]         # Prefetch's 29 characters
+    assert by[4]["command"] == "ping 10.0.2.2 \n  -n 1" and by[4]["prefetch_run_count"] == 3
+    assert by[6]["program"] == "never-ran-anything.exe" and by[6]["prefetch_run_times"] is None
+    assert len(by[7]["command"]) == 16384 and "20000 characters" in by[7]["note"]
+    assert [r["command"] for r in rows if r["user"] == "y"] == ["whoami"]
+    assert result.summary == {"files": 2, "commands": 7, "programs": 6, "with_run_times": 3, "problems": 0}
+    assert any("records NO times" in n for n in result.notes)
+    assert any("candidates for when a line ran, never the line's own time" in n for n in result.notes)
+    named = ops.run_ps_history(session, types.SimpleNamespace(path=[base, "/nope"]), lambda m: None)
+    assert {r["user"] for r in named.rows} == {"x"} and "not found: /nope" in named.notes
+
+
+def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
+    import types
+
+    from cdexp import ops
+    from test_shortcuts import _session
+
+    path = "/Users/x/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+    session = _session(tmp_path, monkeypatch, {path: b"ping a\n"})
+
+    def broken(s, o, l):
+        raise SystemExit("no Prefetch folder")
+
+    monkeypatch.setattr(ops, "run_prefetch", broken)
+    result = ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert [r["command"] for r in result.rows] == ["ping a"]
+    assert any(n.startswith("Prefetch not read, so no run times are given: no Prefetch folder") for n in result.notes)
