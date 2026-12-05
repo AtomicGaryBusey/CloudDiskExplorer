@@ -3554,6 +3554,16 @@ def mac_accounts_lines(finding: dict) -> list[str]:
     return lines + [f"note:            {n}" for n in finding.get("notes") or []]
 
 
+def _mac_said(item: dict | None) -> str:
+    """What a MAC address's mac_info (macaddr.py) adds to a text line: its vendor, or why it names none."""
+    info = (item or {}).get("mac_info") or {}
+    if info.get("vendor"):
+        return f" [{_printable(info['vendor'])}]"
+    if info.get("administered") == "local" and not info.get("group"):
+        return " [locally administered: no vendor]"
+    return ""
+
+
 def mac_network_lines(finding: dict) -> list[str]:
     """A macOS `network` finding (macsys.py) as text lines."""
     lines = _mac_header(finding, "network settings")
@@ -3572,11 +3582,13 @@ def mac_network_lines(finding: dict) -> list[str]:
         parts.append(f"IPv6 {s.get('ipv6') or '-'}")
         if s.get("dns"):
             parts.append(f"DNS {', '.join(s['dns'])}")
-        lines.append(f"  {s.get('name') or s['id']}: {s.get('device') or '-'}" + (f" ({mac})" if mac else "")
+        lines.append(f"  {s.get('name') or s['id']}: {s.get('device') or '-'}"
+                     + (f" ({mac}{_mac_said(macs.get(s.get('device')))})" if mac else "")
                      + f", {'; '.join(parts)}" + ("  [hidden]" if s.get("hidden") else ""))
     for i in finding.get("interfaces") or []:
         if i.get("device") not in {s.get("device") for s in finding.get("services") or []}:
-            lines.append(f"  interface {i.get('device') or '-'} ({i.get('mac') or '-'}): {i.get('name') or '-'}, no service")
+            lines.append(f"  interface {i.get('device') or '-'} ({i.get('mac') or '-'}{_mac_said(i)}): "
+                         f"{i.get('name') or '-'}, no service")
     lines.append(f"DHCP leases:     {len(finding.get('leases') or [])}")
     for lease in finding.get("leases") or []:
         lines.append(f"  {lease['interface']}: {lease.get('address') or '-'} from {_time(lease.get('start'))} for "
@@ -3793,12 +3805,12 @@ def linux_network_lines(finding: dict) -> list[str]:
         parts = [item.get("method") or "?", item.get("family") or ""]
         for key in ("address", "netmask", "gateway", "dns", "mac", "ssid"):
             if item.get(key):
-                parts.append(f"{key} {item[key]}")
+                parts.append(f"{key} {item[key]}" + (_mac_said(item) if key == "mac" else ""))
         lines.append(f"  {item['name']}: {' '.join(filter(None, parts))}"
                      + ("" if item.get("at_boot") else "  (not brought up at boot)")
                      + f"  [{item['source']}" + (f":{item['line']}]" if item.get("line") else "]"))
     for item in finding["interface_names"]:
-        lines.append(f"  {item['name']} is {item['mac']} (udev's persistent net rules)")
+        lines.append(f"  {item['name']} is {item['mac']}{_mac_said(item)} (udev's persistent net rules)")
     lines.append(f"DHCP leases:     {len(finding['leases'])}"
                  + (f"; addresses held: {', '.join(finding['lease_addresses'][:20])}" if finding["leases"] else ""))
     for lease in finding["leases"][-50:]:

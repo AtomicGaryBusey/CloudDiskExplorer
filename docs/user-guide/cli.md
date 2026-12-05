@@ -1758,6 +1758,20 @@ local time**, as Windows writes them; [`timezone`](#timezone) gives the offset. 
 NetworkList, the wireless networks of Wireless Zero Configuration (`WZCSVC\Parameters\Interfaces\{GUID}`): each
 preferred network (`Static#0000`, `Static#0001`, ...) with its SSID, the access point's MAC (BSSID) and the mode
 (infrastructure, ad hoc or automatic), on the adapter of that GUID, and which one was last in use (`ActiveSettings`).
+
+**Each MAC address** (an adapter's, a gateway's, an access point's) comes with what it says about itself, in
+`mac_info`, `gateway_mac_info` or `bssid_info` in `--json`, and beside it in the text:
+
+- **locally administered** (the second bit of its first octet): set by software, not assigned to a maker. Windows,
+  macOS, iOS and Android give a random address per network for privacy; virtual machines and containers make their
+  own. Such an address names **no vendor**, whatever its first three octets look like;
+- **group** (multicast), and the broadcast address, name no vendor either;
+- otherwise, **the vendor** its prefix was assigned to, from an OUI list: the IEEE's registry (`oui.txt` or
+  `oui.csv`), Wireshark's `manuf` (its /28 and /36 blocks included) or nmap's `nmap-mac-prefixes`. cdexp ships none.
+  It uses the file `CDEXP_OUI` names, else the first copy another tool installed (Linux's `hwdata` or `ieee-data`,
+  Wireshark, nmap; their usual places on Linux, macOS with Homebrew, and Windows). `vendor_from` says which list,
+  and which block, or why there is no vendor. A vendor is who the prefix was assigned to: a device can carry
+  another maker's adapter, and software can set any address.
 XP keeps no connection times or gateway MAC addresses there. The key (WEP key, protected key data) is never read.
 
 ```

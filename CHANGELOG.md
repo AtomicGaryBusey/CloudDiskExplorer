@@ -54,6 +54,9 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- `network`: each MAC address (an adapter's, a gateway's, an access point's) says whether it is locally
+  administered (a random or software-set address: no vendor) and otherwise its vendor, from an OUI list another tool
+  installed (the IEEE's, Wireshark's or nmap's) or the one `CDEXP_OUI` names. cdexp ships no list.
 - `journal --lifecycles`: a file gone with no delete record whose last name was in a Recycle Bin says so, and when
   it lay inside a recycled folder, that it most likely went with that folder (an inference from where it lay).
 - A session that was killed leaves its cache pages of a source that is not strongly versioned no longer: the next

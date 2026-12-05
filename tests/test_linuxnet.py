@@ -58,7 +58,10 @@ def test_network_finds_a_linux_root(tmp_path, monkeypatch):
     assert finding["system"] == "linux" and finding["host_name"] == "web01"
     assert [i["name"] for i in finding["interfaces"]] == ["lo", "eth0", "eth1", "ens33", "wlan0"]
     assert finding["lease_addresses"] == ["198.51.100.7", "198.51.100.8"]
-    assert finding["interface_names"] == [{"name": "eth0", "mac": "00:0c:29:aa:bb:cc"}]
+    # each MAC described (macaddr.py); its vendor depends on the OUI list this machine has, if any
+    assert [{k: v for k, v in n.items() if k != "mac_info"} for n in finding["interface_names"]] == \
+        [{"name": "eth0", "mac": "00:0c:29:aa:bb:cc"}]
+    assert finding["interface_names"][0]["mac_info"]["administered"] == "universal"
     assert finding["resolvers"] == ["192.0.2.53"] and finding["search"] == "example.test"
     assert finding["hosts"][1] == {"address": "192.0.2.10", "names": ["web01", "web01.example.test"], "line": 2}
     assert any("/etc/netplan/01.yaml" in n and "not parsed" in n for n in finding["notes"])

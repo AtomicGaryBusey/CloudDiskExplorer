@@ -722,7 +722,11 @@ def find_network(volume, disk, index) -> list[dict]:
     except Exception as exc:   # crafted text can fail anywhere in the parser
         found.append({"system": "linux", "artifact": "/etc", "location": None,
                       "error": f"/etc: {type(exc).__name__}: {str(exc)[:200]}"})
-    return found + _macos("network", volume, disk, index)
+    from . import macaddr
+
+    # each MAC address with what it says by itself and its vendor, where an OUI list is found (macaddr.py: the MCP
+    # server's round r1205, item 12)
+    return macaddr.annotate(found + _macos("network", volume, disk, index))
 
 
 def find_system(volume, disk, index) -> list[dict]:

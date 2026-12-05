@@ -1016,6 +1016,9 @@ published, thanks to the people who build, curate and share it. Thank you.
   reference images and evidence packets for the forensics community, publishes its catalogue through an open API,
   and hosts many of the images itself ([cfreds-archive.nist.gov](https://cfreds-archive.nist.gov)). The catalogue
   records we used were entered by **Divya Koya** and **Curtis Mutter**.
+- The **IEEE Registration Authority**, whose [registry of MAC address prefixes](https://regauth.standards.ieee.org)
+  (OUI, MA-M, MA-S) names each address's vendor in `network`; cdexp reads it, or Wireshark's or nmap's copy of it,
+  where one is installed, and ships none.
 - **NIST's [National Software Reference Library](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl)
   (NSRL)**, whose Reference Data Set (RDS) of known software's file hashes is what `hashset` sets aside as
   known-good. cdexp reads NIST's RDS version 3 databases in place and imports them into PostgreSQL; it was checked
