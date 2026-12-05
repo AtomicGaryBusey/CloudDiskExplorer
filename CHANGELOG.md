@@ -54,6 +54,9 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- `mail`: an Outlook Express news article whose text was never downloaded has its date, from Outlook Express's index
+  (where, for each of the 18 articles checked in the CFReDS Hacking Case, it equals the article's own Date), and a
+  note saying where the date came from. It was empty.
 - `network`: each MAC address (an adapter's, a gateway's, an access point's) says whether it is locally
   administered (a random or software-set address: no vendor) and otherwise its vendor, from an OUI list another tool
   installed (the IEEE's, Wireshark's or nmap's) or the one `CDEXP_OUI` names. cdexp ships no list.

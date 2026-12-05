@@ -593,7 +593,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   sectors: the descriptor tags near them. 7. EWF media type 0x11 still unhelpful after 584dea08 (done 2026-12-03: media flags decoded; rm#2 reads "a physical
   device; Tableau write blocker used", its model Cruzer Fit; the byte itself is 0x11, read again over HTTP). 8. Linux:
   persistence for shell start files, PAM and setuid files; a find filter by mode; a reused inode's live owner
-  named; text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null; a
+  named; text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null (date done 2026-12-05: from Outlook Express's index, checked against 18 articles; the preview stays empty, as the text is not in the file); a
   per-store summary; a mIRC parser; a Sent copy's missing attachment in a column. 10. Windows: Java Prefs'
   escaped names decoded (done 2026-12-04: java_name and java_data, by OpenJDK's WindowsPreferences); PSReadLine lines tied to run times (done 2026-12-04: the command `ps-history` and the GUI's analysis of that name); exif altitude 0 as no GPS (done 2026-12-03: kept, as the file has it, with a note that it has no position); usb volume names, LNK
   serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read

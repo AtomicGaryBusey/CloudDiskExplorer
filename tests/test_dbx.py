@@ -68,6 +68,7 @@ def _folder():
                                      (0x08, b"old news\0"), (0x11, len(GONE))], freed=True)),
         (0x2900, _record(0x2900, 9, [(0x02, created), (0x07, b"<3@x>\0"), (0x08, b"headers only\0"),
                                      (0x0B, b"news.example alt.test:9\0")])),
+        (0x2A00, _record(0x2A00, 10, [(0x02, created), (0x07, b"<4@x>\0"), (0x08, b"mail, text gone\0")])),
         (live_blocks, _blocks(live_blocks, TEXT)), (gone_blocks, _blocks(gone_blocks, GONE, freed=True)),
         (lone, _blocks(lone, b"Subject: no record\r\n\r\nstill here\r\n"))])
 
@@ -75,7 +76,7 @@ def _folder():
 def test_live_deleted_headers_only_and_unpointed_messages():
     rows, notes = dbx.read(_folder(), "alt.test", bodies=True)
     by_subject = {r["subject"]: r for r in rows}
-    assert set(by_subject) == {"plans", "old news", "headers only", "no record"}
+    assert set(by_subject) == {"plans", "old news", "headers only", "no record", "mail, text gone"}
     live = by_subject["plans"]
     assert not live["orphan"] and live["identifier"] == 7 and live["body"].startswith("the plan is on.")
     assert live["delivered"] == (FT - dbx.FILETIME_EPOCH) * 100 and live["sender"] == "spy"
@@ -86,6 +87,12 @@ def test_live_deleted_headers_only_and_unpointed_messages():
     assert news["body_format"] is None and "not downloaded" in news["note"] and "Xref news.example" in news["note"]
     # The cdexp MCP server's round 26: Outlook Express stores mix news and mail; a news post's Xref names its groups
     assert news["newsgroups"] == "alt.test" and not live.get("newsgroups")
+    # its date, where its text was never downloaded: from the index, and said so (the MCP server's round r1205)
+    import datetime
+    expected = datetime.datetime.fromtimestamp((FT - dbx.FILETIME_EPOCH) // 10_000_000, datetime.timezone.utc)
+    assert news["header_date_utc"] == expected.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert "Outlook Express's index keeps it" in news["note"]
+    assert by_subject["mail, text gone"]["header_date_utc"] is None     # a mail message's Date: never from the index
     assert by_subject["no record"]["orphan"] and by_subject["no record"]["body"] == "still here"
     assert any("1 message(s) deleted" in n for n in notes) and any("1 message text(s)" in n for n in notes)
 

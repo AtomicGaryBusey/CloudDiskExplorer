@@ -229,6 +229,16 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
                                "type": "to"}] if fields["recipient_address"] or fields["recipient_name"] else [],
                "attachments": [], "body_format": None, "body_length": 0, "body_preview": None, "body": None,
                "offset": at, "conversation_topic": None}
+        if fields["xref"] and times["created"]:
+            # A news article's Date, where its text was never downloaded: Outlook Express's index holds it as
+            # "created" (and "received"). In the CFReDS Hacking Case's newsgroup folders, all 18 articles whose text
+            # the file does hold have both index times equal to their own Date header to the second, though they
+            # were posted days before they were read (the MCP server's round r1205, item 9: these rows' date was null)
+            seconds = times["created"] // 1_000_000_000
+            row["header_date_utc"] = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
+            notes.append("date: the article's Date as Outlook Express's index keeps it (its text, and so its own "
+                         "Date header, is not in the file)")
     if deleted:
         notes.insert(0, "deleted or moved from this folder: only a freed index record is left")
     if fields["xref"]:
