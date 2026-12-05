@@ -97,6 +97,16 @@ def test_live_deleted_headers_only_and_unpointed_messages():
     assert any("1 message(s) deleted" in n for n in notes) and any("1 message text(s)" in n for n in notes)
 
 
+def test_a_news_articles_index_time_out_of_range_does_not_lose_the_row():
+    """The commit review of c6cf1b19: an index time past year 9999 made the date's conversion raise."""
+    far = struct.pack("<Q", 0x7FFFFFFFFFFFFFF0)                       # under _time's bound, far past year 9999
+    data = _file([(0x2600, _record(0x2600, 9, [(0x02, far), (0x07, b"<3@x>\0"), (0x08, b"far\0"),
+                                                (0x0B, b"news.example alt.test:9\0")]))])
+    rows, _ = dbx.read(data, "alt.test", bodies=False)
+    assert [r["subject"] for r in rows] == ["far"] and rows[0]["header_date_utc"] is None
+    assert "out of range" in rows[0]["note"]
+
+
 def test_the_folder_list_and_other_files():
     assert dbx.read(_file([(0x2600, b"x" * 16)], kind=dbx.FOLDERS), "Folders")[1] == [
         "the folder list (Folders.dbx): no messages in it"]

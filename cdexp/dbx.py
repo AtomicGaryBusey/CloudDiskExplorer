@@ -235,10 +235,13 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
             # the file does hold have both index times equal to their own Date header to the second, though they
             # were posted days before they were read (the MCP server's round r1205, item 9: these rows' date was null)
             seconds = times["created"] // 1_000_000_000
-            row["header_date_utc"] = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ")
-            notes.append("date: the article's Date as Outlook Express's index keeps it (its text, and so its own "
-                         "Date header, is not in the file)")
+            try:        # a crafted time past year 9999 does not stop the row (the commit review of c6cf1b19)
+                row["header_date_utc"] = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ")
+                notes.append("date: the article's Date as Outlook Express's index keeps it (its text, and so its "
+                             "own Date header, is not in the file)")
+            except (ValueError, OverflowError, OSError):
+                notes.append("date: the time Outlook Express's index keeps for it is out of range, so not given")
     if deleted:
         notes.insert(0, "deleted or moved from this folder: only a freed index record is left")
     if fields["xref"]:
