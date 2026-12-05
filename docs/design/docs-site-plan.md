@@ -100,7 +100,11 @@ staged, and no link leads into the repository.
    and image formats are not generated: the code has no single table of them (detection is a chain of checks in
    `cdexp/disk.py` and the readers' modules), and a table parsed out of that code, or kept by hand and called
    generated, would be the fabrication the specification warns against. The user guide's own lists stay the account
-   of them. Left: a check with the network actually switched off (the request check above is the evidence so far).
+   of them. And offline, checked the way a page sees it: in a browser
+   that aborts every request not to the local server (python -m http.server over the built folder), the pages,
+   navigation, search (three terms, nine results each, as with access open) and the Mermaid diagrams all worked,
+   no outside request was attempted, and the server logged no 404. The Mac's Wi-Fi was not switched off; that
+   would test the same thing from outside the browser. **Phase 2 is done.**
 3. **Hosting.** Only once the owner decides: Bicep for a Static Web App on the Free tier, the domain, headers,
    the deployment workflow and its token.
 4. **Releases.** A versioned copy of the docs per named stable build, bound to its commit, and its archive's
