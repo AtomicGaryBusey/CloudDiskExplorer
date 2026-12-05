@@ -552,7 +552,6 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   - Windows: `tests/test_winat.py` has run on no Windows machine; the option is not to be relied on there until it has;
   - the reviewers have not seen it: a handoff follows the Windows results;
   - only the API's `export` has it: `cp`, the GUI's own exports, analysis outputs and `export_range` write by path;
-  - which name a file gets where one is already there is still looked up by path (the write is not);
   - the cross-account test of a private export root (the MCP server's runner) has not been run by the owner: the
     runner is still being repaired and reviewed.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer

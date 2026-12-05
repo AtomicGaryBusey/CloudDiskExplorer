@@ -49,6 +49,17 @@ def test_an_export_into_the_checked_folder_writes_relative_to_it(server, env, di
     with open(out / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
         listed = list(csv.DictReader(f))
     assert [r["path"] for r in listed] == [rows[0]["path"], rows[1]["path"]]
+    assert [r["output"] for r in listed] == [rows[0]["path"].lstrip("/"), rows[1]["path"].lstrip("/")]
+    done = [j for j in server.json("GET", "/api/jobs") if j["kind"] == "export"][-1]
+    assert "into the output folder held open" in done["message"] and "NO LONGER" not in done["message"]
+    assert done["output_path_names_it"] is True and done["output_identity"] == outdir.identity_of(out)
+    assert f"which was given as {out}" in done["message"]
+    # the same file again: its name is taken IN THE HELD FOLDER, so it gets another, and nothing is overwritten
+    assert server.wait_job(_post(server, label, body, 202)["job"]["id"])["status"] == "done"
+    with open(out / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
+        again = list(csv.DictReader(f))[-1]
+    assert again["output"] != rows[1]["path"].lstrip("/") and "renamed:" in again["notes"]
+    assert (out / again["output"]).stat().st_size == rows[1]["size"]
     assert "export-output-identity" in server.json("GET", "/api/info")["features"]
 
 
@@ -101,7 +112,20 @@ def test_a_swap_during_the_export_moves_nothing(server, env, disk, monkeypatch):
     for row in rows[:2]:
         assert (real / row["path"].lstrip("/")).stat().st_size == row["size"]
     with open(real / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
-        assert len(list(csv.DictReader(f))) == 2
+        listed = list(csv.DictReader(f))
+    assert len(listed) == 2
+    # The record says where the files ARE: a place in the folder that was held, and which folder. Naming the path
+    # that was asked for, as an export by path does, named the empty decoy (the review's finding on this option).
+    identity = outdir.identity_of(real)
+    for row, file in zip(listed, rows[:2]):
+        assert row["output"] == file["path"].lstrip("/") and not row["output"].startswith("/")
+        assert (real / row["output"]).stat().st_size == file["size"]
+        assert f"output is relative to the output folder held open, device {identity['device']} inode " \
+               f"{identity['inode']}" in row["notes"]
+        assert str(out) not in row["output"] + row["notes"]
+    assert "THAT PATH NO LONGER NAMES THIS FOLDER" in done["message"]
+    assert done["output_path_names_it"] is False and done["output_identity"] == identity
+    assert f"device {identity['device']}, inode {identity['inode']}" in done["message"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege there: test_winat.py")
@@ -140,3 +164,27 @@ def test_the_job_never_makes_the_output_path_again(tmp_path):
     assert not (tmp_path / "root").exists()                          # the path was not made again
     assert [p.name for p in (tmp_path / "root.moved" / "export").iterdir()] == ["cdexp-manifest.csv"]
     assert anchor._open == {}                                        # and the folder was let go when the job ended
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to rename a folder held open: test_winat.py")
+def test_a_name_is_taken_by_what_the_held_folder_holds_not_by_what_the_path_names(tmp_path):
+    """Which name a file gets where one is already there was looked up by path: after a swap, in the decoy. It is
+    asked of the held folder."""
+    out = tmp_path / "root" / "export"
+    out.mkdir(parents=True)
+    (out / "a.txt").write_text("in the real folder")
+    (out / "sub").write_text("a file where a folder is wanted")
+    anchor = outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out)))
+    (tmp_path / "root").rename(tmp_path / "root.moved")
+    out.mkdir(parents=True)                                          # the decoy: empty
+    try:
+        assert anchor.kind(["a.txt"]) == "file" and anchor.kind(["nope"]) is None and anchor.kind([]) == "dir"
+        assert not anchor.names_it()
+        entry = {"path": "/a.txt", "deleted": False, "ref": 7}
+        placed = files.safe_destination(out, entry, {}, why=(why := []), anchor=anchor)
+        assert placed == out / "a (ref 7).txt" and why and "already in the output folder" in why[0]
+        assert files.safe_destination(out, entry, {}) == out.resolve() / "a.txt"          # by path: the decoy's view
+        deep = files.safe_destination(out, {"path": "/sub/b.txt", "deleted": False, "ref": 8}, {}, anchor=anchor)
+        assert deep == out / "sub (dir)" / "b.txt"                   # the real folder has a FILE named sub
+    finally:
+        anchor.close()

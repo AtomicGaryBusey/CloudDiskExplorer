@@ -88,10 +88,21 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     disk_state = state.disk_state
     if anchor is None:
         files.io_path(output).mkdir(parents=True, exist_ok=True)
-    root = Path(output).resolve()       # safe_destination's own root: a destination's names below the folder
+    # safe_destination's own root: a destination's names below the folder. With a held folder the path is a name
+    # for it and nothing more: it is not resolved, and nothing is looked up through it.
+    root = Path(output) if anchor is not None else Path(output).resolve()
+
+    def recorded(destination: Path) -> str:
+        """What a manifest row gives as `output`. By path, that path. In a held folder, the names below it: the path
+        the folder was given by may name something else by now (the security review: after a rename the rows named
+        an empty decoy), so the row gives the place in the folder, and its notes which folder."""
+        return str(destination) if anchor is None else destination.relative_to(root).as_posix()
+
+    held = (f"output is relative to the output folder held open, device {anchor.identity[0]} inode "
+            f"{anchor.identity[1]}" if anchor is not None else "")
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
-    taken = {manifest_path.resolve(): "cdexp's own manifest"}
+    taken = {(root / manifest_path.name if anchor is not None else manifest_path.resolve()): "cdexp's own manifest"}
     placed: dict = {}   # each file's evidence path: (its output path, whether it was renamed), for its streams
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
@@ -131,9 +142,9 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
             created = None
             try:
                 renamed: list[str] = []
-                named = files.sidecar_target(output, entry, files.target_suffix(stream), placed, renamed) \
+                named = files.sidecar_target(output, entry, files.target_suffix(stream), placed, renamed, anchor) \
                     if stream else entry
-                destination = safe_destination(output, named, taken, why=renamed)
+                destination = safe_destination(output, named, taken, why=renamed, anchor=anchor)
                 if not stream:
                     placed[str(entry["path"])] = (destination, bool(renamed))
                 below = destination.relative_to(root).parts
@@ -174,8 +185,9 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
             times = manifest_times(entry, fs_type, zone)
             write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], *times,
-                             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
-                             entry["ref"], command, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
+                             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
+                             entry["ref"], command,
+                             "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))])
             if stream:
                 manifest.flush()
                 continue
@@ -189,11 +201,22 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                 efs_path, efs_size, hashes = efs
                 write_row([source, state.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
                            hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], *times,
-                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path),
-                           entry["ref"], command, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
+                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(efs_path),
+                           entry["ref"], command, "; ".join(filter(None, [
+                               "EFS metadata: the file's encrypted key blobs (DDF/DRF)", held]))])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
+    if anchor is not None:
+        # Where the files are is the folder that was checked and held, whatever its path names by now.
+        still = anchor.names_it()
+        job.meta["output_identity"] = {"device": str(anchor.identity[0]), "inode": str(anchor.identity[1])}
+        job.meta["output_path_names_it"] = still
+        summary = (f"Exported {copied} of {len(wanted)} file(s) into the output folder held open (device "
+                   f"{anchor.identity[0]}, inode {anchor.identity[1]}), which was given as {output}")
+        if not still:
+            summary += (". THAT PATH NO LONGER NAMES THIS FOLDER: the files are in the folder that was checked, and "
+                        "where it is now is not known to cdexp")
     if private.keeps_access_lists(files.io_path(output)) is False:
         summary += ("; the folder is on a volume without access lists (FAT or exFAT?), so the files are readable by "
                     "every user of this computer")

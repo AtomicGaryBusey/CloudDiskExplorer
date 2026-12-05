@@ -1138,7 +1138,8 @@ def _safe_component(name: str, windows: bool = False) -> str:
     return _fit(name, windows)
 
 
-def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None) -> Path:
+def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None,
+                     anchor=None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
 
     Names come from the evidence and may be hostile ("..", slashes, control characters), so each
@@ -1147,9 +1148,16 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
     disk, gets a suffix instead of being overwritten: " (deleted, ref N)" / " (ref N)", then a counter.
     `taken` collects the paths written so far in this export: a set, or a dict that also keeps each one's path in the
     evidence (then a name clash says which file it clashed with). `why` collects why the output name differs from
-    the evidence's, for the manifest's notes.
+    the evidence's, for the manifest's notes. With `anchor` (outdir.OutputDir, the output folder held open) what is
+    already there is asked of that folder, not of whatever its path names now, and the path is not resolved: the
+    result is `out_dir` and the names below it, to be made relative to the held folder.
     """
-    root = Path(out_dir).resolve()
+    root = Path(out_dir) if anchor is not None else Path(out_dir).resolve()
+
+    def there(candidate: Path) -> bool:
+        if anchor is not None:
+            return anchor.kind(candidate.relative_to(root).parts) is not None
+        return io_path(candidate).exists()
     if windows is None:
         windows = os.name == "nt"
     original = [p for p in str(entry["path"]).split("/") if p]
@@ -1158,13 +1166,13 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         why.extend(_component_reason(before, windows) for before, after in zip(original, parts) if before != after)
     if not parts:
         parts = ["_"]
-    placed = _directory_parts(root, parts)
+    placed = _directory_parts(root, parts, anchor)
     if why is not None:
         why.extend(f"renamed: folder {before!r} written as {after!r} (a file in the output folder has its name)"
                    for before, after in zip(parts[:-1], placed[:-1]) if before != after)
     parts = placed
     candidate = root.joinpath(*parts)
-    if candidate in taken or io_path(candidate).exists():
+    if candidate in taken or there(candidate):
         if why is not None:
             why.append(_clash_reason(candidate, str(entry["path"]), taken))
         stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
@@ -1175,10 +1183,11 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         while True:
             name = _fit(f"{base}{'' if n == 1 and label else f' {n}'}{dot}{ext}", windows)
             candidate = root.joinpath(*parts[:-1], name)
-            if candidate not in taken and not io_path(candidate).exists():
+            if candidate not in taken and not there(candidate):
                 break
             n += 1
-    if not candidate.resolve().is_relative_to(root):  # defense in depth against symlinked dirs
+    # defense in depth against symlinked dirs; with a held folder the opens themselves refuse every link
+    if anchor is None and not candidate.resolve().is_relative_to(root):
         raise ValueError(f"refusing to write outside {root}: {entry['path']}")
     if isinstance(taken, dict):
         taken[candidate] = str(entry["path"])
@@ -1187,7 +1196,7 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
     return candidate
 
 
-def sidecar_target(out_dir: Path, entry, suffix: str, placed: dict, why: list) -> dict:
+def sidecar_target(out_dir: Path, entry, suffix: str, placed: dict, why: list, anchor=None) -> dict:
     """The entry to place a stream's NAME[STREAM] file by: beside its file's output name where that file was renamed
     in this export (`placed`: evidence path -> (output path, renamed)), so the pair stays together and never
     pairs with an unrelated file of the file's own name already in the folder."""
@@ -1196,7 +1205,7 @@ def sidecar_target(out_dir: Path, entry, suffix: str, placed: dict, why: list) -
         return {**dict(entry), "path": f"{entry['path']}[{suffix}]"}
     output = where[0]
     why.append(f"renamed: written beside its file's output name, {output.name}")
-    relative = output.relative_to(Path(out_dir).resolve()).as_posix()
+    relative = output.relative_to(Path(out_dir) if anchor is not None else Path(out_dir).resolve()).as_posix()
     return {**dict(entry), "path": f"/{relative}[{suffix}]"}
 
 
@@ -1240,7 +1249,7 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
     return "renamed: a file of that name was already in the output folder"
 
 
-def _directory_parts(root: Path, parts: list[str]) -> list[str]:
+def _directory_parts(root: Path, parts: list[str], anchor=None) -> list[str]:
     """`parts` with each parent directory renamed where a file already holds its name.
 
     On a case-insensitive examiner disk (macOS, Windows) the file /home/User and the directory /home/user are one
@@ -1250,7 +1259,13 @@ def _directory_parts(root: Path, parts: list[str]) -> list[str]:
     out = []
     for part in parts[:-1]:
         here, n = root.joinpath(*out, part), 1
-        while io_path(here).exists() and not io_path(here).is_dir():
+
+        def a_file_has_it(path: Path) -> bool:
+            if anchor is not None:
+                return anchor.kind(path.relative_to(root).parts) not in (None, "dir")
+            return io_path(path).exists() and not io_path(path).is_dir()
+
+        while a_file_has_it(here):
             here = root.joinpath(*out, f"{part} (dir{f' {n}' if n > 1 else ''})")
             n += 1
         out.append(here.name)
@@ -1333,9 +1348,9 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set, anchor=None)
         return None
     target = dict(entry)
     target["path"] = f"{entry['path']}[$EFS]"
-    destination = safe_destination(out_dir, target, taken)
+    destination = safe_destination(out_dir, target, taken, anchor=anchor)
     if anchor is not None:
-        with anchor.create(destination.relative_to(Path(out_dir).resolve()).parts) as out:
+        with anchor.create(destination.relative_to(Path(out_dir)).parts) as out:
             out.write(data)
     else:
         io_path(destination.parent).mkdir(parents=True, exist_ok=True)

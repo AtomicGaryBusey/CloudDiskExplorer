@@ -564,5 +564,7 @@ These are known weaknesses in the current version:
   was renamed and replaced in between. With `output_identity` the folder must exist and be the object named; it is
   opened once, and every folder and file is made relative to it, one name at a time, with links refused (`dir_fd`
   and `O_NOFOLLOW`; on Windows, opens relative to the held handle with reparse points refused). A mismatch is
-  `409 output_changed` before any work. What it does not do: it does not check who may write in the folder (the
+  `409 output_changed` before any work. The manifest then gives each file's place in that folder and the folder's
+  identity, and the job says so when the path no longer names the folder: a record that named the path asked for
+  would point at whatever was put there. What it does not do: it does not check who may write in the folder (the
   caller's job), and the `cp` command and the GUI's own exports still write by path.

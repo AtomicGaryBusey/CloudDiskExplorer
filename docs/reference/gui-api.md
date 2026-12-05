@@ -1270,8 +1270,16 @@ time anything is written. So:
 - anything else is refused at once with `409 output_changed`, and nothing has been written.
 
 A link met later, beneath the folder, stops that file (its manifest row says `NOT EXPORTED`) or, for the manifest
-itself, the job. Which name a file gets where one of its name is already there is still looked up by path; the
-write is not. Without the field the export is by path, as it always was.
+itself, the job. Without the field the export is by path, as it always was.
+
+What the export records then says where the files are, not where they were asked to go:
+
+- a manifest row's `output` is the file's place **in the held folder** (`Windows/System32/hello.txt`, with `/`), not
+  an absolute path, and its `notes` end `output is relative to the output folder held open, device D inode I`;
+- which name a file gets where one of its name is already there is decided by what the held folder holds;
+- the job's message says `into the output folder held open (device D, inode I), which was given as PATH`, and adds
+  `THAT PATH NO LONGER NAMES THIS FOLDER` when, at the end, the path names another object or nothing. The job's
+  `output_identity` and `output_path_names_it` (true or false) say the same for a program.
 
 | Status | Code | When |
 |---|---|---|

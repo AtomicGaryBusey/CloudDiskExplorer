@@ -416,6 +416,21 @@ def size_at(parent: Dir, name: str) -> int | None:
         _k32.CloseHandle(handle)
 
 
+def kind_at(parent: Dir, name: str) -> str | None:
+    """What `name` is in `parent`: "dir", "file", "link" (a reparse point, never followed) or None."""
+    try:
+        handle = _nt_create(parent, name, FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN, OPTIONS)
+    except FileNotFoundError:
+        return None
+    try:
+        attrs = _attributes(handle)
+    finally:
+        _k32.CloseHandle(handle)
+    if attrs & FILE_ATTRIBUTE_REPARSE_POINT:
+        return "link"
+    return "dir" if attrs & FILE_ATTRIBUTE_DIRECTORY else "file"
+
+
 def unlink_at(parent: Dir, name: str) -> None:
     """Remove `name` from `parent`: the thing of that name itself (a link is removed, never followed)."""
     handle = _nt_create(parent, name, DELETE | SYNCHRONIZE, FILE_OPEN, FILE_NON_DIRECTORY_FILE | OPTIONS)

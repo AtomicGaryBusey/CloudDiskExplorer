@@ -69,6 +69,7 @@ class OutputDir:
 
     def __init__(self, path, identity: tuple[int, int]):
         self.path = os.fspath(path)
+        self.identity = tuple(identity)
         self.folders = self.files = 0
         self._open: dict[tuple, object] = {}
         if sys.platform == "win32":
@@ -138,6 +139,28 @@ class OutputDir:
                 raise
             raise Changed(f"{'/'.join(parts)} is a link or not a regular file of one name ({exc})") from None
         return os.fdopen(fd, "a", newline="", encoding="utf-8") if text else os.fdopen(fd, "ab")
+
+    def kind(self, parts) -> str | None:
+        """What is at these names in the held folder: "dir", "file", "link" (never followed), "other", or None when
+        nothing is. For deciding a file's output name by what the folder holds, not by what its path names now."""
+        parts = tuple(parts)
+        if not parts:
+            return "dir"
+        try:
+            folder = self._folder(parts[:-1], make=False)
+        except FileNotFoundError:
+            return None
+        except Changed:
+            return "link"                # something above it is a link or not a folder: nothing can be made there
+        return self._os.kind_at(folder, _component(parts[-1]))
+
+    def names_it(self) -> bool:
+        """Whether the path this folder was opened by still names it (the same object, not a link to it)."""
+        try:
+            found = os.lstat(self.path)
+        except OSError:
+            return False
+        return stat.S_ISDIR(found.st_mode) and (found.st_dev, found.st_ino) == self.identity
 
     def head(self, parts, limit: int = 1 << 16) -> bytes | None:
         """The first `limit` bytes of a file, or None when nothing of that name is there; a link is refused."""
@@ -287,6 +310,15 @@ class _Posix:
         if not stat.S_ISREG(found.st_mode):
             raise Changed(f"{name} is a link or not a regular file")
         return found.st_size
+
+    @staticmethod
+    def kind_at(fd: int, name: str) -> str | None:
+        try:
+            found = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        return ("link" if stat.S_ISLNK(found.st_mode) else "dir" if stat.S_ISDIR(found.st_mode)
+                else "file" if stat.S_ISREG(found.st_mode) else "other")
 
     @staticmethod
     def unlink_at(fd: int, name: str) -> None:
