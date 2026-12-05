@@ -559,8 +559,12 @@ merged. The other 29 are open; no commit since they were filed is linked to them
     a FAT or exFAT folder (error 87), now said as not supported instead of a bare error. Left: `identity_of` still
     answers for such a folder on Windows (lstat's numbers), so the check and the export disagree; making the check
     refuse too needs the volume's file system name (GetVolumeInformationByHandleW). Whether to support them
-    instead, by the 64-bit file index, is not decided: it held across renames in one trial and is not promised
-    across a remount. ReFS and SMB shares: untested anywhere;
+    instead, by the volume serial and 64-bit file index (os.lstat's numbers there), is not decided. Windows 11
+    ARM64, 2026-12-05, eight folders on exFAT and FAT32: the index differed between folders, held across new files
+    inside, a rename away and back, and a full dismount and reattach (one elevated step, the owner's OK), and
+    changed on a swap and on remove-and-make. Untested: a move to another folder, chkdsk or defrag, the volume
+    written by another system, very full directories; FAT's index comes from the directory entry's position, so
+    anything that rewrites the directory could change it. The refusal stays until that is decided. ReFS and SMB shares: untested anywhere;
   - only the API's `export` has it: `cp`, the GUI's own exports, analysis outputs and `export_range` write by path;
   - the cross-account test of a private export root (the MCP server's runner, at its commit b78901f with cdexp
     `stable-20261204c`): run by the owner on macOS and on Linux ARM64, 2026-12-04, both PASS at both pauses and
