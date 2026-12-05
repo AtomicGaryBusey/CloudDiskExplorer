@@ -112,7 +112,8 @@ def _alias_away(line: str) -> bool:
             first = words[1]
             words = words[1:]
     first = first.lstrip("\\")
-    return first != m.group("name") or any(not w.startswith("-") and "=" not in w for w in words[1:2] if w)
+    # every word after the command an option word (the commit review of 03945ffd: only the second was looked at)
+    return first != m.group("name") or any(not w.startswith("-") for w in words[1:])
 
 
 def _fetches(line: str) -> str | None:
@@ -127,13 +128,19 @@ def _fetches(line: str) -> str | None:
 
 
 def _background(line: str) -> bool:
-    """A command put in the background: a lone & at the end of the line (not &&), or & disown."""
+    """A command put in the background: a lone & token anywhere on the line (not &&, &> or >&), found by the
+    shell's own word rules (shlex: quotes and comments as a shell reads them; the commit review of 03945ffd)."""
+    import shlex
+
     if "&" not in line:
         return False
-    body = line.split("#", 1)[0].rstrip()
-    if body.endswith("&") and not body.endswith("&&"):
-        return True
-    return bool(re.search(r"(?<!&)&\s*disown\b", body))
+    try:
+        lexer = shlex.shlex(line[:MAX_LINE], posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:              # an unclosed quote: a shell would not run it as written; said, not guessed
+        return "&" in line.split("#", 1)[0] and not re.fullmatch(r"[^&]*&&[^&]*", line)
+    return "&" in tokens
 
 
 # what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)

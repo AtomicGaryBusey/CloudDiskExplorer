@@ -347,3 +347,19 @@ def test_pam_types_are_read_in_any_case(tmp_path, monkeypatch):
     rows, _, _ = linuxpersist.find(None, None, ix)
     pam = {r["path"]: r["note"] for r in rows if r["kind"] == "PAM line"}
     assert "whatever is typed" in pam["/etc/pam.d/case:1"] and "full path" in pam["/etc/pam.d/case:2"]
+
+
+def test_the_third_reviews_bypasses_of_the_shell_checks():
+    """The commit review of 03945ffd: only an alias's second word was checked to be an option; a & in the middle of a
+    line, or before a comment, was missed, and a # inside quotes cut the line."""
+    def said(line):
+        return [meaning for test, meaning in linuxpersist.SHELL_NOTABLE if test.search(line)]
+
+    assert said("alias ls='ls -F /tmp/x'")[0].startswith("replaces a common command")
+    assert said("alias ls='ls X=Y'")[0].startswith("replaces a common command")
+    assert said("alias ls='ls -F --color=auto'") == []
+    assert said("/tmp/beacon & echo ok")[0].startswith("starts a program in the background")
+    assert said("/tmp/beacon &  # looks like a comment")[0].startswith("starts a program in the background")
+    assert said('echo "#" ; /tmp/beacon &')[0].startswith("starts a program in the background")
+    for quiet in ('echo "a & b"', "cmd &> /dev/null", "cmd 2>&1", "a && b", "cmd # comment &"):
+        assert said(quiet) == [], quiet
