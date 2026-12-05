@@ -3,6 +3,10 @@
 // locally only: nothing here is hosted or published (the owner's decision, 2026-12-05).
 // @ts-check
 
+if (!require("fs").existsSync(require("path").join(__dirname, "build-input", "sidebars.json"))) {
+  throw new Error("No staged pages: run `python tools/docs_site.py` from the repository first (docs/design/docs-site-plan.md)");
+}
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: "Cloud Disk Explorer",
@@ -11,7 +15,7 @@ const config = {
   staticDirectories: ["static", "build-input/static"], // llms.txt and llms-full.txt, written by the staging
   url: "http://localhost",
   baseUrl: "/",
-  trailingSlash: false,
+  trailingSlash: true, // each page is a folder with index.html: any static server, and an offline copy, serve it as it is
   onBrokenLinks: "throw",
   onBrokenAnchors: "warn",
   noIndex: true, // not published: no search engine should index a copy that turns up somewhere

@@ -62,9 +62,20 @@ the smallest build that meets the objectives. It changes as the work does.
 ## Building it
 
 ```
-cd website && npm ci && npm run build      # stages the pages, then builds website/build/
-npx docusaurus serve                       # (in website/) look at it on http://localhost:3000
+python tools/docs_site.py                  # stage the pages into website/build-input/
+cd website && npm ci && npm run build      # build website/build/
+npx docusaurus serve                       # look at it on http://localhost:3000
 ```
+
+`tools/ci.py run` does the same as its `docs` step (with npm run through node, so it works on Windows), and the
+hand-started `docs` workflow (`.github/workflows/docs.yml`, actions pinned to commits) builds it on GitHub and
+keeps the result as an artifact for 14 days. Neither deploys anything.
+
+**Offline.** Each page is a folder with an `index.html` (`trailingSlash: true`), so the built folder works from any
+static file server. Checked 2026-12-05: `website/build` packed (10 MB), unpacked elsewhere and served with
+`python -m http.server`; pages, search and the Mermaid diagrams worked, and a browser reading six pages and
+searching made **no request outside the site** (no fonts, scripts or analytics from elsewhere). Opening the files
+directly (`file://`) is not supported: the pages are an application that needs a server, if only a local one.
 
 `tests/test_docs_site.py` checks the staging without Node: every command has a page, only the listed pages are
 staged, and no link leads into the repository.
@@ -75,10 +86,11 @@ staged, and no link leads into the repository.
    light and dark themes, Mermaid; no broken links or anchors; looked at on desktop and phone sizes. The search
    plugin also honours the pages' no-index marker (kept so a copy found elsewhere is not indexed), so it is told
    to index them anyway (`forceIgnoreNoIndex`).
-2. **Generated pages and checks.** Begun 2026-12-05: the command-syntax page from the parser (`cli/syntax`, marked
-   generated) and `llms.txt` / `llms-full.txt` from the same stage. Left: Command syntax from the parser, the capability matrix, `llms.txt`, a link
-   check, and the build in `tools/ci.py` and a hand-started workflow. The offline archive, tested with the network
-   off.
+2. **Generated pages and checks.** Done 2026-12-05: the command-syntax page from the parser (`cli/syntax`, marked
+   generated), `llms.txt` / `llms-full.txt` from the same stage, the `docs` step in `tools/ci.py`, the `docs`
+   workflow, and the offline check (above). Left: the capability matrix from the
+   code's own format tables, and a check with the network actually switched off (the request check above is the
+   evidence so far).
 3. **Hosting.** Only once the owner decides: Bicep for a Static Web App on the Free tier, the domain, headers,
    the deployment workflow and its token.
 4. **Releases.** A versioned copy of the docs per named stable build, bound to its commit, and its archive's

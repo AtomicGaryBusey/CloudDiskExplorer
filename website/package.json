@@ -4,9 +4,8 @@
   "version": "0.0.0",
   "description": "Cloud Disk Explorer's documentation site, built from the repository's own Markdown (docs/design/docs-site-plan.md)",
   "scripts": {
-    "stage": "python3 ../tools/docs_site.py",
-    "start": "npm run stage && docusaurus start",
-    "build": "npm run stage && docusaurus build",
+    "start": "docusaurus start",
+    "build": "docusaurus build",
     "serve": "docusaurus serve"
   },
   "dependencies": {

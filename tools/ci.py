@@ -2,7 +2,7 @@
 """Local continuous integration: every check a change should pass, run on this machine, with a dated record of
 each run (the owner's decision, 2026-11-25: a local CI process, not GitHub's).
 
-    .venv/bin/python tools/ci.py run [--skip suite,validation,sweep] [--runs DIR] [--keep N]
+    .venv/bin/python tools/ci.py run [--skip suite,validation,sweep,docs] [--runs DIR] [--keep N]
     .venv/bin/python tools/ci.py last [--runs DIR]
 
 On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step runs under the interpreter that runs this file
@@ -15,7 +15,9 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
    space falls under 30 GiB (docs/testing.md, "Disk and memory");
 2. every validation report (`cdexp validation --run`), compared with the last run's (`--compare`): repeatability
    when the build is the same, a list of what changed otherwise;
-3. the GUI sweep (tests/gui/sweep.py) at both window sizes, its screenshots kept with the run.
+3. the GUI sweep (tests/gui/sweep.py) at both window sizes, its screenshots kept with the run;
+4. the documentation site (docs/design/docs-site-plan.md): staged, its packages installed from the lockfile, and
+   built, a broken link or anchor failing it. It needs Node 20 or later.
 
 Each run is a folder RUNS/YYYYMMDD-HHMMSS-COMMIT[-dirty] holding the logs, the validation reports, the sweep's
 sheets and summary.json (the commit, whether the tree had changes, each step's outcome and counts, the free disk
@@ -230,6 +232,45 @@ def run_validation(run: Path, runs: Path) -> dict:
     return result
 
 
+def _npm_cli() -> Path | None:
+    """npm's own script, run with node: on Windows npm is a batch file, which cdexp's tools never run with
+    arguments (81cce82f); node itself is a program, and npm-cli.js sits in its installation."""
+    node, npm = shutil.which("node"), shutil.which("npm")
+    if node is None:
+        return None
+    if npm and Path(npm).resolve().suffix == ".js":       # POSIX: npm is a link to npm-cli.js (Homebrew's too)
+        return Path(npm).resolve()
+    for home in {Path(node).parent, Path(node).resolve().parent}:     # Windows' installer, or a node beside its lib
+        for candidate in (home / "node_modules" / "npm" / "bin" / "npm-cli.js",
+                          home.parent / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def run_docs(run: Path) -> dict:
+    """The documentation site (docs/design/docs-site-plan.md): the pages staged by tools/docs_site.py, the packages
+    installed from the lockfile (npm ci), and the site built; a broken link or anchor fails the build."""
+    node, npm = shutil.which("node"), _npm_cli()
+    if node is None or npm is None:
+        return {"ok": False, "did_not_run": "Node.js (with npm) not found: the site needs Node 20 or later"}
+    site = ROOT / "website"
+    staged = step([PYTHON, "tools/docs_site.py"], run / "docs-stage.log")
+    if staged["exit"]:
+        return {"ok": False, "stage": staged}
+    installed = step([node, npm, "ci", "--no-audit", "--no-fund"], run / "docs-install.log", cwd=site)
+    if installed["exit"]:
+        return {"ok": False, "stage": staged, "install": installed}
+    built = step([node, site / "node_modules" / "@docusaurus" / "core" / "bin" / "docusaurus.mjs", "build"],
+                 run / "docs-build.log", cwd=site)
+    log = (run / "docs-build.log").read_text(encoding="utf-8", errors="replace")
+    pages = len(list((site / "build-input" / "docs").rglob("*.md")))
+    result = {"exit": built["exit"], "seconds": round(staged["seconds"] + installed["seconds"] + built["seconds"], 1),
+              "pages": pages, "broken": "Broken" in log}
+    result["ok"] = built["exit"] == 0 and not result["broken"]
+    return result
+
+
 SWEEP_SIZES = ("1400x900", "1100x750")
 
 
@@ -283,7 +324,7 @@ def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),
                "platform": sys.platform, "steps": {}}
     for name, function in (("suite", lambda: run_suite(folder, jobs, runs)), ("validation", lambda: run_validation(folder, runs)),
-                           ("sweep", lambda: run_sweep(folder))):
+                           ("sweep", lambda: run_sweep(folder)), ("docs", lambda: run_docs(folder))):
         if name in skip:
             summary["steps"][name] = {"left_out": True}
             continue
@@ -325,6 +366,9 @@ def describe(folder: Path) -> str:
                             else "; nothing earlier to compare with"))
         elif name == "sweep":
             lines.append(f"  sweep: {r.get('passed', '?')} of {r.get('checks', '?')} checks passed")
+        elif name == "docs":
+            lines.append(f"  docs: {r.get('pages', '?')} pages built" + (", broken links or anchors" if r.get("broken")
+                                                                        else "") + f" ({r.get('seconds', '?')} s)")
     return "\n".join(lines)
 
 
@@ -332,7 +376,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep (comma-separated)")
+    r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep, docs (comma-separated)")
     r.add_argument("--runs", type=Path, default=RUNS)
     r.add_argument("--keep", type=int, default=20, help="how many runs to keep (default 20)")
     r.add_argument("--jobs", type=int, default=1, help="suite parts run at once (default 1: one after another); "
@@ -341,7 +385,7 @@ def main() -> int:
     last.add_argument("--runs", type=Path, default=RUNS)
     args = parser.parse_args()
     if args.command == "run":
-        unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep"}
+        unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep", "docs"}
         if unknown:
             raise SystemExit(f"no step {', '.join(sorted(unknown))}")
         return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep), max(1, args.jobs))
