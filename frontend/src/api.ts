@@ -574,9 +574,12 @@ export const api = {
     (await call<CaseStatus & { reopened: boolean }>("POST", "/api/case/open", { dir, name, authority })).data,
   caseClose: async () => (await call<CaseCheck>("POST", "/api/case/close", {})).data,
   caseAuthority: async (text: string) => (await call<CaseStatus>("POST", "/api/case/authority", { text })).data,
-  caseVerify: async () => (await call<CaseCheck>("GET", "/api/case/verify")).data,
-  caseReport: async (format: "md" | "json") =>
-    (await call<{ format: string; verifies: boolean; body: string; name: string }>("GET", `/api/case/report?format=${format}`)).data,
+  /** `dir`: a closed record's folder; without it, the open case. */
+  caseVerify: async (dir?: string) =>
+    (await call<CaseCheck>("GET", "/api/case/verify" + (dir ? `?dir=${encodeURIComponent(dir)}` : ""))).data,
+  caseReport: async (format: "md" | "json", dir?: string) =>
+    (await call<{ format: string; verifies: boolean; body: string; name: string }>(
+      "GET", `/api/case/report?format=${format}` + (dir ? `&dir=${encodeURIComponent(dir)}` : ""))).data,
   folders: async (path?: string) =>
     (await call<FolderList>("GET", "/api/folders" + (path ? `?path=${encodeURIComponent(path)}` : ""))).data,
   caseNotes: async () => (await call<CaseNoteLine[]>("GET", "/api/case/notes")).data,

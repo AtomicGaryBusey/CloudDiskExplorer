@@ -724,6 +724,8 @@ and the other way round.
   made; a folder that already holds an examination record is checked first and, if every line of it still
   verifies, continued (**Reopen case**). A record that does not verify is not added to. Keep the case folder off
   the evidence.
+- **No case open** → **Check or report on a closed case…**: name a case folder (or **Browse…**) and **Check** its
+  record or save its draft report, without opening the case. Nothing is added to the record.
 - **Case: NAME · recording** →
   - **Notes and bookmarks…** (below);
   - **Set the authority…**: recorded with each action from that line on; earlier lines keep what they had;

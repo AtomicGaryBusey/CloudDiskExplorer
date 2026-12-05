@@ -1544,7 +1544,6 @@ Left from it, none asked for by the owner in these words (the owner wants cases 
 
 - recently used case folders in the open dialog (they would be paths kept in the settings file: decide whether
   that is wanted before building it);
-- with no case open, check or report on a closed record from the GUI (the API takes `dir`; the page has no way in);
 - the other masked fields (unlock passwords, storage keys) are still password fields: a manager may offer to save
   those. Change them the same way only if the owner says they pester;
 - the folder list hides names that begin with a dot and cannot make a new folder itself (typing a new path does);

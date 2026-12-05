@@ -54,6 +54,8 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- GUI: with no case open, the case menu also checks a closed case's record or drafts its report, by its folder,
+  without opening it.
 - GUI: the Add disk box is no longer taken for a login form by browsers and password managers, which offered to
   save "credentials" on every disk added: its source field is a text field masked in CSS (shown on request, as
   before), not a password field after a text field, and both fields say they are no part of a login.

@@ -1352,7 +1352,8 @@ class Sweep:
         badge.click()
         page.wait_for_timeout(300)
         items = self.menu_items(page)
-        self.record("case", "with no case open the badge offers to open one", items == ["Open or start a case…"], str(items))
+        self.record("case", "with no case open the badge offers to open one, or to look at a closed one",
+                    items == ["Open or start a case…", "Check or report on a closed case…"], str(items))
         page.get_by_role("menuitem", name="Open or start a case…").click()
         page.wait_for_timeout(400)
         dialog = page.get_by_role("dialog", name="Open or start a case")
@@ -1410,6 +1411,31 @@ class Sweep:
         page.get_by_role("dialog").get_by_role("button", name="Done").click()
         page.wait_for_timeout(500)
         self.record("case", "and the badge says no case is open again", badge.inner_text() == "No case open", badge.inner_text())
+        # the closed case, by its folder, with none open: its check, and nothing added to the record by looking
+        before = record.read_bytes()
+        badge.click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check or report on a closed case…").click()
+        page.wait_for_timeout(400)
+        closed = page.get_by_role("dialog", name="A closed case")
+        page.get_by_label("Case folder").fill(str(parent))                 # a folder with no record: said
+        closed.get_by_role("button", name="Check", exact=True).click()
+        page.wait_for_timeout(700)
+        refused = "no examination-record.jsonl in" in closed.inner_text()
+        page.get_by_label("Case folder").fill(str(parent / "picked"))
+        closed.get_by_role("button", name="Check", exact=True).click()
+        page.wait_for_timeout(800)
+        self.shot(page, "case-closed-check")
+        self.record("case", "a closed case is checked by its folder, and a folder without a record is said",
+                    refused and "The record verifies: 4 lines" in closed.inner_text() and record.read_bytes() == before,
+                    closed.inner_text()[:300])
+        with page.expect_download() as got:
+            closed.get_by_role("button", name="Report (.md)").click()
+        saved = Path(got.value.path()).read_text(encoding="utf-8")
+        self.record("case", "and its draft report is saved by the browser", got.value.suggested_filename == "case-report.md"
+                    and "gui-case" in saved and record.read_bytes() == before, got.value.suggested_filename)
+        closed.get_by_role("button", name="Close").click()
+        page.wait_for_timeout(300)
 
     def case_notes(self, page, folder: Path):
         """Feature case-notes, with the case open: a note added in the Notes dialog, and a file bookmarked from its

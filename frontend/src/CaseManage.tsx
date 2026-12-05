@@ -27,7 +27,7 @@ import { api, type CaseCheck, type CaseStatus, type FolderList } from "./api";
 import { printable } from "./format";
 
 type Notify = (text: string, intent: "success" | "error") => void;
-type Which = "open" | "authority" | "verify" | "close" | null;
+type Which = "open" | "authority" | "verify" | "close" | "closed" | null;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -48,22 +48,7 @@ export function CaseMenu({
     setWhich(null);
     refresh();
   };
-  const report = async (format: "md" | "json") => {
-    try {
-      const draft = await api.caseReport(format);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([draft.body], { type: "text/plain;charset=utf-8" }));
-      link.download = draft.name;
-      link.click();
-      URL.revokeObjectURL(link.href);
-      notify(
-        draft.verifies ? `Draft report saved as ${draft.name}` : `Draft saved, but the record does NOT verify (see the draft)`,
-        draft.verifies ? "success" : "error",
-      );
-    } catch (e) {
-      notify(message(e), "error");
-    }
-  };
+  const report = (format: "md" | "json") => saveReport(format, undefined, notify);
   return (
     <>
       <Menu>
@@ -95,7 +80,10 @@ export function CaseMenu({
                 <MenuItem onClick={() => setWhich("close")}>Close the case…</MenuItem>
               </>
             ) : (
-              <MenuItem onClick={() => setWhich("open")}>Open or start a case…</MenuItem>
+              <>
+                <MenuItem onClick={() => setWhich("open")}>Open or start a case…</MenuItem>
+                <MenuItem onClick={() => setWhich("closed")}>Check or report on a closed case…</MenuItem>
+              </>
             )}
           </MenuList>
         </MenuPopover>
@@ -103,8 +91,93 @@ export function CaseMenu({
       {which === "open" && <OpenCaseDialog onClose={done} notify={notify} />}
       {which === "authority" && status.open && <AuthorityDialog now={status.authority} onClose={done} notify={notify} />}
       {which === "verify" && <VerifyDialog onClose={() => setWhich(null)} />}
+      {which === "closed" && <ClosedCaseDialog onClose={() => setWhich(null)} notify={notify} />}
       {which === "close" && <CloseCaseDialog name={status.open ? (status.name ?? "") : ""} onClose={done} refresh={refresh} />}
     </>
+  );
+}
+
+/** The draft report of the open case, or of the record in `dir`, saved by the browser. */
+async function saveReport(format: "md" | "json", dir: string | undefined, notify: Notify) {
+  try {
+    const draft = await api.caseReport(format, dir);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([draft.body], { type: "text/plain;charset=utf-8" }));
+    link.download = draft.name;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    notify(
+      draft.verifies ? `Draft report saved as ${draft.name}` : `Draft saved, but the record does NOT verify (see the draft)`,
+      draft.verifies ? "success" : "error",
+    );
+  } catch (e) {
+    notify(message(e), "error");
+  }
+}
+
+/** A closed case's record, by its folder: checked, or its report drafted, without opening it (nothing is written
+ *  to it). */
+function ClosedCaseDialog({ onClose, notify }: { onClose: () => void; notify: Notify }) {
+  const [dir, setDir] = useState("");
+  const [browse, setBrowse] = useState(false);
+  const [check, setCheck] = useState<CaseCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    setCheck(null);
+    try {
+      setCheck(await api.caseVerify(dir.trim()));
+    } catch (e) {
+      setError(message(e));
+    }
+    setBusy(false);
+  };
+  const named = dir.trim().length > 0;
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 640 }}>
+        <DialogBody>
+          <DialogTitle>A closed case</DialogTitle>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <span>Check a case&apos;s examination record, or draft its report, without opening the case. Nothing is added to the record.</span>
+            <Field label="Case folder" required>
+              <div style={{ display: "flex", gap: 6 }}>
+                <Input
+                  style={{ flex: 1 }}
+                  value={dir}
+                  onChange={(_, d) => {
+                    setDir(d.value);
+                    setCheck(null);
+                  }}
+                  placeholder="Full path of the folder"
+                  aria-label="Case folder"
+                />
+                <Button onClick={() => setBrowse(!browse)}>{browse ? "Hide" : "Browse…"}</Button>
+              </div>
+            </Field>
+            {browse && (
+              <FolderPicker
+                path={dir.trim()}
+                onPick={(where) => {
+                  setDir(where);
+                  setCheck(null);
+                }}
+              />
+            )}
+            {error && <MessageBar intent="error"><MessageBarBody>{printable(error)}</MessageBarBody></MessageBar>}
+            {check && <CheckResult check={check} />}
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="primary" disabled={!named || busy} onClick={run}>Check</Button>
+            <Button disabled={!named} onClick={() => saveReport("md", dir.trim(), notify)}>Report (.md)</Button>
+            <Button disabled={!named} onClick={() => saveReport("json", dir.trim(), notify)}>Report (.json)</Button>
+            <Button onClick={onClose}>Close</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
   );
 }
 
