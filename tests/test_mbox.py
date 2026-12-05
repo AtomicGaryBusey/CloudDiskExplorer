@@ -101,6 +101,8 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
              b"Here are the documents attached.\r\n")
     row = mbox.message(plain, "Sent", 1, 0)
     assert row["attachments"] == [] and "no attachment in this copy, though its text says 'Here are the documents'" in row["note"]
+    from cdexp import mailstore
+    assert mailstore.attachment_mentioned(row["note"], 0) is True       # the table's column (round r1205, item 9)
     deleted = (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nSubject: x\r\nX-Mozilla-Altered: "
                b"AttachmentDeleted; date=\"Mon Jul 09 15:00:00 2012\"\r\nContent-Type: multipart/mixed; "
                b"boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee the zip attached.\r\n--b\r\n"
@@ -157,3 +159,14 @@ def test_base64_without_padding_or_with_spaces_is_whole():
                    b"filename=\"d.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + variant + b"--b--\r\n")
         (found,) = mbox.message(message, "Inbox", 1, 0)["attachments"]
         assert found == {"name": "d.zip", "size": 202, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def test_the_attachment_mentioned_column():
+    """The mail table's attachment_mentioned: the note's finding as a column (the MCP server's round r1205)."""
+    from cdexp import mailstore, ops
+
+    said = mailstore.attachment_note("Please find the report attached.", 0)
+    assert mailstore.attachment_mentioned(said, 0) is True
+    assert mailstore.attachment_mentioned(None, 0) is False and mailstore.attachment_mentioned("other note", 0) is False
+    assert mailstore.attachment_mentioned(said, 2) is None and mailstore.attachment_mentioned(said, None) is None
+    assert "attachment_mentioned" in ops.MAIL_COLUMNS

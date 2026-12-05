@@ -599,7 +599,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   device; Tableau write blocker used", its model Cruzer Fit; the byte itself is 0x11, read again over HTTP). 8. Linux:
   persistence for shell start files, PAM and setuid files; a find filter by mode; a reused inode's live owner
   named; text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null (date done 2026-12-05: from Outlook Express's index, checked against 18 articles; the preview stays empty, as the text is not in the file); a
-  per-store summary; a mIRC parser; a Sent copy's missing attachment in a column. 10. Windows: Java Prefs'
+  per-store summary; a mIRC parser; a Sent copy's missing attachment in a column (done 2026-12-05: attachment_mentioned). 10. Windows: Java Prefs'
   escaped names decoded (done 2026-12-04: java_name and java_data, by OpenJDK's WindowsPreferences); PSReadLine lines tied to run times (done 2026-12-04: the command `ps-history` and the GUI's analysis of that name); exif altitude 0 as no GPS (done 2026-12-03: kept, as the file has it, with a note that it has no position); usb volume names, LNK
   serials paired. 11. DL PC: recycle-bin against the journal's hard links; a recycled folder's children read
   "no delete record" (done 2026-12-05: the note says their last name was in the bin, and in a recycled folder); lnk "not a shortcut" with no type (done 2026-12-04: the note says what the bytes are, and for a deleted file that they may not be its own); jump list duplicates (done 2026-12-04: one row, with `times`); programs installed and removed

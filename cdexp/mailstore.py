@@ -43,6 +43,18 @@ ATTACH_WORDS = re.compile(r"\b(?:attach(?:ed|ment|ments|ing)?|enclosed|see the f
                           + SENT_THINGS + r")\b", re.IGNORECASE)
 
 
+NO_ATTACHMENT_SAID = "no attachment in this copy, though its text says"
+
+
+def attachment_mentioned(note: str | None, count: int | None) -> bool | None:
+    """The mail table's attachment_mentioned (the MCP server's round r1205, item 9: a Sent copy's missing attachment
+    in a column, not only in the note): True when the message has no attachment and its text speaks of one, False
+    when it has none and does not, None when it has some or how many is not known."""
+    if count != 0:
+        return None
+    return bool(note) and NO_ATTACHMENT_SAID in note
+
+
 def attachment_note(body: str | None, count: int) -> str | None:
     """A note when a message has no attachment and its text speaks of one: none was attached, or the parts were taken
     out of this copy; nothing in a message says which."""
@@ -51,7 +63,7 @@ def attachment_note(body: str | None, count: int) -> str | None:
     found = ATTACH_WORDS.search(body)
     if not found:
         return None
-    return (f"no attachment in this copy, though its text says {found.group(0)!r}: none was attached when it was "
+    return (f"{NO_ATTACHMENT_SAID} {found.group(0)!r}: none was attached when it was "
             f"written, or its parts were taken out of this copy (nothing here marks an attachment deleted or "
             f"detached); a received or sent copy elsewhere may have them")
 

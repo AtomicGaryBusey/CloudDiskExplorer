@@ -3630,7 +3630,9 @@ its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
 `attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
 message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
-or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In Thunderbird's mbox
+or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. The same finding is the column
+`attachment_mentioned` (true; false for a message with no attachment whose text does not; empty when it has some),
+so such messages can be filtered. In Thunderbird's mbox
 folders an attachment deleted from the copy (`text/x-moz-deleted`) or detached to a file
 (`X-Mozilla-External-Attachment-URL`, the note naming where) is said instead. Sent and draft mail has no transport headers:
 there `from` is the message's own sender (its name and address), and `to` and `cc` its recipient rows of each type,

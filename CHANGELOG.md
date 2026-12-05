@@ -58,6 +58,9 @@
   `npm run build` there): one page per command, a command-syntax page generated from the parser, an optional-readers page from cdexp's own table of them, `llms.txt` and
   `llms-full.txt`, local search, light and dark themes. `tools/ci.py run` builds it (its `docs` step), as does a
   hand-started `docs` workflow. It works from any static file server, offline. Not hosted or published.
+- `mail`: a column `attachment_mentioned`: true for a message with no attachment whose text speaks of one (a Sent
+  copy whose attachment is gone, or was never added), false when it has none and does not, empty otherwise. It was
+  only in the note.
 - `mail`: an Outlook Express news article whose text was never downloaded has its date, from Outlook Express's index
   (where, for each of the 18 articles checked in the CFReDS Hacking Case, it equals the article's own Date), and a
   note saying where the date came from. It was empty.
