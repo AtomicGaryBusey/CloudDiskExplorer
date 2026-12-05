@@ -116,6 +116,49 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261204c: 17a5eb9a (named 2026-12-04)
+
+The third named build: the first in which an export can be tied to the folder a caller checked. Commit
+`17a5eb9ab9a0e48419399925f335383b8bab216a`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,234 passed, 0 failed, 0 errors, 35 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204b` | 492 of 492 | about 36 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,236 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15, as `stable-20261204b` | 492 of 492 | 26.4 min (suite 13.5, validation 3.5, sweep 9.4) |
+| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 | 2 | (pending) | | | | |
+
+Windows x64's 33 skips are the 17 of `stable-20261204b`, 11 that belong to the new export code's other platform
+(the POSIX half's tests, and the cases that rename a held folder or need a symbolic link), and 5 link tests that ran
+there before and skip now because Developer Mode was turned off on that machine: PhotoRec through a link, and the
+four tests that a planted symbolic link to a file is refused (`test_dmg`, `test_release`, `test_secreview_cloud`,
+`test_parallels`). On Windows those five now run only on the ARM64 laptop, where the account can make such a link.
+The sweep has 246 checks a window size (one more: the new analysis in the menu).
+
+**What it carries since `stable-20261204b`:**
+
+- **An export tied to the folder a caller checked** (the security review's export-root findings; the GUI API's
+  `output_identity`, docs/reference/gui-api.md). The folder must exist and be the object named; it is held open, and
+  every folder and file is made relative to it, links refused. The manifest then gives each file's place in that
+  folder and the folder's identity. Its Windows half ran on both Windows machines (NTFS) before this build was
+  named; the reviewers verified the record-of-location change for its focused path.
+- `ps-history`: PowerShell's command history, with each program's Prefetch run times beside it as candidates.
+- The case report finds a held folder's copies beside their manifest; the search for a free output name is bounded.
+
+**Open at this build:**
+
+- The cross-account test of a private export root has not been run by the owner. The reviewers have cleared it to
+  be run as evidence collection; no result exists.
+- The export option: only NTFS on Windows and APFS and ext4 elsewhere have run it; the `cp` command and the GUI's
+  own exports still write by path; the reviewers have not judged the option as a whole, nor the MCP server's use of
+  it.
+- Its pair is the MCP principal's to name. The MCP build that sends `output_identity` is on that repository's main.
+- The `azure` and `gcp` commands do not run on Windows (TODO.md).
+
+Not verified by any run: the cloud commands against live accounts; `ps-history` against a real Windows image (its
+tests build their own data); a signed or packaged build.
+
+
 ### stable-20261204b: 39843d71 (named 2026-12-04)
 
 The second named build, and the first with the security review's three fixes in cdexp. Commit
