@@ -131,6 +131,20 @@ how the zstandard package feeds data there (1).
 Windows x64's 17 skips are the same list as `stable-20261204`'s; Developer Mode was on there during this run and
 changed none of them. The sweep has 245 checks a window size (one more than before: the new setting).
 
+**Its pair** is the MCP server's `mcp-stable-20261204b` (`fb52ea0f`), a tag signed with the same release key (checked
+here against `release/allowed_signers`). That build's tier 1: macOS 7,036 passed, Windows x64 7,011 passed, 0 failed
+on both. It has the regex search's verified deadline, private export roots, the folder identity check (detection
+only) and the handle code's fixes; it does not yet send `output_identity`.
+
+**Deployed** as that pair, by "Deploying a named build" and the MCP repository's `docs/deployment.md`:
+
+| Machine | Date | Checks |
+|---|---|---|
+| Windows 11 x64 | (to do) | |
+| Windows 11 ARM64 | (to do) | |
+| Linux ARM64 | (to do) | |
+| macOS | (the MCP principal asks the owner first) | |
+
 **What it carries since `stable-20261204`:**
 
 - The security review's three findings in cdexp, each verified by the reviewers for its focused path (the review's
