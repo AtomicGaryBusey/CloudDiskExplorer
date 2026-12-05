@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### xfs-log names a reused inode's live holder (2026-12-05)
+- Where a logged inode's number now belongs to another file, `inode_now` names that live file's path, from the
+  volume's index.
+
 ### lnk reads the Desktops and NetHood by default (2026-12-03)
 - `lnk` with no PATH reads each user's Desktop and network shortcuts (NetHood) as well as the Recent folders: the
   MCP server's eval round r1203 found agents asking for them after the default in 8 runs. The summary gives

@@ -5122,7 +5122,7 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
   generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
   now is named from its own entries in the log, not given the new folder's path. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
-  another file (generation N)`, `free`, or `no inode there on the volume (its chunk not written in place)`.
+  another file (generation N: PATH)` (the live file that holds the number now, from the volume's index), `free`, or `no inode there on the volume (its chunk not written in place)`.
   A file of many extents keeps them in a B+tree, whose root is in the inode and whose other blocks are logged on
   their own: they are read from the log's copies as they were by that inode copy's transaction, and from the volume
   only where the log holds none (and only a block with the B+tree magic, the right level and, on v5, this inode as

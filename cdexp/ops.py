@@ -3657,6 +3657,17 @@ def run_xfs_log(session, opts, log) -> Result:
                 now[ino] = None
         return now[ino]
 
+    holders: dict = {}
+
+    def live_holder(ino):
+        """The live file that holds the inode number now, from the volume's index: ": PATH" (the evaluation round of
+        2026-12-05: the analysis said only "another file")."""
+        if ino not in holders:
+            hit = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0 LIMIT 1",
+                                           (ino,)).fetchone()
+            holders[ino] = f": {hit[0]}" if hit else ": not in the index"
+        return holders[ino]
+
     free = None
     hashed: dict = {}
 
@@ -3730,7 +3741,7 @@ def run_xfs_log(session, opts, log) -> Result:
                 elif current[1] == found["generation"]:
                     row["inode_now"] = "in use, the same file"
                 else:
-                    row["inode_now"] = f"in use by another file (generation {current[1]})"
+                    row["inode_now"] = f"in use by another file (generation {current[1]}{live_holder(ino)})"
                 if row["inode_now"] != "in use, the same file" and found["mode"] and extents:
                     seen_only_log.add((ino, found["generation"]))
                     if free is None:

@@ -719,3 +719,15 @@ def test_quota_and_realtime_items_are_counted_and_said_not_read(images, tmp_path
     _, result = _rows(images["clean"], tmp_path, monkeypatch, no_hash=True)
     (note,) = [n for n in result.notes if n.startswith("quota and realtime items")]
     assert note.startswith("quota and realtime items in the log are not read: ") and " AGF block(s)" in note
+
+
+def test_a_reused_inode_names_its_live_holder(images, tmp_path, monkeypatch):
+    """A deleted file's inode number used again: inode_now names the live file holding it now, from the volume's
+    index (the evaluation round of 2026-12-05)."""
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    inode = MANIFEST["/fresh/f1.txt"][0]["inode"]
+    session = cli.Session(argparse.Namespace(disk=str(images["clean"]), volume="auto"))
+    holder = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0", (inode,)).fetchone()[0]
+    session.close()
+    used = _copies(rows, inode)[0]
+    assert holder != "/fresh/f1.txt" and used["inode_now"].endswith(f": {holder})"), used["inode_now"]
