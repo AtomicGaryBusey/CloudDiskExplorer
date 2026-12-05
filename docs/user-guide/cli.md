@@ -2610,7 +2610,9 @@ may log in without a password, in the same columns:
   `trap`, a common command (`sudo`, `ssh`, `ls`, `ps` ...) replaced by an alias or function, or a program put in the
   background, or quotes that do not close on the line. `note` says which. These are patterns, so they flag lines
   to read and prove nothing: shell is a large language, and a determined writer can say the same thing in a form no
-  pattern here knows. The file's other lines are not listed: read the file. `eval` is passed over only in an exact
+  pattern here knows. Known not to be read exactly: quotes nested inside a command substitution that is itself in
+  double quotes, and `$$'...'`; a line using them can hide a background `&` (reporting every such line flagged
+  Ubuntu's stock `alert` alias, so it is not done). The file's other lines are not listed: read the file. `eval` is passed over only in an exact
   list of stock lines (Debian's and Ubuntu's `lesspipe` and `dircolors`, `ssh-agent`, `brew shellenv`, `pyenv` and
   `rbenv init`, the `direnv`, `starship` and `zoxide` hooks), each a whole command.
 - **PAM line**: a line of `/etc/pam.d/*` that runs a program (`pam_exec`, `pam_script`), loads a module by its full
