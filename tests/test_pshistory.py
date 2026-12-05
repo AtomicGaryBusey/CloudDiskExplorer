@@ -107,3 +107,35 @@ def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path,
     result = ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None)
     assert [r["command"] for r in result.rows] == ["ping a"]
     assert any(n.startswith("Prefetch not read, so no run times are given: no Prefetch folder") for n in result.notes)
+
+
+from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
+
+
+def test_the_gui_offers_it_and_runs_it(server, fat_image, monkeypatch):  # noqa: F811
+    import types
+
+    from cdexp import ops
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+
+    assert analysis.KINDS["ps-history"][0] is None and "ps-history" in gui_server.FEATURES
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    asked = []
+    real = ops.run_ps_history
+
+    def watched(session, opts, log):
+        asked.append(opts.path)
+        return real(session, opts, log)
+
+    monkeypatch.setattr(ops, "run_ps_history", watched)
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    job = server.json("POST", vol_url("t", label, "analysis/ps-history"), {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done" and done["kind"] == "analysis", done        # no history on this image: no rows
+    job = server.json("POST", vol_url("t", label, "analysis/ps-history"), {"path": ["/Windows"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert asked == [None, ["/Windows"]]

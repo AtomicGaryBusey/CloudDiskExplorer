@@ -234,6 +234,7 @@ export type AnalysisKind =
   | "execution"
   | "lnk"
   | "jumplists"
+  | "ps-history"
   | "shellbags"
   | "browser-history"
   | "mail"

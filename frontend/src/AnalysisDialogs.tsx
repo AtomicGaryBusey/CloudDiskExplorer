@@ -78,6 +78,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   hashset: "Hash sets",
   lnk: "Shortcuts",
   jumplists: "Jump lists",
+  "ps-history": "PowerShell history",
   shellbags: "Shellbags",
   "browser-history": "Browser history",
   mail: "Mail stores",
@@ -159,6 +160,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "execution", label: "Execution evidence…", icon: <History16Regular />, hint: "cdexp execution: UserAssist, the Shimcache and Amcache" },
   { group: "Windows artifacts", kind: "lnk", label: "Shortcuts…", icon: <DocumentSearch16Regular />, hint: "cdexp lnk: Windows shortcut files: their targets, the targets' times, volumes and machines" },
   { group: "Windows artifacts", kind: "jumplists", label: "Jump lists…", icon: <DocumentSearch16Regular />, hint: "cdexp jumplists: each program's recent and pinned items, with the programs named from their AppIDs" },
+  { group: "Windows artifacts", kind: "ps-history", label: "PowerShell history…", icon: <DocumentSearch16Regular />, hint: "cdexp ps-history: what was typed at a PowerShell prompt, with each program's Prefetch run times beside it as candidates (the history records no times)" },
   { group: "Windows artifacts", kind: "shellbags", label: "Shellbags…", icon: <DocumentSearch16Regular />, hint: "cdexp shellbags: the folders Explorer kept view settings for, which remain after the folders are gone" },
   { group: "Windows artifacts", kind: "browser-history", label: "Browser history…", icon: <History16Regular />, hint: "cdexp browser-history: visits, searches and downloads of Chromium browsers, Firefox, Safari and Internet Explorer" },
   { group: "Windows artifacts", kind: "explorer", label: "Explorer history…", icon: <History16Regular />, hint: "cdexp explorer: Explorer's searches, typed paths, Run dialog, recent documents, Open and Save dialogs' files and folders, and the disc burning setting" },
@@ -259,6 +261,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   prefetch: "Empty: /Windows/Prefetch.",
   lnk: "Empty: every user's Recent and Office Recent folders (XP's too).",
   jumplists: "Empty: every user's Recent folder.",
+  "ps-history": "Empty: every user's PSReadLine folder.",
   shellbags: "Empty: every user's NTUSER.DAT and UsrClass.dat.",
   exif: "Empty: every file named as an image.",
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
@@ -705,6 +708,7 @@ export function AnalysisDialog({
       case "google-drive":
       case "lnk":
       case "jumplists":
+      case "ps-history":
       case "shellbags":
       case "exif":
       case "logins":
