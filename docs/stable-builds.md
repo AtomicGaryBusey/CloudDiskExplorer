@@ -135,6 +135,12 @@ four tests that a planted symbolic link to a file is refused (`test_dmg`, `test_
 `test_parallels`). On Windows those five now run only on the ARM64 laptop, where the account can make such a link.
 The sweep has 246 checks a window size (one more: the new analysis in the menu).
 
+**Its pair** is the MCP server's `mcp-stable-20261204c` (`81c87f35`), signed with the same release key (checked here
+against `release/allowed_signers`). That build's tier 1: macOS 7,083 passed, Windows x64 7,044 passed, 0 failed on
+both. It sends `output_identity` wherever cdexp declares it, reads the manifest's place-in-the-folder `output`,
+offers `ps-history`, and checks every existing part of an export's folder before it makes anything. **Not deployed
+anywhere yet:** the cross-account test's runs are in progress, and no build changes under them.
+
 **What it carries since `stable-20261204b`:**
 
 - **An export tied to the folder a caller checked** (the security review's export-root findings; the GUI API's
@@ -152,7 +158,6 @@ The sweep has 246 checks a window size (one more: the new analysis in the menu).
 - The export option: only NTFS on Windows and APFS and ext4 elsewhere have run it; the `cp` command and the GUI's
   own exports still write by path; the reviewers have not judged the option as a whole, nor the MCP server's use of
   it.
-- Its pair is the MCP principal's to name. The MCP build that sends `output_identity` is on that repository's main.
 - The `azure` and `gcp` commands do not run on Windows (TODO.md).
 
 Not verified by any run: the cloud commands against live accounts; `ps-history` against a real Windows image (its
