@@ -2286,7 +2286,9 @@ class Handler(BaseHTTPRequestHandler):
                     return None
                 connection.settimeout(min(left, HEADER_POLL))
                 try:
-                    piece = connection.recv(65536)
+                    # never past MAX_HEAD and the four bytes of an ending: the last read could take the head 64 KiB
+                    # over its bound, and a head ending in those bytes went on (the review of F3, noted 2026-12-04)
+                    piece = connection.recv(min(65536, MAX_HEAD + 4 - len(data)))
                 except TimeoutError:
                     continue
                 except OSError:

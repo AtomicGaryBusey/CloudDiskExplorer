@@ -669,3 +669,25 @@ def test_headers_that_never_end_are_closed_however_many_bytes_they_are(monkeypat
     finally:
         sock.close()
         _stop(httpd, app, worker)
+
+
+def test_a_head_that_ends_just_past_the_limit_is_closed_not_parsed(monkeypatch, tmp_path):
+    """The F3 review's note (2026-12-04): the last read could take the head up to 64 KiB past MAX_HEAD, and a head
+    whose end came in those bytes was parsed. Reads now stop at MAX_HEAD and an ending's four bytes."""
+    import socket
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=30)
+    monkeypatch.setattr(gui, "MAX_HEAD", 4096)
+    sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=10)
+    try:
+        # one send: the whole head, ending 2,000 bytes past the limit
+        sock.sendall(b"GET /api/info HTTP/1.1\r\nX-Pad: " + b"a" * 6000 + b"\r\n\r\n")
+        try:
+            answer = sock.recv(64)
+        except ConnectionError:
+            answer = b""
+        assert answer == b"", answer                          # closed, unanswered: not parsed
+        assert _info(httpd, app) == 200
+    finally:
+        sock.close()
+        _stop(httpd, app, worker)

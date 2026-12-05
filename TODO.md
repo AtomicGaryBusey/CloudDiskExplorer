@@ -543,7 +543,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   server, and release gates. Hardening they noted, not blocking:
   - an output (a manifest, a provenance file) names how its own disk was read, not how the session's disks were:
     the disk passed through every writer;
-  - the GUI server's request head can pass its 256 KiB bound by the last receive: check the size after each one;
+  - the GUI server's request head could pass its 256 KiB bound by the last receive: done 2026-12-05 (each read
+    stops at the bound and an ending's four bytes);
   - live handler threads can briefly exceed the connection cap while evicted ones leave: measure sustained churn;
   - a session's pages left by a killed process: done 2026-12-05 (each session holds `session.lock`; the next
     process removes the pages of folders whose lock nobody holds). Not done: folders left by builds before it,

@@ -58,6 +58,8 @@
   `npm run build` there): one page per command, a command-syntax page generated from the parser, an optional-readers page from cdexp's own table of them, `llms.txt` and
   `llms-full.txt`, local search, light and dark themes. `tools/ci.py run` builds it (its `docs` step), as does a
   hand-started `docs` workflow. It works from any static file server, offline. Not hosted or published.
+- GUI server: a request's headers are read no further than their 256 KiB limit; the last read could pass it by up
+  to 64 KiB, and headers ending in those bytes were parsed.
 - `mail`: `summary.per_store`, one line per store read: messages, folders, deleted rows, news, first and last
   time, owner.
 - `mail`: a column `attachment_mentioned`: true for a message with no attachment whose text speaks of one (a Sent
