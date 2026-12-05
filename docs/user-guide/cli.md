@@ -2850,8 +2850,8 @@ NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a l
 | Its size | 432,866,777 files listed, 72,015,285 different SHA-256 values |
 | The import | `cdexp hashsets import --known-good nsrl-modern RDS_2026.03.1_modern_minimal.db "postgresql://USER@127.0.0.1:PORT/DB#nsrl_modern"`: 39.5 minutes (about 1.9 million rows a minute), 44 MiB of memory at most, 72,015,285 rows |
 | The table | 9.3 GB and a 4.1 GB index on `sha256`: 13 GB |
-| A lookup | under 1 ms by SHA-256. The only index is on `sha256`; a set used by MD5 or SHA-1 alone at this size would want its own |
-| In use | a volume's 1,132 files checked against the 72 million hashes in 0.9 s: 1,112 known-good (many of them empty files and NTFS's standard ones, such as `$AttrDef`), 20 not in the set: five of the volume's own NTFS metadata files (`$MFT`, `$LogFile` and the like) and fifteen small made-up test files |
+| A lookup | under 1 ms by SHA-256, through the table's one index. MD5 and SHA-1 are not looked up in this set at all, as every row has a SHA-256 (above); only a set with no SHA-256 would want an index of its own |
+| In use | from the command line and, with the same result, through the MCP server: a volume's 1,132 files checked against the 72 million hashes in 0.9 s: 1,112 known-good (many of them empty files and NTFS's standard ones, such as `$AttrDef`), 20 not in the set: five of the volume's own NTFS metadata files (`$MFT`, `$LogFile` and the like) and fifteen small made-up test files |
 
 These are one machine's figures, relayed by the session that ran them; the download took 17 minutes there and the
 unzip 6. Docker's data disk grows by about one and a half times the table's size (19 GB there for the 13 GB table:
