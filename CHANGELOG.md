@@ -54,6 +54,9 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- A session that was killed leaves its cache pages of a source that is not strongly versioned no longer: the next
+  cdexp process to open a disk with that cache removes them, keeping the record of what was asked. A live
+  session's are never touched (each holds a lock on its folder for as long as it runs).
 - GUI: the folder list for a case folder leaves out Windows' hidden system folders (`$Recycle.Bin`, `System Volume
   Information`) and junctions.
 - `shellbags`, `lnk`, `jumplists` and the other shell-item readers name 35 more shell folders (OneDrive, This PC's

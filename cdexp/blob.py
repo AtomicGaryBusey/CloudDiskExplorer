@@ -402,21 +402,115 @@ def disk_lines(disk) -> list[str] | None:
 SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
 _SESSION_CACHES: set = set()
 _SESSION_DISKS = __import__("weakref").WeakSet()    # the open disks whose cache is a session's own
+SESSION_LOCK = "session.lock"       # held by the process whose session's cache this is, for as long as it lives
+KEPT = ("audit.jsonl", "source.json")       # what a session's cache keeps when its pages go: what was asked, of what
+_SESSION_LOCKS: dict[str, object] = {}
+_SWEPT: set = set()
 
 
 def _forget_at_exit(directory: Path) -> None:
     """A session's own cache is emptied when the process ends: its pages, and what was built from them (an index),
-    are not kept for a later session. The record of what was asked of the source stays (audit.jsonl, source.json)."""
+    are not kept for a later session. The record of what was asked of the source stays (audit.jsonl, source.json).
+    A process killed before its exit runs leaves them: the lock it held on SESSION_LOCK goes with it, and a later
+    process's sweep_ended_sessions empties the folder then."""
     import atexit
+
+    from .proclock import try_hold
 
     if not _SESSION_CACHES:
         atexit.register(forget_session_caches)
     _SESSION_CACHES.add(str(directory))
+    if str(directory) not in _SESSION_LOCKS:
+        try:
+            fh = open(directory / SESSION_LOCK, "a+b")
+            if try_hold(fh):
+                _SESSION_LOCKS[str(directory)] = fh
+            else:
+                fh.close()
+        except OSError:
+            pass            # no lock: this folder is not swept by another process, and is still emptied at exit
+
+
+def _empty(directory: Path) -> bool:
+    """Remove a session cache's pages and what was built from them, keeping KEPT (and the lock, which its holder
+    removes). True when nothing else is left."""
+    from .winpath import remove_tree
+
+    left = False
+    for entry in list(Path(directory).iterdir()):
+        if entry.name in KEPT or entry.name == SESSION_LOCK:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            if remove_tree(entry):
+                left = True
+        else:
+            try:
+                entry.unlink()
+            except OSError:
+                left = True
+    return not left
+
+
+def _drop_lock(directory: Path, fh) -> None:
+    from .proclock import release
+
+    with contextlib.suppress(OSError):
+        release(fh)
+    with contextlib.suppress(OSError):
+        fh.close()
+    with contextlib.suppress(OSError):
+        (Path(directory) / SESSION_LOCK).unlink()
+
+
+def sweep_ended_sessions(cache_dir) -> list[str]:
+    """Empty the cache folders, under `cache_dir`, of sessions whose process has ended without emptying its own (it
+    was killed): those whose SESSION_LOCK nobody holds. A live session's folder (its lock held, by any process, this
+    one included) and a folder with no lock (a strongly versioned source's, kept across sessions; or one left by a
+    build before this) are not touched. Each folder emptied keeps KEPT, and its audit.jsonl says when, and by which
+    session, its pages were removed. Once per cache folder per process. Returns the folders emptied."""
+    from .proclock import try_hold
+
+    root = Path(cache_dir)
+    if str(root) in _SWEPT:
+        return []
+    _SWEPT.add(str(root))
+    swept = []
+    try:
+        folders = [entry for entry in root.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    except OSError:
+        return swept
+    for folder in folders:
+        lock = folder / SESSION_LOCK
+        # this process's own folders need no check of their own: their lock is held through another open of the
+        # file, and flock (per open file) and Windows' byte-range locks (per handle) both refuse a second holder
+        if not lock.is_file() or lock.is_symlink():
+            continue
+        try:
+            fh = open(lock, "r+b")
+        except OSError:
+            continue
+        try:
+            if not try_hold(fh):
+                fh.close()
+                continue            # its session is alive
+        except OSError:
+            fh.close()
+            continue
+        try:
+            whole = _empty(folder)
+            with contextlib.suppress(OSError), open(folder / "audit.jsonl", "a", encoding="utf-8") as audit:
+                audit.write(json.dumps({"t": time.time(), "event": "pages removed",
+                                        "why": "the session that read them had ended without removing them",
+                                        "by_session": SESSION, "whole": whole}) + "\n")
+            swept.append(str(folder))
+        except OSError:
+            pass
+        finally:
+            _drop_lock(folder, fh)
+    return swept
 
 
 def forget_session_caches() -> None:
-    from .winpath import remove_tree
-
     # A disk still open holds its page file open, and Windows deletes no open file: the pages of a session that
     # ended with a disk open stayed in the cache (found by the Windows x64 run of this fix). Their stores are closed
     # first; a read after this goes to the source.
@@ -428,19 +522,13 @@ def forget_session_caches() -> None:
     kept = set()
     for directory in sorted(_SESSION_CACHES):
         try:
-            entries = list(Path(directory).iterdir())
+            whole = _empty(Path(directory))
         except OSError:
-            continue                    # gone already
-        for entry in entries:
-            if entry.name in ("audit.jsonl", "source.json"):
-                continue
-            if entry.is_dir() and not entry.is_symlink():
-                remove_tree(entry)
-            else:
-                try:
-                    entry.unlink()
-                except OSError:
-                    kept.add(directory)     # still held by something: tried again at the next call
+            whole = True                # gone already
+        if not whole:
+            kept.add(directory)         # still held by something: tried again at the next call
+        elif directory in _SESSION_LOCKS:
+            _drop_lock(Path(directory), _SESSION_LOCKS.pop(directory))
     _SESSION_CACHES.clear()
     _SESSION_CACHES.update(kept)
 
@@ -695,6 +783,7 @@ class RemoteDisk(io.RawIOBase):
             f"{named}|{self.size}|{self.etag}|{self.last_modified}{own}".encode()
         ).hexdigest()[:24]
         if cache_dir is not None:
+            sweep_ended_sessions(cache_dir)      # once per process: what killed sessions left
             directory = Path(cache_dir) / self.identity
             directory.mkdir(parents=True, exist_ok=True)
             meta = directory / "source.json"

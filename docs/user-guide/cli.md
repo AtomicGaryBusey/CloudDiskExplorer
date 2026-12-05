@@ -6731,7 +6731,12 @@ way each of its bytes was read.
 What belongs to the session that made it (one command, or one run of the GUI) is removed when the session ends:
 the index, and with reuse the pages. A later session reads the source again and never an earlier session's bytes.
 The record of what was asked stays (`audit.jsonl`, and `source.json`, whose `version` says `weak` or
-`unversioned` and whose `reads_reused` says which choice was in force). The source is said to be so, with how it
+`unversioned` and whose `reads_reused` says which choice was in force). A session that is killed (its window
+closed, the machine stopped) cannot remove them itself: while it runs it holds a lock on `session.lock` in its
+cache folder, which the system lets go however the process ends, and the next cdexp process to open a disk with
+that cache removes the pages and index of every folder whose lock nobody holds, keeping the record and adding a
+`pages removed` line to its `audit.jsonl`. A live session's folder is never touched. Folders left by a build
+before 2026-12-05 have no lock and are not removed this way. The source is said to be so, with how it
 was read, wherever its bytes go:
 a `version:` line in `info`, a warning as each command's last message, the `notes` of each row an export writes
 to its manifest, `sources_not_strongly_versioned` in an output's provenance file, and a `source version` line in

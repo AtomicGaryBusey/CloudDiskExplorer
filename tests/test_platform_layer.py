@@ -17,6 +17,7 @@ ALLOWED = {
     "private.py": "private files: access lists on Windows, file modes elsewhere",
     "sparse.py": "holes in written files: FSCTL_SET_SPARSE on NTFS, F_PUNCHHOLE on APFS",
     "case.py": "the examination record's lock: msvcrt on Windows, flock elsewhere",
+    "proclock.py": "a lock held for a process's life (a session cache's): msvcrt on Windows, flock elsewhere",
     "archive/external.py": "bsdtar by its full System32 path on Windows; the machine's memory",
     "carve.py": "PhotoRec's Windows build asks for administrator: run as invoker",
     "cli.py": "UTF-8 output when redirected on Windows; making the cache and configuration folders private there",
