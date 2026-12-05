@@ -1138,6 +1138,9 @@ def _safe_component(name: str, windows: bool = False) -> str:
     return _fit(name, windows)
 
 
+MAX_NAME_TRIES = 10_000     # names tried for one file before it is given up (safe_destination)
+
+
 def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None,
                      anchor=None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
@@ -1186,6 +1189,10 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
             if candidate not in taken and not there(candidate):
                 break
             n += 1
+            if n > MAX_NAME_TRIES:
+                # Every name tried reads as taken: a folder of the path became a file or a link since it was
+                # looked at, or the folder holds that many files of this name. Stop: the file is not exported.
+                raise ValueError(f"no free output name for {entry['path']} after {MAX_NAME_TRIES} tries")
     # defense in depth against symlinked dirs; with a held folder the opens themselves refuse every link
     if anchor is None and not candidate.resolve().is_relative_to(root):
         raise ValueError(f"refusing to write outside {root}: {entry['path']}")

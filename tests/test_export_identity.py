@@ -188,3 +188,20 @@ def test_a_name_is_taken_by_what_the_held_folder_holds_not_by_what_the_path_name
         assert deep == out / "sub (dir)" / "b.txt"                   # the real folder has a FILE named sub
     finally:
         anchor.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX half; the bound itself is platform-neutral")
+def test_a_name_that_can_never_be_free_is_given_up_not_tried_for_ever(tmp_path, monkeypatch):
+    """Found by a weakened version of this code that never ended: where a folder of the file's path is a file or a
+    link in the held folder, every name tried reads as taken. The search for a free name has a bound."""
+    out = tmp_path / "export"
+    out.mkdir()
+    (out / "sub").write_text("a file where a folder is wanted")
+    monkeypatch.setattr(files, "MAX_NAME_TRIES", 50)
+    monkeypatch.setattr(files, "_directory_parts", lambda root, parts, anchor=None: parts)    # as if it changed after
+    with outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out))) as anchor:
+        asked, kind = [], anchor.kind
+        monkeypatch.setattr(anchor, "kind", lambda parts: asked.append(parts) or kind(parts))
+        with pytest.raises(ValueError, match="no free output name for /sub/b.txt after 50 tries"):
+            files.safe_destination(out, {"path": "/sub/b.txt", "deleted": False, "ref": 8}, {}, anchor=anchor)
+        assert len(asked) <= 52                                  # the bound is the number of names tried
