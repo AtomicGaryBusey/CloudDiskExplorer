@@ -553,11 +553,16 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   and both Windows machines (NTFS). Open:
   - the reviewers verified the record-of-location change for its focused path; they have not judged the option as
     a whole, nor the MCP server's use of it (its pair is not named yet);
-  - other file systems (exFAT and FAT give no file ID: the option should refuse there, untested; ReFS, SMB shares);
+  - other file systems. exFAT and FAT32 on macOS: tried by hand 2026-12-05, the option works there (the driver's
+    inode numbers told folders apart and survived a detach and attach; docs/platforms.md), so it does not refuse,
+    and need not. On Windows these store no file ID: what `winat.identity` returns there, and whether two folders
+    can share it, is untested and is the case that matters (ask a Windows engineer, with a small exFAT VHD). ReFS
+    and SMB shares: untested anywhere;
   - only the API's `export` has it: `cp`, the GUI's own exports, analysis outputs and `export_range` write by path;
-  - the cross-account test of a private export root (the MCP server's runner at its commit 93f85a7): cleared by the
-    reviewers to be run as evidence collection, by the owner with a throwaway account, one machine at a time; not
-    run yet.
+  - the cross-account test of a private export root (the MCP server's runner, at its commit b78901f with cdexp
+    `stable-20261204c`): run by the owner on macOS and on Linux ARM64, 2026-12-04, both PASS at both pauses and
+    reviewed; Windows x64 cleared and under way, Windows ARM64 after it. The findings stay open until the reviewers
+    close them.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Next: the macOS `.pkg` (needs the owner's Developer ID Installer certificate; signing only while the owner
