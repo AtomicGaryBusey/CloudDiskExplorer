@@ -37,6 +37,7 @@ PAGES = [
     ("docs/architecture.md", "reference/architecture", "Reference", "Architecture"),
     ("CHANGELOG.md", "release-notes", "Reference", "Release notes"),
 ]
+GENERATED_PAGES = {"cli/syntax", "reference/optional-readers"}     # made from cdexp's own code, not a page
 CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -270,6 +271,26 @@ def syntax_page() -> str:
     return "\n".join(out) + "\n"
 
 
+def optional_page() -> str:
+    """The optional readers, from cdexp's own table of them (cdexp/optional.py READERS): what each reads, the extra
+    that installs it, and what cdexp does without it. `cdexp doctor` reports the same table for one machine."""
+    sys.path.insert(0, str(ROOT))
+    from cdexp import optional
+
+    out = [GENERATED.replace("argument parser (cdexp/cli.py build_parser)", "table of optional readers "
+                             "(cdexp/optional.py READERS)").replace("change the parser or its help text",
+                                                                    "change that table"),
+           "# Optional readers", "",
+           "A plain install reads most evidence. These readers come from packages a plain install leaves out; each "
+           "row says what it reads, the extra that installs it (`pip install \"cdexp[EXTRA]\"`), and what cdexp does "
+           "without it. `cdexp doctor` says which of them this machine has; the GUI warns before an analysis that "
+           "needs one that is missing.", "",
+           "| Reads | Extra | Package | Without it |", "|---|---|---|---|"]
+    for module, package, extra, reads, without in optional.READERS:
+        out.append(f"| {_cell(reads)} | `{extra}` | `{package}` | {_cell(without)} |")
+    return "\n".join(out) + "\n"
+
+
 def llms(staged) -> tuple[str, str]:
     """`staged`: (page, group, title, text as written to the site, source): the rewritten text, so nothing the
     staging takes out (links into the repository) comes back here (the commit review of 8d4f7c02)."""
@@ -307,6 +328,8 @@ def main() -> int:
     for page, group, title, text in cut_cli((ROOT / CLI).read_text(encoding="utf-8")):
         staged.append((page, group, title, text, CLI))
     staged.append(("cli/syntax", "Command line", "Command syntax (generated)", syntax_page(), "(generated)"))
+    staged.append(("reference/optional-readers", "Reference", "Optional readers (generated)", optional_page(),
+                   "(generated)"))
     where = {source: page for page, _, _, _, source in staged if source != CLI}
     anchor_page, page_top = {}, {}
     for page, _, _, text, source in staged:

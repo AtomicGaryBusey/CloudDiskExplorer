@@ -95,9 +95,12 @@ staged, and no link leads into the repository.
    to index them anyway (`forceIgnoreNoIndex`).
 2. **Generated pages and checks.** Done 2026-12-05: the command-syntax page from the parser (`cli/syntax`, marked
    generated), `llms.txt` / `llms-full.txt` from the same stage, the `docs` step in `tools/ci.py`, the `docs`
-   workflow, and the offline check (above). Left: the capability matrix from the
-   code's own format tables, and a check with the network actually switched off (the request check above is the
-   evidence so far).
+   workflow, and the offline check (above). The capability table: generated where the code keeps one structured
+   table, the optional readers (`reference/optional-readers`, from `cdexp/optional.py`). The file systems, archive
+   and image formats are not generated: the code has no single table of them (detection is a chain of checks in
+   `cdexp/disk.py` and the readers' modules), and a table parsed out of that code, or kept by hand and called
+   generated, would be the fabrication the specification warns against. The user guide's own lists stay the account
+   of them. Left: a check with the network actually switched off (the request check above is the evidence so far).
 3. **Hosting.** Only once the owner decides: Bicep for a Static Web App on the Free tier, the domain, headers,
    the deployment workflow and its token.
 4. **Releases.** A versioned copy of the docs per named stable build, bound to its commit, and its archive's

@@ -55,7 +55,7 @@
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
 - Docs: a documentation site, built locally from the repository's own pages (`website/`, `tools/docs_site.py`;
-  `npm run build` there): one page per command, a command-syntax page generated from the parser, `llms.txt` and
+  `npm run build` there): one page per command, a command-syntax page generated from the parser, an optional-readers page from cdexp's own table of them, `llms.txt` and
   `llms-full.txt`, local search, light and dark themes. `tools/ci.py run` builds it (its `docs` step), as does a
   hand-started `docs` workflow. It works from any static file server, offline. Not hosted or published.
 - `mail`: an Outlook Express news article whose text was never downloaded has its date, from Outlook Express's index

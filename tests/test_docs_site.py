@@ -48,7 +48,7 @@ def test_every_command_has_its_own_page(staged):
 
 def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
-    listed = {page for _, page, _, _ in site.PAGES}
+    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"})
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
     others = {p for p in on_site if not p.startswith("cli/")}
     assert others == listed
@@ -131,3 +131,16 @@ def test_the_staged_pages_have_one_kind_of_line_end_on_every_platform(staged):
     for path in [*docs.rglob("*.md"), site.OUT / "static" / "llms.txt", site.OUT / "static" / "llms-full.txt",
                  site.OUT / "sidebars.json"]:
         assert b"\r" not in path.read_bytes(), path.name
+
+
+def test_the_optional_readers_page_is_cdexps_own_table(staged):
+    """Generated from cdexp/optional.py's READERS, the table `cdexp doctor` reports: one row per reader."""
+    from cdexp import optional
+
+    site, docs = staged
+    page = (docs / "reference" / "optional-readers.md").read_text(encoding="utf-8")
+    assert "Do not edit" in page and "cdexp/optional.py READERS" in page
+    rows = [line for line in page.splitlines() if line.startswith("| ") and "`" in line]
+    assert len(rows) == len(optional.READERS)
+    for module, package, extra, reads, without in optional.READERS:
+        assert f"`{extra}` | `{package}`" in page
