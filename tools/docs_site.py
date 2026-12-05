@@ -193,6 +193,24 @@ def _cell(text) -> str:
     return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ").strip()
 
 
+PLAIN = re.compile(r"[A-Za-z0-9_.\-]{1,24}")
+
+
+def plain_default(action) -> bool:
+    """Whether an option's default is printed: a number, or a short word with no path or user in it. A default
+    taken from the building machine (a path, an account, a profile) is never shown."""
+    import argparse
+
+    value = action.default
+    if value in (None, False, argparse.SUPPRESS) or isinstance(action, argparse._StoreTrueAction):
+        return False
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    return isinstance(value, str) and bool(PLAIN.fullmatch(value)) and "examiner" not in value
+
+
 def syntax_page() -> str:
     """Every command's usage and options as the parser defines them: what `cdexp COMMAND --help` prints, as one
     page. The user guide's sections say what the commands do; this page cannot drift from what they accept."""
@@ -200,8 +218,21 @@ def syntax_page() -> str:
     import os
 
     os.environ["COLUMNS"] = "100"                # the same line breaks on every machine
+    # Nothing of the machine that builds the site goes on it: the parser is built with no cloud, cdexp or home
+    # settings in the environment, and only plain defaults are printed (the commit review of 8d4f7c02)
+    saved = dict(os.environ)
+    for key in list(os.environ):
+        if key.startswith(("CDEXP_", "AWS_", "AZURE_", "GOOGLE_", "CLOUDSDK_", "PG", "XDG_")) or key in (
+                "HOME", "USERPROFILE", "USER", "USERNAME", "LOGNAME"):
+            del os.environ[key]
+    os.environ["HOME"] = os.environ["USERPROFILE"] = "/home/examiner"
     sys.path.insert(0, str(ROOT))
-    from cdexp import cli
+    try:
+        from cdexp import cli
+        parser = cli.build_parser()
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
     def subparsers(parser):
         return next((a for a in parser._actions if isinstance(a, argparse._SubParsersAction)), None)
@@ -220,8 +251,7 @@ def syntax_page() -> str:
             notes = []
             if action.choices and not isinstance(action.choices, dict):
                 notes.append("one of " + ", ".join(f"`{c}`" for c in action.choices))
-            if action.option_strings and action.default not in (None, False, argparse.SUPPRESS) \
-                    and not isinstance(action, argparse._StoreTrueAction):
+            if action.option_strings and plain_default(action):
                 notes.append(f"default `{action.default}`")
             if action.required and action.option_strings:
                 notes.append("required")
@@ -234,13 +264,15 @@ def syntax_page() -> str:
             for sub, sub_parser in sorted(inner.choices.items()):
                 describe(f"{name} {sub}", sub_parser)
 
-    top = subparsers(cli.build_parser())
+    top = subparsers(parser)
     for name, parser in sorted(top.choices.items()):
         describe(name, parser)
     return "\n".join(out) + "\n"
 
 
 def llms(staged) -> tuple[str, str]:
+    """`staged`: (page, group, title, text as written to the site, source): the rewritten text, so nothing the
+    staging takes out (links into the repository) comes back here (the commit review of 8d4f7c02)."""
     """llms.txt (llmstxt.org): the site's pages by section, each with its path; and llms-full.txt, every page's text,
     from the same stage (no corpus kept apart for agents)."""
     index = ["# Cloud Disk Explorer", "",
@@ -286,10 +318,12 @@ def main() -> int:
                 anchor_page.setdefault(a, page)
     groups: dict[str, list[str]] = {}
     order = ["Using it", "Command line", "Commands", "Cloud sources", "Examining evidence", "Reference"]
+    written = []
     for n, (page, group, title, text, source) in enumerate(staged):
         target = docs / f"{page}.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         body = rewrite(text, source, page, where, anchor_page, page_top)
+        written.append((page, group, title, body, source))
         target.write_text(front(title, n) + body, encoding="utf-8")
         if group:
             groups.setdefault(group, []).append(page)
@@ -304,7 +338,7 @@ def main() -> int:
     (OUT / "sidebars.json").write_text(json.dumps({"docs": sidebar}, indent=1), encoding="utf-8")
     static = OUT / "static"
     static.mkdir(parents=True, exist_ok=True)
-    index, full = llms(staged)
+    index, full = llms(written)
     (static / "llms.txt").write_text(index, encoding="utf-8")
     (static / "llms-full.txt").write_text(full, encoding="utf-8")
     print(f"staged {len(staged)} pages in {OUT}")

@@ -58,9 +58,10 @@ def test_only_the_listed_pages_are_on_the_site(staged):
 
 
 def test_no_link_leads_into_the_repository(staged):
-    """The repository is private: a link to one of its files, from the site, would not open for a reader."""
+    """The repository is private: a link to one of its files, from the site, would not open for a reader; nor from
+    llms-full.txt, which is the pages' text again (the commit review of 8d4f7c02)."""
     site, docs = staged
-    for page in docs.rglob("*.md"):
+    for page in [*docs.rglob("*.md"), site.OUT / "static" / "llms-full.txt"]:
         fenced = False
         for line in page.read_text(encoding="utf-8").splitlines():
             if site.FENCE.match(line):
@@ -89,3 +90,35 @@ def test_the_syntax_page_is_the_parsers_and_llms_txt_lists_every_page(staged):
     pages = list(docs.rglob("*.md"))
     assert index.count("\n- [") == len(pages) and full.count("<!-- page: ") == len(pages)
     assert "](/cli/commands/ls)" in index
+
+
+def test_nothing_of_the_building_machine_goes_on_the_syntax_page(tmp_path, monkeypatch):
+    """The commit review of 8d4f7c02: defaults read from the environment (a profile, a path) would put the builder's
+    machine on the site. Built here with telltale values in the environment, none of them appears."""
+    spec = importlib.util.spec_from_file_location("docs_site_env", ROOT / "tools" / "docs_site.py")
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
+    marks = {"HOME": str(tmp_path / "home-telltale-1"), "CDEXP_CONFIG": str(tmp_path / "config-telltale-2"),
+             "CDEXP_CACHE": str(tmp_path / "cache-telltale-3"), "AWS_PROFILE": "profile-telltale-4",
+             "USER": "user-telltale-5"}
+    for key, value in marks.items():
+        monkeypatch.setenv(key, value)
+    page = site.syntax_page()
+    for value in marks.values():
+        assert value not in page and value.rsplit("/", 1)[-1] not in page
+    assert "default `auto`" in page
+    import os
+    assert os.environ["CDEXP_CONFIG"] == marks["CDEXP_CONFIG"]     # the environment is given back as it was
+    action = type("A", (), {"default": "/Users/someone/.config"})()
+    assert not site.plain_default(action)
+    # a default the parser itself took from somewhere on the machine: not printed, though the option is listed
+    real = cli.build_parser
+
+    def with_a_path_default(*args, **kwargs):
+        parser = real(*args, **kwargs)
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        sub.choices["ls"].add_argument("--telltale-path", default="/Users/someone/telltale-6")
+        return parser
+    monkeypatch.setattr(cli, "build_parser", with_a_path_default)
+    page = site.syntax_page()
+    assert "`--telltale-path`" in page and "telltale-6" not in page
