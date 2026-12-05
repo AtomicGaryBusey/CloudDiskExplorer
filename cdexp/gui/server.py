@@ -3088,6 +3088,10 @@ class _HeadThenSocket(io.RawIOBase):
 
 REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
 MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
+# Handler threads alive at most, those asked to leave included: an evicted connection's thread lives on until it sees
+# the call (HEADER_POLL), so a flood of idle connections, each evicting another, kept them all alive (1,000 threads
+# for 1,000 connections opened in 0.08 s; measured 2026-12-05, the review of F3's note on sustained churn)
+THREADS_PER_PLACE = 2        # so at most 2 * MAX_CONNECTIONS handler threads
 
 
 class BoundedServer(ThreadingHTTPServer):
@@ -3128,6 +3132,10 @@ class BoundedServer(ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         with self._open_lock:
+            if self._open >= THREADS_PER_PLACE * MAX_CONNECTIONS:
+                self.refused += 1               # the hard ceiling: those asked to leave have not yet gone
+                self.shutdown_request(request)
+                return
             if self._open - self._leaving >= MAX_CONNECTIONS:
                 longest = min((c for c in self._waiting if c not in self._asked), key=self._waiting.get,
                               default=None)

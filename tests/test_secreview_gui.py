@@ -691,3 +691,43 @@ def test_a_head_that_ends_just_past_the_limit_is_closed_not_parsed(monkeypatch, 
     finally:
         sock.close()
         _stop(httpd, app, worker)
+
+
+def test_a_flood_of_idle_connections_keeps_the_threads_bounded_and_a_request_still_gets_in(monkeypatch, tmp_path):
+    """The F3 review's note on sustained churn, measured 2026-12-05: 1,000 idle connections opened in 0.08 s kept
+    1,000 handler threads alive, as each newcomer evicted another and the evicted lived on until they saw the call.
+    Threads alive are now at most twice the cap; a real request right after the flood is still answered."""
+    import socket
+    import threading
+    import time
+
+    gui, httpd, app, worker = _serving(monkeypatch, tmp_path, header_seconds=30, cap=8)
+    peak, done = [0], threading.Event()
+
+    def watch():
+        while not done.is_set():
+            peak[0] = max(peak[0], httpd._open)
+            time.sleep(0.001)
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    socks = []
+    try:
+        for _ in range(300):
+            socks.append(socket.create_connection(("127.0.0.1", httpd.server_port), timeout=10))
+        time.sleep(0.3)
+        assert peak[0] <= gui.THREADS_PER_PLACE * 8, peak[0]
+        assert httpd.refused > 0 and httpd.evicted > 0
+        deadline = time.monotonic() + 5
+        while True:                                   # the evicted leave within HEADER_POLL; then a request gets in
+            try:
+                if _info(httpd, app) == 200:
+                    break
+            except OSError:
+                pass
+            assert time.monotonic() < deadline, "no request answered within 5 s of the flood"
+            time.sleep(0.1)
+    finally:
+        done.set()
+        for sock in socks:
+            sock.close()
+        _stop(httpd, app, worker)
