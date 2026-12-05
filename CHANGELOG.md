@@ -58,6 +58,11 @@
   `npm run build` there): one page per command, a command-syntax page generated from the parser, an optional-readers page from cdexp's own table of them, `llms.txt` and
   `llms-full.txt`, local search, light and dark themes. `tools/ci.py run` builds it (its `docs` step), as does a
   hand-started `docs` workflow. It works from any static file server, offline. Not hosted or published.
+- `persistence` on Linux reads shell start files (`/etc/profile`, `/etc/profile.d`, `~/.bashrc` and the rest): each
+  file as a row, and each line that starts something a start file seldom needs to (a download run, a decoded
+  payload, `eval` of something other than the distributions' own, `LD_PRELOAD`, `PROMPT_COMMAND`, a common command
+  aliased away or filtered) as a row; and PAM lines that run a program, load a module from an odd path, or let any
+  password through. On the OSDFCon web server its stock files flag nothing.
 - GUI: an export's manifest names, in its notes, only the exported disk's sources that have no strong version
   marker, not every such source the GUI had opened.
 - GUI server: a flood of idle connections can no longer keep more than twice the connection cap of threads alive

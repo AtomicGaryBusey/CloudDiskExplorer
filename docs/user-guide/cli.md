@@ -2602,6 +2602,17 @@ may log in without a password, in the same columns:
   and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its options
   (`command="..."`, `from="..."`). The key is the first key type outside double quotes, as sshd reads the line: an
   option's value can hold another key's text.
+- **shell start file**: each of `/etc/profile`, `/etc/profile.d/*`, `/etc/bash.bashrc`, `/etc/bashrc`,
+  `/etc/environment`, `/etc/zshrc` and each account's `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`,
+  `~/.bash_logout`, `~/.zshrc`, `~/.zprofile`: one row for the file, whose times are what to look at.
+- **shell start line**: a line of one of them that starts something a start file seldom needs to: a download run or
+  kept, a decoded payload, a network connection (`nc`, `/dev/tcp`), `eval`, `LD_PRELOAD`, `PROMPT_COMMAND`, a
+  `trap`, a common command (`sudo`, `ssh`, `ls`, `ps` ...) replaced by an alias or function, or a program put in the
+  background. `note` says which. These are patterns, so they flag lines to read and prove nothing; the file's other
+  lines are not listed (read the file).
+- **PAM line**: a line of `/etc/pam.d/*` that runs a program (`pam_exec`, `pam_script`), loads a module by its full
+  path from outside the system's module folders, or puts `pam_permit` in an `auth` stack (the step passes whatever is
+  typed).
 
 Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
 authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a
@@ -2609,10 +2620,11 @@ pattern would hide some real ones and miss others; the owner's decision, 2026-11
 shows a Wi-Fi or link key. Handle the output as you would the image.
 
 `created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
-intrusion. Shell start files (`~/.bashrc`, `/etc/profile.d`), PAM modules, udev rules, kernel modules and setuid
-files are not read here, which a note says. On the OSDFCon 2019 web server: 161 rows (86 upstart jobs, 45 init
-scripts, 18 cron scripts, 6 cron jobs, 6 systemd units), no authorized key, no `ld.so.preload`, an empty `rc.local`,
-and none written on the day of the attack.
+intrusion. Udev rules, kernel modules and setuid files are not read here, nor PAM's and the shell start files'
+ordinary lines, which a note says. On the OSDFCon 2019 web server: 177 rows (86 upstart jobs, 45 init scripts, 18
+cron scripts, 16 shell start files, 6 cron jobs, 6 systemd units), no authorized key, no `ld.so.preload`, an empty
+`rc.local`, no shell start line and no PAM line flagged (its stock Ubuntu start files and Debian PAM files have none
+of the patterns once the distributions' own lines are left out), and none written on the day of the attack.
 
 ### fsevents
 

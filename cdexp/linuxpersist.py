@@ -15,8 +15,16 @@
 - SSH authorized_keys (and authorized_keys2) of root and every /home user: each key's type, comment, options and
   SHA-256 fingerprint as `ssh-keygen -l` gives it.
 
-Shell start files (~/.bashrc, /etc/profile.d), PAM modules, udev rules, kernel modules and setuid files are other
-places and are not read here: a note says so. Every row carries its file's created and modified times, which is
+- shell start files: /etc/profile, /etc/profile.d/*, /etc/bash.bashrc, /etc/bashrc, /etc/environment, /etc/zshrc
+  and each user's ~/.bashrc, ~/.bash_profile, ~/.bash_login, ~/.profile, ~/.bash_logout, ~/.zshrc, ~/.zprofile:
+  each file as a row (its times are what to look at first), and each line that starts something in a way a shell
+  start file seldom needs to (a download piped or run, a program put in the background, a decoded payload, eval, a
+  common command replaced by an alias or function, LD_PRELOAD, PROMPT_COMMAND, a trap) as a row of its own;
+- PAM (/etc/pam.d/*): each line that runs a program (pam_exec, pam_script), loads a module by its full path (not
+  one of the system's own folders), or lets every authentication through (pam_permit in an auth stack).
+
+PAM's other lines, udev rules, kernel modules and setuid files are other places and are not read here: a note says
+so. Every row carries its file's created and modified times, which is
 where to look first: a start entry written at the time of an intrusion. Every file is evidence: sizes are capped,
 every list is bounded, and a line in no known form is left out.
 """
@@ -48,9 +56,41 @@ CRON_ENV_USUAL = ("PATH", "MAILTO", "MAILFROM", "HOME", "LOGNAME", "CRON_TZ", "T
                   "START_HOURS_RANGE", "CONTENT_TYPE", "CONTENT_TRANSFER_ENCODING")
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
-NOT_READ = ("not read here: shell start files (~/.bashrc, ~/.profile, /etc/profile.d), PAM modules, udev rules, "
-            "kernel modules (/etc/modules), setuid files, systemd generators and timers' own schedules, and anything "
-            "a package's own scripts start")
+NOT_READ = ("not read here: udev rules, kernel modules (/etc/modules), setuid files, systemd generators and timers' "
+            "own schedules, and anything a package's own scripts start; of PAM, only the lines that run a program, "
+            "load a module by its full path or let every authentication through; of shell start files, the lines "
+            "below are those that start something unusual for one: read the file for the rest")
+SHELL_SYSTEM = ("/etc/profile", "/etc/bash.bashrc", "/etc/bashrc", "/etc/environment", "/etc/zshrc", "/etc/zsh/zshrc",
+                "/etc/zprofile")
+SHELL_USER = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".zshrc", ".zprofile")
+# what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
+SHELL_NOTABLE = [
+    (re.compile(r"\b(?:curl|wget|fetch)\b[^#\n]*(?:\|\s*(?:ba|z|da)?sh\b|-o\s|-O\b|>)"), "downloads something and runs or keeps it"),
+    (re.compile(r"\bbase64\s+(?:-d|--decode)\b|\bxxd\s+-r\b|\bopenssl\s+enc\b"), "decodes a payload"),
+    (re.compile(r"\b(?:nc|ncat|netcat|socat)\b|/dev/tcp/|/dev/udp/"), "opens a network connection"),
+    # eval of what a program prints, except the programs a distribution's or a tool's own start lines evaluate
+    # (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: seen on the OSDFCon 2019 web server)
+    (re.compile(r"\beval\b(?![^#\n]*\b(?:lesspipe|dircolors|ssh-agent|keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|"
+                r"direnv\s+hook|starship\s+init|zoxide\s+init|thefuck)\b)"), "runs text as a command (eval)"),
+    (re.compile(r"\bLD_PRELOAD\s*="), "puts a library into every program it starts (LD_PRELOAD)"),
+    (re.compile(r"\bPROMPT_COMMAND\s*="), "runs a command before every prompt (PROMPT_COMMAND)"),
+    (re.compile(r"^\s*trap\b"), "runs a command on a signal or at exit (trap)"),
+    # an alias of a common command to something other than that command with options (alias ls='ls --color=auto'
+    # is stock; alias sudo='/tmp/.s' is not)
+    (re.compile(r"^\s*alias\s+(?P<name>sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|cat|history)="
+                # the quote inside the lookahead: outside it, an optional quote let the match back off past it
+                r"(?!['\"]?(?:command\s+|builtin\s+|\\)?(?P=name)\b)"), "replaces a common command with an alias"),
+    # of a common command only (Ubuntu's stock `alias alert=...` pipes history through sed: OSDFCon web server)
+    (re.compile(r"^\s*alias\s+(?:sudo|su|ssh|ls|ps|netstat|ss|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat)="
+                r"[^#\n]*\|\s*(?:grep\s+-v|egrep\s+-v|sed\s|awk\s)"),
+     "filters what a command prints (a way to hide a process, file or connection)"),
+    (re.compile(r"^\s*(?:function\s+)?(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|last|history)\s*\(\s*\)"),
+     "replaces a common command with a function"),
+    (re.compile(r"(?:^|[;&|]\s*)(?:nohup\s+)?[^#\n]*[^&]&\s*(?:disown\b|$)"), "starts a program in the background"),
+]
+PAM_SYSTEM_FOLDERS = ("/lib/security/", "/lib64/security/", "/usr/lib/security/", "/usr/lib64/security/",
+                      "/lib/x86_64-linux-gnu/security/", "/usr/lib/x86_64-linux-gnu/security/",
+                      "/lib/aarch64-linux-gnu/security/", "/usr/lib/aarch64-linux-gnu/security/")
 
 
 def _iso(ns) -> str | None:
@@ -332,6 +372,62 @@ def _preload(reader: Reader) -> None:
                             "rootkit's library")
 
 
+def _shell_file(reader: Reader, row, scope: str, user: str | None) -> None:
+    """A shell start file: a row for the file, and one for each line SHELL_NOTABLE names."""
+    if row is None or row["kind"] not in ("file", "symlink"):
+        return
+    reader.add(row, "shell start file", scope=scope, user=user, label=row["name"],
+                note="runs when a shell starts (or, for .bash_logout, ends): its times are where to look first")
+    for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+        line = raw.strip()[:MAX_LINE]
+        if not line or line.startswith("#"):
+            continue
+        for pattern, meaning in SHELL_NOTABLE:
+            if pattern.search(line):
+                reader.add(row, "shell start line", scope=scope, user=user, program=line[:1000], line=number,
+                           note=f"{meaning}: seldom needed in a shell start file")
+                break
+
+
+def _shell(reader: Reader) -> None:
+    for path in SHELL_SYSTEM:
+        _shell_file(reader, reader.live(path), "system", None)
+    for row in reader.children("/etc/profile.d")[:MAX_FOLDER]:
+        _shell_file(reader, row, "system", None)
+
+
+def _pam(reader: Reader) -> None:
+    """The PAM lines that run a program, load a module from outside the system's folders, or let every
+    authentication through."""
+    for row in reader.children("/etc/pam.d")[:MAX_FOLDER]:
+        if row["kind"] not in ("file", "symlink"):
+            continue
+        seen_auth = False
+        for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+            line = raw.split("#", 1)[0].strip()[:MAX_LINE]
+            words = line.split()
+            if len(words) < 3 or words[0].lstrip("-") not in ("auth", "account", "password", "session"):
+                continue
+            module = words[2] if not words[1].startswith("[") else next(
+                (w for w in words[1:] if not w.endswith("]") and not w.startswith("[") and "=" not in w), "")
+            name = module.rsplit("/", 1)[-1]
+            why = None
+            if name in ("pam_exec.so", "pam_script.so"):
+                why = "runs a program at this step of logging in"
+            elif module.startswith("/") and not module.startswith(PAM_SYSTEM_FOLDERS):
+                why = "loads a module by its full path, from outside the system's module folders"
+            elif name == "pam_permit.so" and words[0].lstrip("-") == "auth" and (
+                    words[1] == "sufficient" or "success=done" in words[1] or not seen_auth):
+                # Debian's stock common-auth ends its stack with `auth required pam_permit.so`, after pam_unix
+                # and pam_deny have decided: that one is not flagged. Sufficient, done-on-success, or first in the
+                # stack, it lets the step pass whatever is typed
+                why = "pam_permit in an auth stack lets the step pass whatever is typed"
+            if why:
+                reader.add(row, "PAM line", label=row["name"], program=line[:1000], line=number, note=why)
+            if words[0].lstrip("-") == "auth":
+                seen_auth = True
+
+
 def key_fingerprint(blob: str) -> str | None:
     """SHA256:... of a public key's base64 body, as `ssh-keygen -l` prints it; None when it is not base64."""
     try:
@@ -458,7 +554,11 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     part("init scripts", lambda: _init(reader))
     part("rc.local", lambda: _rc_local(reader))
     part("ld.so.preload", lambda: _preload(reader))
+    part("shell start files", lambda: _shell(reader))
+    part("PAM", lambda: _pam(reader))
     for home, user in _homes(reader):
+        part(f"{home} shell start files", lambda home=home, user=user: [
+            _shell_file(reader, reader.live(f"{home}/{name}"), "user", user) for name in SHELL_USER])
         part(f"{home}/.ssh", lambda home=home, user=user: _keys(reader, home, user))
         part(f"{home}/.config/systemd/user", lambda home=home, user=user: _systemd(
             reader, [f"{home}/.config/systemd/user"], "user", user))
