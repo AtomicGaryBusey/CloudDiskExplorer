@@ -54,6 +54,9 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- `shellbags`, `lnk`, `jumplists` and the other shell-item readers name 35 more shell folders (OneDrive, This PC's
+  Documents, Music, Pictures and Videos, Control Panel pages, Network Connections and others) where they showed a
+  bare `{GUID}`. Each name is the one a Windows 11 registry gives the GUID (a few shortened), none taken from memory.
 - An export tied to a checked folder (`output_identity`) on a FAT or exFAT volume under Windows is refused as not
   supported, naming the folder and what to use, where it failed with a bare "WinError 87" (found on Windows ARM64).
 - GUI: with no case open, the case menu also checks a closed case's record or drafts its report, by its folder,

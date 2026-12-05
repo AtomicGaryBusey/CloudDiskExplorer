@@ -239,6 +239,46 @@ SHELL_FOLDERS = {
     "2112ab0a-c86a-4ffe-a368-0de96e47012e": "Music library",
     "a990ae9f-a03b-4e80-94bc-9912d7504104": "Pictures library",
     "491e922f-5643-4af4-a7eb-4e7a138d8174": "Videos library",
+    # Read from a Windows 11 registry (build 28000, 2026-12-05): HKCR\CLSID\{GUID}'s own name, or for the four
+    # This PC folders, which have none, Explorer's MyComputer\NameSpace name for them. Only names that registry gave
+    # are here, a few shortened ("Microsoft Windows Font Folder" to Fonts, "Recent Places Folder", "Common Places FS
+    # Folder", "Control Panel command object for Start menu and desktop"): an earlier Windows may have called some
+    # of these otherwise (the name is Windows 11's). "Linux" is there when the Windows Subsystem for Linux is.
+    "a8cdff1c-4878-43be-b5fd-f8091c1c60d0": "Documents",
+    "a0953c92-50dc-43bf-be83-3742fed03c9c": "Videos",
+    "1cf1260c-4dd0-4ebb-811f-33c572699fde": "Music",
+    "3add1653-eb32-4cb0-bbd7-dfa0abb5acca": "Pictures",
+    "018d5c66-4533-4307-9b53-224de2ed1fe6": "OneDrive",
+    "7007acc7-3202-11d1-aad2-00805fc1270e": "Network Connections",
+    "992cffa0-f557-101a-88ec-00dd010ccc48": "Network Connections",
+    "2227a280-3aea-1069-a2de-08002b30309d": "Printers",
+    "a8a91a66-3a7d-4424-8d24-04e180695c7a": "Device Center",
+    "d20ea4e1-3957-11d2-a40b-0c5020524153": "Windows Tools",
+    "7b81be6a-ce2b-4676-a29e-eb907a5126c5": "Programs and Features",
+    "4336a54d-038b-4685-ab02-99bb52d3fb8b": "Public Folder",
+    "9343812e-1c37-4a49-a12e-4b2d810d956b": "Search Home",
+    "04731b67-d933-450a-90e6-4acd2e9408fe": "Search Folder",
+    "5399e694-6ce5-4d6c-8fce-1d8870fdcba0": "Control Panel",
+    "f8278c54-a712-415b-b593-b77a2be0dda9": "This Device",
+    "5b934b42-522b-4c34-bbfe-37a3ef7b9c90": "This Device Folder",
+    "8e908fc9-becc-40f6-915b-f4ca0e70d03d": "Network and Sharing Center",
+    "bb06c0e4-d293-4f75-8a90-cb05b6477eee": "System",
+    "60632754-c523-4b62-b45c-4172da012619": "User Accounts",
+    "025a5937-a6be-4686-a844-36fe4bec8b6d": "Power Options",
+    "4026492f-2f69-46b8-b9bf-5654fc07e423": "Windows Defender Firewall",
+    "bd84b380-8ca2-1069-ab1d-08000948f534": "Fonts",
+    "22877a6d-37a1-461a-91b0-dbda5aaebc99": "Recent Places",
+    "4234d49b-0245-4df3-b780-3893943456e1": "Applications",
+    "3080f90d-d7ad-11d9-bd98-0000947b0257": "Show Desktop",
+    "3080f90e-d7ad-11d9-bd98-0000947b0257": "Window Switcher",
+    "2559a1f3-21d7-11d4-bdaf-00c04f60b9f0": "Run...",
+    "323ca680-c24d-4099-b94d-446dd2d7249e": "Favorites",
+    "d34a6ca6-62c2-4c34-8a7c-14709c1ad938": "Common Places",
+    "1f3427c8-5c10-4210-aa03-2ee45287d668": "User Pinned",
+    "bd7a2e7b-21cb-41b2-a086-b309680c6b7e": "CSC Folder",
+    "b2b4a4d1-2754-4140-a2eb-9a76d9d7cdc6": "Linux",
+    "b155bdf8-02f0-451e-9a26-ae317cfd7779": "delegate folder that appears in Computer",
+    "dffacdc5-679f-4156-8947-c5c76bc0b67f": "delegate folder that appears in Users Files Folder",
 }
 FMTID_STORAGE = uuid.UUID("b725f130-47ef-101a-a5f1-02608c9eebac").bytes_le
 # A saved search's results view (signature 0x23A3DFD5): its caption follows this GUID, twelve 0xFF bytes, a zero and

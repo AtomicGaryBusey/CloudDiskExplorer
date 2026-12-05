@@ -677,3 +677,23 @@ def test_the_device_reaches_every_folder_below_it():
     assert [(b.path, b.device) for b in found] == [
         ("LG Q7", "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"),
         ("LG Q7\\DCIM", "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A")]
+
+
+def test_shell_folder_names_are_whole_lower_case_guids_and_name_the_ones_a_registry_gave():
+    """shellitems.SHELL_FOLDERS: a key that is not a lower-case GUID never matches (the lookup is by str(UUID)), so
+    a mistyped one would silently name nothing. A few of the names read from a Windows 11 registry (2026-12-05)."""
+    import re
+    import uuid
+
+    from cdexp import shellitems
+
+    for key, name in shellitems.SHELL_FOLDERS.items():
+        assert re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", key) and str(uuid.UUID(key)) == key, key
+        assert name and name == name.strip()
+    named = shellitems._guid_name
+    assert named(uuid.UUID("018D5C66-4533-4307-9B53-224DE2ED1FE6")) == "OneDrive"
+    assert named(uuid.UUID("a8cdff1c-4878-43be-b5fd-f8091c1c60d0")) == "Documents"
+    assert named(uuid.UUID("7007acc7-3202-11d1-aad2-00805fc1270e")) == "Network Connections"
+    assert named(uuid.UUID("20d04fe0-3aea-1069-a2d8-08002b30309d")) == "My Computer"            # as before
+    unknown = uuid.UUID("ed228fdf-9ea8-4870-83b1-96b02cfe0d52")        # not in that registry: left as its GUID
+    assert named(unknown) == "{ed228fdf-9ea8-4870-83b1-96b02cfe0d52}"
