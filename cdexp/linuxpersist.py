@@ -67,8 +67,12 @@ SHELL_USER = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logo
 COMMON = r"(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat|history)"
 # eval of what one of these programs prints, as the first word inside $(...) or `...`, is the distributions' and the
 # tools' own (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: the OSDFCon 2019 web server)
-EVAL_STOCK = re.compile(r"""\beval\s+["']?(?:\$\(|`)\s*(?:[A-Z_]+=\S+\s+)*(?:/usr/bin/|/bin/)?(?:lesspipe|dircolors|ssh-agent|"""
-                        r"keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|direnv\s+hook|starship\s+init|zoxide\s+init)\b")
+# Whole: eval "$(PROGRAM option words)" with its closing ) and quote, nothing but option words inside (the commit
+# review of 66d66969: a stock name at the start of a longer argument had excused it)
+_SAFE_WORD = r"[^\s;|&$`()<>\"'\\]+"
+EVAL_STOCK = re.compile(r"""\beval\s+(?P<q>["']?)\$\(\s*(?:[A-Z_]+=""" + _SAFE_WORD + r"""\s+)*(?:/usr/bin/|/bin/)?"""
+                        r"(?:lesspipe|dircolors|ssh-agent|keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|"
+                        r"direnv\s+hook|starship\s+init|zoxide\s+init)(?:\s+" + _SAFE_WORD + r")*\s*\)(?P=q)")
 FETCHERS = re.compile(r"\b(?:curl|wget|fetch|nc|ncat|netcat|socat|base64)\b|/dev/tcp/")
 
 
@@ -80,11 +84,11 @@ class _Test:
 
 
 def _eval_line(line: str) -> bool:
-    """eval, except the stock forms; never excused when the line also fetches, connects or decodes."""
+    """eval, except the exact stock forms; never excused when the line also fetches, connects or decodes. The stock
+    forms are taken out whole; any eval left is flagged."""
     if not re.search(r"\beval\b", line):
         return False
-    stock = list(EVAL_STOCK.finditer(line))
-    return not stock or len(stock) < len(re.findall(r"\beval\b", line)) or bool(FETCHERS.search(line))
+    return bool(re.search(r"\beval\b", EVAL_STOCK.sub(" ", line))) or bool(FETCHERS.search(line))
 
 
 def _alias_away(line: str) -> bool:
@@ -93,12 +97,15 @@ def _alias_away(line: str) -> bool:
     m = re.match(rf"^\s*alias\s+(?P<name>{COMMON})=(?P<value>.*)$", line)
     if not m:
         return False
-    value = m.group("value").strip()
+    whole = m.group("value")
+    # shell text anywhere after `alias NAME=`, inside the quotes or outside them (a second definition, a command
+    # after it): the commit review of 66d66969
+    if any(ch in whole for ch in (";", "|", "&", "$(", "`", ">", "<")):
+        return True
+    value = whole.strip()
     if value[:1] in ("'", '"'):
         value = value[1:].rsplit(value[0], 1)[0] if value[0] in value[1:] else value[1:]
     words = value.split()
-    if any(ch in value for ch in (";", "|", "&", "$(", "`", ">", "<")):
-        return True
     first = words[0] if words else ""
     for prefix in ("command", "builtin", "\\"):
         if first == prefix and len(words) > 1:
@@ -106,6 +113,17 @@ def _alias_away(line: str) -> bool:
             words = words[1:]
     first = first.lstrip("\\")
     return first != m.group("name") or any(not w.startswith("-") and "=" not in w for w in words[1:2] if w)
+
+
+def _fetches(line: str) -> str | None:
+    """"run" when a line fetches (curl, wget, fetch) and pipes to a shell, writes a file (-o, -O, >) or runs what it
+    got; "fetch" when it only fetches (a start file seldom does); None when neither. Separate searches, no bounded
+    gap between them (the commit review of 66d66969)."""
+    if not re.search(r"\b(?:curl|wget|fetch)\b", line):
+        return None
+    if re.search(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\s-o\s|\s-O\b|>|\bsource\b|\s\.\s", line):
+        return "run"
+    return "fetch"
 
 
 def _background(line: str) -> bool:
@@ -120,8 +138,7 @@ def _background(line: str) -> bool:
 
 # what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
 SHELL_NOTABLE = [
-    (re.compile(r"\b(?:curl|wget|fetch)\b[^#\n|>]{0,400}(?:\|\s*(?:ba|z|da)?sh\b|-o\s|-O\b|>)"),
-     "downloads something and runs or keeps it"),
+    (_Test(lambda line: _fetches(line) == "run"), "downloads something and runs or keeps it"),
     (re.compile(r"\bbase64\s+(?:-d|--decode)\b|\bxxd\s+-r\b|\bopenssl\s+enc\b"), "decodes a payload"),
     (re.compile(r"\b(?:nc|ncat|netcat|socat)\b|/dev/tcp/|/dev/udp/"), "opens a network connection"),
     (_Test(_eval_line), "runs text as a command (eval)"),
@@ -133,6 +150,8 @@ SHELL_NOTABLE = [
     (_Test(_alias_away), "replaces a common command with an alias"),
     (re.compile(rf"^\s*(?:function\s+{COMMON}\b|{COMMON}\s*\(\s*\))"), "replaces a common command with a function"),
     (_Test(_background), "starts a program in the background"),
+    # last: a line that only fetches is said as such when nothing more particular (eval of it, a pipe to a shell) is
+    (_Test(lambda line: _fetches(line) == "fetch"), "fetches from the network"),
 ]
 PAM_SYSTEM_FOLDERS = ("/lib/security/", "/lib64/security/", "/usr/lib/security/", "/usr/lib64/security/",
                       "/lib/x86_64-linux-gnu/security/", "/usr/lib/x86_64-linux-gnu/security/",
@@ -477,8 +496,9 @@ def _pam(reader: Reader) -> None:
         for number, raw in enumerate((reader.text(target) or "").splitlines(), 1):
             line = raw.split("#", 1)[0].strip()[:MAX_LINE]
             words = line.split()
-            if len(words) < 3 or words[0].lstrip("-") not in ("auth", "account", "password", "session"):
+            if len(words) < 3 or words[0].lstrip("-").lower() not in ("auth", "account", "password", "session"):
                 continue
+            words[0] = words[0].lower()      # PAM reads the type in any case (the commit review of 66d66969)
             if words[1].startswith("["):         # [key=value ...], which can span words
                 closing = next((k for k in range(1, len(words)) if words[k].endswith("]")), None)
                 if closing is None or closing + 1 >= len(words):
