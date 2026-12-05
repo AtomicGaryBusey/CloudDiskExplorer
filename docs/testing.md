@@ -110,6 +110,13 @@ password in `PGPASSWORD` for the pytest process only; `pg_ctl stop -m fast` and 
 Python script, send `pg_ctl start`'s output to a file or `DEVNULL`: with it captured through a pipe, `pg_ctl` never
 returns on Windows, because the server inherits the pipe's handles.
 
+On Windows ARM64 the server can be the official `postgres:17` image in Docker, which has an arm64 build, published on
+`127.0.0.1` only, with the administrator's password given as a file (`POSTGRES_PASSWORD_FILE`) and
+`--auth-host=scram-sha-256`; the client needs a libpq built for ARM64 (docs/platforms.md, "The `[postgres]` extra on
+Windows on Arm"). With both, `tests/test_hashset_pg.py` passed 6 of 6 there (2026-12-04, at 4c4a164a), its first run
+on that platform. The client's password is best left to libpq's own password file (`%APPDATA%\postgresql\pgpass.conf`
+on Windows, `~/.pgpass` elsewhere), in a folder private to the user, so that no URL or environment variable holds it.
+
 `tests/test_dmg.py` is skipped as a whole when `libfshfs-python` or `dissect.apfs` is missing (without `lzfse`, LZFSE is decoded in Python and three tests that need the package itself skip)
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
 `make-optical.sh`) or in Docker; they are committed, so the tests themselves run anywhere.

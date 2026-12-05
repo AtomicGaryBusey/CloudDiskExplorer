@@ -2838,6 +2838,24 @@ table; `--replace` drops an existing one first. As with NIST's SQLite, where eve
 are not looked up when SHA-256 is. Needs `pip install "CloudDiskExplorer[postgres]"` (psycopg). A million rows of
 NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms. The whole set, 94 million rows, imports in 4 minutes as 32,588,475 hashes (NIST's own count of its distinct SHA-256 values), 5.7 GB with its index, and 2,000 hashes are looked up in about 30 ms.
 
+**NIST's whole modern set, as one shared table.** Measured on the Windows 11 ARM64 laptop (2026-12-04, cdexp
+`stable-20261204b`, PostgreSQL 17 in Docker on the same machine):
+
+| | |
+|---|---|
+| The set | NSRL RDS 2026.03.1, Modern Minimal: the latest full release (later ones publish changes only), from [NIST's current RDS page](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl/nsrl-download/current-rds) |
+| What NIST publishes | a zip of 18.8 GB holding one SQLite database of 181.8 GB (it compresses about ten to one) |
+| Checking it | the zip's SHA-1 against the `.zip.sha` NIST publishes beside it; the database's SHA-256 against the zip's own `signatures.txt` |
+| Room needed | about 220 GB free: the zip, the database unzipped (`hashsets import` reads it from disk, not from inside the zip) and the table. The database can be deleted after the import |
+| Its size | 432,866,777 files listed, 72,015,285 different SHA-256 values |
+| The import | `cdexp hashsets import --known-good nsrl-modern RDS_2026.03.1_modern_minimal.db "postgresql://USER@127.0.0.1:PORT/DB#nsrl_modern"`: 39.5 minutes (about 1.9 million rows a minute), 44 MiB of memory at most, 72,015,285 rows |
+| The table | 9.3 GB and a 4.1 GB index on `sha256`: 13 GB |
+| A lookup | under 1 ms by SHA-256. The only index is on `sha256`; a set used by MD5 or SHA-1 alone at this size would want its own |
+| In use | a volume's 1,132 files checked against the 72 million hashes in 0.9 s: 1,112 known-good, 20 not in the set (the volume's own metadata files) |
+
+These are one machine's figures, relayed by the session that ran them; the download took 17 minutes there and the
+unzip 6. Docker's data disk grows by the table's size and does not shrink by itself.
+
 A long-lived deployment is best given two roles: one that owns the tables and imports, and one that can only read them, which `hashsets add` registers for lookups. A known-good set someone can write to could be used to set malware aside. For example, in PostgreSQL: `CREATE ROLE cdexp_writer LOGIN ...; CREATE ROLE cdexp_reader LOGIN ...; CREATE DATABASE hashsets OWNER cdexp_writer;` then, in it, `REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO cdexp_reader; ALTER DEFAULT PRIVILEGES FOR ROLE cdexp_writer IN SCHEMA public GRANT SELECT ON TABLES TO cdexp_reader;`. Import as the writer, then register the table again with the reader's URL.
 With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
 

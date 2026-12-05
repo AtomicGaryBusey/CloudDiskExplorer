@@ -48,6 +48,9 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- Docs: Postgres hash sets on Windows ARM64 (an ARM64 libpq has to be built: docs/platforms.md), NIST's NSRL Modern
+  Minimal set as one shared table with measured sizes and times (the user guide, `hashset`), and NIST's NSRL credited
+  in the README.
 - `ps-history`: PowerShell's command history (PSReadLine), one row per command, with the program it would start
   and that program's Prefetch run times beside it as candidates (the history records no times).
 - The GUI API's `export` takes `output_identity` (feature `export-output-identity`): the output folder must exist

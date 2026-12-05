@@ -1016,6 +1016,11 @@ published, thanks to the people who build, curate and share it. Thank you.
   reference images and evidence packets for the forensics community, publishes its catalogue through an open API,
   and hosts many of the images itself ([cfreds-archive.nist.gov](https://cfreds-archive.nist.gov)). The catalogue
   records we used were entered by **Divya Koya** and **Curtis Mutter**.
+- **NIST's [National Software Reference Library](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl)
+  (NSRL)**, whose Reference Data Set (RDS) of known software's file hashes is what `hashset` sets aside as
+  known-good. cdexp reads NIST's RDS version 3 databases in place and imports them into PostgreSQL; it was checked
+  against the RDS 2026.03.1 iOS and Modern Minimal sets, each verified against the hashes NIST publishes with it.
+  The sets are NIST's and are not distributed with cdexp.
 - **[Digital Corpora](https://digitalcorpora.org)**, founded by **Simson Garfinkel**, and the **Naval Postgraduate
   School (NPS)**, whose realistic scenarios and drive images (hosted by Digital Corpora) are most of the images
   below. As Digital Corpora asks of those who use its data, we cite: Simson Garfinkel, Paul Farrell, Vassil Roussev
