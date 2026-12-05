@@ -571,6 +571,10 @@ merged. The other 29 are open; no commit since they were filed is linked to them
     `stable-20261204c`): run by the owner on macOS and on Linux ARM64, 2026-12-04, both PASS at both pauses and
     reviewed; Windows x64 cleared and under way, Windows ARM64 after it. The findings stay open until the reviewers
     close them.
+- **The documentation site (2026-12-05; docs/design/docs-site-plan.md, the owner's spec beside it).** The owner's
+  decisions: built locally only for now, user-facing pages only, built in the local runs and a hand-started
+  workflow, no Python or REST reference. Next: phase 1, the local Docusaurus site built from the pages where they
+  are. Hosting (Azure Static Web Apps) and release integration wait for the owner's word.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Next: the macOS `.pkg` (needs the owner's Developer ID Installer certificate; signing only while the owner
