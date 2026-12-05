@@ -547,7 +547,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   - live handler threads can briefly exceed the connection cap while evicted ones leave: measure sustained churn;
   - a session's pages left by a killed process: done 2026-12-05 (each session holds `session.lock`; the next
     process removes the pages of folders whose lock nobody holds). Not done: folders left by builds before it,
-    which have no lock (an age rule would risk a live old build's session); not yet run on Windows.
+    which have no lock (an age rule would risk a live old build's session). Passed on Windows ARM64.
 - **An export tied to the folder a caller checked (2026-12-04; the review's H2/H3).** In `stable-20261204c`
   (17a5eb9a): `outdir.py` (POSIX), `winat.py` (Windows, ported from the MCP server), the GUI API's `output_identity`,
   the manifest's place-in-the-folder `output`, the case report reading it. Run on macOS (APFS), Linux ARM64 (ext4)
