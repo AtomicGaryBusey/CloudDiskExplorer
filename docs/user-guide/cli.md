@@ -2608,8 +2608,11 @@ may log in without a password, in the same columns:
 - **shell start line**: a line of one of them that starts something a start file seldom needs to: a download run or
   kept, a decoded payload, a network connection (`nc`, `/dev/tcp`), `eval`, `LD_PRELOAD`, `PROMPT_COMMAND`, a
   `trap`, a common command (`sudo`, `ssh`, `ls`, `ps` ...) replaced by an alias or function, or a program put in the
-  background. `note` says which. These are patterns, so they flag lines to read and prove nothing; the file's other
-  lines are not listed (read the file).
+  background, or quotes that do not close on the line. `note` says which. These are patterns, so they flag lines
+  to read and prove nothing: shell is a large language, and a determined writer can say the same thing in a form no
+  pattern here knows. The file's other lines are not listed: read the file. `eval` is passed over only in an exact
+  list of stock lines (Debian's and Ubuntu's `lesspipe` and `dircolors`, `ssh-agent`, `brew shellenv`, `pyenv` and
+  `rbenv init`, the `direnv`, `starship` and `zoxide` hooks), each a whole command.
 - **PAM line**: a line of `/etc/pam.d/*` that runs a program (`pam_exec`, `pam_script`), loads a module by its full
   path from outside the system's module folders, or puts `pam_permit` in an `auth` stack (the step passes whatever is
   typed).

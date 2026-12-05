@@ -63,10 +63,7 @@ NOT_READ = ("not read here: udev rules, kernel modules (/etc/modules), setuid fi
 SHELL_SYSTEM = ("/etc/profile", "/etc/bash.bashrc", "/etc/bashrc", "/etc/environment", "/etc/zshrc", "/etc/zsh/zshrc",
                 "/etc/zprofile")
 SHELL_USER = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".zshrc", ".zprofile")
-# what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
 COMMON = r"(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat|history)"
-# eval of what one of these programs prints, as the first word inside $(...) or `...`, is the distributions' and the
-# tools' own (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: the OSDFCon 2019 web server)
 # The exact stock forms, each a whole command: eval of one of these, nothing else in the substitution, and nothing after
 # it but the end of the line, a comment or the next command (;, &&, ||). An explicit list, not a pattern of "safe"
 # words (the commit reviews of 66d66969, 03945ffd and 7e222a36: a stock name at the start, an environment prefix such
@@ -81,7 +78,7 @@ _STOCK_SUBSTITUTIONS = (
     r"(?:direnv\s+hook|starship\s+init|zoxide\s+init)\s+(?:bash|zsh)",
 )
 EVAL_STOCK = re.compile(r"""\beval\s+(?:(?P<q>["']?)\$\(\s*(?:""" + "|".join(_STOCK_SUBSTITUTIONS) + r""")\s*\)(?P=q)"""
-                        r"""|`\s*(?:""" + "|".join(_STOCK_SUBSTITUTIONS) + r""")\s*`)(?=\s*(?:$|;|&&|\|\||#))""")
+                        r"""|`\s*(?:""" + "|".join(_STOCK_SUBSTITUTIONS) + r""")\s*`)(?=\s*(?:$|;|&&|\|\|)|\s+#)""")
 FETCHERS = re.compile(r"\b(?:curl|wget|fetch|nc|ncat|netcat|socat|base64)\b|/dev/tcp/")
 
 
@@ -121,8 +118,15 @@ def _alias_away(line: str) -> bool:
             first = words[1]
             words = words[1:]
     first = first.lstrip("\\")
-    # every word after the command an option word (the commit review of 03945ffd: only the second was looked at)
-    return first != m.group("name") or any(not w.startswith("-") for w in words[1:])
+    # every word after the command an option word (the commit review of 03945ffd: only the second was looked at);
+    # no option carrying a value but ls's colour and layout ones, and no options at all on ssh, sudo or su, whose
+    # options can run a program (ProxyCommand, -A) (the commit review of 9912eae1)
+    if first != m.group("name") or any(not w.startswith("-") for w in words[1:]):
+        return True
+    if m.group("name") in ("ssh", "sudo", "su") and len(words) > 1:
+        return True
+    return any("=" in w and not re.fullmatch(r"--(?:color|colour)=(?:auto|always|never|tty)|--group-directories-first"
+                                             r"|--time-style=\S+|--indicator-style=\S+", w) for w in words[1:])
 
 
 def _fetches(line: str) -> str | None:
@@ -136,20 +140,51 @@ def _fetches(line: str) -> str | None:
     return "fetch"
 
 
-def _background(line: str) -> bool:
-    """A command put in the background: a lone & token anywhere on the line (not &&, &> or >&), found by the
-    shell's own word rules (shlex: quotes and comments as a shell reads them; the commit review of 03945ffd)."""
-    import shlex
+def _scan(line: str) -> tuple[bool, bool]:
+    """(quotes left open at the end of the line, a lone & outside quotes), read as bash reads a line: '...' quotes
+    everything; "..." quotes all but a backslash's next character; outside quotes a backslash escapes the next
+    character, and a # that starts a word begins a comment. A lone & is not part of &&, |&, &> or >&. A small scanner
+    of its own: shlex read a quoted # as a comment in one mode and PS1='# ' as unclosed in the other (the commit
+    reviews of 7e222a36 and 9912eae1, and the OSDFCon web server's stock files)."""
+    state, prev, background = None, " ", False
+    text = line[:MAX_LINE]
+    n = 0
+    while n < len(text):
+        ch = text[n]
+        if state == "'":
+            if ch == "'":
+                state = None
+        elif state == '"':
+            if ch == "\\":
+                n += 1
+            elif ch == '"':
+                state = None
+        else:
+            if ch == "\\":
+                n += 1
+            elif ch in ("'", '"'):
+                state = ch
+            elif ch == "#" and (prev.isspace() or prev in ";&|()"):
+                break
+            elif ch == "&":
+                before = text[n - 1] if n else ""
+                after = text[n + 1] if n + 1 < len(text) else ""
+                if before not in ("&", "|", ">") and after not in ("&", ">"):
+                    background = True
+        prev = ch
+        n += 1
+    return state is not None, background
 
-    if "&" not in line:
-        return False
-    try:
-        lexer = shlex.shlex(line[:MAX_LINE], posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:              # an unclosed quote: a shell would not run it as written; said, not guessed
-        return "&" in line.split("#", 1)[0] and not re.fullmatch(r"[^&]*&&[^&]*", line)
-    return "&" in tokens
+
+def _background(line: str) -> bool:
+    """A command put in the background: a lone & outside quotes (_scan)."""
+    return "&" in line and _scan(line)[1]
+
+
+def _unclosed(line: str) -> bool:
+    """A line whose quotes do not close: it goes on from, or into, another line, so what it does cannot be read from
+    it alone (the commit review of 9912eae1). Said, so it is read, never taken as quiet."""
+    return ("'" in line or '"' in line) and _scan(line)[0]
 
 
 # what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
@@ -166,6 +201,7 @@ SHELL_NOTABLE = [
     (_Test(_alias_away), "replaces a common command with an alias"),
     (re.compile(rf"^\s*(?:function\s+{COMMON}\b|{COMMON}\s*\(\s*\))"), "replaces a common command with a function"),
     (_Test(_background), "starts a program in the background"),
+    (_Test(_unclosed), "has quotes that do not close on this line (it goes on from or into another): read it whole"),
     # last: a line that only fetches is said as such when nothing more particular (eval of it, a pipe to a shell) is
     (_Test(lambda line: _fetches(line) == "fetch"), "fetches from the network"),
 ]

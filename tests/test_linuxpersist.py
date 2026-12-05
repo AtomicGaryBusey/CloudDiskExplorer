@@ -379,3 +379,21 @@ def test_the_fourth_reviews_eval_cases():
                   "eval `ssh-agent -s`", 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval "$(pyenv init -)"',
                   'eval "$(starship init bash)"  # prompt'):
         assert said(stock) == [], stock
+
+
+def test_the_fifth_reviews_cases():
+    """The commit reviews of 7e222a36 and 9912eae1: a # inside a word was read as a comment; & joined to ) or ; was
+    missed; a line whose quotes go on to another line was read as quiet; an alias option carrying a value (ls
+    --hide=, ssh -o ProxyCommand=) passed; and a # straight after a stock eval excused what followed."""
+    def said(line):
+        return [meaning for test, meaning in linuxpersist.SHELL_NOTABLE if test.search(line)]
+
+    for bad, meaning in (("a#b &", "starts a program"), ("(beacon &)", "starts a program"),
+                         ("beacon &;", "starts a program"), ('echo "start of', "has quotes that do not close"),
+                         ("alias ls='ls --hide=x'", "replaces a common command"),
+                         ("alias ssh='ssh -o ProxyCommand=x'", "replaces a common command"),
+                         ("alias ssh='ssh -A'", "replaces a common command"),          # no value, still an option
+                         ('eval "$(lesspipe)"#x', "runs text as a command")):
+        assert said(bad) and said(bad)[0].startswith(meaning), bad
+    for quiet in ("cmd # comment &", "cmd |& tee x", "alias ls='ls --color=auto'", 'eval "$(lesspipe)"  # ok'):
+        assert said(quiet) == [], quiet
