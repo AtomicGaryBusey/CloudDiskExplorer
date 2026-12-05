@@ -54,6 +54,8 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- GUI: the folder list for a case folder leaves out Windows' hidden system folders (`$Recycle.Bin`, `System Volume
+  Information`) and junctions.
 - `shellbags`, `lnk`, `jumplists` and the other shell-item readers name 35 more shell folders (OneDrive, This PC's
   Documents, Music, Pictures and Videos, Control Panel pages, Network Connections and others) where they showed a
   bare `{GUID}`. Each name is the one a Windows 11 registry gives the GUID (a few shortened), none taken from memory.

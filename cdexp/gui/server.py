@@ -1229,6 +1229,8 @@ class App:
         their contents. With no path, the examiner's home folder."""
         from .. import case
 
+        from ..winpath import offered as winpath_offered
+
         home = cli.home_dir() or Path.home()
         folder = self._case_folder(query["path"]) if query.get("path") else Path(home)
         try:
@@ -1237,7 +1239,7 @@ class App:
             with os.scandir(folder) as found:
                 for entry in found:
                     try:
-                        if entry.is_dir() and not entry.name.startswith("."):
+                        if entry.is_dir() and not entry.name.startswith(".") and winpath_offered(entry):
                             names.append(entry.name)
                     except OSError:
                         continue

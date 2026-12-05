@@ -37,6 +37,22 @@ def roots(windows: bool | None = None, isdir=os.path.isdir) -> list[str]:
     return [f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if isdir(f"{letter}:\\")]
 
 
+HIDDEN_AND_SYSTEM = 0x2 | 0x4       # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+
+
+def offered(entry) -> bool:
+    """Whether a folder list offers this os.DirEntry: not Windows' own hidden system folders ($Recycle.Bin, System
+    Volume Information, Recovery) nor a junction ("Documents and Settings", which cannot be listed). Elsewhere there
+    are no such attributes and every entry is offered. An entry that cannot be asked is offered: the list names
+    what is there."""
+    try:
+        attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+        junction = getattr(entry, "is_junction", lambda: False)()
+    except OSError:
+        return True
+    return not junction and attributes & HIDDEN_AND_SYSTEM != HIDDEN_AND_SYSTEM
+
+
 def io_path(path) -> Path:
     """The path to open, make or remove `path` by: on Windows, a long one in its extended form (_extended); anywhere
     else, and for a short one, `path` itself. What is shown and recorded (the manifest's `output`) stays `path`."""

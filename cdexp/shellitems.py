@@ -258,7 +258,7 @@ SHELL_FOLDERS = {
     "4336a54d-038b-4685-ab02-99bb52d3fb8b": "Public Folder",
     "9343812e-1c37-4a49-a12e-4b2d810d956b": "Search Home",
     "04731b67-d933-450a-90e6-4acd2e9408fe": "Search Folder",
-    "5399e694-6ce5-4d6c-8fce-1d8870fdcba0": "Control Panel",
+    "5399e694-6ce5-4d6c-8fce-1d8870fdcba0": "Control Panel (Start menu entry)",    # not the folder: 26ee0668, 21ec2020
     "f8278c54-a712-415b-b593-b77a2be0dda9": "This Device",
     "5b934b42-522b-4c34-bbfe-37a3ef7b9c90": "This Device Folder",
     "8e908fc9-becc-40f6-915b-f4ca0e70d03d": "Network and Sharing Center",

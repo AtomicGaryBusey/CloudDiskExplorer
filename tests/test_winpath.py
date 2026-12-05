@@ -78,3 +78,25 @@ def test_roots_are_the_drives_that_are_there_on_windows_and_the_one_root_elsewhe
     assert winpath.roots(windows=True, isdir=lambda path: False) == []
     assert winpath.roots(windows=False) == ["/"]
     assert winpath.roots() and all(os.path.isdir(top) for top in winpath.roots())     # this machine's own
+
+
+def test_a_folder_list_leaves_out_windows_hidden_system_folders_and_junctions():
+    """winpath.offered: $Recycle.Bin and System Volume Information (hidden and system) and junctions are not
+    offered as case folders; a folder that is only hidden, or only system, is; so is one that cannot be asked."""
+    from types import SimpleNamespace
+
+    from cdexp import winpath
+
+    def entry(attributes=None, junction=False, fails=False):
+        def stat(follow_symlinks=True):
+            if fails:
+                raise PermissionError(13, "denied")
+            return SimpleNamespace() if attributes is None else SimpleNamespace(st_file_attributes=attributes)
+        return SimpleNamespace(stat=stat, is_junction=lambda: junction)
+
+    assert winpath.offered(entry())                              # no such attributes (macOS, Linux)
+    assert winpath.offered(entry(0x10))                          # a plain folder
+    assert winpath.offered(entry(0x10 | 0x2)) and winpath.offered(entry(0x10 | 0x4))
+    assert not winpath.offered(entry(0x10 | 0x2 | 0x4))          # hidden and system
+    assert not winpath.offered(entry(0x10 | 0x400, junction=True))
+    assert winpath.offered(entry(fails=True))

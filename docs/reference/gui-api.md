@@ -377,7 +377,7 @@ these requests is recorded a second time as a `gui` line.
 | `POST /api/case/authority` | `{"text"}` (empty for none) | `200`, `GET /api/case`'s answer. `409 no_case` |
 | `GET /api/case/verify` | `dir` (default: the open case) | `200 {"record", "lines", "last_hash", "problems"}`. `404 no_record`, `409 no_case` with neither |
 | `GET /api/case/report` | `dir`, `format` (`md`, the default, or `json`) | `200 {"format", "verifies", "body", "name"}`: the draft as text, for the client to save. Nothing is written by the server |
-| `GET /api/folders` | `path` (default: the home folder) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: the names of the folders in one folder of the computer the server runs on (not files, not names starting with a dot; at most 2,000, `cut` when there are more), `parent` null at a root, `roots` the drives on Windows, and whether an examination record is in it. `404 no_folder`, `403 no_access`, `400 bad_case` |
+| `GET /api/folders` | `path` (default: the home folder) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: the names of the folders in one folder of the computer the server runs on (not files, not names starting with a dot, and on Windows not hidden system folders or junctions; at most 2,000, `cut` when there are more), `parent` null at a root, `roots` the drives on Windows, and whether an examination record is in it. `404 no_folder`, `403 no_access`, `400 bad_case` |
 
 ### POST /api/case/note, POST /api/disks/{disk}/volumes/{label}/bookmark, GET /api/case/notes
 
