@@ -3692,7 +3692,9 @@ sender address. A note lists the stores read that hold no message (`summary.empt
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
 `.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
 `.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
-counted in `summary.stores_not_read` and said in the first note.
+counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
+messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
+time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.
 
 Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
 first note and `summary.missing_readers` say so. libpff is native code, so it runs in a

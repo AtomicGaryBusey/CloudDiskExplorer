@@ -6750,6 +6750,9 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
                 + (f"; {', '.join(filled)} filled from that item, not from the store" if filled else ""))
 
 
+MAX_STORES_SUMMARISED = 500       # stores the mail summary lists one by one
+
+
 def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
     folders (dbx.py), and mbox files such as
@@ -6785,6 +6788,7 @@ def run_mail(session, opts, log) -> Result:
 
     def rows(result):
         messages = 0
+        per_store: list[dict] = []  # the summary's stores: one line each (the MCP server's round r1205, item 9)
         outlook: dict = {}          # subject (casefolded) -> [(submitted, delivered)] of every Outlook message listed
         for (path, deleted), row in sorted(found.items()):
             bodies = bool(getattr(opts, "bodies", False))
@@ -6828,6 +6832,16 @@ def run_mail(session, opts, log) -> Result:
             owner, basis = _store_owner(items, path) if items else (None, None)
             if owner:
                 owners.append(f"{cli._printable(path)}: {cli._printable(owner)}, from {basis}")
+            if len(per_store) < MAX_STORES_SUMMARISED:
+                times = [t for m in items for t in (m.get("delivered") or m.get("submitted"),)
+                         if isinstance(t, int)]
+                per_store.append({
+                    "store": path, "deleted": bool(deleted), "messages": len(items),
+                    "folders": len({m.get("folder") for m in items}),
+                    "orphans": sum(1 for m in items if m.get("orphan")),
+                    "news": sum(1 for m in items if m.get("newsgroups")),
+                    "first": _ns_text(min(times)) if times else None, "last": _ns_text(max(times)) if times else None,
+                    "owner": owner})
             for m in items:
                 messages += 1
                 if is_outlook:
@@ -6870,7 +6884,9 @@ def run_mail(session, opts, log) -> Result:
                        else address == owner,
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
-                              stores_not_read=len(not_read), empty_stores=len(empty))
+                              stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store)
+        if len(found) > MAX_STORES_SUMMARISED:
+            result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
         unread_clients = {}
         if not opts.path:           # the whole volume searched: say what other mail programs left, which is not read
             for what, patterns in UNREAD_MAIL:

@@ -66,6 +66,10 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     assert [(r["store"].rsplit("/", 1)[1], r["folder"], r["user"]) for r in found] == [
         ("Inbox", "pop3.live.com/Inbox", "Coral")] * 2
     assert found[1]["orphan"] and found[1]["note"].startswith("deleted") and result.summary["stores"] == 2
+    # one line per store read (the MCP server's round r1205, item 9): its count, folders, deleted rows, dates
+    (inbox,) = [s for s in result.summary["per_store"] if s["store"].endswith("/Inbox")]
+    assert inbox["messages"] == 2 and inbox["folders"] == 1 and inbox["orphans"] == 1 and inbox["deleted"] is False
+    assert set(inbox) == {"store", "deleted", "messages", "folders", "orphans", "news", "first", "last", "owner"}
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
 
