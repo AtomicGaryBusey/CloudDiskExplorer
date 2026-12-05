@@ -1249,9 +1249,9 @@ class App:
             raise ApiError(403, f"{folder} cannot be listed: {exc.strerror or exc}", "no_access") from None
         names.sort(key=str.lower)
         parent = folder.parent
-        roots = [f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{letter}:\\")] \
-            if sys.platform == "win32" else ["/"]      # a drive's top has no parent: the other drives are named here
-        return {"path": str(folder), "parent": None if parent == folder else str(parent), "roots": roots,
+        from ..winpath import roots
+
+        return {"path": str(folder), "parent": None if parent == folder else str(parent), "roots": roots(),
                 "home": str(home),
                 "folders": names[:self.MAX_FOLDERS], "cut": len(names) > self.MAX_FOLDERS,
                 "has_record": (folder / case.RECORD).is_file()}

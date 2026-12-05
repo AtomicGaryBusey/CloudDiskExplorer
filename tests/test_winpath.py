@@ -65,3 +65,16 @@ def test_a_program_is_matched_whatever_the_case_of_its_name(tmp_path, monkeypatc
     found = winpath.program("PROG", environ={"PATH": str(tmp_path), "PATHEXT": ".COM;.EXE"}, windows=True)
     assert found == os.path.abspath(tmp_path / "Prog.exe")
     assert winpath.program("other", environ={"PATH": str(tmp_path), "PATHEXT": ".EXE"}, windows=True) is None
+
+
+def test_roots_are_the_drives_that_are_there_on_windows_and_the_one_root_elsewhere():
+    """winpath.roots: what a folder list offers above a drive's top (the GUI's case-folder list)."""
+    import os
+
+    from cdexp import winpath
+
+    there = {"C:\\", "R:\\"}
+    assert winpath.roots(windows=True, isdir=lambda path: path in there) == ["C:\\", "R:\\"]
+    assert winpath.roots(windows=True, isdir=lambda path: False) == []
+    assert winpath.roots(windows=False) == ["/"]
+    assert winpath.roots() and all(os.path.isdir(top) for top in winpath.roots())     # this machine's own

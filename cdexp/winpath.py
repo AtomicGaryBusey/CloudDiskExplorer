@@ -3,6 +3,7 @@
 index, the GUI's state and the hash sets can use it without importing the file readers."""
 
 import os
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -25,6 +26,15 @@ def _extended(path: str, abspath=os.path.abspath, limit: int = LONG_PATH) -> str
     if path.startswith("\\\\"):
         return "\\\\?\\UNC\\" + path[2:]
     return "\\\\?\\" + path
+
+
+def roots(windows: bool | None = None, isdir=os.path.isdir) -> list[str]:
+    """The tops of this computer's file trees: "/" alone, or on Windows each drive letter that is there now. A
+    drive's top has no parent folder, so a folder list (the GUI's, for a case folder) offers the other drives by
+    name. `windows` and `isdir` are for the tests."""
+    if not (sys.platform == "win32" if windows is None else windows):
+        return ["/"]
+    return [f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if isdir(f"{letter}:\\")]
 
 
 def io_path(path) -> Path:
