@@ -2857,7 +2857,25 @@ These are one machine's figures, relayed by the session that ran them; the downl
 unzip 6. Docker's data disk grows by about one and a half times the table's size (19 GB there for the 13 GB table:
 the import's write-ahead log and the index build add about half again), and does not shrink by itself.
 
-A long-lived deployment is best given two roles: one that owns the tables and imports, and one that can only read them, which `hashsets add` registers for lookups. A known-good set someone can write to could be used to set malware aside. For example, in PostgreSQL: `CREATE ROLE cdexp_writer LOGIN ...; CREATE ROLE cdexp_reader LOGIN ...; CREATE DATABASE hashsets OWNER cdexp_writer;` then, in it, `REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO cdexp_reader; ALTER DEFAULT PRIVILEGES FOR ROLE cdexp_writer IN SCHEMA public GRANT SELECT ON TABLES TO cdexp_reader;`. Import as the writer, then register the table again with the reader's URL.
+A long-lived deployment is best given two roles: one that owns the tables and imports, and one that can only read them, which `hashsets add` registers for lookups. A known-good set someone can write to could be used to set malware aside. For example, in PostgreSQL: `CREATE ROLE cdexp_writer LOGIN ...; CREATE ROLE cdexp_reader LOGIN ...; CREATE DATABASE hashsets OWNER cdexp_writer;` then, in it, `REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO cdexp_reader; ALTER DEFAULT PRIVILEGES FOR ROLE cdexp_writer IN SCHEMA public GRANT SELECT ON TABLES TO cdexp_reader;`. Import as the writer, then register the table again with the reader's URL. The registration is what the commands, the GUI and
+the MCP server all look a set up by, so it sets the lookup role for all three. Done this way with NIST's modern set
+on the Windows ARM64 laptop (2026-12-04): as the reader a lookup works, and DELETE, INSERT, CREATE TABLE, DROP and
+TRUNCATE are each refused. **What it does not do:** a program with a shell as the examiner's own account can read
+that account's PostgreSQL password file and connect as the writer. The read-only role protects the set from what
+goes through cdexp, the GUI and the MCP server; it is no defence against the account itself.
+
+**Other sets an examiner might register.** cdexp names no set but NSRL; it reads formats, so any of these can be
+used. None has been loaded or checked by this project, and each publisher's terms and current size should be read at
+its source before a download:
+
+| Set | Kind | Format, and what cdexp needs |
+|---|---|---|
+| NSRL's other RDS sets (Android, iOS, Legacy, the full Modern), NIST | known-good | RDS v3 SQLite: read in place or imported as it is |
+| MalwareBazaar's hash exports, abuse.ch | known-bad | plain lists of SHA-256 (also MD5, SHA-1) with `#` comments: as they are |
+| VirusShare's hash lists | known-bad | plain lists of MD5 only, in many files: as they are; the whole corpus is more than a text set holds in memory, so it would be imported |
+| LOLDrivers (vulnerable and malicious Windows drivers) | known-bad | its own JSON and CSV: the SHA-256 column has to be taken out as a list first |
+| CIRCL hashlookup | known-good | an online lookup and a Bloom filter, neither of which cdexp reads; a filter also answers "probably", which is not a match |
+| Sets kept for law enforcement (Project VIC, CAID and the like) | known-bad | an examiner entitled to them can register them once converted to a list; this project does not hold, request or test with them |
 With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
 
 | Option | Meaning |
