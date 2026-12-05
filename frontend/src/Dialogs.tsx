@@ -29,6 +29,15 @@ import {
 } from "./api";
 import { formatBytes, printable, stampedFolder } from "./format";
 
+/** Says to the browser's and the common password managers' form detection (1Password, LastPass, Bitwarden,
+ *  Dashlane) that a field is not part of a login: nothing here is a credential of a site to save or fill. */
+export const NOT_A_LOGIN = {
+  "data-1p-ignore": "true",
+  "data-lpignore": "true",
+  "data-bwignore": "true",
+  "data-form-type": "other",
+} as const;
+
 export function AddDiskDialog({
   open,
   onClose,
@@ -84,7 +93,7 @@ export function AddDiskDialog({
                 the parts it needs, using HTTP range requests for a URL, and never writes to the disk.
               </span>
               <Field label="Display name" required hint="A short name, e.g. web01-os">
-                <Input value={name} onChange={(_, d) => setName(d.value)} autoFocus maxLength={100} />
+                <Input value={name} onChange={(_, d) => setName(d.value)} autoFocus maxLength={100} autoComplete="off" {...NOT_A_LOGIN} />
               </Field>
               <Field
                 label="SAS URL or path"
@@ -92,7 +101,11 @@ export function AddDiskDialog({
                 hint="Paste the URL, or enter @/path/to/file.sas (on Windows @C:\path\to\file.sas) to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... For disks that together hold one volume, name each (saved names, URLs or paths): md:A+B for Linux RAID or a hardware RAID's DDF disks, ldm:A+B[#VOLUME] for Windows dynamic disks, vg:A+B for an LVM volume group, spaces:A+B[#SPACE] for Storage Spaces. The URL is stored readable only by you (mode 0600; on Windows an access list for you, SYSTEM and Administrators) and is never shown again."
               >
                 <Input
-                  type={showUrl ? "text" : "password"}
+                  // Never type="password": after a text field it makes the box a login form to the browser and to
+                  // password managers, which then offer to save "credentials" on every disk added. Masked in CSS.
+                  type="text"
+                  className={showUrl ? undefined : "masked"}
+                  {...NOT_A_LOGIN}
                   contentAfter={
                     // Masked by default (a SAS URL is a secret); shown on request, e.g. to check a typed path.
                     <Button

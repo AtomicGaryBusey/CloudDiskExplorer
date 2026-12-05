@@ -260,7 +260,7 @@ export function FolderView(props: Props) {
           <MenuItem
             icon={<Bookmark16Regular />}
             disabled={!props.onBookmark}
-            title={props.onBookmark ? undefined : "Open a case first (cdexp case open DIR, in a terminal)"}
+            title={props.onBookmark ? undefined : "Open a case first: the title bar's No case open button"}
             // after the menu has closed: a dialog mounted while it is open is left aria-hidden by its modalizer
             onClick={() => window.setTimeout(() => props.onBookmark?.(one), 0)}
           >

@@ -469,6 +469,25 @@ export type CaseStatus =
   | { open: false }
   | { open: true; name: string | null; authority: string | null; record: string };
 
+/** A record's check (GET /api/case/verify; POST /api/case/close returns it too). */
+export interface CaseCheck {
+  record: string;
+  lines: number;
+  last_hash: string | null;
+  problems: string[];
+}
+
+/** GET /api/folders: the folders inside one folder of this computer, for choosing a case folder. */
+export interface FolderList {
+  path: string;
+  parent: string | null;
+  roots: string[];
+  home: string;
+  folders: string[];
+  cut: boolean;
+  has_record: boolean;
+}
+
 /** A note or bookmark line of the open case's record (feature case-notes): `cdexp case note` / `case bookmark`. */
 export interface CaseNoteLine {
   seq: number;
@@ -551,6 +570,15 @@ const volBase = (disk: string, volume: string) => `/api/disks/${enc(disk)}/volum
 export const api = {
   info: async () => (await call<ServerInfo>("GET", "/api/info")).data,
   caseStatus: async () => (await call<CaseStatus>("GET", "/api/case")).data,
+  caseOpen: async (dir: string, name: string | null, authority: string | null) =>
+    (await call<CaseStatus & { reopened: boolean }>("POST", "/api/case/open", { dir, name, authority })).data,
+  caseClose: async () => (await call<CaseCheck>("POST", "/api/case/close", {})).data,
+  caseAuthority: async (text: string) => (await call<CaseStatus>("POST", "/api/case/authority", { text })).data,
+  caseVerify: async () => (await call<CaseCheck>("GET", "/api/case/verify")).data,
+  caseReport: async (format: "md" | "json") =>
+    (await call<{ format: string; verifies: boolean; body: string; name: string }>("GET", `/api/case/report?format=${format}`)).data,
+  folders: async (path?: string) =>
+    (await call<FolderList>("GET", "/api/folders" + (path ? `?path=${encodeURIComponent(path)}` : ""))).data,
   caseNotes: async () => (await call<CaseNoteLine[]>("GET", "/api/case/notes")).data,
   caseNote: async (text: string) => (await call<CaseNoteLine>("POST", "/api/case/note", { text })).data,
   bookmark: async (disk: string, volume: string, entry: Entry, note: string, hash: boolean) =>

@@ -61,7 +61,7 @@ FEATURES = ["export-output-identity", "registry-java-prefs", "reuse-unversioned-
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "ps-history", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "nonzero-not-stored", "case-status", "result-provenance", "download-hashes", "dedup-in-delete-log", "known-bad-confirm", "xfs-log-volume", "diff-root-largest"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "ps-history", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "nonzero-not-stored", "case-status", "case-manage", "result-provenance", "download-hashes", "dedup-in-delete-log", "known-bad-confirm", "xfs-log-volume", "diff-root-largest"]   # GET /api/info: what this server offers beyond the original API
 
 # "parse-thread-safe" is true of this process only when the fix is in place (cstructfix.py): analyses that run at the
 # same time no longer lose records to dissect.cstruct's shared expression state. A server without the feature can
@@ -1090,6 +1090,172 @@ class App:
         except (OSError, ValueError) as exc:
             raise ApiError(500, f"the examination record was not written: {exc}", "record_failed") from None
 
+    # -- the case itself: opened, closed, checked and reported from the GUI as from a terminal ------------------
+
+    MAX_CASE_NAME, MAX_AUTHORITY, MAX_FOLDERS = 200, 500, 2000
+
+    @staticmethod
+    def case_status() -> dict:
+        from .. import case
+
+        state = case.current(cli.CONFIG)
+        if state is None:
+            return {"open": False}
+        return {"open": True, "name": state.get("name"), "authority": state.get("authority"),
+                "record": str(Path(state["dir"]) / case.RECORD)}
+
+    @staticmethod
+    def _case_text(body: dict, key: str, limit: int) -> str | None:
+        """An optional line of text of the case (its name, its authority): None when absent or blank."""
+        value = body.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ApiError(400, f"{key} must be one line of text, up to {limit} characters", "bad_case")
+        return value.strip() or None
+
+    @staticmethod
+    def _case_folder(text, must_hold_a_record: bool = False) -> Path:
+        """A case folder named in a request: a full path (the server's working folder means nothing to a page)."""
+        from .. import case
+
+        if not isinstance(text, str) or not text.strip() or "\x00" in text:
+            raise ApiError(400, "dir must be the case folder's full path", "bad_case")
+        folder = Path(text.strip()).expanduser()
+        if not folder.is_absolute():
+            raise ApiError(400, f"{text.strip()!r} is not a full path: name the case folder from its root",
+                           "bad_case")
+        if folder.exists() and not folder.is_dir():
+            raise ApiError(400, f"{folder} is a file: a case is kept in a folder", "bad_case")
+        if must_hold_a_record and not (folder / case.RECORD).is_file():
+            raise ApiError(404, f"no {case.RECORD} in {folder}", "no_record")
+        return folder
+
+    def case_open(self, body: dict) -> dict:
+        """Open a case (a new folder, or an earlier record that still verifies) as `cdexp case open` does."""
+        from .. import case
+
+        folder = self._case_folder(body.get("dir"))
+        name, authority = self._case_text(body, "name", self.MAX_CASE_NAME), \
+            self._case_text(body, "authority", self.MAX_AUTHORITY)
+        if case.current(cli.CONFIG) is not None:
+            raise ApiError(409, f"case {case.current(cli.CONFIG).get('name')!r} is open: close it first", "case_open")
+        reopened = (folder / case.RECORD).exists()
+        try:
+            case.open_case(cli.CONFIG, folder, name, authority, via="gui")
+        except SystemExit as exc:      # another case opened meanwhile, or a record that does not verify
+            raise ApiError(409, str(exc.code), "case_open" if case.current(cli.CONFIG) is not None
+                           else "record_unverified") from None
+        except (OSError, ValueError) as exc:
+            raise ApiError(500, f"the case was not opened: {exc}", "record_failed") from None
+        return {**self.case_status(), "reopened": reopened}
+
+    def case_close(self) -> dict:
+        """Close the open case: its record's line count and last hash (for the examiner's notes), and any problem
+        its check found."""
+        from .. import case
+
+        state = case.current(cli.CONFIG)
+        if state is None:
+            raise ApiError(409, "no case is open", "no_case")
+        try:
+            check = case.close_case(cli.CONFIG, via="gui")
+        except SystemExit as exc:
+            raise ApiError(409, str(exc.code), "no_case") from None
+        except (OSError, ValueError) as exc:
+            raise ApiError(500, f"the case was not closed: {exc}", "record_failed") from None
+        return {"open": False, "name": state.get("name"), **check}
+
+    def case_authority(self, body: dict) -> dict:
+        from .. import case
+
+        if "text" not in body:
+            raise ApiError(400, "text must be the authority (empty for none)", "bad_case")
+        text = self._case_text(body, "text", self.MAX_AUTHORITY)
+        if case.current(cli.CONFIG) is None:
+            raise ApiError(409, "no case is open", "no_case")
+        try:
+            case.set_authority(cli.CONFIG, text or "", via="gui")
+        except SystemExit as exc:
+            raise ApiError(409, str(exc.code), "no_case") from None
+        except (OSError, ValueError) as exc:
+            raise ApiError(500, f"the examination record was not written: {exc}", "record_failed") from None
+        return self.case_status()
+
+    def _case_dir(self, query: dict) -> Path:
+        """The folder a check or a report is of: the one named, else the open case's."""
+        from .. import case
+
+        if query.get("dir"):
+            return self._case_folder(query["dir"], must_hold_a_record=True)
+        state = case.current(cli.CONFIG)
+        if state is None:
+            raise ApiError(409, "no case is open: name a case folder", "no_case")
+        folder = Path(state["dir"])
+        if not (folder / case.RECORD).is_file():
+            raise ApiError(404, f"no {case.RECORD} in {folder}", "no_record")
+        return folder
+
+    def case_verify(self, query: dict) -> dict:
+        from .. import case
+
+        folder = self._case_dir(query)
+        try:
+            return case.verify(folder)
+        except OSError as exc:
+            raise ApiError(500, f"the record was not read: {exc}", "record_failed") from None
+
+    def case_report(self, query: dict) -> dict:
+        """The draft report sections of a record, as `cdexp case report` writes them (Markdown, or its facts as
+        JSON). Returned, not written: the page saves it where the examiner chooses."""
+        from .. import casereport
+
+        fmt = query.get("format") or "md"
+        if fmt not in ("md", "json"):
+            raise ApiError(400, "format is md or json", "bad_case")
+        folder = self._case_dir(query)
+        try:
+            data = casereport.draft(folder)
+        except SystemExit as exc:
+            raise ApiError(404, str(exc.code), "no_record") from None
+        except (OSError, ValueError) as exc:
+            raise ApiError(500, f"the record was not read: {exc}", "record_failed") from None
+        body = json.dumps(data, indent=1) if fmt == "json" else casereport.markdown(data)
+        return {"format": fmt, "verifies": bool(data["record"]["verifies"]), "body": body + "\n",
+                "name": f"case-report.{fmt}"}
+
+    def folders(self, query: dict) -> dict:
+        """The folders inside one folder of this computer, for choosing a case folder: names only, never files or
+        their contents. With no path, the examiner's home folder."""
+        from .. import case
+
+        home = cli.home_dir() or Path.home()
+        folder = self._case_folder(query["path"]) if query.get("path") else Path(home)
+        try:
+            folder = folder.resolve()
+            names = []
+            with os.scandir(folder) as found:
+                for entry in found:
+                    try:
+                        if entry.is_dir() and not entry.name.startswith("."):
+                            names.append(entry.name)
+                    except OSError:
+                        continue
+        except NotADirectoryError:
+            raise ApiError(400, f"{folder} is not a folder", "bad_case") from None
+        except FileNotFoundError:
+            raise ApiError(404, f"{folder} does not exist", "no_folder") from None
+        except OSError as exc:
+            raise ApiError(403, f"{folder} cannot be listed: {exc.strerror or exc}", "no_access") from None
+        names.sort(key=str.lower)
+        parent = folder.parent
+        roots = [f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{letter}:\\")] \
+            if sys.platform == "win32" else ["/"]      # a drive's top has no parent: the other drives are named here
+        return {"path": str(folder), "parent": None if parent == folder else str(parent), "roots": roots,
+                "home": str(home),
+                "folders": names[:self.MAX_FOLDERS], "cut": len(names) > self.MAX_FOLDERS,
+                "has_record": (folder / case.RECORD).is_file()}
+
     def case_note(self, body: dict) -> dict:
         from .. import case
 
@@ -1103,7 +1269,7 @@ class App:
         from .. import case
 
         if case.current(cli.CONFIG) is None:      # before reading the evidence: a bookmark needs somewhere to go
-            raise ApiError(409, "no case is open (cdexp case open DIR, in a terminal)", "no_case")
+            raise ApiError(409, "no case is open: open one from the title bar, or with cdexp case open DIR", "no_case")
         self._case_call(case._written_by, body.get("written_by"))      # refused before reading, as a bad note
         note = body.get("note")
         if note is not None and not isinstance(note, str):
@@ -1132,7 +1298,7 @@ class App:
 
         state = case.current(cli.CONFIG)
         if state is None:
-            raise ApiError(409, "no case is open (cdexp case open DIR, in a terminal)", "no_case")
+            raise ApiError(409, "no case is open: open one from the title bar, or with cdexp case open DIR", "no_case")
         path = Path(state["dir"]) / case.RECORD
         return case.noted(Path(state["dir"])) if path.is_file() else []
 
@@ -1872,6 +2038,7 @@ def _azure_module():
 _RECORDED_GETS = {"download", "bytes", "raw", "registry", "accounts", "network", "system", "usb"}
 _NOT_RECORDED_POSTS = {"download-ticket", "raw-ticket", "result-ticket",
                        "note", "bookmark"}   # these two write their own line (case.add_note, case.add_bookmark)
+_OWN_LINE_ROUTES = {("case", "open"), ("case", "close"), ("case", "authority")}   # as those two: case.py's own line
 _SECRET_BODIES = {"unlock", "unlock-image", "storage-key"}    # a password or key in the body: its fields not recorded
 
 
@@ -1894,7 +2061,7 @@ def recorded_action(method: str, parts: list) -> tuple[str, str | None, str | No
     if method == "GET":
         if last not in _RECORDED_GETS and rest != ["jobs", "result", "download"]:
             return None
-    elif last in _NOT_RECORDED_POSTS:
+    elif last in _NOT_RECORDED_POSTS or tuple(rest) in _OWN_LINE_ROUTES:
         return None
     action = " ".join([method, *rest]) if rest else f"{method} disk"
     return action, disk, volume, last in _SECRET_BODIES
@@ -2357,11 +2524,19 @@ class Handler(BaseHTTPRequestHandler):
                 # whether a case is open (cdexp case open, in a terminal): what this GUI does is recorded only then
                 from .. import case
 
-                state = case.current(cli.CONFIG)
-                if state is None:
-                    return self._json(200, {"open": False})
-                return self._json(200, {"open": True, "name": state.get("name"), "authority": state.get("authority"),
-                                        "record": str(Path(state["dir"]) / case.RECORD)})
+                return self._json(200, app.case_status())
+            case ("POST", "case", "open"):
+                return self._json(201, app.case_open(self._body()))
+            case ("POST", "case", "close"):
+                return self._json(200, app.case_close())
+            case ("POST", "case", "authority"):
+                return self._json(200, app.case_authority(self._body()))
+            case ("GET", "case", "verify"):
+                return self._json(200, app.case_verify(query))
+            case ("GET", "case", "report"):
+                return self._json(200, app.case_report(query))
+            case ("GET", "folders"):
+                return self._json(200, app.folders(query))
             case ("POST", "case", "note"):
                 return self._json(201, app.case_note(self._body()))
             case ("GET", "case", "notes"):

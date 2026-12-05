@@ -712,9 +712,36 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
   rule when no reader is left. The snapshots stay.
 
+## Cases
+
+The title bar's case button says whether a case is open, and is the menu for everything a case has done to it.
+What it does is what `cdexp case` does in a terminal, to the same case: one opened here is open in a terminal too,
+and the other way round.
+
+- **No case open** → **Open or start a case…**: the case folder (type its full path, or **Browse…** for the
+  folders of this computer, one level at a time: names of folders only, never files), a case name or number (the
+  folder's name if left empty) and the authority the examination is under (it can be set later). A new folder is
+  made; a folder that already holds an examination record is checked first and, if every line of it still
+  verifies, continued (**Reopen case**). A record that does not verify is not added to. Keep the case folder off
+  the evidence.
+- **Case: NAME · recording** →
+  - **Notes and bookmarks…** (below);
+  - **Set the authority…**: recorded with each action from that line on; earlier lines keep what they had;
+  - **Check the record…**: each line against the one before it, as `cdexp case verify` does, with the record's
+    last hash;
+  - **Draft report (Markdown)** / **(JSON)**: `cdexp case report`'s draft sections, saved by the browser where you
+    choose. It is a draft for you to complete, and says so;
+  - **Close the case…**: after it nothing is recorded until a case is open again. It shows the record's line count
+    and **last hash**: put that in your notes, since a later rewrite of the record cannot match it. A job still
+    running ends in that case's record all the same.
+
+The case's own lines made here (opened, reopened, authority, closed) carry `"via": "gui"` in the record; those a
+terminal makes carry nothing, as before. Agents working through the MCP server are not offered any of this: opening
+and closing a case is the examiner's.
+
 ## Case notes and bookmarks
 
-While a case is open (`cdexp case open DIR`, in a terminal; the title bar says **Case: NAME · recording**), the
+While a case is open (the title bar says **Case: NAME · recording**), the
 title bar has **Notes**: it lists the case's notes and bookmarks, in the record's order, and **Add note** adds
 yours. In a folder, right-click one file or folder and choose **Bookmark…** to record it in the case: where it is
 and what it was (size, times), with your note, and for a file its SHA-256 if **Read the file and record its

@@ -8,6 +8,7 @@ import threading
 import os
 import time
 from types import SimpleNamespace
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -829,6 +830,97 @@ def test_the_gui_says_whether_a_case_is_open(server, env):
                                                "record": str(folder.resolve() / case.RECORD)}
     case.close_case(cli.CONFIG)
     assert server.json("GET", "/api/case") == {"open": False}
+
+
+def test_a_case_is_opened_closed_and_checked_from_the_gui(server, env):
+    """POST /api/case/open, /close and /authority, GET /api/case/verify and /report (feature case-manage): what
+    `cdexp case` does in a terminal, each line of the case's own marked `via: gui`, and none of these requests
+    recorded a second time as a `gui` line."""
+    from cdexp import case
+
+    assert "case-manage" in server.json("GET", "/api/info")["features"]
+    folder = env / "gui-case"
+    for bad in ({}, {"dir": ""}, {"dir": "relative/folder"}, {"dir": 5}, {"dir": str(folder), "name": "a\nb"},
+                {"dir": str(folder), "authority": "x" * 501}, {"dir": str(folder), "name": 7}):
+        assert server.json("POST", "/api/case/open", bad, expect=400)["code"] == "bad_case", bad
+    assert not folder.exists()                                       # a refused request made nothing
+    for method, url in (("POST", "/api/case/close"), ("GET", "/api/case/verify"), ("GET", "/api/case/report")):
+        assert server.json(method, url, {} if method == "POST" else None, expect=409)["code"] == "no_case"
+    assert server.json("POST", "/api/case/authority", {"text": "W"}, expect=409)["code"] == "no_case"
+
+    opened = server.json("POST", "/api/case/open", {"dir": str(folder), "name": "26-0200", "authority": " "},
+                         expect=201)
+    record = folder.resolve() / case.RECORD
+    assert opened == {"open": True, "name": "26-0200", "authority": None, "record": str(record), "reopened": False}
+    assert server.json("GET", "/api/case") == {k: v for k, v in opened.items() if k != "reopened"}
+    assert case.current(cli.CONFIG)["dir"] == str(folder.resolve())    # the terminal sees the same case
+    again = server.json("POST", "/api/case/open", {"dir": str(env / "other")}, expect=409)
+    assert again["code"] == "case_open" and not (env / "other").exists()
+
+    assert server.json("POST", "/api/case/authority", {}, expect=400)["code"] == "bad_case"
+    assert server.json("POST", "/api/case/authority", {"text": "Warrant 26-SW-0200"})["authority"] == "Warrant 26-SW-0200"
+    assert server.json("GET", "/api/case/verify") == case.verify(folder.resolve())
+    report = server.json("GET", "/api/case/report")
+    assert report["format"] == "md" and report["verifies"] is True and "26-0200" in report["body"]
+    assert json.loads(server.json("GET", "/api/case/report?format=json")["body"])["record"]["verifies"] is True
+    assert server.json("GET", "/api/case/report?format=pdf", expect=400)["code"] == "bad_case"
+
+    closed = server.json("POST", "/api/case/close", {})
+    assert closed["open"] is False and closed["name"] == "26-0200" and closed["problems"] == []
+    assert closed["lines"] == 4 and closed["last_hash"] == case.verify(folder.resolve())["last_hash"]
+    assert server.json("GET", "/api/case") == {"open": False} and case.current(cli.CONFIG) is None
+
+    lines = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    assert [line["event"] for line in lines] == ["libraries", "case opened", "authority", "case closed"]
+    assert all(line.get("via") == "gui" for line in lines[1:])        # who made them; no second `gui` line beside
+    assert lines[2]["authority"] == "Warrant 26-SW-0200"
+
+    # a closed record is still checked and reported by its folder; reopening continues its chain
+    assert server.json("GET", "/api/case/verify?dir=" + quote(str(folder)))["lines"] == 4
+    assert server.json("GET", "/api/case/verify?dir=" + quote(str(env)), expect=404)["code"] == "no_record"
+    assert "26-0200" in server.json("GET", "/api/case/report?dir=" + quote(str(folder)))["body"]
+    assert server.json("POST", "/api/case/open", {"dir": str(folder)}, expect=201)["reopened"] is True
+    server.json("POST", "/api/case/close", {})
+    assert case.verify(folder.resolve())["problems"] == []
+
+
+def test_a_record_that_does_not_verify_is_not_reopened_from_the_gui(server, env):
+    from cdexp import case
+
+    folder = env / "gui-case-broken"
+    server.json("POST", "/api/case/open", {"dir": str(folder)}, expect=201)
+    server.json("POST", "/api/case/close", {})
+    record = folder.resolve() / case.RECORD
+    lines = record.read_bytes().splitlines(keepends=True)
+    record.write_bytes(lines[0] + lines[2])                           # a line taken out
+    refused = server.json("POST", "/api/case/open", {"dir": str(folder)}, expect=409)
+    assert refused["code"] == "record_unverified" and "does not verify" in refused["error"]
+    assert server.json("GET", "/api/case") == {"open": False}
+    assert record.read_bytes() == lines[0] + lines[2]                 # nothing added to it
+    assert server.json("GET", "/api/case/verify?dir=" + quote(str(folder)))["problems"]
+
+
+def test_the_folder_list_names_folders_only(server, env):
+    """GET /api/folders (feature case-manage): for choosing a case folder. Folders' names, never files; the parent
+    to go up to; whether a record is already there."""
+    top = env / "pick"
+    (top / "b-case").mkdir(parents=True)
+    (top / "A-case").mkdir()
+    (top / ".hidden").mkdir()
+    (top / "notes.txt").write_text("not listed")
+    found = server.json("GET", "/api/folders?path=" + quote(str(top)))
+    assert found["path"] == str(top.resolve()) and found["folders"] == ["A-case", "b-case"]
+    assert found["parent"] == str(top.resolve().parent) and found["has_record"] is False and found["cut"] is False
+    assert found["roots"] and Path(found["home"]).is_absolute()
+    assert server.json("GET", "/api/folders")["path"] == str(Path(found["home"]).resolve())
+    assert server.json("GET", "/api/folders?path=" + quote(str(top / "none")), expect=404)["code"] == "no_folder"
+    assert server.json("GET", "/api/folders?path=" + quote(str(top / "notes.txt")), expect=400)["code"] == "bad_case"
+    assert server.json("GET", "/api/folders?path=rel", expect=400)["code"] == "bad_case"
+    server.json("POST", "/api/case/open", {"dir": str(top / "b-case")}, expect=201)
+    try:
+        assert server.json("GET", "/api/folders?path=" + quote(str(top / "b-case")))["has_record"] is True
+    finally:
+        server.json("POST", "/api/case/close", {})
 
 
 def test_notes_and_bookmarks_through_the_api(server, env, fat_image):

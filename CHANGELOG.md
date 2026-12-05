@@ -48,6 +48,15 @@
 - `tools/release.py stable TAG COMMIT --key ...`: a stable build's tag, signed with the release key and checked;
   `--verify TAG` checks one. docs/stable-builds.md, "Deploying a named build": the cdexp half of how every machine
   installs and updates cdexp and the MCP server.
+- GUI: cases are managed from the title bar: the case button is a menu to open or start a case (with a folder
+  list to choose its folder), set the authority, check the record, draft the report and close the case, showing
+  the record's last hash. Until now the button only said to use a terminal. API feature `case-manage`; the case's
+  own lines made in the GUI carry `"via": "gui"`.
+- GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
+  browse from. They were hidden until a snapshot was added.
+- GUI: the Add disk box is no longer taken for a login form by browsers and password managers, which offered to
+  save "credentials" on every disk added: its source field is a text field masked in CSS (shown on request, as
+  before), not a password field after a text field, and both fields say they are no part of a login.
 - GUI: the header names the exact build (`v0.1.1.dev0+g<commit>`, as About and `cdexp about` do), not the bare version,
   which every build between releases shares.
 - Docs: Postgres hash sets on Windows ARM64 (an ARM64 libpq has to be built: docs/platforms.md), NIST's NSRL Modern

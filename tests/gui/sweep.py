@@ -235,7 +235,7 @@ class Sweep:
 
     def open_volume(self, page, disk: str, nth: int = 0):
         self.open_disk(page, disk)
-        page.get_by_role("button", name="Open").nth(nth).click()
+        page.get_by_role("button", name="Open", exact=True).nth(nth).click()
         page.wait_for_timeout(1500)
 
     @staticmethod
@@ -1239,9 +1239,18 @@ class Sweep:
         page.get_by_role("button", name="Add disk").first.click()
         page.wait_for_timeout(400)
         field = page.get_by_role("dialog").locator("input").nth(1)
-        masked = field.get_attribute("type") == "password"
+        security = "el => getComputedStyle(el).webkitTextSecurity"
+        masked = field.evaluate(security) == "disc"
+        # not a login form to the browser or a password manager: no password field after the name's text field
+        # (they offered to save "credentials" on every disk added), and each field says it is no part of a login
+        dialog = page.get_by_role("dialog")
+        self.record("add-forms", "the Add disk box has no password field and marks its fields as not a login",
+                    dialog.locator("input[type=password]").count() == 0 and
+                    all(box.get_attribute("data-1p-ignore") == "true" and box.get_attribute("data-lpignore") == "true"
+                        and box.get_attribute("autocomplete") == "off" for box in dialog.locator("input").all()[:2]))
         page.get_by_role("button", name="Show the URL or path").click()
-        self.record("add-forms", "the source field is masked, and shown on request", masked and field.get_attribute("type") == "text")
+        self.record("add-forms", "the source field is masked, and shown on request",
+                    masked and field.evaluate(security) == "none", f"masked {masked}, then {field.evaluate(security)}")
         page.keyboard.press("Escape")
 
     def step_menus(self, page):
@@ -1332,6 +1341,75 @@ class Sweep:
         self.record("case", "and its close", badge.inner_text() == "No case open", badge.inner_text())
         self.record("case", "and Notes leaves the title bar with it",
                     page.locator(".titlebar").get_by_role("button", name="Notes").count() == 0)
+        self.case_manage(page)
+
+    def case_manage(self, page):
+        """Feature case-manage: the badge is a menu. A case started in the GUI (its folder chosen in the folder
+        list), its authority set, its record checked, and closed, with the last hash shown; the record's own lines."""
+        badge = page.locator(".titlebar .case-status")
+        parent = self.work / f"gui-cases-{self.tag}"
+        (parent / "picked").mkdir(parents=True)
+        badge.click()
+        page.wait_for_timeout(300)
+        items = self.menu_items(page)
+        self.record("case", "with no case open the badge offers to open one", items == ["Open or start a case…"], str(items))
+        page.get_by_role("menuitem", name="Open or start a case…").click()
+        page.wait_for_timeout(400)
+        dialog = page.get_by_role("dialog", name="Open or start a case")
+        page.get_by_label("Case folder").fill(str(parent))
+        dialog.get_by_role("button", name="Browse…").click()
+        page.wait_for_timeout(700)
+        dialog.get_by_role("button", name="picked").click()
+        page.wait_for_timeout(700)
+        chosen = page.get_by_label("Case folder").input_value()
+        self.record("case", "a folder chosen in the list fills the field", Path(chosen) == (parent / "picked").resolve(), chosen)
+        page.get_by_label("Case name").fill("gui-case")
+        self.shot(page, "case-open-dialog")
+        dialog.get_by_role("button", name="Open case").click()
+        page.wait_for_timeout(900)
+        self.record("case", "a case opened in the GUI shows in the badge", badge.inner_text() == "Case: gui-case · recording",
+                    badge.inner_text())
+        badge.click()
+        page.wait_for_timeout(300)
+        items = self.menu_items(page)
+        self.record("case", "an open case's menu", items == ["Notes and bookmarks…", "Set the authority…", "Check the record…",
+                    "Draft report (Markdown)", "Draft report (JSON)", "Close the case…"], str(items))
+        page.get_by_role("menuitem", name="Set the authority…").click()
+        page.wait_for_timeout(400)
+        authority = page.get_by_role("dialog", name="Authority")      # (the dialog and its one field share the name)
+        authority.get_by_role("textbox").fill("sweep warrant")
+        authority.get_by_role("button", name="Record").click()
+        page.wait_for_timeout(800)
+        badge.click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check the record…").click()
+        page.wait_for_timeout(800)
+        check = page.get_by_role("dialog", name="Check the record")
+        self.shot(page, "case-verify")
+        self.record("case", "the record's check says it verifies", check.count() == 1 and
+                    "The record verifies: 3 lines" in check.inner_text(), check.inner_text()[:200] if check.count() else "")
+        check.get_by_role("button", name="Close").click()
+        page.wait_for_timeout(300)
+        badge.click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Close the case…").click()
+        page.wait_for_timeout(400)
+        closing = page.get_by_role("dialog")
+        closing.get_by_role("button", name="Close the case").click()
+        page.wait_for_timeout(900)
+        record = (parent / "picked").resolve() / "examination-record.jsonl"
+        lines = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()] if record.is_file() else []
+        shown = page.get_by_label("Last hash").input_value() if page.get_by_label("Last hash").count() else ""
+        self.shot(page, "case-closed")
+        last = hashlib.sha256(record.read_bytes().splitlines()[-1]).hexdigest() if lines else None
+        self.record("case", "closing shows the record's last hash", bool(shown) and shown == last, f"{shown} / {last}")
+        self.record("case", "the record has the GUI's four lines, marked as the GUI's",
+                    [line.get("event") for line in lines] == ["libraries", "case opened", "authority", "case closed"]
+                    and all(line.get("via") == "gui" for line in lines[1:]) and lines[2].get("authority") == "sweep warrant",
+                    str([(line.get("event"), line.get("via")) for line in lines]))
+        page.get_by_role("dialog").get_by_role("button", name="Done").click()
+        page.wait_for_timeout(500)
+        self.record("case", "and the badge says no case is open again", badge.inner_text() == "No case open", badge.inner_text())
 
     def case_notes(self, page, folder: Path):
         """Feature case-notes, with the case open: a note added in the Notes dialog, and a file bookmarked from its
@@ -1406,7 +1484,6 @@ class Sweep:
         download asks first (Cancel: no download; Download: it downloads); with the setting off it downloads with no
         question. Its file is one no other step downloads (the match stays for the server's run), and its set is
         removed again, since the steps before it run again at the next window size."""
-        import hashlib
 
         for _ in range(3):
             page.keyboard.press("Escape")       # the About dialog the step before left open

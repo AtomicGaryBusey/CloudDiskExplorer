@@ -1214,8 +1214,11 @@ export function ExplorerTree(props: Props) {
           ) : (
             <>
               {branch("azure", <Cloud20Regular />, "Azure", renderAzure)}
-              {grouped.aws.length > 0 && branch("aws", <CloudArchive20Regular />, "AWS", renderAws)}
-              {grouped.gcp.length > 0 && branch("gcp", <CloudDatabase20Regular />, "Google Cloud", renderGcp)}
+              {/* always shown, as Azure is: a cloud with nothing added says so and where to add from */}
+              {branch("aws", <CloudArchive20Regular />, "AWS", () =>
+                grouped.aws.length > 0 ? renderAws() : <Hint value="aws-empty">No AWS snapshots added: browse them in the AWS view (left rail)</Hint>)}
+              {branch("gcp", <CloudDatabase20Regular />, "Google Cloud", () =>
+                grouped.gcp.length > 0 ? renderGcp() : <Hint value="gcp-empty">No Google Cloud snapshots added: browse them in the Google Cloud view (left rail)</Hint>)}
               {root("local", <Laptop20Regular />, "Local images", grouped.local, <HardDrive20Regular />)}
               {root("web", <Globe20Regular />, "Web URLs", grouped.web, <HardDrive20Regular />)}
               {root("unplaced", <QuestionCircle20Regular />, "Unplaced SAS URLs", grouped.unplaced, <HardDrive20Regular />)}

@@ -811,3 +811,74 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* -- the case menu and its folder picker -------------------------------------------------------- */
+.titlebar button.case-status {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.titlebar button.case-status:hover,
+.titlebar button.case-status:focus-visible {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+.folder-picker {
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusMedium);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.folder-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.folder-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.folder-picker-list button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--borderRadiusSmall);
+}
+.folder-picker-list button:hover,
+.folder-picker-list button:focus-visible {
+  background: var(--colorNeutralBackground1Hover);
+}
+.folder-picker-empty {
+  padding: 3px 6px;
+  color: var(--colorNeutralForeground3);
+}
+.case-problems {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.case-record-path {
+  color: var(--colorNeutralForeground3);
+  overflow-wrap: anywhere;
+}
+
+/* A secret that is not a password (a SAS URL): masked without type="password", which makes browsers and password
+   managers treat the dialog as a login form. */
+.masked input {
+  -webkit-text-security: disc;
+}

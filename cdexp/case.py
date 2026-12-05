@@ -474,7 +474,12 @@ def manifest_summary(path: Path, rows: int) -> dict:
 
 # -- `cdexp case` -------------------------------------------------------------------------------------------------
 
-def open_case(config: Path, directory: Path, name: str | None, authority: str | None) -> dict:
+def _via(via: str | None) -> dict:
+    """{"via": "gui"} on a case's own lines made from the GUI; nothing on those a terminal made (as before)."""
+    return {"via": via} if via else {}
+
+
+def open_case(config: Path, directory: Path, name: str | None, authority: str | None, via: str | None = None) -> dict:
     directory = directory.expanduser().resolve()
     if current(config) is not None:
         raise SystemExit(f"case {current(config).get('name')!r} is open: close it first (cdexp case close)")
@@ -485,18 +490,18 @@ def open_case(config: Path, directory: Path, name: str | None, authority: str | 
         if check["problems"]:
             raise SystemExit(f"{check['record']} does not verify ({check['problems'][0]}): not added to "
                              f"(cdexp case verify {directory})")
-    append(directory, {"event": "case reopened" if existing else "case opened", **base_entry(state), "at": None},
-           stamp="at")
+    append(directory, {"event": "case reopened" if existing else "case opened", **base_entry(state), **_via(via),
+                       "at": None}, stamp="at")
     _save(config, state)
     return state
 
 
-def set_authority(config: Path, authority: str) -> dict:
+def set_authority(config: Path, authority: str, via: str | None = None) -> dict:
     state = current(config)
     if state is None:
         raise SystemExit("no case is open (cdexp case open DIR)")
     state["authority"] = authority or None
-    append(Path(state["dir"]), {"event": "authority", **base_entry(state), "at": None}, stamp="at")
+    append(Path(state["dir"]), {"event": "authority", **base_entry(state), **_via(via), "at": None}, stamp="at")
     _save(config, state)
     return state
 
@@ -592,10 +597,10 @@ def noted(directory: Path) -> list[dict]:
     return found
 
 
-def close_case(config: Path) -> dict:
+def close_case(config: Path, via: str | None = None) -> dict:
     state = current(config)
     if state is None:
         raise SystemExit("no case is open")
-    append(Path(state["dir"]), {"event": "case closed", **base_entry(state), "at": None}, stamp="at")
+    append(Path(state["dir"]), {"event": "case closed", **base_entry(state), **_via(via), "at": None}, stamp="at")
     _save(config, None)
     return verify(Path(state["dir"]))

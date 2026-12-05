@@ -39,6 +39,7 @@ import { GcpPanel } from "./GcpPanel";
 import { ResultsView, type ResultsTabState } from "./ResultsView";
 import { ActivitiesPane } from "./ActivitiesPane";
 import { BookmarkDialog, NotesDialog, type BookmarkRequest } from "./CaseDialogs";
+import { CaseMenu } from "./CaseManage";
 import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
 import { DiskOverview } from "./DiskOverview";
 import { ExplorerTree, type DiskState } from "./ExplorerTree";
@@ -197,8 +198,12 @@ function Explorer() {
     api.info().then(setInfo, () => undefined);
   }, [loadDisks]);
 
+  const askCase = useCallback(() => {
+    api.caseStatus().then(setCaseStatus, () => setCaseStatus(null));
+  }, []);
+
   useEffect(() => {
-    const ask = () => api.caseStatus().then(setCaseStatus, () => setCaseStatus(null));
+    const ask = askCase;
     ask();
     const timer = window.setInterval(ask, 30_000);
     window.addEventListener("focus", ask);
@@ -416,19 +421,7 @@ function Explorer() {
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.about?.version ?? info.version}` : ""}</span>
         <span className="spacer" />
         {caseStatus && (
-          <Tooltip
-            relationship="description"
-            content={
-              caseStatus.open
-                ? `What this GUI reads or exports is recorded in ${printable(caseStatus.record)}` +
-                  (caseStatus.authority ? `; authority: ${printable(caseStatus.authority)}` : "; no authority recorded")
-                : "Nothing is recorded: open a case with `cdexp case open DIR` in a terminal"
-            }
-          >
-            <span className={caseStatus.open ? "case-status case-open" : "case-status"} role="status" tabIndex={0}>
-              {caseStatus.open ? `Case: ${printable(caseStatus.name ?? "")} · recording` : "No case open"}
-            </span>
-          </Tooltip>
+          <CaseMenu status={caseStatus} refresh={askCase} notify={notify} onNotes={() => setNotesOpen(true)} />
         )}
         {caseStatus?.open && (
           <Button

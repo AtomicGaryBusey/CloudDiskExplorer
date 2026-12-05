@@ -364,6 +364,21 @@ is recorded in the case's examination record only then. `{"open": false}`, or `{
 "record"}` with the record file's path. A case opened or closed while the GUI runs shows on the next request: the
 GUI asks every 30 seconds and when its window gets the focus, and shows the answer in its title bar.
 
+### POST /api/case/open, /close, /authority; GET /api/case/verify, /report; GET /api/folders
+
+Feature `case-manage`: what `cdexp case open`, `close`, `authority`, `verify` and `report` do, on the same case
+(the examiner's configuration holds which is open). The case's own lines written here carry `"via": "gui"`; none of
+these requests is recorded a second time as a `gui` line.
+
+| Request | Body or query | Answer |
+|---|---|---|
+| `POST /api/case/open` | `{"dir", "name"?, "authority"?}`: `dir` the case folder's full path (made if missing); the other two one line each, up to 200 and 500 characters | `201`, `GET /api/case`'s answer and `"reopened"` (the folder already held a record, which verified). `400 bad_case` (not a full path, a file, a bad name), `409 case_open` (one is open), `409 record_unverified` (the folder's record does not verify: nothing is added to it) |
+| `POST /api/case/close` | none | `200 {"open": false, "name", "record", "lines", "last_hash", "problems"}`: the record's check after its closing line. `409 no_case` |
+| `POST /api/case/authority` | `{"text"}` (empty for none) | `200`, `GET /api/case`'s answer. `409 no_case` |
+| `GET /api/case/verify` | `dir` (default: the open case) | `200 {"record", "lines", "last_hash", "problems"}`. `404 no_record`, `409 no_case` with neither |
+| `GET /api/case/report` | `dir`, `format` (`md`, the default, or `json`) | `200 {"format", "verifies", "body", "name"}`: the draft as text, for the client to save. Nothing is written by the server |
+| `GET /api/folders` | `path` (default: the home folder) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: the names of the folders in one folder of the computer the server runs on (not files, not names starting with a dot; at most 2,000, `cut` when there are more), `parent` null at a root, `roots` the drives on Windows, and whether an examination record is in it. `404 no_folder`, `403 no_access`, `400 bad_case` |
+
 ### POST /api/case/note, POST /api/disks/{disk}/volumes/{label}/bookmark, GET /api/case/notes
 
 The examiner's notes and bookmarks in the open case's record, as `cdexp case note`, `case bookmark` and
