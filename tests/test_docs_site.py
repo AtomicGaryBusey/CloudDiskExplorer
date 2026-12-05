@@ -122,3 +122,12 @@ def test_nothing_of_the_building_machine_goes_on_the_syntax_page(tmp_path, monke
     monkeypatch.setattr(cli, "build_parser", with_a_path_default)
     page = site.syntax_page()
     assert "`--telltale-path`" in page and "telltale-6" not in page
+
+
+def test_the_staged_pages_have_one_kind_of_line_end_on_every_platform(staged):
+    """Windows ARM64, 2026-12-05: git's autocrlf checks the pages out with CRLF, and the stage and llms-full.txt came
+    out CRLF there and LF on the Mac. The stage is written with LF everywhere, so the site is the same bytes."""
+    site, docs = staged
+    for path in [*docs.rglob("*.md"), site.OUT / "static" / "llms.txt", site.OUT / "static" / "llms-full.txt",
+                 site.OUT / "sidebars.json"]:
+        assert b"\r" not in path.read_bytes(), path.name

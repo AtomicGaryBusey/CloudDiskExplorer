@@ -324,7 +324,7 @@ def main() -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         body = rewrite(text, source, page, where, anchor_page, page_top)
         written.append((page, group, title, body, source))
-        target.write_text(front(title, n) + body, encoding="utf-8")
+        target.write_text(front(title, n) + body, encoding="utf-8", newline="\n")
         if group:
             groups.setdefault(group, []).append(page)
     sidebar = ["index"]
@@ -335,12 +335,12 @@ def main() -> int:
         if group == "Commands":
             continue
         sidebar.append({"type": "category", "label": group, "items": items, "collapsed": group != "Using it"})
-    (OUT / "sidebars.json").write_text(json.dumps({"docs": sidebar}, indent=1), encoding="utf-8")
+    (OUT / "sidebars.json").write_text(json.dumps({"docs": sidebar}, indent=1), encoding="utf-8", newline="\n")
     static = OUT / "static"
     static.mkdir(parents=True, exist_ok=True)
     index, full = llms(written)
-    (static / "llms.txt").write_text(index, encoding="utf-8")
-    (static / "llms-full.txt").write_text(full, encoding="utf-8")
+    (static / "llms.txt").write_text(index, encoding="utf-8", newline="\n")
+    (static / "llms-full.txt").write_text(full, encoding="utf-8", newline="\n")
     print(f"staged {len(staged)} pages in {OUT}")
     return 0
 

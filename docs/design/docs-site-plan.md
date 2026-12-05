@@ -71,6 +71,12 @@ npx docusaurus serve                       # look at it on http://localhost:3000
 hand-started `docs` workflow (`.github/workflows/docs.yml`, actions pinned to commits) builds it on GitHub and
 keeps the result as an artifact for 14 days. Neither deploys anything.
 
+**Packages.** Installed only from the committed lockfile (`npm ci`). No package's install script runs: the two
+that have one, `core-js` (a funding message) and `fsevents` (macOS file watching for the dev server), are denied in
+`package.json`'s `allowScripts`, so npm 11 says nothing is unreviewed. On Windows `node_modules` is about 950 MB,
+its longest path 184 characters (Windows ARM64, 2026-12-05). The stage is written with LF line ends on every
+platform, so the site is the same bytes whatever git's line-ending setting.
+
 **Offline.** Each page is a folder with an `index.html` (`trailingSlash: true`), so the built folder works from any
 static file server. Checked 2026-12-05: `website/build` packed (10 MB), unpacked elsewhere and served with
 `python -m http.server`; pages, search and the Mermaid diagrams worked, and a browser reading six pages and

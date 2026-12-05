@@ -19,5 +19,9 @@
   },
   "engines": {
     "node": ">=20.0"
+  },
+  "allowScripts": {
+    "core-js": false,
+    "fsevents": false
   }
 }
