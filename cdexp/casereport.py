@@ -94,9 +94,20 @@ def _functions(entry: dict) -> set[str]:
     return found
 
 
-def _copy_path(output: str, folder: Path) -> Path:
+def _copy_path(output: str, folder: Path, held: bool = False) -> Path | None:
     """Where a manifest row's copy is: its `output` as written (absolute, or relative to where cdexp ran), else the
-    part of it below the export folder's name, joined to the folder the manifest is in."""
+    part of it below the export folder's name, joined to the folder the manifest is in.
+
+    `held`: the row was written by an export into a folder held open (files.HELD_OUTPUT in its notes), so its
+    `output` is the names below that folder and nothing else. It is joined to the manifest's folder and never tried
+    against the current folder or cut at a folder's name: a file of the same relative name where cdexp happens to
+    run is not the copy (the commit security review). A value that is not such a relative path is no copy: None."""
+    if held:
+        parts = output.split("/")
+        if output.startswith("/") or "\\" in output or any(p in ("", ".", "..") for p in parts) \
+                or Path(output).is_absolute() or (len(parts[0]) == 2 and parts[0][1] == ":"):
+            return None
+        return folder.joinpath(*parts)
     path = Path(output)
     if path.is_absolute() or path.exists():
         return path
@@ -135,7 +146,11 @@ def _check_export(export: dict, record_dir: Path) -> dict:
                                 "size": row.get("size"), "sha256": row.get("sha256"),
                                 "extracted_at": row.get("extracted_at"), "copy": "not exported"})
             continue
-        found = _sha256(_copy_path(row["output"], manifest.parent)) if row.get("output") else None
+        from .files import HELD_OUTPUT
+
+        where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
+                 if row.get("output") else None)
+        found = _sha256(where) if where is not None else None
         state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
         out["copies_checked"] += 1
         out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1

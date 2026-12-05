@@ -98,8 +98,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
         an empty decoy), so the row gives the place in the folder, and its notes which folder."""
         return str(destination) if anchor is None else destination.relative_to(root).as_posix()
 
-    held = (f"output is relative to the output folder held open, device {anchor.identity[0]} inode "
-            f"{anchor.identity[1]}" if anchor is not None else "")
+    held = (f"{files.HELD_OUTPUT}, device {anchor.identity[0]} inode {anchor.identity[1]}"
+            if anchor is not None else "")
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
     taken = {(root / manifest_path.name if anchor is not None else manifest_path.resolve()): "cdexp's own manifest"}

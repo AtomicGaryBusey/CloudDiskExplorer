@@ -173,3 +173,53 @@ def test_bookmarks_are_listed_and_notes_counted_not_copied(tmp_path, monkeypatch
 def test_a_draft_with_no_bookmarks_has_no_table(worked):
     text = casereport.markdown(casereport.draft(worked / "case"))
     assert "Bookmarked entries" not in text and "Notes in the record" not in text
+
+
+def test_a_held_folders_row_is_found_beside_its_manifest_and_nowhere_else(tmp_path, monkeypatch):
+    """An export into a folder held open records each copy's place in that folder (files.HELD_OUTPUT in the row's
+    notes). The report looked a relative `output` up in the current folder first, and else cut it at the export
+    folder's name or took its last name alone: for such a row it could hash another file (the commit security
+    review). It is joined to the manifest's folder, and a value that is no such relative path is no copy."""
+    from cdexp import casereport, files
+
+    folder = tmp_path / "export"
+    (folder / "export" / "sub").mkdir(parents=True)
+    (folder / "export" / "sub" / "a.txt").write_text("the copy")
+    (folder / "a.txt").write_text("not the copy")
+    elsewhere = tmp_path / "cwd"
+    (elsewhere / "export" / "sub").mkdir(parents=True)
+    (elsewhere / "export" / "sub" / "a.txt").write_text("a file of the same name where cdexp runs")
+    monkeypatch.chdir(elsewhere)
+    held = casereport._copy_path("export/sub/a.txt", folder, held=True)
+    assert held == folder / "export" / "sub" / "a.txt" and held.read_text() == "the copy"
+    # the same value read as an ordinary row: the current folder's file, which is why a held row says what it is
+    assert casereport._copy_path("export/sub/a.txt", folder).resolve() == (elsewhere / "export/sub/a.txt").resolve()
+    for bad in ("/etc/passwd", "../a.txt", "sub/../../a.txt", "", "a//b", "C:/Windows/x", "sub\\a.txt", "./a.txt"):
+        assert casereport._copy_path(bad, folder, held=True) is None, bad
+    assert files.HELD_OUTPUT == "output is relative to the output folder held open"
+
+
+def test_the_report_checks_a_held_folders_copies_by_their_place_in_it(tmp_path, monkeypatch):
+    import csv
+    import hashlib
+
+    from cdexp import casereport, files
+
+    folder = tmp_path / "export"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "a.txt").write_bytes(b"the copy")
+    cwd = tmp_path / "cwd"
+    (cwd / "sub").mkdir(parents=True)
+    (cwd / "sub" / "a.txt").write_bytes(b"another file of that relative name")
+    monkeypatch.chdir(cwd)
+    manifest = folder / "cdexp-manifest.csv"
+    with open(manifest, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=files.MANIFEST_COLUMNS)
+        writer.writeheader()
+        writer.writerow({"path": "/sub/a.txt", "sha256": hashlib.sha256(b"the copy").hexdigest(),
+                         "output": "sub/a.txt", "notes": f"{files.HELD_OUTPUT}, device 1 inode 2"})
+        writer.writerow({"path": "/gone.txt", "sha256": "0" * 64, "output": "../outside.txt",
+                         "notes": f"{files.HELD_OUTPUT}, device 1 inode 2"})
+    checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
+    assert (checked["copies_checked"], checked["copies_matching"], checked["copies_missing"]) == (2, 1, 1)
+    assert checked["copies_differing"] == 0                     # not the current folder's file of the same name

@@ -1274,6 +1274,11 @@ def _directory_parts(root: Path, parts: list[str], anchor=None) -> list[str]:
 
 EXPORTED: dict[str, int] = {}     # manifest path -> rows written by this process since main() cleared it
 
+# In a manifest row's notes when its `output` is the file's place in an output folder that was held open (an export
+# with output_identity): the names below that folder, with "/", never a path of the examiner's machine. A reader of
+# the manifest finds the copy beside the manifest by these names and by nothing else (casereport._copy_path).
+HELD_OUTPUT = "output is relative to the output folder held open"
+
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
                     "tool_version"]
