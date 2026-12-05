@@ -363,3 +363,19 @@ def test_the_third_reviews_bypasses_of_the_shell_checks():
     assert said('echo "#" ; /tmp/beacon &')[0].startswith("starts a program in the background")
     for quiet in ('echo "a & b"', "cmd &> /dev/null", "cmd 2>&1", "a && b", "cmd # comment &"):
         assert said(quiet) == [], quiet
+
+
+def test_the_fourth_reviews_eval_cases():
+    """The commit review of 7e222a36: text after an excused eval form, and an environment prefix (PATH=), had each
+    excused an eval. Only an explicit list of whole stock lines is excused now."""
+    def said(line):
+        return [meaning for test, meaning in linuxpersist.SHELL_NOTABLE if test.search(line)]
+
+    for bad in ('eval "$(lesspipe)" "$(id)"', 'eval "$(PATH=/tmp lesspipe)"', 'eval "$(dircolors -b /tmp/x)"',
+                'eval "$(dircolors -b) $(id)"', "eval `ssh-agent -s; id`"):
+        assert said(bad) and said(bad)[0].startswith("runs text as a command"), bad
+    for stock in ('[ -x /usr/bin/lesspipe ] && eval "$(SHELL=/bin/sh lesspipe)"',
+                  'test -r ~/.dircolors && eval "$(dircolors -b ~/.dircolors)" || eval "$(dircolors -b)"',
+                  "eval `ssh-agent -s`", 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval "$(pyenv init -)"',
+                  'eval "$(starship init bash)"  # prompt'):
+        assert said(stock) == [], stock

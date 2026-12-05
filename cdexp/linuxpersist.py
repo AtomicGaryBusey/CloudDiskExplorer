@@ -67,12 +67,21 @@ SHELL_USER = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logo
 COMMON = r"(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat|history)"
 # eval of what one of these programs prints, as the first word inside $(...) or `...`, is the distributions' and the
 # tools' own (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: the OSDFCon 2019 web server)
-# Whole: eval "$(PROGRAM option words)" with its closing ) and quote, nothing but option words inside (the commit
-# review of 66d66969: a stock name at the start of a longer argument had excused it)
-_SAFE_WORD = r"[^\s;|&$`()<>\"'\\]+"
-EVAL_STOCK = re.compile(r"""\beval\s+(?P<q>["']?)\$\(\s*(?:[A-Z_]+=""" + _SAFE_WORD + r"""\s+)*(?:/usr/bin/|/bin/)?"""
-                        r"(?:lesspipe|dircolors|ssh-agent|keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|"
-                        r"direnv\s+hook|starship\s+init|zoxide\s+init)(?:\s+" + _SAFE_WORD + r")*\s*\)(?P=q)")
+# The exact stock forms, each a whole command: eval of one of these, nothing else in the substitution, and nothing after
+# it but the end of the line, a comment or the next command (;, &&, ||). An explicit list, not a pattern of "safe"
+# words (the commit reviews of 66d66969, 03945ffd and 7e222a36: a stock name at the start, an environment prefix such
+# as PATH=, or a second argument had each excused an eval). Debian's and Ubuntu's ~/.bashrc evaluate lesspipe and
+# dircolors (the OSDFCon 2019 web server); the rest are common tools' own setup lines.
+_STOCK_SUBSTITUTIONS = (
+    r"(?:SHELL=/bin/sh\s+)?(?:/usr/bin/)?lesspipe",
+    r"dircolors(?:\s+-b)?(?:\s+~/\.dircolors)?",
+    r"ssh-agent(?:\s+-[sc])?",
+    r"(?:/opt/homebrew/bin/|/usr/local/bin/|/home/linuxbrew/\.linuxbrew/bin/)?brew\s+shellenv",
+    r"(?:pyenv|rbenv)\s+init\s+-(?:\s+(?:bash|zsh))?",
+    r"(?:direnv\s+hook|starship\s+init|zoxide\s+init)\s+(?:bash|zsh)",
+)
+EVAL_STOCK = re.compile(r"""\beval\s+(?:(?P<q>["']?)\$\(\s*(?:""" + "|".join(_STOCK_SUBSTITUTIONS) + r""")\s*\)(?P=q)"""
+                        r"""|`\s*(?:""" + "|".join(_STOCK_SUBSTITUTIONS) + r""")\s*`)(?=\s*(?:$|;|&&|\|\||#))""")
 FETCHERS = re.compile(r"\b(?:curl|wget|fetch|nc|ncat|netcat|socat|base64)\b|/dev/tcp/")
 
 
