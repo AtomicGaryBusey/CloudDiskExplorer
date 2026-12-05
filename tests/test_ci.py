@@ -54,6 +54,7 @@ def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(
     monkeypatch.setattr(ci, "run_suite", lambda folder, *a: (_ for _ in ()).throw(FileNotFoundError("no interpreter")))
     monkeypatch.setattr(ci, "run_validation", lambda folder, runs: {"ok": True, "verdicts": {}})
     monkeypatch.setattr(ci, "run_sweep", lambda folder: {"ok": True, "passed": 1, "checks": 1})
+    monkeypatch.setattr(ci, "run_docs", lambda folder: {"ok": True, "pages": 1, "seconds": 1})
     assert ci.run(tmp_path, set(), 5) == 1
     (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     steps = json.loads((folder / "summary.json").read_text(encoding="utf-8"))["steps"]
@@ -178,3 +179,26 @@ def test_jobs_run_parts_at_once_and_the_default_one_after_another(tmp_path, monk
     both = ci.run_suite(tmp_path, jobs=4)
     assert peak[0] == 4 and both["passed"] == serial["passed"] == 15 and both["ok"]
     assert [p["log"] for p in both["parts"]] == [f"suite-{n}.log" for n in range(1, 6)]      # in their order
+
+
+def test_the_docs_step_runs_npm_through_node_and_says_when_node_is_missing(tmp_path, monkeypatch):
+    """The docs step (docs/design/docs-site-plan.md): npm is a batch file on Windows, which cdexp's tools never run
+    with arguments, so npm-cli.js is found and run by node; with no node the step says so and does not pass."""
+    cli = tmp_path / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("")
+    node = tmp_path / "bin" / "node"
+    node.parent.mkdir()
+    node.write_text("")
+    monkeypatch.setattr(ci.shutil, "which", lambda name: str(node) if name == "node" else None)
+    assert ci._npm_cli() == cli                                   # beside node's own folder, POSIX layout
+    windows = tmp_path / "win"
+    (windows / "node_modules" / "npm" / "bin").mkdir(parents=True)
+    (windows / "node_modules" / "npm" / "bin" / "npm-cli.js").write_text("")
+    (windows / "node.exe").write_text("")
+    monkeypatch.setattr(ci.shutil, "which", lambda name: str(windows / "node.exe") if name == "node" else None)
+    assert ci._npm_cli() == windows / "node_modules" / "npm" / "bin" / "npm-cli.js"   # the Windows installer's
+    monkeypatch.setattr(ci.shutil, "which", lambda name: None)
+    assert ci._npm_cli() is None
+    said = ci.run_docs(tmp_path)
+    assert said["ok"] is False and "Node.js" in said["did_not_run"]
