@@ -574,11 +574,23 @@ def _deleted_as(life, recycled=None) -> str | None:
         if str(life.get("file_now") or "").startswith("deleted"):
             # gone from the volume, with no FILE_DELETE among the records listed (the MCP server's round r1110b,
             # item 5: a wiped file's lifecycle had deleted null and nothing said why)
+            lay = ""
+            path = life.get("path") or ""
+            if RECYCLE_BIN.match(path):
+                # its last name was in a Recycle Bin (the MCP server's round r1205, item 11: a recycled folder's
+                # files read as a plain "no delete record", as if they had gone from where the user kept them)
+                parts = [part for part in path.split("/") if part]
+                below = parts[1 if parts[0].lower() == "recycled" else 2:]
+                lay = (f"; its last name was in a Recycle Bin, at {cli._printable(path)}, "
+                       + ("inside a folder there: most likely the folder was recycled and this file with it, and "
+                          "then went with the bin's emptying or the folder's deletion there" if len(below) > 1 else
+                          "so most likely it went with the bin's emptying or its deletion there")
+                       + ". An inference from where it lay")
             return (f"no delete record: the file is gone from the volume (file_now), but no FILE_DELETE of it is "
                     f"among the records listed, so when it was deleted is not known from them; it was after "
                     f"{life['last']}, its last record. The record may be left out by this listing's filters (a "
                     f"time range, under, exclude, reasons), or was never written: the journal was off, deleted or "
-                    f"reset then, or the volume was changed outside Windows")
+                    f"reset then, or the volume was changed outside Windows" + lay)
         return None
     name = (life["path"] or "").rsplit("/", 1)[-1].lower()
     for suffix, browser in DOWNLOAD_SUFFIXES.items():

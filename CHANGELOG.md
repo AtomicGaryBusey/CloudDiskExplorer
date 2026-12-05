@@ -54,6 +54,8 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- `journal --lifecycles`: a file gone with no delete record whose last name was in a Recycle Bin says so, and when
+  it lay inside a recycled folder, that it most likely went with that folder (an inference from where it lay).
 - A session that was killed leaves its cache pages of a source that is not strongly versioned no longer: the next
   cdexp process to open a disk with that cache removes them, keeping the record of what was asked. A live
   session's are never touched (each holds a lock on its folder for as long as it runs).

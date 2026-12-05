@@ -670,6 +670,25 @@ def test_a_file_deleted_inside_a_recycle_bin_with_no_rename_of_its_own_reads_rec
     assert "\x1b" not in ops._deleted_as(life("/$Recycle.Bin/S-1/$RA/a\x1b[31m.txt"))
 
 
+def test_a_file_gone_with_no_delete_record_says_when_its_last_name_was_in_a_recycle_bin():
+    """The MCP server's round r1205, item 11: a recycled folder's files, gone with no FILE_DELETE among the records,
+    read as a plain "no delete record", as if they had gone from where the user kept them."""
+    from cdexp import ops
+
+    def gone(path):
+        return {"path": path, "deleted": None, "file_now": "deleted (record reused)", "name_taken_by": None,
+                "last": "2026-01-02T03:04:05Z"}
+    inside = ops._deleted_as(gone("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABCDEF/plans/notes.txt"))
+    assert inside.startswith("no delete record:") and "its last name was in a Recycle Bin" in inside
+    assert "the folder was recycled" in inside and inside.endswith("An inference from where it lay")
+    item = ops._deleted_as(gone("/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABCDEF.txt"))
+    assert "its last name was in a Recycle Bin" in item and "the folder was recycled" not in item
+    assert "the folder was recycled" in ops._deleted_as(gone("/RECYCLED/DC1/a.txt"))
+    plain = ops._deleted_as(gone("/Users/a/Recycled/notes.txt"))      # a folder merely named so: as before
+    assert plain.startswith("no delete record:") and "Recycle Bin" not in plain
+    assert "\x1b" not in ops._deleted_as(gone("/$Recycle.Bin/S-1/$RA/a\x1b[31m.txt"))
+
+
 def test_lifecycle_reason_counts_only_the_lifecycles_it_keeps():
     """The MCP server's round r1204 (W10 run 3): with lifecycle_reason, summary.deleted_as counted every lifecycle
     gathered, those the filter left out included."""
