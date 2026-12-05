@@ -1,0 +1,234 @@
+"""Stage the documentation site's pages from the repository's own Markdown (docs/design/docs-site-plan.md).
+
+    python tools/docs_site.py            # writes website/build-input/ (thrown away and made again each time)
+
+The pages stay where they are and are the one copy: this script reads the files listed in PAGES, cuts the long
+command-line guide into one page per section and per command, rewrites the links between them to the site's own
+paths, turns links to files that are not on the site into plain text (the repository is private: a reader of the
+site could not open them), and writes the sidebar. Nothing here is edited by hand; a build starts from it again.
+Only files listed in PAGES are read: the site shows user-facing pages and nothing else (the owner's decision,
+2026-12-05)."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "website" / "build-input"
+
+# (source, site path without .md, sidebar group, title in the sidebar or None for the page's own heading)
+PAGES = [
+    ("README.md", "index", None, "Introduction"),
+    ("docs/user-guide/gui.md", "gui", "Using it", "The graphical interface"),
+    ("docs/user-guide/live-response.md", "live-response", "Using it", "Live response"),
+    ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud sources", None),
+    ("docs/azure/disk-encryption.md", "azure/disk-encryption", "Cloud sources", None),
+    ("docs/forensics/evidence-handling.md", "forensics/evidence-handling", "Examining evidence", None),
+    ("docs/forensics/azure-artifacts.md", "forensics/azure-artifacts", "Examining evidence", None),
+    ("docs/forensics/aws-gcp-artifacts.md", "forensics/aws-gcp-artifacts", "Examining evidence", None),
+    ("docs/forensics/ntfs-edge-cases.md", "forensics/ntfs-edge-cases", "Examining evidence", None),
+    ("docs/forensics/parser-sources.md", "forensics/parser-sources", "Examining evidence", None),
+    ("docs/reference/gui-api.md", "reference/gui-api", "Reference", "The GUI's API"),
+    ("docs/platforms.md", "reference/platforms", "Reference", "Platforms"),
+    ("docs/architecture.md", "reference/architecture", "Reference", "Architecture"),
+    ("CHANGELOG.md", "release-notes", "Reference", "Release notes"),
+]
+CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
+FENCE = re.compile(r"^\s*(```|~~~)")
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(([^)\s]+)\)")
+IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+
+
+def slug(text: str) -> str:
+    """A heading's anchor as Docusaurus (github-slugger) makes it: lower case, punctuation dropped, spaces to -."""
+    text = re.sub(r"`|\*\*|\*|_(?=\w)|(?<=\w)_", "", text).strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text)
+    return text.replace(" ", "-")
+
+
+def headings(lines: list[str]):
+    """(index, level, text) of each heading outside fenced code."""
+    fenced = False
+    for i, line in enumerate(lines):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if not fenced:
+            m = HEADING.match(line)
+            if m:
+                yield i, len(m.group(1)), m.group(2)
+
+
+def cut_cli(text: str) -> list[tuple[str, str, str, str]]:
+    """The CLI guide as (site path, sidebar group, title, text) pages: what comes before its first "##" and each
+    "##" section is a page, and under "## Commands" each "###" command is a page of its own."""
+    lines = text.splitlines()
+    marks = list(headings(lines))
+    sections = [(i, t) for i, lvl, t in marks if lvl == 2]
+    pages = []
+    first = sections[0][0] if sections else len(lines)
+    pages.append(("cli/index", "Command line", "Overview", "\n".join(lines[:first])))
+    for n, (start, title) in enumerate(sections):
+        end = sections[n + 1][0] if n + 1 < len(sections) else len(lines)
+        if title == "Commands":
+            commands = [(i, t) for i, lvl, t in marks if lvl == 3 and start < i < end]
+            intro_end = commands[0][0] if commands else end
+            pages.append(("cli/commands/index", "Commands", "All commands",
+                          "\n".join(_promote(lines[start:intro_end], by=1))))
+            for k, (cstart, ctitle) in enumerate(commands):
+                cend = commands[k + 1][0] if k + 1 < len(commands) else end
+                body = _promote(lines[cstart:cend])               # its "###" becomes the page's h1
+                name = slug(ctitle) or "command"
+                if name == "index":                       # `cdexp index`: index.md is the folder's own page
+                    name = "index-command"
+                pages.append((f"cli/commands/{name}", "Commands", ctitle.strip("`"),
+                              "\n".join(body)))
+        else:
+            body = lines[start:end]
+            pages.append((f"cli/{slug(title)}", "Command line", title, "\n".join(_promote(body, by=1))))
+    return pages
+
+
+def _promote(body: list[str], by: int | None = None) -> list[str]:
+    """Raise a cut section's headings so its first is the page's h1, outside fenced code."""
+    out, fenced = [], False
+    first = HEADING.match(body[0]) if body else None
+    shift = by if by is not None else (len(first.group(1)) - 1 if first else 0)
+    for line in body:
+        if FENCE.match(line):
+            fenced = not fenced
+            out.append(line)
+            continue
+        m = None if fenced else HEADING.match(line)
+        if m and shift:
+            level = max(1, len(m.group(1)) - shift)
+            out.append("#" * level + " " + m.group(2))
+        else:
+            out.append(line)
+    if out and not out[0].startswith("# ") and HEADING.match(out[0]):
+        out[0] = "# " + HEADING.match(out[0]).group(2)
+    return out
+
+
+def anchors(text: str) -> set[str]:
+    seen, out = {}, set()
+    for _, _, title in headings(text.splitlines()):
+        base = slug(title)
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        out.add(base if count == 0 else f"{base}-{count}")
+    return out
+
+
+def rewrite(text: str, source: str, page: str, where: dict[str, str], anchor_page: dict[str, str],
+            page_top: dict[str, str]) -> str:
+    """Links to pages on the site become site paths; to an anchor of the CLI guide, the page that holds it; to a
+    file not on the site, plain text (the repository is private)."""
+    here = Path(page).parent
+
+    def site_link(target_page: str, anchor: str) -> str:
+        if anchor and (anchor == page_top.get(target_page)
+                       or anchor == page_top.get(target_page.removesuffix("/index") + "/index")):
+            anchor = ""                                  # the page's own title: the page itself
+        rel = Path(target_page)
+        path = "/" + ("" if rel.as_posix() == "index" else rel.as_posix().removesuffix("/index"))
+        return path + (f"#{anchor}" if anchor else "")
+
+    def fix(m: re.Match) -> str:
+        label, target = m.group(1), m.group(2)
+        if re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("mailto:"):
+            return m.group(0)                                     # an outside link: kept
+        path, _, anchor = target.partition("#")
+        if not path:                                              # an anchor on the same source page
+            if source == CLI and anchor in anchor_page:
+                return f"[{label}]({site_link(anchor_page[anchor], anchor)})"
+            return m.group(0)
+        resolved = (ROOT / Path(source).parent / path).resolve()
+        try:
+            key = resolved.relative_to(ROOT).as_posix()
+        except ValueError:
+            return label
+        if key == CLI:
+            if anchor in anchor_page:
+                return f"[{label}]({site_link(anchor_page[anchor], anchor)})"
+            return f"[{label}]({site_link('cli/index', '')})"
+        if key in where:
+            return f"[{label}]({site_link(where[key], anchor)})"
+        return f"{label} (`{key}` in the repository)" if label.strip("`") != key else f"`{key}` (in the repository)"
+
+    def picture(m: re.Match) -> str:
+        """An image from the repository is copied beside the pages (img/NAME) and linked from there."""
+        alt, target = m.group(1), m.group(2)
+        if re.match(r"^[a-z][a-z0-9+.-]*:", target):
+            return m.group(0)
+        found = (ROOT / Path(source).parent / target).resolve()
+        if not found.is_file() or ROOT not in found.parents:
+            return f"*(image not found: {alt or target})*"
+        copy = OUT / "docs" / "img" / found.name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found, copy)
+        depth = len(Path(page).parts) - 1
+        return f"![{alt}]({'../' * depth or './'}img/{found.name})"
+
+    out, fenced = [], False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        out.append(line if fenced else LINK.sub(fix, IMAGE.sub(picture, line)))
+    return "\n".join(out) + "\n"
+
+
+def front(title: str | None, position: int) -> str:
+    keys = [f"sidebar_position: {position}"]
+    if title:
+        keys.append(f"sidebar_label: {json.dumps(title)}")
+    return "---\n" + "\n".join(keys) + "\n---\n\n"
+
+
+def main() -> int:
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    docs = OUT / "docs"
+    staged: list[tuple[str, str, str | None, str, str]] = []     # (page, group, title, text, source)
+    for source, page, group, title in PAGES:
+        staged.append((page, group, title, (ROOT / source).read_text(encoding="utf-8"), source))
+    for page, group, title, text in cut_cli((ROOT / CLI).read_text(encoding="utf-8")):
+        staged.append((page, group, title, text, CLI))
+    where = {source: page for page, _, _, _, source in staged if source != CLI}
+    anchor_page, page_top = {}, {}
+    for page, _, _, text, source in staged:
+        first = next(headings(text.splitlines()), None)
+        if first:
+            page_top[page] = slug(first[2])
+        if source == CLI:
+            for a in anchors(text):
+                anchor_page.setdefault(a, page)
+    groups: dict[str, list[str]] = {}
+    order = ["Using it", "Command line", "Commands", "Cloud sources", "Examining evidence", "Reference"]
+    for n, (page, group, title, text, source) in enumerate(staged):
+        target = docs / f"{page}.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        body = rewrite(text, source, page, where, anchor_page, page_top)
+        target.write_text(front(title, n) + body, encoding="utf-8")
+        if group:
+            groups.setdefault(group, []).append(page)
+    sidebar = ["index"]
+    for group in order:
+        items = groups.get(group, [])
+        if group == "Command line":
+            items = items + [{"type": "category", "label": "Commands", "items": groups.get("Commands", [])}]
+        if group == "Commands":
+            continue
+        sidebar.append({"type": "category", "label": group, "items": items, "collapsed": group != "Using it"})
+    (OUT / "sidebars.json").write_text(json.dumps({"docs": sidebar}, indent=1), encoding="utf-8")
+    print(f"staged {len(staged)} pages in {OUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

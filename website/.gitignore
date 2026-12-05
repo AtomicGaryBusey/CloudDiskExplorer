@@ -1,0 +1,4 @@
+build-input/
+build/
+.docusaurus/
+node_modules/

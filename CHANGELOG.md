@@ -54,6 +54,8 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- Docs: a documentation site, built locally from the repository's own pages (`website/`, `tools/docs_site.py`;
+  `npm run build` there): one page per command, local search, light and dark themes. Not hosted or published.
 - `mail`: an Outlook Express news article whose text was never downloaded has its date, from Outlook Express's index
   (where, for each of the 18 articles checked in the CFReDS Hacking Case, it equals the article's own Date), and a
   note saying where the date came from. It was empty.
