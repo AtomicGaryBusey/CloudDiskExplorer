@@ -538,7 +538,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   fixed by the reviewers, each for its focused path, and the branch is merged (2026-12-04). The web-source fix took
   three rounds: every read asks the source unless the examiner chooses reuse (the owner's decision), and the way of
   reading is each opened disk's own. The next build is named: `stable-20261204b` (39843d71), after the whole run found and a
-  commit repaired a break of the AWS reader that the merge brought (docs/stable-builds.md). The reviewers keep separate: the whole suite, a running GUI with two disks of one source, a real remote
+  commit repaired a break of the AWS reader that the merge brought (docs/stable-builds.md). `stable-20261204b` is deployed on
+  macOS and Windows x64 with its MCP pair; `stable-20261204c` followed the same day. The reviewers keep separate: the whole suite, a running GUI with two disks of one source, a real remote
   server, and release gates. Hardening they noted, not blocking:
   - an output (a manifest, a provenance file) names how its own disk was read, not how the session's disks were:
     the disk passed through every writer;
@@ -546,14 +547,17 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   - live handler threads can briefly exceed the connection cap while evicted ones leave: measure sustained churn;
   - a session's pages left by a killed process (reuse chosen) are never read again but stay: sweep them at a later
     start, by owning process or age, without touching a live session (Windows x64's suggestion).
-- **An export tied to the folder a caller checked (2026-12-04; the review's H2/H3).** Built on `main` after
-  `stable-20261204b`: `outdir.py` (POSIX), `winat.py` (Windows, ported from the MCP server), and the GUI API's
-  `output_identity` (docs/reference/gui-api.md). Open:
-  - Windows: `tests/test_winat.py` has run on no Windows machine; the option is not to be relied on there until it has;
-  - the reviewers have not seen it: a handoff follows the Windows results;
+- **An export tied to the folder a caller checked (2026-12-04; the review's H2/H3).** In `stable-20261204c`
+  (17a5eb9a): `outdir.py` (POSIX), `winat.py` (Windows, ported from the MCP server), the GUI API's `output_identity`,
+  the manifest's place-in-the-folder `output`, the case report reading it. Run on macOS (APFS), Linux ARM64 (ext4)
+  and both Windows machines (NTFS). Open:
+  - the reviewers verified the record-of-location change for its focused path; they have not judged the option as
+    a whole, nor the MCP server's use of it (its pair is not named yet);
+  - other file systems (exFAT and FAT give no file ID: the option should refuse there, untested; ReFS, SMB shares);
   - only the API's `export` has it: `cp`, the GUI's own exports, analysis outputs and `export_range` write by path;
-  - the cross-account test of a private export root (the MCP server's runner) has not been run by the owner: the
-    runner is still being repaired and reviewed.
+  - the cross-account test of a private export root (the MCP server's runner at its commit 93f85a7): cleared by the
+    reviewers to be run as evidence collection, by the owner with a throwaway account, one machine at a time; not
+    run yet.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Next: the macOS `.pkg` (needs the owner's Developer ID Installer certificate; signing only while the owner
