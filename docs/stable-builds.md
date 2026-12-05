@@ -125,7 +125,7 @@ The second named build, and the first with the security review's three fixes in 
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,212 passed, 0 failed, 0 errors, 28 skipped, 0 ResourceWarnings | 15 reports, all met, as the run before | 490 of 490 | about 41 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,223 passed, 0 failed, 0 errors, 17 skipped, 0 ResourceWarnings | 15 of 15 met, as `stable-20261204` | 490 of 490 | 26.4 min (suite 13.6, validation 3.5, sweep 9.3) |
-| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Windows 11 ARM64 (the RTX laptop, python.org 3.13.17) | 2 | `tools/ci.py run`, tag verified; beside other heavy work | 4,206 passed, 0 failed, 0 errors, 27 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204` | 490 of 490 | 76.4 min (suite 55.7, validation 7.1, sweep 13.5) |
 | Linux ARM64 (the ZGX, Ubuntu 24.04, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,202 passed, 0 failed, 0 errors, 38 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204` (carving partly met: its network cases are skipped there) | 490 of 490 | 16.7 min |
 
 Linux ARM64's two `test_winpath` failures on the last build are gone. Its 38 skips: data fetched over the network
@@ -147,7 +147,7 @@ only) and the handle code's fixes; it does not yet send `output_identity`.
 | Windows 11 x64 | 2026-12-04 | both tags verified; `doctor` 21 ok, 3 missing (the cloud CLIs, as meant); registration unchanged; over stdio `cdexp_server_info` shows both commits and the MCP tag, neither tree dirty, and `cdexp_list_disks` answers. The owner's `/mcp` reconnect is still to do |
 | Windows 11 ARM64 | (to do) | |
 | Linux ARM64 | (to do) | |
-| macOS | (the MCP principal asks the owner first) | |
+| macOS | 2026-12-04 | by the owner's decision: stable checkouts of both, both tags verified; `doctor` 22 ok, 1 missing (unrar), 1 warning (the Python version); the user-scope registration moved to the stable server; over stdio `cdexp_server_info` shows both commits and the MCP tag, and the saved disks are as before. Sessions need `/mcp` |
 
 **What it carries since `stable-20261204`:**
 
