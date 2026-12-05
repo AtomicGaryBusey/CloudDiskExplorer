@@ -1529,6 +1529,27 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
 ## GUI
 
+### The owner's first-hand feedback, 2026-12-04 (using the GUI on the Windows ARM64 laptop)
+
+Done, in ffa4fd32 and 64526a6e, not yet in a named stable build (the owner still sees `stable-20261204b`):
+
+- the header named only the bare version, so builds could not be told apart: it names the exact build now;
+- the case button said to use a terminal: it is a menu for the whole case (open or start, authority, check,
+  report, close);
+- the Explorer showed Azure only until an AWS or Google Cloud snapshot was added: all three always show;
+- Edge and a password manager took **Add disk** for a login form: its source field is no longer a password field.
+  **Not confirmed in Edge with the owner's password manager**: ask after the next deployment there.
+
+Left from it, none asked for by the owner in these words (the owner wants cases "full-featured"):
+
+- recently used case folders in the open dialog (they would be paths kept in the settings file: decide whether
+  that is wanted before building it);
+- with no case open, check or report on a closed record from the GUI (the API takes `dir`; the page has no way in);
+- the other masked fields (unlock passwords, storage keys) are still password fields: a manager may offer to save
+  those. Change them the same way only if the owner says they pester;
+- the folder list hides names that begin with a dot and cannot make a new folder itself (typing a new path does);
+- the GUI sweep's case and Add disk checks have run on macOS only; on Windows they run in a whole `tools/ci.py`.
+
 - What Firefox and the Safari app do with a download that fails part-way: not checked. Chromium and WebKit report it
   as failed and keep nothing (`tests/gui/download_failure.py`, 2026-10-18). Playwright's Firefox 157 does not start
   on macOS 27.0.1 ("Could not find profile folder"); rerun `--browsers firefox` after a Playwright update. The Safari
