@@ -64,6 +64,13 @@ def _component(name: str) -> str:
     return name
 
 
+def _no_identity(exc: OSError) -> bool:
+    """Windows' answer on FAT and exFAT (seen on Windows 11 ARM64, 2026-12-05): asked for a folder's reparse tag or
+    its file ID, it says ERROR_INVALID_PARAMETER (87), for the root and for every folder in it. os.lstat still
+    gives two numbers there, from another call, so a caller's check can pass while this cannot."""
+    return getattr(exc, "winerror", None) == 87
+
+
 class OutputDir:
     """The checked output folder, open. `folders` counts the folders it made; `files` the files."""
 
@@ -87,15 +94,28 @@ class OutputDir:
         except (NotADirectoryError, Changed) as exc:
             raise Changed(f"the output folder is a link or not a folder: {self.path} ({exc})") from None
         except OSError as exc:
+            if _no_identity(exc):
+                raise Unsupported(self._no_identity_text()) from None
             if exc.errno != errno.ELOOP:
                 raise
             raise Changed(f"the output folder is a link or not a folder: {self.path} ({exc})") from None
         self._open[()] = root
-        found = self._os.identity(root)
+        try:
+            found = self._os.identity(root)
+        except OSError as exc:
+            self.close()
+            if _no_identity(exc):
+                raise Unsupported(self._no_identity_text()) from None
+            raise
         if found != tuple(identity):
             self.close()
             raise Changed(f"the output folder is not the one checked: {self.path} is device {found[0]} inode "
                           f"{found[1]}, not device {identity[0]} inode {identity[1]}")
+
+    def _no_identity_text(self) -> str:
+        return (f"the file system holding {self.path} gives Windows no file ID or link information for a folder "
+                f"(FAT and exFAT do not), so an export cannot be tied to a checked folder there: use a folder on "
+                f"NTFS, or export without the option")
 
     def _folder(self, parts: tuple, make: bool):
         """The open folder at these names below the root, each step relative to the one above and never a link."""

@@ -54,6 +54,8 @@
   own lines made in the GUI carry `"via": "gui"`.
 - GUI: the Explorer always shows AWS and Google Cloud beside Azure; with nothing added, each says so and where to
   browse from. They were hidden until a snapshot was added.
+- An export tied to a checked folder (`output_identity`) on a FAT or exFAT volume under Windows is refused as not
+  supported, naming the folder and what to use, where it failed with a bare "WinError 87" (found on Windows ARM64).
 - GUI: with no case open, the case menu also checks a closed case's record or drafts its report, by its folder,
   without opening it.
 - GUI: the Add disk box is no longer taken for a login form by browsers and password managers, which offered to

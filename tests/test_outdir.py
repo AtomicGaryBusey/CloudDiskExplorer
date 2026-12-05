@@ -168,3 +168,47 @@ def test_the_manifests_name_is_a_plain_file_of_one_name_or_it_is_refused(tmp_pat
         with held.append(["own.csv"]) as m:
             assert m.write("b\n") == 2
     assert elsewhere.read_text() == "theirs\n" and (out / "own.csv").read_text() == "a\nb\n"
+
+
+def test_a_file_system_with_no_file_id_is_said_not_passed_on_as_a_bare_error(tmp_path, monkeypatch):
+    """Windows answers ERROR_INVALID_PARAMETER (87) on FAT and exFAT when asked for a folder's reparse tag (in
+    open_root) or its file ID (in identity). Both are refused as Unsupported, naming the folder and what to do, and
+    nothing is left open. Any other error is passed on as it is."""
+    def refusal(code):
+        exc = OSError(22, "The parameter is incorrect")
+        exc.winerror = code
+        return exc
+
+    if sys.platform == "win32":
+        from cdexp import winat as backend
+    else:
+        backend = outdir._Posix
+    ident = outdir.identity_of(tmp_path)
+    ident = (int(ident["device"]), int(ident["inode"]))
+
+    def raising(code):
+        def call(*_):
+            raise refusal(code)
+        return call
+
+    monkeypatch.setattr(backend, "open_root", raising(87))
+    with pytest.raises(outdir.Unsupported, match="no file ID or link information") as told:
+        outdir.OutputDir(tmp_path, ident)
+    assert str(tmp_path) in str(told.value) and "NTFS" in str(told.value)
+    monkeypatch.setattr(backend, "open_root", raising(5))
+    with pytest.raises(OSError) as other:
+        outdir.OutputDir(tmp_path, ident)
+    assert not isinstance(other.value, outdir.Unsupported)
+    monkeypatch.undo()
+
+    closed = []
+    real_close = backend.close_dir
+    monkeypatch.setattr(backend, "close_dir", lambda handle: (closed.append(handle), real_close(handle))[1])
+    monkeypatch.setattr(backend, "identity", raising(87))
+    with pytest.raises(outdir.Unsupported, match="no file ID or link information"):
+        outdir.OutputDir(tmp_path, ident)
+    assert len(closed) == 1                                   # the folder opened for the question is not left open
+    monkeypatch.setattr(backend, "identity", raising(5))
+    with pytest.raises(OSError) as other:
+        outdir.OutputDir(tmp_path, ident)
+    assert not isinstance(other.value, outdir.Unsupported) and len(closed) == 2

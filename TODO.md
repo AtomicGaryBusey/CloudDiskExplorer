@@ -555,9 +555,12 @@ merged. The other 29 are open; no commit since they were filed is linked to them
     a whole, nor the MCP server's use of it (its pair is not named yet);
   - other file systems. exFAT and FAT32 on macOS: tried by hand 2026-12-05, the option works there (the driver's
     inode numbers told folders apart and survived a detach and attach; docs/platforms.md), so it does not refuse,
-    and need not. On Windows these store no file ID: what `winat.identity` returns there, and whether two folders
-    can share it, is untested and is the case that matters (ask a Windows engineer, with a small exFAT VHD). ReFS
-    and SMB shares: untested anywhere;
+    and need not. On Windows (ARM64, 2026-12-05) it is refused there: Windows gives no reparse tag or file ID for
+    a FAT or exFAT folder (error 87), now said as not supported instead of a bare error. Left: `identity_of` still
+    answers for such a folder on Windows (lstat's numbers), so the check and the export disagree; making the check
+    refuse too needs the volume's file system name (GetVolumeInformationByHandleW). Whether to support them
+    instead, by the 64-bit file index, is not decided: it held across renames in one trial and is not promised
+    across a remount. ReFS and SMB shares: untested anywhere;
   - only the API's `export` has it: `cp`, the GUI's own exports, analysis outputs and `export_range` write by path;
   - the cross-account test of a private export root (the MCP server's runner, at its commit b78901f with cdexp
     `stable-20261204c`): run by the owner on macOS and on Linux ARM64, 2026-12-04, both PASS at both pauses and
