@@ -64,29 +64,75 @@ SHELL_SYSTEM = ("/etc/profile", "/etc/bash.bashrc", "/etc/bashrc", "/etc/environ
                 "/etc/zprofile")
 SHELL_USER = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".zshrc", ".zprofile")
 # what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
+COMMON = r"(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat|history)"
+# eval of what one of these programs prints, as the first word inside $(...) or `...`, is the distributions' and the
+# tools' own (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: the OSDFCon 2019 web server)
+EVAL_STOCK = re.compile(r"""\beval\s+["']?(?:\$\(|`)\s*(?:[A-Z_]+=\S+\s+)*(?:/usr/bin/|/bin/)?(?:lesspipe|dircolors|ssh-agent|"""
+                        r"keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|direnv\s+hook|starship\s+init|zoxide\s+init)\b")
+FETCHERS = re.compile(r"\b(?:curl|wget|fetch|nc|ncat|netcat|socat|base64)\b|/dev/tcp/")
+
+
+class _Test:
+    """A check by a function, used where a regular expression would backtrack on a long line (the commit review)."""
+
+    def __init__(self, test):
+        self.search = test
+
+
+def _eval_line(line: str) -> bool:
+    """eval, except the stock forms; never excused when the line also fetches, connects or decodes."""
+    if not re.search(r"\beval\b", line):
+        return False
+    stock = list(EVAL_STOCK.finditer(line))
+    return not stock or len(stock) < len(re.findall(r"\beval\b", line)) or bool(FETCHERS.search(line))
+
+
+def _alias_away(line: str) -> bool:
+    """An alias of a common command whose value is not that command followed only by option words (no ; | & $( or
+    backquote): alias ls='ls --color=auto' is stock; alias sudo='/tmp/.s' and alias ls='ls; /tmp/x' are not."""
+    m = re.match(rf"^\s*alias\s+(?P<name>{COMMON})=(?P<value>.*)$", line)
+    if not m:
+        return False
+    value = m.group("value").strip()
+    if value[:1] in ("'", '"'):
+        value = value[1:].rsplit(value[0], 1)[0] if value[0] in value[1:] else value[1:]
+    words = value.split()
+    if any(ch in value for ch in (";", "|", "&", "$(", "`", ">", "<")):
+        return True
+    first = words[0] if words else ""
+    for prefix in ("command", "builtin", "\\"):
+        if first == prefix and len(words) > 1:
+            first = words[1]
+            words = words[1:]
+    first = first.lstrip("\\")
+    return first != m.group("name") or any(not w.startswith("-") and "=" not in w for w in words[1:2] if w)
+
+
+def _background(line: str) -> bool:
+    """A command put in the background: a lone & at the end of the line (not &&), or & disown."""
+    if "&" not in line:
+        return False
+    body = line.split("#", 1)[0].rstrip()
+    if body.endswith("&") and not body.endswith("&&"):
+        return True
+    return bool(re.search(r"(?<!&)&\s*disown\b", body))
+
+
+# what a shell start file seldom does, each with what it means (a line can match more than one; the first is said)
 SHELL_NOTABLE = [
-    (re.compile(r"\b(?:curl|wget|fetch)\b[^#\n]*(?:\|\s*(?:ba|z|da)?sh\b|-o\s|-O\b|>)"), "downloads something and runs or keeps it"),
+    (re.compile(r"\b(?:curl|wget|fetch)\b[^#\n|>]{0,400}(?:\|\s*(?:ba|z|da)?sh\b|-o\s|-O\b|>)"),
+     "downloads something and runs or keeps it"),
     (re.compile(r"\bbase64\s+(?:-d|--decode)\b|\bxxd\s+-r\b|\bopenssl\s+enc\b"), "decodes a payload"),
     (re.compile(r"\b(?:nc|ncat|netcat|socat)\b|/dev/tcp/|/dev/udp/"), "opens a network connection"),
-    # eval of what a program prints, except the programs a distribution's or a tool's own start lines evaluate
-    # (Debian's and Ubuntu's stock ~/.bashrc evaluates lesspipe and dircolors: seen on the OSDFCon 2019 web server)
-    (re.compile(r"\beval\b(?![^#\n]*\b(?:lesspipe|dircolors|ssh-agent|keychain|brew\s+shellenv|pyenv\s+init|rbenv\s+init|"
-                r"direnv\s+hook|starship\s+init|zoxide\s+init|thefuck)\b)"), "runs text as a command (eval)"),
+    (_Test(_eval_line), "runs text as a command (eval)"),
     (re.compile(r"\bLD_PRELOAD\s*="), "puts a library into every program it starts (LD_PRELOAD)"),
     (re.compile(r"\bPROMPT_COMMAND\s*="), "runs a command before every prompt (PROMPT_COMMAND)"),
     (re.compile(r"^\s*trap\b"), "runs a command on a signal or at exit (trap)"),
-    # an alias of a common command to something other than that command with options (alias ls='ls --color=auto'
-    # is stock; alias sudo='/tmp/.s' is not)
-    (re.compile(r"^\s*alias\s+(?P<name>sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|w|last|cat|history)="
-                # the quote inside the lookahead: outside it, an optional quote let the match back off past it
-                r"(?!['\"]?(?:command\s+|builtin\s+|\\)?(?P=name)\b)"), "replaces a common command with an alias"),
-    # of a common command only (Ubuntu's stock `alias alert=...` pipes history through sed: OSDFCon web server)
-    (re.compile(r"^\s*alias\s+(?:sudo|su|ssh|ls|ps|netstat|ss|who|w|last|lsof|top|find|du|df|ip|ifconfig|cat)="
-                r"[^#\n]*\|\s*(?:grep\s+-v|egrep\s+-v|sed\s|awk\s)"),
+    (re.compile(rf"^\s*alias\s+{COMMON}=[^#\n|]{{0,400}}\|\s*(?:grep\s+-v|egrep\s+-v|sed\s|awk\s)"),
      "filters what a command prints (a way to hide a process, file or connection)"),
-    (re.compile(r"^\s*(?:function\s+)?(?:sudo|su|ssh|ls|cd|ps|netstat|ss|passwd|who|last|history)\s*\(\s*\)"),
-     "replaces a common command with a function"),
-    (re.compile(r"(?:^|[;&|]\s*)(?:nohup\s+)?[^#\n]*[^&]&\s*(?:disown\b|$)"), "starts a program in the background"),
+    (_Test(_alias_away), "replaces a common command with an alias"),
+    (re.compile(rf"^\s*(?:function\s+{COMMON}\b|{COMMON}\s*\(\s*\))"), "replaces a common command with a function"),
+    (_Test(_background), "starts a program in the background"),
 ]
 PAM_SYSTEM_FOLDERS = ("/lib/security/", "/lib64/security/", "/usr/lib/security/", "/usr/lib64/security/",
                       "/lib/x86_64-linux-gnu/security/", "/usr/lib/x86_64-linux-gnu/security/",
@@ -376,9 +422,11 @@ def _shell_file(reader: Reader, row, scope: str, user: str | None) -> None:
     """A shell start file: a row for the file, and one for each line SHELL_NOTABLE names."""
     if row is None or row["kind"] not in ("file", "symlink"):
         return
+    target, link_note = _followed(reader, row)
     reader.add(row, "shell start file", scope=scope, user=user, label=row["name"],
-                note="runs when a shell starts (or, for .bash_logout, ends): its times are where to look first")
-    for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+                note="runs when a shell starts (or, for .bash_logout, ends): its times are where to look first"
+                + (f"; {link_note}" if link_note else ""))
+    for number, raw in enumerate((reader.text(target) or "").splitlines(), 1):
         line = raw.strip()[:MAX_LINE]
         if not line or line.startswith("#"):
             continue
@@ -387,6 +435,25 @@ def _shell_file(reader: Reader, row, scope: str, user: str | None) -> None:
                 reader.add(row, "shell start line", scope=scope, user=user, program=line[:1000], line=number,
                            note=f"{meaning}: seldom needed in a shell start file")
                 break
+
+
+def _followed(reader: Reader, row, depth: int = 8):
+    """(the file a link leads to inside the image, what to say of it): a start file or PAM file that is a link is read
+    through it, never skipped (the commit review: a link's text was not read at all)."""
+    import posixpath
+
+    seen = row
+    for _ in range(depth):
+        if seen is None or seen["kind"] != "symlink":
+            break
+        link = seen["link"] if "link" in seen.keys() else None
+        if not link:
+            return None, "a link whose target is not recorded: its text was not read"
+        where = posixpath.normpath(link if link.startswith("/") else posixpath.join(posixpath.dirname(seen["path"]), link))
+        seen = reader.live(where)
+    if seen is None or seen["kind"] != "file":
+        return None, "a link whose target is not a file on this volume: its text was not read"
+    return seen, (f"a link to {seen['path']}, read through it" if seen is not row else None)
 
 
 def _shell(reader: Reader) -> None:
@@ -402,22 +469,39 @@ def _pam(reader: Reader) -> None:
     for row in reader.children("/etc/pam.d")[:MAX_FOLDER]:
         if row["kind"] not in ("file", "symlink"):
             continue
+        target, link_note = _followed(reader, row)
+        if target is None:
+            reader.add(row, "PAM line", label=row["name"], note=link_note)
+            continue
         seen_auth = False
-        for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+        for number, raw in enumerate((reader.text(target) or "").splitlines(), 1):
             line = raw.split("#", 1)[0].strip()[:MAX_LINE]
             words = line.split()
             if len(words) < 3 or words[0].lstrip("-") not in ("auth", "account", "password", "session"):
                 continue
-            module = words[2] if not words[1].startswith("[") else next(
-                (w for w in words[1:] if not w.endswith("]") and not w.startswith("[") and "=" not in w), "")
+            if words[1].startswith("["):         # [key=value ...], which can span words
+                closing = next((k for k in range(1, len(words)) if words[k].endswith("]")), None)
+                if closing is None or closing + 1 >= len(words):
+                    continue
+                control = " ".join(words[1:closing + 1]).lower()
+                module = words[closing + 1]
+            else:
+                control, module = words[1].lower(), words[2]
+            import posixpath
+
             name = module.rsplit("/", 1)[-1]
             why = None
+            normal = posixpath.normpath(module) if module.startswith("/") else None
             if name in ("pam_exec.so", "pam_script.so"):
                 why = "runs a program at this step of logging in"
-            elif module.startswith("/") and not module.startswith(PAM_SYSTEM_FOLDERS):
+            elif ".." in module.split("/") or (not module.startswith("/") and "/" in module):
+                why = "loads a module by a path that climbs out of, or is relative to, the module folders"
+            elif normal is not None and not (normal + "/").startswith(PAM_SYSTEM_FOLDERS) and \
+                    not normal.startswith(PAM_SYSTEM_FOLDERS):
                 why = "loads a module by its full path, from outside the system's module folders"
             elif name == "pam_permit.so" and words[0].lstrip("-") == "auth" and (
-                    words[1] == "sufficient" or "success=done" in words[1] or not seen_auth):
+                    control == "sufficient" or not seen_auth
+                    or re.search(r"\b(?:success|default)=(?:done|ok|\d+)\b", control)):
                 # Debian's stock common-auth ends its stack with `auth required pam_permit.so`, after pam_unix
                 # and pam_deny have decided: that one is not flagged. Sufficient, done-on-success, or first in the
                 # stack, it lets the step pass whatever is typed
