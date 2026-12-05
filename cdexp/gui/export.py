@@ -121,7 +121,11 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []
-    manifest, write_row = files.open_manifest(manifest_path, anchor)
+    from .state import _not_pinned
+
+    # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
+    manifest, write_row = files.open_manifest(manifest_path, anchor,
+                                              sources=lambda: _not_pinned(disk_state.source, disk_state.disk))
     with state.fs_lock:
         fs_type = state.open_volume().fs_type
     zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)

@@ -541,8 +541,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   commit repaired a break of the AWS reader that the merge brought (docs/stable-builds.md). `stable-20261204b` is deployed on
   macOS and Windows x64 with its MCP pair; `stable-20261204c` followed the same day. The reviewers keep separate: the whole suite, a running GUI with two disks of one source, a real remote
   server, and release gates. Hardening they noted, not blocking:
-  - an output (a manifest, a provenance file) names how its own disk was read, not how the session's disks were:
-    the disk passed through every writer;
+  - an output names how the session's disks were read, not only its own: the GUI's export manifest done
+    2026-12-05 (it names only the exported disk's sources; the GUI holds many disks). A command's provenance file
+    and manifest still name every source the command opened, which are the disks it was given;
   - the GUI server's request head could pass its 256 KiB bound by the last receive: done 2026-12-05 (each read
     stops at the bound and an ending's four bytes);
   - live handler threads exceeding the connection cap: measured 2026-12-05, not brief: 1,000 idle connections

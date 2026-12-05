@@ -1053,3 +1053,23 @@ def test_the_api_publishes_the_validation_requirements(server):
     data = server.json("GET", "/api/validation")
     assert [f["id"] for f in data["functions"]] == [f.id for f in validation.FUNCTIONS] and data["not_covered"]
     assert data["functions"][0]["requirements"][0]["tests"]
+
+
+def test_an_export_manifest_names_only_its_own_disks_sources(server, env, fat_image, monkeypatch):
+    """The review of F2's note (2026-12-04): a manifest's notes named every source the GUI had opened with no strong
+    version marker, though its files came from one disk. A local image's export names none of another disk's."""
+    from cdexp import blob
+
+    monkeypatch.setitem(blob.NOT_PINNED, "https://elsewhere.example/other.vhd", {(blob.UNVERSIONED, True)})
+    server.json("POST", "/api/disks", {"name": "own", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/own")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("own", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    first = next(r for r in server.json("GET", vol_url("own", label, "ls", path="/")) if r["kind"] == "file")
+    out = env / "export-own-sources"
+    job = server.json("POST", vol_url("own", label, "export"), {"paths": [first["path"]], "output": str(out)},
+                      expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    manifest = (out / "cdexp-manifest.csv").read_text(encoding="utf-8")
+    assert "elsewhere.example" not in manifest
+    assert any("elsewhere.example" in line for line in blob.not_pinned_lines())    # the session does have it

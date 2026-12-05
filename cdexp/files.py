@@ -1291,7 +1291,7 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
                     "tool_version"]
 
 
-def open_manifest(path, anchor=None):
+def open_manifest(path, anchor=None, sources=None):
     """Open cdexp-manifest.csv for appending. Returns (file, write_row). With `anchor` (outdir.OutputDir, the output
     folder held open) it is read and appended relative to that folder, never by its path.
 
@@ -1340,8 +1340,11 @@ def open_manifest(path, anchor=None):
         if "notes" in columns:
             from .blob import not_pinned_lines
 
-            # a file read from a source with no strong version marker says so in its own row
-            said = "; ".join("source " + line for line in not_pinned_lines())
+            # a file read from a source with no strong version marker says so in its own row: of its own disk's
+            # sources where the caller knows them (`sources`: the GUI, which holds many disks, says only the exported
+            # disk's; the commit review of F2 noted every opened source in every manifest), else of what this
+            # process opened (a command opens the disks it names)
+            said = "; ".join("source " + line for line in (sources() if sources is not None else not_pinned_lines()))
             at = columns.index("notes")
             if said and at < len(values):
                 values[at] = f"{values[at]}; {said}" if values[at] else said
