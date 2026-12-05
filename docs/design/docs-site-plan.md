@@ -75,7 +75,8 @@ keeps the result as an artifact for 14 days. Neither deploys anything.
 that have one, `core-js` (a funding message) and `fsevents` (macOS file watching for the dev server), are denied in
 `package.json`'s `allowScripts`, so npm 11 says nothing is unreviewed. On Windows `node_modules` is about 950 MB,
 its longest path 184 characters (Windows ARM64, 2026-12-05). The stage is written with LF line ends on every
-platform, so the site is the same bytes whatever git's line-ending setting.
+platform, so the site is the same bytes whatever git's line-ending setting: at 63a9524b, `llms.txt` and
+`llms-full.txt` built on Windows ARM64 from a CRLF checkout and on macOS have the same SHA-256.
 
 **Offline.** Each page is a folder with an `index.html` (`trailingSlash: true`), so the built folder works from any
 static file server. Checked 2026-12-05: `website/build` packed (10 MB), unpacked elsewhere and served with
