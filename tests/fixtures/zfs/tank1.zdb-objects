@@ -1,0 +1,3235 @@
+
+Metaslabs:
+	vdev          0      ms_unflushed_phys object 260
+	metaslabs    15   offset                spacemap          free        
+	---------------   -------------------   ---------------   ------------
+	metaslab      0   offset            0   spacemap    268   free    12.9M
+space map object 268:
+  smp_length = 0xa0
+  smp_alloc = 0x31b000
+	Flush data:
+	unflushed txg=15
+
+	metaslab      1   offset      1000000   spacemap    267   free    15.9M
+space map object 267:
+  smp_length = 0xc0
+  smp_alloc = 0x1c000
+	Flush data:
+	unflushed txg=16
+
+	metaslab      2   offset      2000000   spacemap    266   free    15.6M
+space map object 266:
+  smp_length = 0x58
+  smp_alloc = 0x71000
+	Flush data:
+	unflushed txg=17
+
+	metaslab      3   offset      3000000   spacemap    265   free    15.9M
+space map object 265:
+  smp_length = 0x68
+  smp_alloc = 0x11000
+	Flush data:
+	unflushed txg=18
+
+	metaslab      4   offset      4000000   spacemap    264   free    15.7M
+space map object 264:
+  smp_length = 0xc8
+  smp_alloc = 0x4e000
+	Flush data:
+	unflushed txg=19
+
+	metaslab      5   offset      5000000   spacemap    263   free    15.9M
+space map object 263:
+  smp_length = 0xd0
+  smp_alloc = 0x18000
+	Flush data:
+	unflushed txg=20
+
+	metaslab      6   offset      6000000   spacemap    262   free    14.7M
+space map object 262:
+  smp_length = 0xe8
+  smp_alloc = 0x146000
+	Flush data:
+	unflushed txg=21
+
+	metaslab      7   offset      7000000   spacemap    261   free    15.8M
+space map object 261:
+  smp_length = 0xe0
+  smp_alloc = 0x2d000
+	Flush data:
+	unflushed txg=22
+
+	metaslab      8   offset      8000000   spacemap    259   free    15.8M
+space map object 259:
+  smp_length = 0x1e0
+  smp_alloc = 0x2c000
+	Flush data:
+	unflushed txg=23
+
+	metaslab      9   offset      9000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+	metaslab     10   offset      a000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+	metaslab     11   offset      b000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+	metaslab     12   offset      c000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+	metaslab     13   offset      d000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+	metaslab     14   offset      e000000   spacemap      0   free      16M
+	Flush data:
+	unflushed txg=0
+
+
+
+Log Space Maps in Pool:
+Log Spacemap object 394 txg 15
+space map object 394:
+  smp_length = 0x2f8
+  smp_alloc = 0x0
+Log Spacemap object 395 txg 16
+space map object 395:
+  smp_length = 0x258
+  smp_alloc = 0x3000
+Log Spacemap object 396 txg 17
+space map object 396:
+  smp_length = 0x540
+  smp_alloc = 0x62000
+Log Spacemap object 403 txg 18
+space map object 403:
+  smp_length = 0x490
+  smp_alloc = 0x28000
+Log Spacemap object 65 txg 19
+space map object 65:
+  smp_length = 0x2c8
+  smp_alloc = 0x0
+Log Spacemap object 287 txg 20
+space map object 287:
+  smp_length = 0x530
+  smp_alloc = 0x6a000
+Log Spacemap object 132 txg 21
+space map object 132:
+  smp_length = 0x460
+  smp_alloc = 0x17000
+Log Spacemap object 68 txg 22
+space map object 68:
+  smp_length = 0x450
+  smp_alloc = 0x9000
+Log Spacemap object 69 txg 23
+space map object 69:
+  smp_length = 0x3a0
+  smp_alloc = 0x1e000
+
+Log Space Map Obsolete Entry Statistics:
+3        valid entries out of 37       - txg 15
+4        valid entries out of 27       - txg 16
+21       valid entries out of 67       - txg 17
+22       valid entries out of 55       - txg 18
+11       valid entries out of 36       - txg 19
+42       valid entries out of 66       - txg 20
+37       valid entries out of 54       - txg 21
+40       valid entries out of 52       - txg 22
+43       valid entries out of 43       - txg 23
+223      valid entries out of 437      - total
+
+Dataset mos [META], ID 0, cr_txg 4, 552K, 87 objects, rootbp DVA[0]=<0:61a4000:1000> DVA[1]=<0:7094000:1000> DVA[2]=<0:80dc000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique triple size=1000L/1000P birth=23L/23P fill=87 cksum=0000000392310886:00000db605eabde3:001a597376bd089f:21cb3f4147e49ef1
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    2   128K    16K    84K     512   208K   20.91  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 12
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    16K    24K     512    32K  100.00  object directory
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 16
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x5f8c9fb
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  3:      1 *
+		Blocks n/10 full:
+			  2:      1 *
+		Entries with n chunks:
+			  3:     13 *************
+			  4:      2 **
+			  5:      1 *
+		Buckets with n entries:
+			  0:    496 ****************************************
+			  1:     16 **
+
+		creation_version = 5000 
+		deflate = 1 
+		com.delphix:log_spacemap_zap = 257 
+		config = 61 
+		sync_bplist = 62 
+		feature_descriptions = 53 
+		empty_bpobj = 391 
+		pool_props = 63 
+		org.illumos:checksum_salt = ca6e6f69c39ff067a824c7422f24f54e399c76fb432ae42ca19c6276c66f2ff7
+		free_bpobj = 41 
+		com.delphix:vdev_zap_map = 128 
+		feature_enabled_txg = 64 
+		features_for_write = 52 
+		history = 60 
+		root_dataset = 32 
+		features_for_read = 51 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 54
+		parent_dir_obj = 0
+		origin_obj = 48
+		child_dir_zapobj = 34
+		used_bytes = 6.64M
+		compressed_bytes = 5.85M
+		uncompressed_bytes = 16.6M
+		quota = 0
+		reserved = 0
+		props_zapobj = 33
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 104K
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 6.54M
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		compression = 2 
+		atime = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512    12K     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		gzip = 397 
+		lz4 = 271 
+		zstd = 280 
+		plain = 385 
+		$MOS = 35 
+		$FREE = 38 
+		$ORIGIN = 42 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 0
+		parent_dir_obj = 32
+		origin_obj = 0
+		child_dir_zapobj = 37
+		used_bytes = 552K
+		compressed_bytes = 160K
+		uncompressed_bytes = 160K
+		quota = 0
+		reserved = 0
+		props_zapobj = 36
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 552K
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        37    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        38    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 0
+		parent_dir_obj = 32
+		origin_obj = 0
+		child_dir_zapobj = 40
+		used_bytes = 0
+		compressed_bytes = 0
+		uncompressed_bytes = 0
+		quota = 0
+		reserved = 0
+		props_zapobj = 39
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 0
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        39    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        40    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        41    1   128K   128K      0     512   128K    0.00  bpobj
+                                                48   bonus  bpobj header
+	dnode flags: 
+	dnode maxblkid: 0
+		num_blkptrs = 0
+		bytes = 0
+		comp = 0
+		uncomp = 0
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        42    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 45
+		parent_dir_obj = 32
+		origin_obj = 0
+		child_dir_zapobj = 44
+		used_bytes = 0
+		compressed_bytes = 0
+		uncompressed_bytes = 0
+		quota = 0
+		reserved = 0
+		props_zapobj = 43
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 0
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 59
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        43    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        44    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        45    1   128K    512      0     512    512    0.00  DSL dataset
+                                               320   bonus  DSL dataset
+	dnode flags: 
+	dnode maxblkid: 0
+		dir_obj = 42
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 0
+		snapnames_zapobj = 46
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 1
+		deadlist_obj = 49
+		used_bytes = 0
+		compressed_bytes = 0
+		uncompressed_bytes = 0
+		unique = 0
+		fsid_guid = 53916662290850775
+		guid = 6466227193444306034
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = HOLE [L0 unallocated] size=200L birth=0L
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        46    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		$ORIGIN = 48 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        47    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        48    1   128K    512      0     512    512    0.00  DSL dataset
+                                               320   bonus  DSL dataset
+	dnode flags: 
+	dnode maxblkid: 0
+		dir_obj = 42
+		prev_snap_obj = 0
+		prev_snap_txg = 0
+		next_snap_obj = 45
+		snapnames_zapobj = 0
+		num_children = 6
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 1
+		deadlist_obj = 47
+		used_bytes = 0
+		compressed_bytes = 0
+		uncompressed_bytes = 0
+		unique = 0
+		fsid_guid = 71933690793261468
+		guid = 11420609071207125094
+		flags = 4
+		next_clones_obj = 58
+		props_obj = 0
+		bp = HOLE [L0 unallocated] size=200L birth=0L
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        49    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 50 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        50    1   128K   128K      0     512   128K    0.00  bpobj
+                                                48   bonus  bpobj header
+	dnode flags: 
+	dnode maxblkid: 0
+		num_blkptrs = 0
+		bytes = 0
+		comp = 0
+		uncomp = 0
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        51    1   128K  1.50K    12K     512  1.50K  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 21 entries
+
+		org.open-zfs:large_blocks = 0 
+		org.illumos:sha512 = 0 
+		com.delphix:device_removal = 0 
+		com.delphix:embedded_data = 1 
+		com.datto:encryption = 0 
+		com.delphix:redacted_datasets = 0 
+		com.delphix:head_errlog = 1 
+		com.delphix:hole_birth = 1 
+		org.illumos:lz4_compress = 1 
+		org.illumos:edonr = 0 
+		com.delphix:redaction_bookmarks = 0 
+		com.klarasystems:vdev_zaps_v2 = 1 
+		com.delphix:bookmark_written = 0 
+		com.joyent:multi_vdev_crash_dump = 0 
+		org.freebsd:zstd_compress = 1 
+		com.datto:bookmark_v2 = 0 
+		com.delphix:extensible_dataset = 7 
+		org.openzfs:draid = 0 
+		org.openzfs:blake3 = 0 
+		org.illumos:skein = 0 
+		org.zfsonlinux:large_dnode = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        52    1   128K  1.50K    12K     512  1.50K  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 18 entries
+
+		org.zfsonlinux:userobj_accounting = 6 
+		com.delphix:spacemap_v2 = 1 
+		org.zfsonlinux:project_quota = 6 
+		com.delphix:log_spacemap = 1 
+		com.delphix:spacemap_histogram = 18 
+		com.delphix:empty_bpobj = 5 
+		com.delphix:zpool_checkpoint = 0 
+		org.zfsonlinux:allocation_classes = 0 
+		com.delphix:obsolete_counts = 0 
+		com.delphix:bookmarks = 0 
+		org.openzfs:zilsaxattr = 2 
+		com.datto:resilver_defer = 0 
+		com.delphix:async_destroy = 0 
+		com.delphix:enabled_txg = 34 
+		com.delphix:livelist = 0 
+		org.openzfs:device_rebuild = 0 
+		com.fudosecurity:block_cloning = 0 
+		com.joyent:filesystem_limits = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        53    1   128K    16K    36K     512    32K  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 39
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x2027c7b
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  7:      1 *
+		Blocks n/10 full:
+			  4:      1 *
+		Entries with n chunks:
+			  4:      7 *******
+			  5:     15 ***************
+			  6:     11 ***********
+			  7:      5 *****
+			  8:      0 
+			  9:      1 *
+		Buckets with n entries:
+			  0:    475 ****************************************
+			  1:     35 ***
+			  2:      2 *
+
+		com.datto:bookmark_v2 = Support for larger bookmarks
+		com.delphix:obsolete_counts = Reduce memory used by removed devices when their blocks are freed or remapped.
+		com.klarasystems:vdev_zaps_v2 = Support for root vdev ZAP.
+		com.delphix:redaction_bookmarks = Support for bookmarks which store redaction lists for zfs redacted send/recv.
+		com.delphix:bookmark_written = Additional accounting, enabling the written#<bookmark> property (space written since a bookmark), and estimates of send stream sizes for incrementals from bookmarks.
+		com.delphix:spacemap_v2 = Space maps representing large segments are more efficient.
+		com.delphix:zpool_checkpoint = Pool state can be checkpointed, allowing rewind later.
+		com.delphix:log_spacemap = Log metaslab changes on a single spacemap and flush them periodically.
+		org.zfsonlinux:allocation_classes = Support for separate allocation classes.
+		com.delphix:async_destroy = Destroy filesystems asynchronously.
+		com.delphix:head_errlog = Support for per-dataset on-disk error logs.
+		org.illumos:lz4_compress = LZ4 compression algorithm support.
+		com.delphix:livelist = Improved clone deletion performance.
+		org.openzfs:device_rebuild = Support for sequential mirror/dRAID device rebuilds
+		org.freebsd:zstd_compress = zstd compression algorithm support.
+		com.fudosecurity:block_cloning = Support for block cloning via Block Reference Table.
+		com.delphix:device_removal = Top-level vdevs can be removed, reducing logical pool size.
+		org.illumos:edonr = Edon-R hash algorithm.
+		com.joyent:filesystem_limits = Filesystem and snapshot limits.
+		com.delphix:hole_birth = Retain hole birth txg for more precise zfs send
+		com.delphix:redacted_datasets = Support for redacted datasets, produced by receiving a redacted zfs send stream.
+		com.datto:encryption = Support for dataset level encryption
+		org.openzfs:blake3 = BLAKE3 hash algorithm.
+		com.datto:resilver_defer = Support for deferring new resilvers when one is already running.
+		org.zfsonlinux:large_dnode = Variable on-disk size of dnodes.
+		com.delphix:spacemap_histogram = Spacemaps maintain space histograms.
+		org.openzfs:zilsaxattr = Support for xattr=sa extended attribute logging in ZIL.
+		org.zfsonlinux:userobj_accounting = User/Group object accounting.
+		com.delphix:empty_bpobj = Snapshots use less space.
+		com.delphix:bookmarks = "zfs bookmark" command
+		org.illumos:sha512 = SHA-512/256 hash algorithm.
+		org.openzfs:draid = Support for distributed spare RAID
+		org.zfsonlinux:project_quota = space/object accounting based on project ID.
+		org.illumos:skein = Skein hash algorithm.
+		com.joyent:multi_vdev_crash_dump = Crash dumps to multiple vdev pools.
+		com.delphix:extensible_dataset = Enhanced dataset functionality, used by other features.
+		org.open-zfs:large_blocks = Support for blocks larger than 128KB.
+		com.delphix:enabled_txg = Record txg at which a feature is enabled
+		com.delphix:embedded_data = Blocks which compress very well use even less space.
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        54    1   128K    512      0     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 32
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 0
+		snapnames_zapobj = 55
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 1
+		deadlist_obj = 56
+		used_bytes = 104K
+		compressed_bytes = 46K
+		uncompressed_bytes = 46K
+		unique = 104K
+		fsid_guid = 65777663650461222
+		guid = 14531628947519519311
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:2132000:1000> DVA[1]=<0:3036000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=20L/20P fill=10 cksum=0000000cdc7ef281:000023433cfb1d04:00338a53157414d4:3545eba7c0174aa6
+	microzap: 512 bytes, 2 entries
+
+		org.zfsonlinux:project_quota = 0 
+		org.zfsonlinux:userobj_accounting = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        55    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        56    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 57 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        57    1   128K   128K      0     512   128K    0.00  bpobj
+                                                48   bonus  bpobj header
+	dnode flags: 
+	dnode maxblkid: 0
+		num_blkptrs = 0
+		bytes = 0
+		comp = 0
+		uncomp = 0
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        58    1   128K    512      0     512    512  100.00  DSL dataset next clones
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 5 entries
+
+		42 = 66 
+		190 = 400 
+		36 = 54 
+		184 = 388 
+		11b = 283 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        59    1   128K    512      0     512    512  100.00  DSL dir clones
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 5 entries
+
+		36 = 54 
+		184 = 388 
+		190 = 400 
+		112 = 274 
+		11b = 283 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        60    1   128K   128K    12K     512   128K  100.00  SPA history
+                                                40   bonus  SPA history offsets
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		pool_create_len = 12256
+		phys_max_off = 251658
+		bof = 12256
+		eof = 19176
+		records_lost = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        61    1   128K    16K    12K     512    16K  100.00  packed nvlist
+                                                 8   bonus  packed nvlist size
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+        version: 5000
+        name: 'tank1'
+        state: 0
+        txg: 4
+        pool_guid: 8914415543431304835
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 1
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 8914415543431304835
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 129
+            children[0]:
+                type: 'disk'
+                id: 0
+                guid: 182623513805287738
+                path: '/dev/sdb1'
+                devid: 'ata-harddisk1_SSD_9HZ906CJCGY4H8QDMVJF-part1'
+                phys_path: 'platform-PRL4010:00-ata-3.0'
+                whole_disk: 1
+                metaslab_array: 256
+                metaslab_shift: 24
+                ashift: 12
+                asize: 253231104
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_leaf: 130
+                com.delphix:vdev_zap_top: 131
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            com.klarasystems:vdev_zaps_v2
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        62    1   128K    16K      0     512    16K    0.00  bpobj (Z=uncompressed)
+                                                48   bonus  bpobj header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		num_blkptrs = 0
+		bytes = 0
+		comp = 0
+		uncomp = 0
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        63    1   128K    512      0     512    512  100.00  Pool properties
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		ashift = 12 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        64    1   128K  2.50K    12K     512  2.50K  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 2560 bytes, 34 entries
+
+		com.delphix:hole_birth = 4 
+		com.delphix:zpool_checkpoint = 4 
+		com.fudosecurity:block_cloning = 4 
+		org.illumos:edonr = 4 
+		com.delphix:bookmark_written = 4 
+		org.open-zfs:large_blocks = 4 
+		com.delphix:enabled_txg = 4 
+		com.delphix:log_spacemap = 4 
+		com.delphix:redaction_bookmarks = 4 
+		com.datto:bookmark_v2 = 4 
+		com.delphix:embedded_data = 4 
+		com.klarasystems:vdev_zaps_v2 = 4 
+		org.zfsonlinux:allocation_classes = 4 
+		org.zfsonlinux:large_dnode = 4 
+		com.joyent:filesystem_limits = 4 
+		com.delphix:redacted_datasets = 4 
+		org.openzfs:blake3 = 4 
+		com.delphix:obsolete_counts = 4 
+		com.datto:resilver_defer = 4 
+		com.datto:encryption = 4 
+		com.delphix:extensible_dataset = 4 
+		com.delphix:bookmarks = 4 
+		com.delphix:device_removal = 4 
+		org.freebsd:zstd_compress = 4 
+		org.zfsonlinux:project_quota = 4 
+		org.openzfs:device_rebuild = 4 
+		org.zfsonlinux:userobj_accounting = 4 
+		org.illumos:skein = 4 
+		org.illumos:sha512 = 4 
+		org.openzfs:draid = 4 
+		com.delphix:livelist = 4 
+		org.openzfs:zilsaxattr = 4 
+		com.delphix:head_errlog = 4 
+		com.delphix:spacemap_v2 = 4 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        65    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        66    1   128K    512      0     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 271
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 274
+		snapnames_zapobj = 0
+		num_children = 1
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 22
+		deadlist_obj = 276
+		used_bytes = 660K
+		compressed_bytes = 574K
+		uncompressed_bytes = 4.07M
+		unique = 404K
+		fsid_guid = 70163615663309814
+		guid = 1233157885230736269
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:338000:1000> DVA[1]=<0:1038000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=14L/14P fill=14 cksum=0000000a28ef2977:00001c0edff04b54:00297eb2f6c40b45:2b8bf96ab78504da
+	microzap: 512 bytes, 2 entries
+
+		org.zfsonlinux:project_quota = 0 
+		org.zfsonlinux:userobj_accounting = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        67    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 391 
+		1 = 133 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        68    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        69    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 3 entries
+
+		82 = 130 
+		81 = 129 
+		83 = 131 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    1   128K    512      0     512    512  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       130    1   128K    512      0     512    512  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       131    1   128K    512      0     512    512  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		com.delphix:ms_unflushed_phys_txgs = 260 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       132    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       133    1   128K   128K    12K     512   128K  100.00  bpobj
+                                                48   bonus  bpobj header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		num_blkptrs = 19
+		bytes = 404K
+		comp = 356K
+		uncomp = 552K
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       256    1   128K    512      0     512    512  100.00  object array
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       257    1   128K     1K    12K     512     1K  100.00  zap
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 1024 bytes, 9 entries
+
+		12 = 403 
+		15 = 132 
+		f = 394 
+		11 = 396 
+		16 = 68 
+		14 = 287 
+		13 = 65 
+		17 = 69 
+		10 = 395 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       259    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       260    1   128K   128K    12K     512   128K  100.00  uint64
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       261    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       262    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       263    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       264    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       265    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       266    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       267    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       268    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       271    2   128K    16K    36K     512    32K  100.00  zap
+                                               256   bonus  DSL directory
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 1
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 274
+		parent_dir_obj = 32
+		origin_obj = 48
+		child_dir_zapobj = 273
+		used_bytes = 752K
+		compressed_bytes = 630K
+		uncompressed_bytes = 4.23M
+		quota = 0
+		reserved = 0
+		props_zapobj = 272
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 348K
+		used_breakdown[SNAP] = 404K
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 1
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x2ae968f
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      1 *
+		Buckets with n entries:
+			  0:    511 ****************************************
+			  1:      1 *
+
+		com.ixsystems:snapshots_changed = 1796557768 195000016 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       272    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		compression = 15 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       273    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       274    1   128K    512    12K     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 271
+		prev_snap_obj = 66
+		prev_snap_txg = 22
+		next_snap_obj = 0
+		snapnames_zapobj = 275
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 11
+		deadlist_obj = 67
+		used_bytes = 348K
+		compressed_bytes = 274K
+		uncompressed_bytes = 3.69M
+		unique = 92K
+		fsid_guid = 69354169834495804
+		guid = 18096907562202028260
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:36b000:1000> DVA[1]=<0:106a000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=23L/23P fill=13 cksum=0000000e433727a0:000029be17919374:0040baca838715c7:46309afdcfc5271a
+	microzap: 512 bytes, 3 entries
+
+		org.zfsonlinux:project_quota = 0 
+		org.zfsonlinux:userobj_accounting = 0 
+		org.openzfs:zilsaxattr = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       275    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		snap1 = 66 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       276    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 391 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       280    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 283
+		parent_dir_obj = 32
+		origin_obj = 48
+		child_dir_zapobj = 282
+		used_bytes = 552K
+		compressed_bytes = 474K
+		uncompressed_bytes = 4.06M
+		quota = 0
+		reserved = 0
+		props_zapobj = 281
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 552K
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       281    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		compression = 16 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       282    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       283    1   128K    512    12K     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 280
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 0
+		snapnames_zapobj = 284
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 14
+		deadlist_obj = 285
+		used_bytes = 552K
+		compressed_bytes = 474K
+		uncompressed_bytes = 4.06M
+		unique = 552K
+		fsid_guid = 69889672967868194
+		guid = 5664261971473529982
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:351000:1000> DVA[1]=<0:1051000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=18L/18P fill=14 cksum=0000000962fbafd6:00001a55e5dbd7ef:0027398efb44923c:291fbc658895f5ae
+	microzap: 512 bytes, 3 entries
+
+		org.freebsd:zstd_compress = 0 
+		org.zfsonlinux:userobj_accounting = 0 
+		org.zfsonlinux:project_quota = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       284    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       285    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 391 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       287    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       385    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 388
+		parent_dir_obj = 32
+		origin_obj = 48
+		child_dir_zapobj = 387
+		used_bytes = 4.15M
+		compressed_bytes = 4.06M
+		uncompressed_bytes = 4.06M
+		quota = 0
+		reserved = 0
+		props_zapobj = 386
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 4.15M
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       386    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		compression = 2 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       387    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       388    1   128K    512      0     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 385
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 0
+		snapnames_zapobj = 389
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 7
+		deadlist_obj = 390
+		used_bytes = 4.15M
+		compressed_bytes = 4.06M
+		uncompressed_bytes = 4.06M
+		unique = 4.15M
+		fsid_guid = 15443888057834258
+		guid = 13731267111397921985
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:60cb000:1000> DVA[1]=<0:702b000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=11L/11P fill=14 cksum=0000000e4a77b984:00002586792eaf2d:00343e50b256be83:3360f1d8b5bc784f
+	microzap: 512 bytes, 2 entries
+
+		org.zfsonlinux:project_quota = 0 
+		org.zfsonlinux:userobj_accounting = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       389    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       390    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 391 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       391    1   128K   128K      0     512   128K    0.00  bpobj
+                                                48   bonus  bpobj header
+	dnode flags: 
+	dnode maxblkid: 0
+		num_blkptrs = 0
+		bytes = 0
+		comp = 0
+		uncomp = 0
+		subobjs = 0
+		num_subobjs = 0
+		num_freed = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       394    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       395    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       396    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       397    1   128K    512      0     512    512    0.00  DSL directory
+                                               256   bonus  DSL directory
+	dnode flags: 
+	dnode maxblkid: 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		head_dataset_obj = 400
+		parent_dir_obj = 32
+		origin_obj = 48
+		child_dir_zapobj = 399
+		used_bytes = 596K
+		compressed_bytes = 514K
+		uncompressed_bytes = 4.06M
+		quota = 0
+		reserved = 0
+		props_zapobj = 398
+		deleg_zapobj = 0
+		flags = 1
+		used_breakdown[HEAD] = 596K
+		used_breakdown[SNAP] = 0
+		used_breakdown[CHILD] = 0
+		used_breakdown[CHILD_RSRV] = 0
+		used_breakdown[REFRSRV] = 0
+		clones = 0
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       398    1   128K    512      0     512    512  100.00  DSL props
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		compression = 10 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       399    1   128K    512      0     512    512  100.00  DSL directory child map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       400    1   128K    512    12K     512    512  100.00  zap
+                                               320   bonus  DSL dataset
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+		dir_obj = 397
+		prev_snap_obj = 48
+		prev_snap_txg = 1
+		next_snap_obj = 0
+		snapnames_zapobj = 401
+		num_children = 0
+		userrefs_obj = 0
+		creation_time = Sun Dec  6 11:49:28 2026
+		creation_txg = 18
+		deadlist_obj = 402
+		used_bytes = 596K
+		compressed_bytes = 514K
+		uncompressed_bytes = 4.06M
+		unique = 596K
+		fsid_guid = 51254014836708051
+		guid = 10077806549781768285
+		flags = 4
+		next_clones_obj = 0
+		props_obj = 0
+		bp = DVA[0]=<0:6198000:1000> DVA[1]=<0:7088000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=22L/22P fill=14 cksum=0000000fe04a2471:00002aabbeaee4f6:003c9ecdc9e95283:3c64861c0e87e6f5
+	microzap: 512 bytes, 3 entries
+
+		org.zfsonlinux:userobj_accounting = 0 
+		org.openzfs:zilsaxattr = 0 
+		org.zfsonlinux:project_quota = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       401    1   128K    512      0     512    512  100.00  DSL dataset snap map
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       402    1   128K    512      0     512    512  100.00  DSL deadlist map
+                                               320   bonus  DSL deadlist map hdr
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 391 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       403    1    16K   128K    12K     512   128K  100.00  SPA space map
+                                               320   bonus  SPA space map header
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+
+    Dnode slots:
+	Total used:            87
+	Max used:             403
+	Percent empty:  78.411911
+
+    Deferred frees: object 62, 0 blkptrs, 0
+    Pool snapshot frees: object 41, 0 blkptrs, 0
+
+Dirty time logs:
+
+	tank1 [DTL-required]
+	    /dev/sdb1 [DTL-required]
+Dataset tank1/gzip [ZPL], ID 400, cr_txg 18, 596K, 14 objects, rootbp DVA[0]=<0:6198000:1000> DVA[1]=<0:7088000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=22L/22P fill=14 cksum=0000000fe04a2471:00002aabbeaee4f6:003c9ecdc9e95283:3c64861c0e87e6f5
+
+    ZIL header: claim_txg 0, claim_blk_seq 0, claim_lr_seq 0 replay_seq 0, flags 0x0
+
+	Block seqno 2, won't claim
+
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 391
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    72K     512   144K    4.86  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 8
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 500224 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 500224 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 500224 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		utf8only = 0 
+		casesensitivity = 0 
+		DELETE_QUEUE = 33 
+		normalization = 0 
+		ROOT = 34 
+		VERSION = 5 
+		SA_ATTRS = 32 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	40755
+	size	4
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 2 entries
+
+		link-to-text = 256 (type: Symbolic Link)
+		sub = 3 (type: Directory)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	40755
+	size	3
+	parent	2
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 1 entries
+
+		deep.txt = 4 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         4    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	21
+	mode	100644
+	size	26
+	parent	3
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		LAYOUTS = 36 
+		REGISTRY = 35 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512     8K     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	18
+	mode	40755
+	size	7
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 5 entries
+
+		text.txt = 131 (type: Regular File)
+		dir = 2 (type: Directory)
+		hello.txt = 128 (type: Regular File)
+		pattern.bin = 129 (type: Regular File)
+		random.bin = 130 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_XATTR =  8000009 : [8:0:9]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_RDEV =  800000a : [8:0:10]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 3
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x8302009
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      3 ***
+		Buckets with n entries:
+			  0:    509 ****************************************
+			  1:      3 *
+
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+		4 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19  17 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	100644
+	size	26
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    2   128K   128K   104K     512     3M  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 23
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	100644
+	size	3072000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       130    2   128K   128K   304K     512   384K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 2
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	100644
+	size	300000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       131    2   128K   128K    68K     512   640K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 4
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	21
+	mode	100644
+	size	628890
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       256    1   128K    512      0     512    512    0.00  ZFS plain file
+                                               187   bonus  System attributes
+	dnode flags: USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	target	../text.txt
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	21
+	mode	120777
+	size	11
+	parent	2
+	links	1
+	pflags	40800000104
+
+    Dnode slots:
+	Total used:            14
+	Max used:             256
+	Percent empty:  94.531250
+
+Dataset tank1/lz4@snap1 [ZPL], ID 66, cr_txg 22, 660K, 14 objects, rootbp DVA[0]=<0:338000:1000> DVA[1]=<0:1038000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=14L/14P fill=14 cksum=0000000a28ef2977:00001c0edff04b54:00297eb2f6c40b45:2b8bf96ab78504da
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 391
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    80K     512   208K    3.37  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 12
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 557568 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 557568 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 557568 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		casesensitivity = 0 
+		utf8only = 0 
+		DELETE_QUEUE = 33 
+		ROOT = 34 
+		SA_ATTRS = 32 
+		VERSION = 5 
+		normalization = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	40755
+	size	4
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 2 entries
+
+		link-to-text = 384 (type: Symbolic Link)
+		sub = 3 (type: Directory)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	40755
+	size	3
+	parent	2
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 1 entries
+
+		deep.txt = 256 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		REGISTRY = 35 
+		LAYOUTS = 36 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512     8K     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	11
+	mode	40755
+	size	7
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 5 entries
+
+		random.bin = 130 (type: Regular File)
+		text.txt = 131 (type: Regular File)
+		pattern.bin = 129 (type: Regular File)
+		dir = 2 (type: Directory)
+		hello.txt = 128 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_XATTR =  8000009 : [8:0:9]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 3
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0xce219
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      3 ***
+		Buckets with n entries:
+			  0:    509 ****************************************
+			  1:      3 *
+
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+		4 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19  17 ]
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	100644
+	size	26
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    2   128K   128K   104K     512     3M  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 23
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	100644
+	size	3072000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       130    2   128K   128K   304K     512   384K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 2
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	100644
+	size	300000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       131    2   128K   128K   124K     512   640K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 4
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	100644
+	size	628890
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       256    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	100644
+	size	26
+	parent	3
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       384    1   128K    512      0     512    512    0.00  ZFS plain file
+                                               187   bonus  System attributes
+	dnode flags: USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	target	../text.txt
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	120777
+	size	11
+	parent	2
+	links	1
+	pflags	40800000104
+
+    Dnode slots:
+	Total used:            14
+	Max used:             384
+	Percent empty:  96.354167
+
+Dataset tank1/lz4 [ZPL], ID 274, cr_txg 11, 348K, 13 objects, rootbp DVA[0]=<0:36b000:1000> DVA[1]=<0:106a000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=23L/23P fill=13 cksum=0000000e433727a0:000029be17919374:0040baca838715c7:46309afdcfc5271a
+
+    ZIL header: claim_txg 0, claim_blk_seq 0, claim_lr_seq 0 replay_seq 0, flags 0x0
+
+	Block seqno 1, won't claim
+	Block seqno 2, will claim
+
+
+    Deadlist: 404K (356K/552K comp), 2 entries
+
+mintxg 0 -> obj 391
+mintxg 1 -> obj 133
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    80K     512   208K    3.12  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 12
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 237568 
+		obj-0 = 8 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 8 
+		0 = 237568 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 237568 
+		obj-0 = 8 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		casesensitivity = 0 
+		utf8only = 0 
+		DELETE_QUEUE = 33 
+		ROOT = 34 
+		SA_ATTRS = 32 
+		VERSION = 5 
+		normalization = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	40755
+	size	4
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 2 entries
+
+		link-to-text = 384 (type: Symbolic Link)
+		sub = 3 (type: Directory)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	40755
+	size	3
+	parent	2
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 1 entries
+
+		deep.txt = 256 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		REGISTRY = 35 
+		LAYOUTS = 36 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	11
+	mode	40755
+	size	6
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 4 entries
+
+		text.txt = 131 (type: Regular File)
+		pattern.bin = 129 (type: Regular File)
+		dir = 2 (type: Directory)
+		hello.txt = 128 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_XATTR =  8000009 : [8:0:9]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 3
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0xce219
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      3 ***
+		Buckets with n entries:
+			  0:    509 ****************************************
+			  1:      3 *
+
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+		4 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19  17 ]
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	100644
+	size	26
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    2   128K   128K   104K     512     3M  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 23
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	100644
+	size	3072000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       131    2   128K   128K   124K     512   640K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 4
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	100644
+	size	628910
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       256    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	100644
+	size	26
+	parent	3
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       384    1   128K    512      0     512    512    0.00  ZFS plain file
+                                               187   bonus  System attributes
+	dnode flags: USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	target	../text.txt
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	120777
+	size	11
+	parent	2
+	links	1
+	pflags	40800000104
+
+    Dnode slots:
+	Total used:            13
+	Max used:             384
+	Percent empty:  96.614583
+
+Dataset tank1/zstd [ZPL], ID 283, cr_txg 14, 552K, 14 objects, rootbp DVA[0]=<0:351000:1000> DVA[1]=<0:1051000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=18L/18P fill=14 cksum=0000000962fbafd6:00001a55e5dbd7ef:0027398efb44923c:291fbc658895f5ae
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 391
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    64K     512    80K    8.75  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 4
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 463360 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 9 
+		0 = 463360 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 463360 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		ROOT = 34 
+		casesensitivity = 0 
+		SA_ATTRS = 32 
+		VERSION = 5 
+		utf8only = 0 
+		normalization = 0 
+		DELETE_QUEUE = 33 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	40755
+	size	4
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 2 entries
+
+		sub = 3 (type: Directory)
+		link-to-text = 8 (type: Symbolic Link)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	40755
+	size	3
+	parent	2
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 1 entries
+
+		deep.txt = 128 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         4    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	100644
+	size	26
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         5    2   128K   128K   104K     512     3M  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 23
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	100644
+	size	3072000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         6    2   128K   128K   304K     512   384K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 2
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	100644
+	size	300000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         7    2   128K   128K    32K     512   640K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 4
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	18
+	mode	100644
+	size	628890
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         8    1   128K    512      0     512    512    0.00  ZFS plain file
+                                               187   bonus  System attributes
+	dnode flags: USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	target	../text.txt
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	18
+	mode	120777
+	size	11
+	parent	2
+	links	1
+	pflags	40800000104
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		REGISTRY = 35 
+		LAYOUTS = 36 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512     8K     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	14
+	mode	40755
+	size	7
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 5 entries
+
+		pattern.bin = 5 (type: Regular File)
+		text.txt = 7 (type: Regular File)
+		random.bin = 6 (type: Regular File)
+		dir = 2 (type: Directory)
+		hello.txt = 4 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_XATTR =  8000009 : [8:0:9]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_PROJID =  8000015 : [8:0:21]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 3
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0xd2b91
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      3 ***
+		Buckets with n entries:
+			  0:    509 ****************************************
+			  1:      3 *
+
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+		4 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19  17 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	18
+	mode	100644
+	size	26
+	parent	3
+	links	1
+	pflags	840800000004
+
+    Dnode slots:
+	Total used:            14
+	Max used:             128
+	Percent empty:  89.062500
+
+Dataset tank1/plain [ZPL], ID 388, cr_txg 7, 4.15M, 14 objects, rootbp DVA[0]=<0:60cb000:1000> DVA[1]=<0:702b000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=11L/11P fill=14 cksum=0000000e4a77b984:00002586792eaf2d:00343e50b256be83:3360f1d8b5bc784f
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 391
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    72K     512   144K    4.86  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 8
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 4239872 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 4239872 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		0 = 4239872 
+		obj-0 = 9 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		casesensitivity = 0 
+		VERSION = 5 
+		DELETE_QUEUE = 33 
+		SA_ATTRS = 32 
+		utf8only = 0 
+		normalization = 0 
+		ROOT = 34 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	40755
+	size	4
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 2 entries
+
+		sub = 3 (type: Directory)
+		link-to-text = 256 (type: Symbolic Link)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	40755
+	size	3
+	parent	2
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 1 entries
+
+		deep.txt = 4 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         4    1   128K    512     4K     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	11
+	mode	100644
+	size	26
+	parent	3
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		REGISTRY = 35 
+		LAYOUTS = 36 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512     8K     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	7
+	mode	40755
+	size	7
+	parent	34
+	links	3
+	pflags	840800000144
+	microzap: 512 bytes, 5 entries
+
+		dir = 2 (type: Directory)
+		pattern.bin = 129 (type: Regular File)
+		hello.txt = 128 (type: Regular File)
+		text.txt = 131 (type: Regular File)
+		random.bin = 130 (type: Regular File)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_XATTR =  8000009 : [8:0:9]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_MTIME =  10000001 : [16:0:1]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 3
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x24d7ef1
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      3 ***
+		Buckets with n entries:
+			  0:    509 ****************************************
+			  1:      3 *
+
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+		4 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19  17 ]
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512     4K     512    512  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	100644
+	size	26
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    2   128K   128K  3.01M     512     3M  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 23
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	100644
+	size	3072000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       130    2   128K   128K   392K     512   384K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 2
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	100644
+	size	300000
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       131    2   128K   128K   648K     512   640K  100.00  ZFS plain file
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 4
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	100644
+	size	628890
+	parent	34
+	links	1
+	pflags	840800000004
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       256    1   128K    512      0     512    512    0.00  ZFS plain file
+                                               187   bonus  System attributes
+	dnode flags: USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	target	../text.txt
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	11
+	mode	120777
+	size	11
+	parent	2
+	links	1
+	pflags	40800000104
+
+    Dnode slots:
+	Total used:            14
+	Max used:             256
+	Percent empty:  94.531250
+
+Dataset tank1 [ZPL], ID 54, cr_txg 1, 104K, 10 objects, rootbp DVA[0]=<0:2132000:1000> DVA[1]=<0:3036000:1000> [L0 DMU objset] fletcher4 uncompressed unencrypted LE contiguous unique double size=1000L/1000P birth=20L/20P fill=10 cksum=0000000cdc7ef281:000023433cfb1d04:00338a53157414d4:3545eba7c0174aa6
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 57
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    64K     512    80K    6.25  DMU dnode
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 4
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 5 
+		0 = 2560 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 5 
+		0 = 2560 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -3    1   128K    512      0     512    512  100.00  ZFS user/group/project used
+	dnode flags: USED_BYTES 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		obj-0 = 5 
+		0 = 2560 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K    512     8K     512    512  100.00  ZFS master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 7 entries
+
+		casesensitivity = 0 
+		DELETE_QUEUE = 33 
+		utf8only = 0 
+		ROOT = 34 
+		VERSION = 5 
+		SA_ATTRS = 32 
+		normalization = 0 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	10
+	mode	40755
+	size	2
+	parent	34
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512      0     512    512  100.00  SA master node
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		LAYOUTS = 36 
+		REGISTRY = 35 
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512      0     512    512  100.00  ZFS delete queue
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512      0     512    512  100.00  ZFS directory
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	4
+	mode	40755
+	size	6
+	parent	34
+	links	6
+	pflags	40800000144
+	microzap: 512 bytes, 4 entries
+
+		lz4 = 128 (type: Directory)
+		gzip = 130 (type: Directory)
+		zstd = 129 (type: Directory)
+		plain = 2 (type: Directory)
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     8K     512  1.50K  100.00  SA attr registration
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_DXATTR =  30014 : [0:3:20]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_XATTR =  8000009 : [8:0:9]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_UID =  800000c : [8:0:12]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K    16K     512    32K  100.00  SA attr layouts
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 2
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x2285969
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      2 **
+		Buckets with n entries:
+			  0:    510 ****************************************
+			  1:      2 *
+
+		3 = [ 5  6  4  12  13  7  11  0  1  2  3  8  21  16  19 ]
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       128    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	13
+	mode	40755
+	size	2
+	parent	34
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       129    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	17
+	mode	40755
+	size	2
+	parent	34
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 0 entries
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+       130    1   128K    512      0     512    512  100.00  ZFS directory
+                                               176   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED USEROBJUSED_ACCOUNTED 
+	dnode maxblkid: 0
+	uid     0
+	gid     0
+	atime	Sun Dec  6 11:49:28 2026
+	mtime	Sun Dec  6 11:49:28 2026
+	ctime	Sun Dec  6 11:49:28 2026
+	crtime	Sun Dec  6 11:49:28 2026
+	gen	20
+	mode	40755
+	size	2
+	parent	34
+	links	2
+	pflags	840800000144
+	microzap: 512 bytes, 0 entries
+
+
+    Dnode slots:
+	Total used:            10
+	Max used:             130
+	Percent empty:  92.307692
+
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+mintxg 0 -> obj 50
+
+    Deadlist: 0 (0/0 comp), 0 entries
+
+Verified large_blocks feature refcount of 0 is correct
+Verified large_dnode feature refcount of 0 is correct
+Verified sha512 feature refcount of 0 is correct
+Verified skein feature refcount of 0 is correct
+Verified edonr feature refcount of 0 is correct
+Verified userobj_accounting feature refcount of 6 is correct
+Verified encryption feature refcount of 0 is correct
+Verified project_quota feature refcount of 6 is correct
+Verified redaction_bookmarks feature refcount of 0 is correct
+Verified redacted_datasets feature refcount of 0 is correct
+Verified bookmark_written feature refcount of 0 is correct
+Verified livelist feature refcount of 0 is correct
+Verified zstd_compress feature refcount of 1 is correct
+Verified zilsaxattr feature refcount of 2 is correct
+Verified blake3 feature refcount of 0 is correct
+Verified device_removal feature refcount of 0 is correct
+Verified indirect_refcount feature refcount of 0 is correct
