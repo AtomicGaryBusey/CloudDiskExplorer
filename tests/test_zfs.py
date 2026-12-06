@@ -120,3 +120,85 @@ def test_random_bytes_never_raise_anything_else():
             nvlist.unpack(blob)
         except nvlist.NvlistError:
             pass
+
+
+def _rootbp(data):
+    from cdexp.zfs import blkptr
+
+    read_at, size = _vdev(data)
+    ub = label.read(read_at, size).active
+    return read_at, blkptr.parse(ub.rootbp, ub.byteorder)
+
+
+def test_the_root_block_is_the_pools_meta_object_set(pool):
+    """The active uberblock's root pointer: an object set (type 11), three copies (ZFS keeps its own metadata in
+    triplicate), its fletcher4 checksum holding, and os_type 1, the MOS."""
+    import struct
+
+    from cdexp.zfs import blkptr
+
+    _, data = pool
+    read_at, bp = _rootbp(data)
+    assert (bp.type, bp.level, len(bp.dvas), blkptr.CHECKSUMS[bp.checksum]) == (11, 0, 3, "fletcher4")
+    block = blkptr.read(read_at, bp)
+    assert len(block) == bp.lsize and struct.unpack_from("<Q", block, 512 + 192)[0] == 1     # DMU_OST_META
+
+
+def test_a_copy_whose_checksum_fails_gives_way_to_the_next(pool):
+    from cdexp.zfs import blkptr
+
+    _, data = pool
+    damaged = bytearray(data)
+    read_at, bp = _rootbp(damaged)
+    first = PART_AT + blkptr.VDEV_DATA_START + bp.dvas[0].offset
+    good = blkptr.read(read_at, bp)
+    damaged[first + 10] ^= 0xFF
+    assert blkptr.read(read_at, bp) == good                           # a ditto copy
+    for dva in bp.dvas[1:]:
+        damaged[PART_AT + blkptr.VDEV_DATA_START + dva.offset + 10] ^= 0xFF
+    with pytest.raises(blkptr.BlockError, match="no copy of the block .of 3. has a checksum that holds"):
+        blkptr.read(read_at, bp)
+
+
+def test_decompressors_and_an_embedded_pointer():
+    import struct
+    import zlib
+
+    import zstandard
+
+    from cdexp.zfs import blkptr
+
+    plain = b"the quick brown fox " * 50
+
+    def bp(method, psize, lsize=len(plain)):
+        return blkptr.BlockPointer(b"", [], lsize, psize, method, 7, 19, 0, True, False, False, False, 1, 1, ())
+    assert blkptr.decompress(bp(10, 0), zlib.compress(plain, 6)) == plain                  # gzip-6
+    framed = zstandard.ZstdCompressor().compress(plain)
+    assert blkptr.decompress(bp(16, 0), len(framed).to_bytes(4, "big") + bytes(4) + framed) == plain
+    assert blkptr.zle(bytes([2]) + b"abc" + bytes([64 + 4]) + bytes([0]) + b"z", 9) == b"abc" + bytes(5) + b"z"
+    # LZJB: four literals, then a match of 3 back 4 (a copy byte), within one 8-item copymap
+    assert blkptr.lzjb(bytes([0b10000]) + b"abcd" + bytes([0, 4]), 7) == b"abcdabc"
+    with pytest.raises(blkptr.BlockError, match="a match before the start"):
+        blkptr.lzjb(bytes([1, 0, 9]), 10)
+    with pytest.raises(blkptr.BlockError, match="at most"):
+        blkptr.decompress(bp(2, 0, lsize=blkptr.MAX_BLOCK + 1), b"")
+    assert blkptr.decompress(bp(2, 0, lsize=5), b"hello world") == b"hello"            # cut at the logical size
+    # an embedded pointer: payload in words 0-5, 7-9, 11-15; lsize 11, psize 11, no compression (2), type 19
+    payload = b"hello world"
+    raw = bytearray(128)
+    raw[0:len(payload)] = payload
+    struct.pack_into("<Q", raw, 48, (10) | (10 << 25) | (2 << 32) | (1 << 39) | (19 << 48) | (1 << 63))
+    ebp = blkptr.parse(bytes(raw))
+    assert ebp.embedded and (ebp.lsize, ebp.psize) == (11, 11)
+    assert blkptr.read(lambda o, n: b"", ebp) == payload
+
+
+def test_fletcher4_and_a_checksum_not_computed_here_is_said():
+    from cdexp.zfs import blkptr
+
+    assert blkptr.fletcher4(b"\x01\x00\x00\x00\x02\x00\x00\x00", True) == (3, 4, 5, 6)
+    bp = blkptr.BlockPointer(b"", [blkptr.Dva(0, 0, 512, False)], 512, 512, 2, 12, 19, 0, True, False, False, False,
+                             1, 1, (0, 0, 0, 0))                                          # skein: not computed
+    problems = []
+    assert blkptr.read(lambda o, n: bytes(n), bp, problems) == bytes(512)
+    assert problems == ["a block's skein checksum is not computed here: read unverified"]

@@ -1,0 +1,239 @@
+"""ZFS block pointers: where a block is, how big, its checksum and its compression; and reading one.
+
+A block pointer (blkptr_t, 128 bytes) holds three DVAs (each a vdev, an offset in 512-byte sectors past the vdev's
+first 4 MiB of labels and boot area, and an allocated size), a property word (logical and physical size, compression,
+checksum, type, level, byte order, embedded, encrypted, dedup), the births and the fill count, and a 256-bit
+checksum. An embedded pointer holds the block's (compressed) data itself in its other words, up to 112 bytes.
+
+The checksum of each copy read is checked before it is decompressed: fletcher4 (the default) and SHA-256; a
+checksum this reader does not compute (SHA-512, Skein, Edon-R, BLAKE3) is said, not passed over silently. A copy
+whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
+
+Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
+and a 4-byte version and level before the frame), gzip-1 to 9 (a zlib stream), LZJB and ZLE (written here: their
+formats are a few lines each), and none. Every output is cut at the block's logical size, so a crafted stream cannot
+give more than the pointer says.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import zlib
+from dataclasses import dataclass
+
+VDEV_DATA_START = 4 << 20       # VDEV_LABEL_START_SIZE: two labels and the boot area
+MAX_BLOCK = 16 << 20            # the largest ZFS block (recordsize up to 16 MiB)
+
+CHECKSUMS = {0: "inherit", 1: "on", 2: "off", 3: "label", 4: "gang header", 5: "zilog", 6: "fletcher2",
+             7: "fletcher4", 8: "sha256", 9: "zilog2", 10: "noparity", 11: "sha512", 12: "skein", 13: "edonr",
+             14: "blake3"}
+COMPRESSIONS = {0: "inherit", 1: "on", 2: "off", 3: "lzjb", 4: "empty", 5: "gzip-1", 6: "gzip-2", 7: "gzip-3",
+                8: "gzip-4", 9: "gzip-5", 10: "gzip-6", 11: "gzip-7", 12: "gzip-8", 13: "gzip-9", 14: "zle",
+                15: "lz4", 16: "zstd"}
+
+
+class BlockError(ValueError):
+    pass
+
+
+@dataclass
+class Dva:
+    vdev: int
+    offset: int         # bytes past the vdev's first 4 MiB
+    asize: int          # allocated bytes
+    gang: bool
+
+
+@dataclass
+class BlockPointer:
+    raw: bytes
+    dvas: list
+    lsize: int
+    psize: int
+    compression: int
+    checksum: int
+    type: int
+    level: int
+    little: bool        # the block's byte order
+    embedded: bool
+    encrypted: bool
+    dedup: bool
+    birth: int
+    fill: int
+    cksum: tuple
+
+    @property
+    def hole(self) -> bool:
+        return not self.embedded and all(d.asize == 0 and d.offset == 0 for d in self.dvas)
+
+
+def parse(raw: bytes, order: str = "little") -> BlockPointer:
+    """A blkptr_t (128 bytes, in the byte order of the structure that holds it)."""
+    if len(raw) < 128:
+        raise BlockError("a block pointer is 128 bytes")
+    words = struct.unpack(("<" if order == "little" else ">") + "16Q", raw[:128])
+    prop = words[6]
+    embedded = bool(prop >> 39 & 1)
+    little = bool(prop >> 63 & 1)
+    if embedded:
+        lsize = (prop & 0x1FFFFFF) + 1
+        psize = (prop >> 25 & 0x7F) + 1
+        return BlockPointer(raw, [], lsize, psize, prop >> 32 & 0x7F, 0, prop >> 48 & 0xFF, prop >> 56 & 0x1F,
+                            little, True, False, False, words[10], 0, ())
+    dvas = []
+    for i in range(3):
+        w0, w1 = words[2 * i], words[2 * i + 1]
+        dvas.append(Dva(w0 >> 32, (w1 & ((1 << 63) - 1)) << 9, (w0 & 0xFFFFFF) << 9, bool(w1 >> 63)))
+    return BlockPointer(raw, [d for d in dvas if d.asize], ((prop & 0xFFFF) + 1) << 9, ((prop >> 16 & 0xFFFF) + 1) << 9,
+                        prop >> 32 & 0x7F, prop >> 40 & 0xFF, prop >> 48 & 0xFF, prop >> 56 & 0x1F, little, False,
+                        bool(prop >> 61 & 1), bool(prop >> 62 & 1), words[10], words[11], tuple(words[12:16]))
+
+
+def fletcher4(data: bytes, little: bool) -> tuple:
+    mask = (1 << 64) - 1
+    a = b = c = d = 0
+    for (w,) in struct.iter_unpack("<I" if little else ">I", data[:len(data) - len(data) % 4]):
+        a = (a + w) & mask
+        b = (b + a) & mask
+        c = (c + b) & mask
+        d = (d + c) & mask
+    return a, b, c, d
+
+
+def _sha256_words(data: bytes) -> tuple:
+    return struct.unpack(">4Q", hashlib.sha256(data).digest())
+
+
+def verify(bp: BlockPointer, data: bytes) -> bool | None:
+    """True or False for a checksum this reader computes; None for one it does not (said by the caller)."""
+    if bp.checksum == 7 or bp.checksum == 1:
+        return fletcher4(data, bp.little) == bp.cksum
+    if bp.checksum == 8:
+        return _sha256_words(data) == bp.cksum
+    if bp.checksum == 2:
+        return True
+    return None
+
+
+def lzjb(src: bytes, size: int) -> bytes:
+    out = bytearray()
+    i, n = 0, len(src)
+    copymap, mask = 0, 1 << 7          # so that the first shift reaches 1 << 8 and reads the first map byte
+    while len(out) < size and i < n:
+        mask <<= 1
+        if mask == 1 << 8:
+            mask = 1
+            copymap = src[i]
+            i += 1
+            if i >= n:
+                break
+        if copymap & mask:
+            if i + 2 > n:
+                raise BlockError("LZJB: a match runs past the stream")
+            mlen = (src[i] >> 2) + 3
+            offset = ((src[i] << 8) | src[i + 1]) & 0x3FF
+            i += 2
+            start = len(out) - offset
+            if start < 0 or offset == 0:
+                raise BlockError("LZJB: a match before the start")
+            for k in range(mlen):
+                if len(out) >= size:
+                    break
+                out.append(out[start + k])
+        else:
+            out.append(src[i])
+            i += 1
+    return bytes(out[:size])
+
+
+def zle(src: bytes, size: int, level: int = 64) -> bytes:
+    """Zero-length encoding: a byte below `level` means that many plus one literal bytes follow; else that byte
+    less `level`, plus one, zeros."""
+    out = bytearray()
+    i, n = 0, len(src)
+    while i < n and len(out) < size:
+        b = src[i]
+        i += 1
+        if b < level:
+            out += src[i:i + b + 1]
+            i += b + 1
+        else:
+            out += bytes(b - level + 1)
+    return bytes(out[:size])
+
+
+def decompress(bp: BlockPointer, data: bytes) -> bytes:
+    method, size = bp.compression, bp.lsize
+    if size > MAX_BLOCK:
+        raise BlockError(f"a logical size of {size} bytes (at most {MAX_BLOCK})")
+    if method in (0, 2) or (method == 1 and len(data) >= size and bp.psize == bp.lsize):
+        return bytes(data[:size])
+    if method == 15 or method == 1:
+        from ..erofs import lz4_block
+
+        if len(data) < 4:
+            raise BlockError("LZ4: shorter than its length word")
+        length = int.from_bytes(data[:4], "big")
+        return lz4_block(data[4:4 + length], size)[:size]
+    if 5 <= method <= 13:
+        try:
+            return zlib.decompressobj().decompress(data, size)[:size]
+        except zlib.error as exc:
+            raise BlockError(f"gzip: {exc}") from None
+    if method == 16:
+        import zstandard
+
+        if len(data) < 8:
+            raise BlockError("zstd: shorter than its header")
+        length = int.from_bytes(data[:4], "big")
+        try:
+            out = zstandard.ZstdDecompressor().decompressobj().decompress(data[8:8 + length])
+        except zstandard.ZstdError as exc:
+            raise BlockError(f"zstd: {exc}") from None
+        return out[:size]
+    if method == 3:
+        return lzjb(data, size)
+    if method == 14:
+        return zle(data, size)
+    if method == 4:
+        return bytes(size)
+    raise BlockError(f"compression {COMPRESSIONS.get(method, method)} is not read")
+
+
+def _embedded_payload(bp: BlockPointer) -> bytes:
+    raw = bp.raw
+    return (raw[0:48] + raw[56:80] + raw[88:128])[:bp.psize]
+
+
+def read(read_at, bp: BlockPointer, problems: list | None = None) -> bytes:
+    """The block's logical bytes: an embedded pointer's own data, or the first DVA whose copy's checksum holds,
+    decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest)."""
+    if bp.embedded:
+        return decompress(bp, _embedded_payload(bp))
+    if bp.hole:
+        return bytes(min(bp.lsize, MAX_BLOCK))
+    if bp.encrypted:
+        raise BlockError("the block is encrypted (native encryption: Z-6)")
+    if bp.psize > MAX_BLOCK:
+        raise BlockError(f"a physical size of {bp.psize} bytes")
+    unverified = None
+    for dva in bp.dvas:
+        if dva.gang:
+            raise BlockError("a gang block (Z-7)")
+        if dva.vdev != 0:
+            raise BlockError(f"a block on vdev {dva.vdev}: only single-disk pools are read (Z-4)")
+        data = read_at(VDEV_DATA_START + dva.offset, bp.psize)
+        if len(data) < bp.psize:
+            continue
+        ok = verify(bp, data)
+        if ok:
+            return decompress(bp, data)
+        if ok is None and unverified is None:
+            unverified = data
+    if unverified is not None:
+        if problems is not None:
+            problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
+                            f"read unverified")
+        return decompress(bp, unverified)
+    raise BlockError(f"no copy of the block (of {len(bp.dvas)}) has a checksum that holds")
