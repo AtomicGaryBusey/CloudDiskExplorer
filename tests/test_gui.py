@@ -883,6 +883,23 @@ def test_a_case_is_opened_closed_and_checked_from_the_gui(server, env):
     server.json("POST", "/api/case/close", {})
     assert case.verify(folder.resolve())["problems"] == []
 
+    # the Open case dialog's recent folders (the owner's decision of 2026-12-06): newest first, once each, removable
+    from cdexp.gui import settings
+
+    other = env / "gui-case-2"
+    server.json("POST", "/api/case/open", {"dir": str(other)}, expect=201)
+    server.json("POST", "/api/case/close", {})
+    recent = server.json("GET", "/api/case/recent")
+    assert [r["dir"] for r in recent] == [str(other.resolve()), str(folder.resolve())]       # once each, newest first
+    assert all(r["record"] for r in recent) and all(r["opened"].endswith("Z") for r in recent)
+    assert server.json("DELETE", "/api/case/recent?dir=" + quote(str(other.resolve()))) == recent[1:]
+    assert (other.resolve() / case.RECORD).is_file()                   # off the list, the case itself untouched
+    assert server.json("DELETE", "/api/case/recent", expect=400)["code"] == "bad_case"
+    settings.recent_path().write_text('[{"dir": 5}, "x", {"dir": "/a", "opened": "2026-12-06T00:00:00Z"}]')
+    assert server.json("GET", "/api/case/recent") == [{"dir": "/a", "opened": "2026-12-06T00:00:00Z", "record": False}]
+    settings.recent_path().write_text("not json")
+    assert server.json("GET", "/api/case/recent") == []
+
 
 def test_a_record_that_does_not_verify_is_not_reopened_from_the_gui(server, env):
     from cdexp import case

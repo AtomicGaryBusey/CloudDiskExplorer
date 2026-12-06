@@ -22,8 +22,8 @@ import {
   Spinner,
   Tooltip,
 } from "@fluentui/react-components";
-import { ArrowUp16Regular, Folder16Regular } from "@fluentui/react-icons";
-import { api, type CaseCheck, type CaseStatus, type FolderList } from "./api";
+import { ArrowUp16Regular, Dismiss16Regular, Folder16Regular, History16Regular } from "@fluentui/react-icons";
+import { api, type CaseCheck, type CaseStatus, type FolderList, type RecentCase } from "./api";
 import { printable } from "./format";
 
 type Notify = (text: string, intent: "success" | "error") => void;
@@ -239,6 +239,16 @@ function OpenCaseDialog({ onClose, notify }: { onClose: () => void; notify: Noti
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [holds, setHolds] = useState<boolean | null>(null);
+  const [recent, setRecent] = useState<RecentCase[]>([]);
+
+  useEffect(() => {
+    // the case folders this GUI opened before, newest first (a convenience: none if the list cannot be read)
+    api.caseRecent().then(setRecent, () => setRecent([]));
+  }, []);
+
+  const forget = (folder: string) => {
+    api.caseForget(folder).then(setRecent, (e) => setError(message(e)));
+  };
 
   useEffect(() => {
     // whether the folder named already holds a record: opening it then continues that record
@@ -291,6 +301,31 @@ function OpenCaseDialog({ onClose, notify }: { onClose: () => void; notify: Noti
               </div>
             </Field>
             {browse && <FolderPicker path={dir.trim()} onPick={setDir} />}
+            {recent.length > 0 && (
+              <div role="list" aria-label="Recently opened cases" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <span style={{ fontSize: 12, opacity: 0.8 }}>Recently opened cases</span>
+                {recent.map((r) => (
+                  <div key={r.dir} role="listitem" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <Button
+                      appearance="subtle"
+                      size="small"
+                      icon={<History16Regular />}
+                      style={{ flex: 1, justifyContent: "flex-start", minWidth: 0 }}
+                      onClick={() => setDir(r.dir)}
+                      title={`${r.dir}\nOpened ${r.opened}${r.record ? "" : "; the folder no longer holds a record"}`}
+                    >
+                      <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {printable(r.dir)}
+                      </span>
+                      {!r.record && <span style={{ marginLeft: 6, opacity: 0.7 }}>(no record)</span>}
+                    </Button>
+                    <Tooltip content="Take it off this list (the folder and its record are not touched)" relationship="label">
+                      <Button appearance="subtle" size="small" icon={<Dismiss16Regular />} onClick={() => forget(r.dir)} />
+                    </Tooltip>
+                  </div>
+                ))}
+              </div>
+            )}
             <Field label="Case name or number" hint="Recorded on every line. Left empty: the folder's name.">
               <Input value={name} maxLength={200} onChange={(_, d) => setName(d.value)} />
             </Field>

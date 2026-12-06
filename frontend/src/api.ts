@@ -567,12 +567,23 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
 const enc = encodeURIComponent;
 const volBase = (disk: string, volume: string) => `/api/disks/${enc(disk)}/volumes/${enc(volume)}`;
 
+/** A case folder in the Open case dialog's list: `record` false when the folder no longer holds one. */
+export interface RecentCase {
+  dir: string;
+  opened: string;
+  record: boolean;
+}
+
 export const api = {
   info: async () => (await call<ServerInfo>("GET", "/api/info")).data,
   caseStatus: async () => (await call<CaseStatus>("GET", "/api/case")).data,
   caseOpen: async (dir: string, name: string | null, authority: string | null) =>
     (await call<CaseStatus & { reopened: boolean }>("POST", "/api/case/open", { dir, name, authority })).data,
   caseClose: async () => (await call<CaseCheck>("POST", "/api/case/close", {})).data,
+  /** The case folders this GUI opened, newest first (paths only; the owner's decision of 2026-12-06). */
+  caseRecent: async () => (await call<RecentCase[]>("GET", "/api/case/recent")).data,
+  caseForget: async (dir: string) =>
+    (await call<RecentCase[]>("DELETE", `/api/case/recent?dir=${encodeURIComponent(dir)}`)).data,
   caseAuthority: async (text: string) => (await call<CaseStatus>("POST", "/api/case/authority", { text })).data,
   /** `dir`: a closed record's folder; without it, the open case. */
   caseVerify: async (dir?: string) =>

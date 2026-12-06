@@ -1565,8 +1565,8 @@ Done, in ffa4fd32 and 64526a6e, not yet in a named stable build (the owner still
 
 Left from it, none asked for by the owner in these words (the owner wants cases "full-featured"):
 
-- recently used case folders in the open dialog (the owner: yes, 2026-12-06; the last 10, each removable, paths
-  only, in the settings file);
+- recently used case folders in the open dialog (done 2026-12-06, the owner's choice: the last 10, each
+  removable, paths only, in gui/recent-cases.json);
 - the other masked fields (unlock passwords, storage keys) are still password fields: a manager may offer to save
   those. Change them the same way only if the owner says they pester;
 - the folder list hides names that begin with a dot and cannot make a new folder itself (typing a new path does);

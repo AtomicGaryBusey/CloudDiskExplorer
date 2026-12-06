@@ -54,3 +54,64 @@ def save(changes: dict) -> dict:
         json.dump(now, out, indent=1)
     os.replace(temporary, path())
     return now
+
+
+# -- recently used case folders (the owner's decision of 2026-12-06): paths only, newest first ---------------------
+
+MAX_RECENT_CASES = 10
+MAX_RECENT_PATH = 4096
+
+
+def recent_path() -> Path:
+    return cli.CONFIG / "gui" / "recent-cases.json"
+
+
+def recent_cases() -> list[dict]:
+    """The case folders this GUI opened, newest first: {"dir", "opened" (UTC, ISO), "record" (the folder still holds
+    a record)}. A file that cannot be read, or entries that are not, give nothing: the list is a convenience only."""
+    from .. import case
+
+    try:
+        saved = json.loads(recent_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for item in saved if isinstance(saved, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("dir"), str) and isinstance(item.get("opened"), str) \
+                and 0 < len(item["dir"]) <= MAX_RECENT_PATH and len(item["opened"]) <= 40:
+            try:
+                held = (Path(item["dir"]) / case.RECORD).is_file()
+            except (OSError, ValueError):
+                held = False
+            out.append({"dir": item["dir"], "opened": item["opened"], "record": held})
+        if len(out) >= MAX_RECENT_CASES:
+            break
+    return out
+
+
+def _write_recent(items: list[dict]) -> None:
+    private.mkdir(recent_path().parent)
+    temporary = recent_path().with_suffix(".json.new")
+    temporary.unlink(missing_ok=True)
+    with os.fdopen(private.open_new(temporary, os.O_WRONLY | os.O_EXCL), "w", encoding="utf-8") as out:
+        json.dump([{"dir": i["dir"], "opened": i["opened"]} for i in items], out, indent=1)
+    os.replace(temporary, recent_path())
+
+
+def remember_case(folder: str) -> None:
+    """Put a case folder first in the list (once), keeping the newest MAX_RECENT_CASES."""
+    import datetime
+
+    if not folder or len(folder) > MAX_RECENT_PATH:
+        return
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    items = [{"dir": folder, "opened": now}] + [i for i in recent_cases() if i["dir"] != folder]
+    _write_recent(items[:MAX_RECENT_CASES])
+
+
+def forget_case(folder: str) -> list[dict]:
+    """Take a case folder off the list (its folder and record are not touched); the list now."""
+    items = [i for i in recent_cases() if i["dir"] != folder]
+    _write_recent(items)
+    return recent_cases()
+

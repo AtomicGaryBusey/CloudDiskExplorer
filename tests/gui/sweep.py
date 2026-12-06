@@ -1430,6 +1430,30 @@ class Sweep:
         page.get_by_role("dialog").get_by_role("button", name="Done").click()
         page.wait_for_timeout(500)
         self.record("case", "and the badge says no case is open again", badge.inner_text() == "No case open", badge.inner_text())
+        # the Open case dialog now lists the case just closed (the owner's decision of 2026-12-06), and a pick fills
+        # the field; removing it takes it off the list and leaves the folder
+        badge.click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Open or start a case…").click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog", name="Open or start a case")
+        listed = dialog.get_by_role("list", name="Recently opened cases")
+        picked = str((parent / "picked").resolve())
+        self.shot(page, "case-open-recent")
+        shows = listed.count() == 1 and picked in listed.inner_text()
+        if shows:
+            listed.get_by_role("listitem").first.get_by_role("button").first.click()
+            page.wait_for_timeout(300)
+        self.record("case", "the Open case dialog lists the case just closed, and a pick fills the field",
+                    shows and page.get_by_label("Case folder").input_value() == picked,
+                    listed.inner_text()[:200] if listed.count() else "no list")
+        if shows:
+            listed.get_by_role("listitem").first.get_by_role("button").nth(1).click()
+            page.wait_for_timeout(600)
+        self.record("case", "and removing it takes it off the list, the folder kept",
+                    dialog.get_by_role("list", name="Recently opened cases").count() == 0 and (parent / "picked").is_dir())
+        dialog.get_by_role("button", name="Cancel").click()
+        page.wait_for_timeout(300)
         # the closed case, by its folder, with none open: its check, and nothing added to the record by looking
         before = record.read_bytes()
         badge.click()

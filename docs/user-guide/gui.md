@@ -720,7 +720,10 @@ and the other way round.
 
 - **No case open** → **Open or start a case…**: the case folder (type its full path, or **Browse…** for the
   folders of this computer, one level at a time: names of folders only, never files), a case name or number (the
-  folder's name if left empty) and the authority the examination is under (it can be set later). A new folder is
+  folder's name if left empty) and the authority the examination is under (it can be set later). Under the folder,
+  **Recently opened cases** lists the last ten case folders this GUI opened, newest first: a click fills the field,
+  and × takes one off the list (the folder and its record are not touched). Only the folders' paths are kept, in
+  `gui/recent-cases.json` in the configuration folder; one that no longer holds a record is marked so. A new folder is
   made; a folder that already holds an examination record is checked first and, if every line of it still
   verifies, continued (**Reopen case**). A record that does not verify is not added to. Keep the case folder off
   the evidence.
