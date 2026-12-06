@@ -788,6 +788,19 @@ def run_fat_orphans(session, opts, log) -> Result:
                                  to_hash)
         done = 0
         tick(0, force=True)
+        sizes = {c: len(entries) for c, _, entries in found}
+
+        def dot_entry(cluster):
+            """The folder's own "." entry, decoded as any entry is (its times), or None."""
+            start = fatdeleted.cluster_offset(fs, cluster)
+            try:
+                fs.fh.seek(start)
+                slot = fs.fh.read(32)
+                return fatdeleted.Deleted(fs, slot, {"first_char": ".", "long_name": None}, start) \
+                    if len(slot) == 32 else None
+            except Exception:
+                return None
+
         for cluster, parent, entries in found:
             here = folder_path(cluster)
             named = named_in.get(cluster)
@@ -796,12 +809,19 @@ def run_fat_orphans(session, opts, log) -> Result:
                 # still named it, even deleted, would have put it in the index): "parent" is where it was. A folder
                 # another orphan's entry names gets no row of its own: that entry's row is it, with its name and
                 # times (the cdexp MCP server's round 22 counted each such folder twice).
+                # Its times: its own "." entry's, which Windows writes when it makes the folder (the MCP server's
+                # eval round r1205: they were left empty)
+                dot = dot_entry(cluster)
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "path": here,
                        "kind": "dir", "size": None, "file_type": None, "type_mismatch": None, "sha256": None,
                        "data_runs": None, "unread_bytes": None, "first_cluster": cluster,
-                       "data_offset": fatdeleted.cluster_offset(fs, cluster), "contents": "directory",
-                       "name_from": "unrecoverable: no entry in its parent names it any more",
-                       "created": None, "modified": None, "accessed": None,
+                       "data_offset": fatdeleted.cluster_offset(fs, cluster),
+                       "contents": f"directory of {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}",
+                       "name_from": "unrecoverable: no entry in its parent names it any more"
+                       + ("; times from its own \".\" entry" if dot is not None else ""),
+                       "created": cli._time_local(_time(dot, "ctime")) if dot is not None else None,
+                       "modified": cli._time_local(_time(dot, "mtime")) if dot is not None else None,
+                       "accessed": cli._time_local(_time(dot, "atime")) if dot is not None else None,
                        "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
             for entry, offset in entries:
                 done += 1
@@ -828,7 +848,9 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "|".join(map(str, entry.candidates[:16])),
                        # Where `cdexp read -v LABEL DATA_OFFSET SIZE` finds the contents (as one contiguous run)
                        "data_offset": fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None,
-                       "contents": f"directory: its entries are the rows of orphan@{entry.cluster}"
+                       "contents": f"directory of {sizes[entry.cluster]} entr"
+                                   f"{'y' if sizes[entry.cluster] == 1 else 'ies'}, listed as the rows of "
+                                   f"orphan@{entry.cluster}"
                        if entry.is_directory() and entry.cluster in orphans else recovery["contents"],
                        "name_from": recovery["name_from"] + (f"; in {recovery['read_in']}" if entry.continued else ""),
                        # FAT's local times, no zone recorded: no Z, so no timeline reads them as UTC

@@ -278,7 +278,11 @@ def test_nested_orphans_are_named_and_the_search_is_counted(env, windows, tmp_pa
     # INNER is one row: its entry in orphan@5's listing (its own orphan@N row was a second one; MCP round 22)
     (named,) = [r for r in rows if r["kind"] == "dir" and r["name"] == "INNER"]
     assert named["directory"] == "orphan@5" and named["path"] == "/Parent folder (deleted)/(orphan@5: name lost)/INNER"
-    assert named["contents"] == f"directory: its entries are the rows of orphan@{inner}"
+    assert named["contents"] == f"directory of 1 entry, listed as the rows of orphan@{inner}"
+    # an unnamed orphan's own row: its entry count, and its times from its "." entry (round r1205)
+    own = sum(1 for r in rows if r["directory"] == "orphan@5" and r["name"])
+    assert top["contents"] == f"directory of {own} entries" and top["name_from"].endswith("times from its own \".\" entry")
+    assert top["created"] and top["modified"] and not top["created"].endswith("Z")       # FAT's local clock
     assert len({r["path"] for r in rows}) == len(rows)                     # no path twice
     notes = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["name"] == "NOTES.TXT")
     assert notes["path"] == named["path"] + "/NOTES.TXT"

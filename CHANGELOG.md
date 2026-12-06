@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### fat-orphans: an orphan's own times and entry count (2026-12-05)
+- An orphan folder whose name is lost has its times from its own `.` entry (they were empty), and every orphan
+  folder's `contents` gives how many entries it has. Asked for in the MCP server's eval round r1205.
+
 ### explorer reads Windows XP's LastVisitedMRU folder (2026-12-05)
 - Windows XP's `LastVisitedMRU` keeps each program's folder as text; it was read as shell items, so its `target`
   was `<UNKNOWN size=0x0043 type=0x3a>`, the 0x3A being the colon of `C:`. On the Hacking Case both rows now give
