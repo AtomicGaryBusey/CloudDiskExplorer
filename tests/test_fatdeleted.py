@@ -542,3 +542,43 @@ def test_the_summary_counts_the_rows_with_unread_bytes(env, windows, server, tmp
     assert "recovery-unread-rows" in server.json("GET", "/api/info")["features"]
     # and absent where the image keeps no record (the VHD itself)
     assert "rows_with_unread_bytes" not in summary_and_rows("v", windows / "winorph.vhd")[0]
+
+
+def test_a_wiped_root_with_no_orphans_says_recovery_is_unlikely(env, windows, tmp_path, capsysbinary):
+    """The MCP server's eval round r1205: a zeroed root and an overwritten FAT left fat-orphans with no rows and nothing
+    said. Here the root's cluster is zeroed, every free cluster's "." start wiped and three FAT entries overwritten:
+    the notes say recovery by directory is unlikely, why, and that carve is left; the volume as it was says nothing."""
+    import argparse
+    import shutil
+
+    image = tmp_path / "wiped.vhd"
+    shutil.copy(windows / "windel-FAT32.vhd", image)
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    assert b"recovery by directory is unlikely" not in capsysbinary.readouterr().err
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    root_at = fatdeleted.cluster_offset(fs, fs.bpb_ext.BPB_RootClus)
+    fat_at = fs.bpb.BPB_RsvdSecCnt * fs.sector_size
+    starts = []
+    for c in fatdeleted.free_clusters(fs):
+        at = fatdeleted.cluster_offset(fs, c)
+        fs.fh.seek(at)
+        if fs.fh.read(11) == b".          ":
+            starts.append(at)
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 100][:3]
+    size = fs.cluster_size
+    session.close()
+    with open(image, "r+b") as f:
+        f.seek(base + root_at)
+        f.write(bytes(size))
+        for at in starts:
+            f.seek(base + at)
+            f.write(bytes(64))
+        for c in free:
+            f.seek(base + fat_at + 4 * c)
+            f.write(struct.pack("<I", 0x0ABCDEF0))
+    shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    err = _err(capsysbinary)
+    assert "recovery by directory is unlikely here: the root names nothing" in err
+    assert "3 FAT entries are overwritten" in err and "`carve` finds them by their contents" in err

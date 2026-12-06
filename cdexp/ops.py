@@ -876,6 +876,19 @@ def run_fat_orphans(session, opts, log) -> Result:
                 f"entries: what a quick format leaves (new FATs and an empty root over the old data). Deleting the "
                 f"files would have left their entries in the root, marked deleted. Consistent with the volume "
                 f"reformatted, not proof (a root and FATs rewritten some other way would look alike)")
+        if not found and live <= 2 and not deleted_names:
+            # Nothing left to recover from by directory: the root names nothing, not even deleted entries, and no
+            # free cluster begins a directory (the MCP server's eval round r1205 asked for this said, not inferred
+            # from an empty result)
+            why = ["the root names nothing, not even deleted entries (zeroed, or a new one written over it)",
+                   "no free cluster begins a directory's \".\" entry"]
+            if stats.get("impossible"):
+                why.append(f"{stats['impossible']} FAT entries are overwritten, so even where clusters were chained "
+                           f"the chain is gone")
+            result.notes.append("recovery by directory is unlikely here: " + "; ".join(why) + ". Files may still be "
+                                "in the free space with no name or folder: `carve` finds them by their contents "
+                                "(`free-search` for a known string)")
+            result.summary["recovery_unlikely"] = True
         if stats.get("continued"):
             result.notes.append(f"{stats['continued']} orphaned directories fill their first cluster: the free clusters "
                                 f"after each that look like a directory's middle (past at most "

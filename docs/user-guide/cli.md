@@ -4897,7 +4897,9 @@ as every FAT time) and `contents` its entry count ("directory of N entries"). Ea
 `parent`, from its `..` entry, is where it was. Every row has a `path` built that way, so it stands alone:
 `/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 clusters ...:
 the 261119 the first FAT marks free; 7 begin a directory, 0 of them still reachable from the tree"), so no rows means
-none were found, not that nothing was read.
+none were found, not that nothing was read. When nothing is found and the root names nothing either, not even deleted entries, a note says
+recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
+`summary.recovery_unlikely` is true.
 
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes

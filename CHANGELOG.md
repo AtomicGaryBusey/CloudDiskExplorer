@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### fat-orphans says when recovery by directory is unlikely (2026-12-06)
+- With no orphaned directories found and a root that names nothing, a note says why recovery by directory is
+  unlikely and points to `carve`; `summary.recovery_unlikely`. Asked for in the MCP server's eval round r1205.
+
 ### exFAT: the writer's real offset beside the recorded one (2026-12-06)
 - API entries (`ls`, `stat`, `find`) on an exFAT volume macOS wrote on give `writer_utc_offsets` where macOS's
   inverted sign is identified, with its basis (feature `writer-utc-offsets`). Asked for in the MCP server's eval round
