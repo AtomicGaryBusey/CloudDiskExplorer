@@ -6,6 +6,7 @@ under the DocumentRoot that sites-enabled/000-default.conf, a link to sites-avai
 import types
 
 from cdexp import files, ops, webapps
+from test_gui import env, server  # noqa: F401 (fixtures)
 from cdexp.index import Index
 
 APACHE_SITE = b"<VirtualHost *:80>\n\t# DocumentRoot /not/this\n\tDocumentRoot /var/www/html\n</VirtualHost>\n"
@@ -100,3 +101,8 @@ def test_hostile_configuration_is_read_without_error(tmp_path, monkeypatch):
     assert [r["note"] for r in rows if r["folder"] == "/missing/root"] == [
         "named in the configuration but not on this volume (or not a folder)"]
     assert webapps._version("define('VERSION', '7.26');", webapps.MARKERS[0][2]) == "7.26"
+
+
+def test_the_api_names_the_feature(server):
+    """An MCP server offers an analysis only where the cdexp it talks to names it in /api/info's features."""
+    assert "webapps" in server.json("GET", "/api/info")["features"]
