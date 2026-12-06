@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### udf-history: every version's time (2026-12-06)
+- `version_times` lists each File Entry found for an entry (its offset, size and modified time), the row's own
+  marked. Asked for in the MCP server's eval round r1205.
+
 ### owner on UDF: the descriptors beside an unowned block (2026-12-05)
 - Where `owner` finds a UDF block that no entry owns and that holds no descriptor, it names the nearest descriptors
   before and after it, within 16 sectors; a block the space bitmap marks in use that holds a descriptor names it.

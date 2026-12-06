@@ -341,3 +341,20 @@ def test_the_reading_line_gives_the_bytes_there_are_to_read(env, disc, capsys):
     lines = re.findall(r"read (\d+) of (\d+) file entries found, (\d+) of (\d+) bytes", said.err)
     assert lines and all(int(of) == total for _, _, _, of in lines) and total > 0
     assert int(lines[-1][2]) <= total
+
+
+def test_every_version_of_an_entry_has_its_time(disc, capsys):
+    """The MCP server's eval round r1205: a row gave one version's times, and `versions` only a count. version_times
+    lists every File Entry found for it, with its offset and modified time, the row's own marked; on the Data Leakage
+    CD, /de's three: two at 20:54:42 and the one the row describes at 20:58:06."""
+    rows = _rows(capsys, str(disc))
+    for row in rows:
+        if row["versions"] > 1:
+            said = row["version_times"].split(" | ")
+            assert len(said) == row["versions"] and sum(s.endswith("(this row)") for s in said) == 1
+            assert f"@{row['entry_offset']}:" in next(s for s in said if s.endswith("(this row)"))
+        else:
+            assert row["version_times"] is None
+    de = next(r for r in rows if r["path"] == "/de")
+    assert [s.split("modified ")[1][:19] for s in de["version_times"].split(" | ")] == [
+        "2015-03-24T20:54:42", "2015-03-24T20:54:42", "2015-03-24T20:58:06"]

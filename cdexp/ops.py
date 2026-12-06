@@ -8701,7 +8701,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
 
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
-                       "unique_id", "entry_offset", "versions",
+                       "unique_id", "entry_offset", "versions", "version_times",
                        "contents", "inside", "data_runs", "data_map", "runs_complete", "unread_bytes", "modified",
                        "created", "changed", "accessed", "sha256", "extracted"]
 
@@ -8771,6 +8771,24 @@ def unread_in_runs(session, runs) -> int | None:
     except Exception:
         return None
     return total
+
+
+def _udf_version_times(item) -> str | None:
+    """Every File Entry found for an entry, in the order scanned: its byte offset, its size (a file's) and its
+    modified time, the one the row describes marked (the MCP server's eval round r1205: the row gave one version's
+    times, and `versions` only a count)."""
+    if len(item.all_versions) < 2:
+        return None
+    said = []
+    for v in item.all_versions[:MAX_UDF_VERSIONS_SAID]:
+        text = f"@{v.offset}: " + ("" if v.is_dir else f"{v.size} bytes, ") + \
+            f"modified {cli._time_full(v.times.get('mtime')) or 'not recorded'}"
+        said.append(text + (" (this row)" if v is item.version else ""))
+    more = len(item.all_versions) - MAX_UDF_VERSIONS_SAID
+    return " | ".join(said) + (f" | and {more} more" if more > 0 else "")
+
+
+MAX_UDF_VERSIONS_SAID = 32
 
 
 def run_udf_history(session, opts, log) -> Result:
@@ -8882,7 +8900,8 @@ def run_udf_history(session, opts, log) -> Result:
                    "earlier_names": " | ".join(item.names[:-1]) or None,
                    "earlier_names_json": json.dumps(item.names[:-1], ensure_ascii=False) if item.names[:-1] else None,
                    "unique_id": item.unique_id, "entry_offset": version.offset,
-                   "versions": item.versions, "contents": item.contents, "inside": inside(item),
+                   "versions": item.versions, "version_times": _udf_version_times(item),
+                   "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,
                    "unread_bytes": None if version.is_dir else unread_counted(version.runs),

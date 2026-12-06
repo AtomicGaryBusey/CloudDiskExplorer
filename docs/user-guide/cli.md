@@ -4856,6 +4856,7 @@ the current tree does not reach, with:
 | `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
 | `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
+| `version_times` | With more than one: each File Entry's byte offset, size (a file's) and modified time, in the order found, the one the row describes marked `(this row)` (on the Data Leakage CD, `/de`'s three: two at 20:54:42, the row's at 20:58:06); at most 32 |
 | `entry_offset` | The volume byte of the File Entry its row describes: `cat`, `stat`, `cp` and the API read the file as `@at:ENTRY_OFFSET` |
 | `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |

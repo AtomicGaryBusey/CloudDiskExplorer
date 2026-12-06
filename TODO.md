@@ -633,7 +633,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   PowerShell history with neighbouring run times. 12. (done 2026-12-03: Desktop subfolders in the default) lnk's default and Desktop subfolders; launched's "not shown"
   wording (done 2026-12-03: `no run recorded`); journal deleted_as counts counting rows `under` filtered out (done 2026-12-03: it was lifecycle_reason's filter,
   counted before it). 13. FAT/UDF recovery: fat-orphans missing a
-  directory of an earlier geometry, earlier FAT32 chains, UDF per-version times; file_types for ASF and MP4 with a
+  directory of an earlier geometry, earlier FAT32 chains, UDF per-version times (done 2026-12-06: version_times); file_types for ASF and MP4 with a
   `skip` box (done 2026-12-05: MP4 and QuickTime with leading boxes; ASF was already named). 14. layout notes: a whole-disk exFAT read as four 0xf4 MBR slots (done 2026-12-03: a boot sector is no table); media type 0x11 (done 2026-12-03: said as a value the format does not name). 15. Linux
   persistence and web-application inventory.
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no

@@ -69,6 +69,7 @@ class Found:
     versions: int
     contents: str               # "recorded", or why not
     live_overlap: bool = False
+    all_versions: list = field(default_factory=list)    # every File Entry found for it, in the order scanned
 
 
 def _fids(data: bytes):
@@ -247,7 +248,7 @@ def history(fs, log=lambda message: None) -> list[Found]:
         if overlap:
             contents += "; a live file's data is in the same place: it may have been overwritten"
         out.append(Found(uid, path_of(uid) or f"/(unknown {uid})", [n for _, n in named.get(uid, [])], version,
-                         len(mine), contents, overlap))
+                         len(mine), contents, overlap, list(mine)))
     return out
 
 
