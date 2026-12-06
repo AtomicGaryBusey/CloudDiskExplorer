@@ -3785,8 +3785,12 @@ shortcut's own record of the target's volume, as Windows saw it when it wrote th
 not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized USB" is in all four of its
 shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
 `droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
-`id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`) and `note` (what is
-damaged). A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
+`id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`), `usb_volume` and `note` (what is
+damaged). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
+gives it), that volume's label and the USB device `usb` pairs it with, and how (`paired by ...`: recorded, likely or
+not proven), or why none is; EMDMgmt lists fixed volumes too, so the examined volume's own serial is said to be that
+and not counted in `summary.usb_volume`. On the Data Leakage PC the four shortcuts to `E:\RM#1\...` name the SanDisk
+Cruzer Fit 4C530012450531101593, paired by time (not proven). A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
 (as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
 the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
 

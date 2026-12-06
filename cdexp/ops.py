@@ -6394,7 +6394,8 @@ def run_execution(session, opts, log) -> Result:
 LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "target_modified", "target_accessed",
                 "target_size", "drive_type", "volume_serial", "volume_label", "network_share", "machine_id",
                 "droid_mac", "description", "relative_path", "id_list_path"]
-LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_accessed"] + LINK_COLUMNS + ["note"]
+LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_accessed"] + LINK_COLUMNS \
+    + ["usb_volume", "note"]
 JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position",
                     "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS \
     + ["times", "note"]
@@ -7138,6 +7139,54 @@ def run_lnk(session, opts, log) -> Result:
                 elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
     log(f"reading {len(found)} shortcut file(s)")
     problems = []
+    usb_volumes: dict | None = None         # volume serial -> the volumes `usb` gives with it, read at the first need
+    usb_matched = Counter()
+    own = [None]                            # the examined volume's own serial: EMDMgmt lists fixed volumes too
+
+    def usb_volume(serial):
+        """What `usb` knows of the volume with this serial (ReadyBoost's EMDMgmt, which records removable volumes):
+        its label and the device it is paired with, and how (the evaluation round r1203: shortcuts' volume serials
+        were matched against `usb` by hand)."""
+        nonlocal usb_volumes
+        if not serial:
+            return None
+        if usb_volumes is None:
+            usb_volumes = {}
+            try:
+                from . import volmeta
+                own[0] = (volmeta.read(session.volume).get("fields") or {}).get("serial")
+            except Exception:
+                pass
+            try:
+                from . import winsys
+                for finding in winsys.find_usb(session.volume, session.disk, session.index):
+                    devices = {d["serial"].upper(): d for d in finding.get("devices") or () if d.get("serial")}
+                    for v in finding.get("volume_names") or ():
+                        if v.get("volume_serial"):
+                            usb_volumes.setdefault(v["volume_serial"], []).append((v, devices))
+            except Exception as exc:
+                problems.append(f"usb_volume: the registry's USB records were not read: {str(exc)[:200]}")
+        said = []
+        mine = own[0] is not None and serial.upper() == own[0].upper()
+        for v, devices in usb_volumes.get(serial, ()):
+            text = "EMDMgmt" + (f": label {v['label']!r}" if v.get("label") else "")
+            device = devices.get((v.get("device_serial") or "").upper())
+            if v.get("device_serial"):
+                name = device and (device.get("friendly_name") or " ".join(
+                    x for x in (device.get("vendor"), device.get("product")) if x))
+                text += f"; device {v['device_serial']}" + (f" ({name})" if name else "")
+                text += f", paired by {v['paired_by']}" if v.get("paired_by") else ""
+                if mine:            # both said: a USB volume can carry any serial, the examined one's too
+                    text += "; the volume examined has this serial too"
+            elif mine:
+                text += "; the volume examined has this serial: this is that volume's own entry, no USB device's"
+            else:
+                text += "; no device paired" + (f" ({v['unpaired']})" if v.get("unpaired") else "")
+            if text not in said:
+                said.append(text)
+        if said and not mine:
+            usb_matched["shortcuts"] += 1
+        return " | ".join(said) or None
 
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
@@ -7153,12 +7202,18 @@ def run_lnk(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: {cli._printable(note)}")
             yield {"lnk": path, "user": shortcuts.user_of(path), "deleted": bool(row["deleted"]),
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
-                   "lnk_accessed": _ns_text(row["atime"]), **_link_row(link), "note": note}
+                   "lnk_accessed": _ns_text(row["atime"]), **_link_row(link),
+                   "usb_volume": usb_volume(link.volume_serial if link else None), "note": note}
         covered = ("the PATHs given" if opts.path else "every .lnk on the volume" if every
                    else "the users' Recent folders (Windows' and Office's, XP's too), Desktops (their subfolders too) and "
                         "network shortcuts "
                         "(NetHood)")
         by_folder = sorted(elsewhere.items(), key=lambda item: (-item[1], item[0]))
+        result.summary.update(usb_volume=usb_matched["shortcuts"])
+        if usb_matched["shortcuts"]:
+            result.notes.append(f"usb_volume: {usb_matched['shortcuts']} shortcut(s) name, by serial, a volume other "
+                                f"than this one that ReadyBoost's EMDMgmt recorded (as `usb` gives it), "
+                                f"with its label and the device `usb` pairs it with, and how sure that pairing is")
         result.summary.update(files=len(found), unreadable=len(problems), covered=covered,
                               elsewhere=None if opts.path or every else sum(elsewhere.values()),
                               elsewhere_by_folder=None if opts.path or every else

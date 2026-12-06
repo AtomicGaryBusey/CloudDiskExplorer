@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### lnk ties shortcuts to USB devices (2026-12-05)
+- `lnk` has a `usb_volume` column: where a shortcut's volume serial is one ReadyBoost's EMDMgmt recorded, that
+  volume's label and the USB device `usb` pairs it with, and how sure the pairing is. Asked for in the MCP server's eval
+  round r1203.
+
 ### browser-history --clock-corrected (2026-12-05)
 - `browser-history --clock-corrected` (API `clock_corrected`, feature `browser-clock-corrected`), NTFS: beside each
   time Windows wrote on a wrong clock that a large clock change later set right, `time_corrected` and `clock_note`;

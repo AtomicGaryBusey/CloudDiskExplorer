@@ -414,7 +414,7 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert found[2]["volume_serial"] == "1234-ABCD" and found[2]["droid_mac"] == "08:00:27:3a:4b:5c"
     assert found[1]["note"].startswith("not read")
     start = "/ProgramData/Microsoft/Windows/Start Menu/Programs"
-    assert result.summary == {"files": 6, "unreadable": 1, "elsewhere": 1, "elsewhere_by_folder": {start: 1},
+    assert result.summary == {"usb_volume": 0, "files": 6, "unreadable": 1, "elsewhere": 1, "elsewhere_by_folder": {start: 1},
                               "covered": "the users' Recent folders (Windows' and Office's, XP's too), Desktops (their "
                                          "subfolders too) and network shortcuts (NetHood)"}
     # The MCP server's round r1110: the default says what it covered, and which shortcuts it left out, by folder
@@ -697,3 +697,35 @@ def test_shell_folder_names_are_whole_lower_case_guids_and_name_the_ones_a_regis
     assert named(uuid.UUID("20d04fe0-3aea-1069-a2d8-08002b30309d")) == "My Computer"            # as before
     unknown = uuid.UUID("ed228fdf-9ea8-4870-83b1-96b02cfe0d52")        # not in that registry: left as its GUID
     assert named(unknown) == "{ed228fdf-9ea8-4870-83b1-96b02cfe0d52}"
+
+
+def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, monkeypatch):
+    """The evaluation round r1203: shortcuts' volume serials were matched against `usb` by hand. usb_volume gives the
+    EMDMgmt volume with the shortcut's serial, its label and its paired device with how it was paired; the examined
+    volume's own serial, which EMDMgmt lists too (the Data Leakage PC's C:, CA0C-7A48), is said to be that, and not
+    counted; a serial EMDMgmt does not have gets nothing."""
+    from cdexp import volmeta, winsys
+
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    session = _session(tmp_path, monkeypatch, {f"{recent}/secret.docx.lnk": make_lnk()})
+    usb_finding = {"devices": [{"serial": "4C530012450531101593", "friendly_name": "SanDisk Cruzer Fit USB Device"}],
+                   "volume_names": [{"volume_serial": "1234-ABCD", "label": "Authorized USB",
+                                     "device_serial": "4C530012450531101593",
+                                     "paired_by": "time, not proven: EMDMgmt written 1.5 s from the device's first "
+                                                  "install", "unpaired": None}]}
+    monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [usb_finding])
+    for own, want, counted in (("CA0C-7A48", "EMDMgmt: label 'Authorized USB'; device 4C530012450531101593 (SanDisk "
+                                "Cruzer Fit USB Device), paired by time, not proven", 1),
+                               ("1234-abcd", None, 0)):
+        monkeypatch.setattr(volmeta, "read", lambda volume, own=own: {"fields": {"serial": own}})
+        result = ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None)
+        (row,) = list(result.rows)
+        if want:
+            assert row["usb_volume"].startswith(want), row["usb_volume"]
+        else:
+            assert "the volume examined has this serial" in row["usb_volume"] and "4C53" in row["usb_volume"]
+        assert result.summary["usb_volume"] == counted
+    usb_finding["volume_names"][0]["volume_serial"] = "0000-0001"
+    monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
+    (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert row["usb_volume"] is None
