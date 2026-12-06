@@ -112,12 +112,13 @@ def test_unusual_setuid_files_come_first_and_usr_local_is_not_the_distributions(
     ix = Index(Path(__import__("tempfile").mkdtemp()) / "i")
     ix._reset()
     rows = [("/", None, "", "dir", 0, 1, 0)]
-    for folder in ("/usr", "/usr/bin", "/var"):
+    for folder in ("/usr", "/usr/bin", "/usr/libexeC"):
         rows.append((folder, folder.rsplit("/", 1)[0] or "/", folder.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
     for n in range(6):
         rows.append((f"/usr/bin/s{n}", "/usr/bin", f"s{n}", "file", 1, 10 + n, 0, None, None, None, None, None,
                      None, None, None, 0o104755))
-    rows.append(("/var/zz", "/var", "zz", "file", 1, 30, 0, None, None, None, None, None, None, None, None, 0o104755))
+    rows.append(("/usr/libexeC/zz", "/usr/libexeC", "zz", "file", 1, 30, 0, None, None, None, None, None, None, None, None,
+                 0o104755))        # not /usr/libexec: case counts, in the SQL ordering too (the commit review of 583a1473)
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(linuxpersist, "MAX_SETUID", 3)
@@ -125,5 +126,5 @@ def test_unusual_setuid_files_come_first_and_usr_local_is_not_the_distributions(
     monkeypatch.setattr(reader, "text", lambda row: None)
     linuxpersist._setuid(reader)
     listed = [r["program"] for r in reader.rows if r]
-    assert listed[0] == "/var/zz" and len(listed) == 3    # the unusual one first, though after /usr/bin by path
+    assert listed[0] == "/usr/libexeC/zz" and len(listed) == 3    # first, though after /usr/bin by path
     assert any("those outside the system program folders first (1 of them)" in n for n in reader.notes)

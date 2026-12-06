@@ -724,8 +724,11 @@ def _setuid(reader: Reader) -> None:
             names.setdefault(user["uid"], user["name"])
     # the unusual ones first, so files flooding the system folders cannot push one past the cap (the commit review of
     # bfaef56f); counted apart, so the note says how many there are whatever the cap leaves out
-    system = " OR ".join(["parent_path = ?"] * len(SYSTEM_PROGRAM_DIRS) + ["path LIKE ?"] * len(SYSTEM_LIBRARY_DIRS))
-    args = [*SYSTEM_PROGRAM_DIRS, *(f"{d}%" for d in SYSTEM_LIBRARY_DIRS)]
+    # exactly as _system_program decides: = and a prefix by substr are case-sensitive, where LIKE is not (the commit
+    # review of 583a1473: /USR/LIB/x sorted with the system files, so a flood could still push it out)
+    system = " OR ".join(["parent_path = ?"] * len(SYSTEM_PROGRAM_DIRS)
+                         + ["substr(path, 1, ?) = ?"] * len(SYSTEM_LIBRARY_DIRS))
+    args = [*SYSTEM_PROGRAM_DIRS, *(x for d in SYSTEM_LIBRARY_DIRS for x in (len(d), d))]
     where = "deleted = 0 AND kind = 'file' AND attributes IS NOT NULL AND (attributes & 3072) != 0"
     rows = list(reader.index.db.execute(
         f"SELECT * FROM entries WHERE {where} ORDER BY CASE WHEN ({system}) THEN 1 ELSE 0 END, path LIMIT ?",
