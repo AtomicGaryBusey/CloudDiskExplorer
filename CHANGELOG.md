@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### owner on UDF: the descriptors beside an unowned block (2026-12-05)
+- Where `owner` finds a UDF block that no entry owns and that holds no descriptor, it names the nearest descriptors
+  before and after it, within 16 sectors; a block the space bitmap marks in use that holds a descriptor names it.
+  Asked for in the MCP server's eval round r1205.
+
 ### file types: MP4 and QuickTime with leading boxes (2026-12-05)
 - An MP4 or QuickTime file whose first box is `skip`, `free`, `wide`, `pnot` or `uuid` is named (it had no type),
   as is an old QuickTime movie with no `ftyp` box. Asked for in the MCP server's eval round r1205.

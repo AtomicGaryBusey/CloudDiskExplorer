@@ -53,6 +53,7 @@ MAX_STREAMS = 4096            # named streams listed per stream directory (Windo
 MAX_VOLUME_STREAMS = 1 << 20  # named streams listed over the volume: bounds the index when files share a directory
 SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
 SYSTEM_AREA = 32768           # the first 16 sectors of 2 KiB: not used by UDF (ECMA-167 2/8.3.1)
+NEARBY_SECTORS = 16           # how far `owner` looks each way for a descriptor beside an unowned sector
 MAX_BITMAP = 64 << 20         # a space bitmap larger than this is not read (a partition of 512 Gi blocks)
 
 
@@ -536,7 +537,8 @@ class UdfFS:
                 if named:                       # an earlier session's structure, named by its tag
                     return f"{where}: {named}, no current entry's (an earlier session's; see udf-history)"
                 return (f"{where}: a write-once partition keeps no space bitmap; recorded but no current entry's, so "
-                        f"an earlier version of a file or directory (see udf-history), or not yet written")
+                        f"an earlier version of a file or directory (see udf-history), or not yet written"
+                        + self._nearby(offset))
             bitmap = self._bitmap(number)
             if isinstance(bitmap, str):
                 return f"{where}, in use by no indexed entry ({bitmap}: free or file system metadata)"
@@ -544,11 +546,31 @@ class UdfFS:
                 return f"{where}, past the end of its space bitmap"
             if bitmap[block // 8] >> (block % 8) & 1:
                 return f"{where}, free (the space bitmap)"
+            named = self._descriptor_at(offset)
+            if named:
+                return f"{where}, in use by no indexed entry (the space bitmap): {named}"
             return (f"{where}, in use by no indexed entry (the space bitmap): a stream directory, an extended "
-                    f"attribute file, or a file entry or data no directory names")
+                    f"attribute file, or a file entry or data no directory names" + self._nearby(offset))
         if offset < min(self.partition_starts.values()) * self.block:
             return "before the partition: space no volume structure uses"
         return "after the partition: a spare area, or space no volume structure uses"
+
+    def _nearby(self, offset: int, reach: int = NEARBY_SECTORS) -> str:
+        """The nearest descriptor before and after the block holding `offset`, within `reach` sectors each way, as a
+        clause ("; nearest descriptors: ... 3 sectors before; ... 1 sector after"), or "" (the evaluation round:
+        what an unowned sector sat between was read by hand)."""
+        number = offset // self.block
+        found = []
+        for step, word in ((-1, "before"), (1, "after")):
+            for distance in range(1, reach + 1):
+                other = number + step * distance
+                if other < 0:
+                    break
+                named = self._descriptor_at(other * self.block)
+                if named:
+                    found.append(f"{named} {distance} sector{'s' if distance > 1 else ''} {word}")
+                    break
+        return f"; nearest descriptors: {'; '.join(found)}" if found else f"; no descriptor within {reach} sectors"
 
     def _descriptor_at(self, offset: int) -> str | None:
         """The descriptor in the block holding `offset`, by its tag (its checksum and CRC holding), or None."""

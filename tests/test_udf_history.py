@@ -164,6 +164,11 @@ def test_owner_names_udfs_descriptors_and_earlier_sessions_vats(disc):
     assert fs.space_at(319 * 2048) == ("block 31 of partition 8192: a Virtual Allocation Table's file entry (tag 261, "
                                        "sector 319), no current entry's (an earlier session's; see udf-history)")
     assert fs.space_at(52511 * 2048) == "the Virtual Allocation Table's file entry"        # the current one
+    # an unowned sector says what it sits between (the MCP server's eval round r1205)
+    assert fs.space_at(291 * 2048).endswith("; nearest descriptors: a file set descriptor (tag 256, sector 289) 2 "
+                                             "sectors before")
+    assert fs.space_at(312 * 2048).endswith("; nearest descriptors: a Virtual Allocation Table's file entry (tag 261, "
+                                             "sector 319) 7 sectors after")
 
 
 def test_an_unrecorded_extent_moves_no_later_run(env, disc, capsys, monkeypatch):

@@ -4212,7 +4212,10 @@ Allocation Table; within a descriptor sequence, the descriptor there is named by
 sequence: the partition descriptor (tag 5, sector 33)`). A partition block is free or in use by the partition's space
 bitmap; a write-once disc (a VAT) keeps none, so a recorded block no current entry has is said to be an earlier
 version of a file or directory, which [`udf-history`](#udf-history) lists, and where it holds a descriptor, that is
-named (an earlier session's Virtual Allocation Table file entry: the Data Leakage CD keeps eight).
+named (an earlier session's Virtual Allocation Table file entry: the Data Leakage CD keeps eight). A block that
+holds no descriptor and that no entry owns says which descriptors lie nearest before and after it, within 16
+sectors each way (`nearest descriptors: a file set descriptor (tag 256, sector 289) 2 sectors before`), as a hint to
+what it belonged to, not a proof.
 
 When the disk image records that its acquisition could not read the bytes at an offset (an E01's error2 ranges, an
 AFF file's missing pages, an AFF4 map's `aff4:UnreadableData`), the note starts by saying so: `in a range not read
