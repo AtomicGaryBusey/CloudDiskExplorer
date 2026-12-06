@@ -105,4 +105,6 @@ def test_hostile_configuration_is_read_without_error(tmp_path, monkeypatch):
 
 def test_the_api_names_the_feature(server):
     """An MCP server offers an analysis only where the cdexp it talks to names it in /api/info's features."""
-    assert "webapps" in server.json("GET", "/api/info")["features"]
+    features = server.json("GET", "/api/info")["features"]
+    assert {"webapps", "text-logs-mirc", "persistence-setuid", "find-mode", "unix-owner", "writer-utc-offsets",
+            "mail-message", "browser-clock-corrected", "case-recent"} <= set(features)    # each of 2026-12-05/06's
