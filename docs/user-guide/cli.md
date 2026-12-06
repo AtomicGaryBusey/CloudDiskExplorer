@@ -3158,7 +3158,8 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
 - `RecentDocs`: documents and folders opened, all together and per extension; `target` is the shortcut Windows
   made in Recent.
 - `OpenSavePidlMRU` (`OpenSaveMRU` on Windows XP): the files chosen in Open and Save dialogs, per extension, as
-  paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`.
+  paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`
+  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items).
 - `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
   System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
 - `Office File MRU (APP VERSION)` and `Office Place MRU (APP VERSION)` (`Software\Microsoft\Office\VERSION\APP`, and

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### explorer reads Windows XP's LastVisitedMRU folder (2026-12-05)
+- Windows XP's `LastVisitedMRU` keeps each program's folder as text; it was read as shell items, so its `target`
+  was `<UNKNOWN size=0x0043 type=0x3a>`, the 0x3A being the colon of `C:`. On the Hacking Case both rows now give
+  `C:\Documents and Settings\Mr. Evil\Desktop`.
+
 ### lnk ties shortcuts to USB devices (2026-12-05)
 - `lnk` has a `usb_volume` column: where a shortcut's volume serial is one ReadyBoost's EMDMgmt recorded, that
   volume's label and the USB device `usb` pairs it with, and how sure the pairing is. Asked for in the MCP server's eval

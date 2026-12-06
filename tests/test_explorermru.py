@@ -133,3 +133,21 @@ def test_office_file_and_place_mru_with_their_opened_times():
     assert (old["text"], old["opened"], old["note"]) == ("C:\\2007.xls", None, None)
     assert not any("Common" in name for name in by)                      # not a version's key
     assert explorermru.office_item("[T7FFFFFFFFFFFFFFF]*x") == ("x", None, "[T7FFFFFFFFFFFFFFF]")   # past 9999
+
+
+def test_windows_xps_last_visited_folder_is_a_string():
+    """Windows XP's LastVisitedMRU keeps the folder as a UTF-16 string after the program, not as shell items: on the
+    Hacking Case it was read as items, and the colon of "C:" (0x3A) showed as an unknown item of type 0x3a. A value
+    whose rest is not a clean string is still read as shell items."""
+    root = hw.Key("NTUSER")
+    dialogs = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer") \
+        .key("ComDlg32")
+    folder = "C:\\Documents and Settings\\Mr. Evil\\Desktop"
+    dialogs.key("LastVisitedMRU").value("MRUList", hw.REG_SZ, "ba") \
+        .value("a", hw.REG_BINARY, "Explorer.EXE".encode("utf-16-le") + b"\0\0" + folder.encode("utf-16-le") + b"\0\0") \
+        .value("b", hw.REG_BINARY, "notepad.exe".encode("utf-16-le") + b"\0\0" + root_item() + volume_item("E")
+               + file_item("SECRET", "secret") + b"\0\0")
+    hive, _ = registry.open_hive(hw.hive(root))
+    rows = [r for r in explorermru.entries(hive) if r["list"] == "LastVisitedMRU"]
+    assert [(r["text"], r["target"]) for r in rows] == [("notepad.exe", rows[0]["target"]), ("Explorer.EXE", folder)]
+    assert rows[0]["target"].endswith("secret") and "UNKNOWN" not in rows[0]["target"]
