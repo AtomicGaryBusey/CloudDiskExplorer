@@ -6970,6 +6970,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "Thunderbird .msf)")
     p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
                                                          "its plain, HTML or RTF body; up to 1 MiB of text each)")
+    p.add_argument("--message", action="append", metavar="IDENTIFIER",
+                   help="only the message with this identifier (a row's `identifier`), with its whole body; "
+                        "repeatable; an identifier is its store's own, so give the store as PATH")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -6844,6 +6844,10 @@ def run_mail(session, opts, log) -> Result:
     from . import dbx, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
+    # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
+    # r1203: the body was wanted for the rows shown, and --bodies gives all of a store's)
+    wanted = {str(i).strip() for i in getattr(opts, "message", None) or () if str(i).strip()}
+    matched: set = set()
     found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
                                      lambda name: name.lower().endswith((".pst", ".ost", ".dbx")))
     found = {key: row for key, row in found.items() if not key[0].lower().endswith("/folders.dbx")}   # the folder list
@@ -6871,7 +6875,7 @@ def run_mail(session, opts, log) -> Result:
         per_store: list[dict] = []  # the summary's stores: one line each (the MCP server's round r1205, item 9)
         outlook: dict = {}          # subject (casefolded) -> [(submitted, delivered)] of every Outlook message listed
         for (path, deleted), row in sorted(found.items()):
-            bodies = bool(getattr(opts, "bodies", False))
+            bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
             is_outlook = False
             try:
                 data = _read_capped(session, row, mailstore.MAX_STORE)
@@ -6924,6 +6928,10 @@ def run_mail(session, opts, log) -> Result:
                     "owner": owner})
             for m in items:
                 messages += 1
+                if wanted and str(m.get("identifier")) not in wanted:
+                    continue            # --message: only the messages asked for, and no other message's text
+                if wanted:
+                    matched.add(str(m.get("identifier")))
                 if is_outlook:
                     outlook.setdefault((m.get("subject") or "").casefold(), []).append(
                         (m.get("submitted"), m.get("delivered")))
@@ -6965,6 +6973,12 @@ def run_mail(session, opts, log) -> Result:
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store)
+        if wanted:
+            result.summary["messages_asked"] = sorted(wanted)
+            result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
+                                f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
+                                f"number), so give the store as PATH to name one message"
+                                + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
         if len(found) > MAX_STORES_SUMMARISED:
             result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
         unread_clients = {}

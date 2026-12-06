@@ -3634,7 +3634,7 @@ List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folde
 (Thunderbird's folders).
 
 ```
-cdexp mail [-v LABEL] [--bodies] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every mbox file with a Thunderbird index
@@ -3726,7 +3726,10 @@ time, and the owner's address where one was worked out; the GUI's and the MCP se
 Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
 first note and `summary.missing_readers` say so. libpff is native code, so it runs in a
 separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
-up to 2 GiB. Bodies are shown in full only with `--bodies`: mail is personal data, and long.
+up to 2 GiB. Bodies are shown in full only with `--bodies`, or for the messages `--message` names: mail is personal data, and
+long. `--message IDENTIFIER` (repeatable) gives only the rows whose `identifier` is that, each with its whole body,
+and no other message's text: an identifier is its store's own (a PST node, an mbox message's number), so give the
+store as PATH to name one message; one not found is said in a note.
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01

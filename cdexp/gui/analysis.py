@@ -67,7 +67,7 @@ KINDS = {
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
                                "clock_corrected": False, "format": "csv",
                                "output": None}),
-    "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
+    "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "ps-history": (None, {"path": None, "format": "csv", "output": None}),
@@ -467,6 +467,14 @@ class Analyses:
                 if not isinstance(body.get("bodies", False), bool):
                     raise ApiError(400, "bodies must be true or false", "bad_request")
                 opts["bodies"] = body.get("bodies") is True
+                message = body.get("message")
+                if isinstance(message, (str, int)) and not isinstance(message, bool):
+                    message = [message]
+                if message is not None and (not isinstance(message, list) or len(message) > 1000 or not all(
+                        isinstance(m, (str, int)) and not isinstance(m, bool) and len(str(m)) <= 64 for m in message)):
+                    raise ApiError(400, "message must be an identifier or a list of them (as rows give "
+                                        "`identifier`)", "bad_request")
+                opts["message"] = [str(m) for m in message] if message else None
             if kind == "doc-meta":
                 if not isinstance(body.get("by_content", False), bool):
                     raise ApiError(400, "by_content must be true or false", "bad_request")

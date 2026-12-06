@@ -72,6 +72,15 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     assert set(inbox) == {"store", "deleted", "messages", "folders", "orphans", "news", "first", "last", "owner"}
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
+    # --message: one message by its identifier, with its whole body, and no other message's text (round r1203)
+    ids = [r["identifier"] for r in found]
+    assert found[0]["body"] is None                     # without --bodies or --message: no body
+    one = ops.run_mail(session, types.SimpleNamespace(path=None, message=[str(ids[0])]), lambda m: None)
+    (row,) = list(one.rows)
+    assert row["identifier"] == ids[0] and row["body"] == "Call me.\n>From the office, not home."
+    assert one.summary["messages_asked"] == [str(ids[0])] and any(n.startswith("--message:") for n in one.notes)
+    missing = ops.run_mail(session, types.SimpleNamespace(path=None, message=["999999"]), lambda m: None)
+    assert list(missing.rows) == [] and any("not found: 999999" in n for n in missing.notes)
 
 
 
@@ -174,3 +183,16 @@ def test_the_attachment_mentioned_column():
     assert mailstore.attachment_mentioned(None, 0) is False and mailstore.attachment_mentioned("other note", 0) is False
     assert mailstore.attachment_mentioned(said, 2) is None and mailstore.attachment_mentioned(said, None) is None
     assert "attachment_mentioned" in ops.MAIL_COLUMNS
+
+
+def test_the_api_takes_message_and_refuses_what_is_not_an_identifier():
+    import pytest
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert analysis.Analyses._options("mail", {"message": 7}).message == ["7"]
+    assert analysis.Analyses._options("mail", {"message": ["7", "8"]}).message == ["7", "8"]
+    assert analysis.Analyses._options("mail", {}).message is None
+    for bad in (True, {"a": 1}, ["x" * 65], [None], list(range(1001))):
+        with pytest.raises(ApiError, match="message must be an identifier"):
+            analysis.Analyses._options("mail", {"message": bad})

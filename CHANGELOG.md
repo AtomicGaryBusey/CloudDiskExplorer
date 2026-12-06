@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail --message: one message's whole body (2026-12-06)
+- `mail --message IDENTIFIER` (API `message`, feature `mail-message`) gives only the rows with that identifier, each
+  with its whole body, and no other message's text. Asked for in the MCP server's eval round r1203.
+
 ### fat-orphans says when recovery by directory is unlikely (2026-12-06)
 - With no orphaned directories found and a root that names nothing, a note says why recovery by directory is
   unlikely and points to `carve`; `summary.recovery_unlikely`. Asked for in the MCP server's eval round r1205.
