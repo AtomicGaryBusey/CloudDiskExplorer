@@ -6398,7 +6398,7 @@ LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_acc
     + ["usb_volume", "note"]
 JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position",
                     "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS \
-    + ["times", "note"]
+    + ["times", "usb_volume", "note"]
 SHELLBAG_COLUMNS = ["hive", "user", "key", "slot", "mru_position", "path", "item_type", "key_written",
                     "folder_written", "item_modified", "item_created", "item_accessed", "mft_entry", "mft_sequence",
                     "device", "note"]
@@ -7117,36 +7117,16 @@ def _what_the_bytes_are(data: bytes, deleted: bool) -> str:
                    "shortcut's own bytes" if deleted else "")
 
 
-def run_lnk(session, opts, log) -> Result:
-    """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with --all every .lnk on the
-    volume, or with neither every .lnk in the users' Recent folders (Windows' and Office's; XP's too), Desktops and
-    network shortcuts (NetHood), live and deleted: the target, its times and size, the volume or share, and the machine it was on; with the .lnk file's own
-    times from the index. The default's summary says how many other .lnk files the volume holds, and where
-    (`elsewhere`, and `elsewhere_by_folder` the busiest folders)."""
-    from . import shortcuts
-
-    is_lnk = lambda name: name.lower().endswith(".lnk")
-    every = bool(getattr(opts, "all", False))
-    if every and opts.path:
-        raise SystemExit("lnk: give PATHs or --all, not both")
-    found, missing = _artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.USER_SHORTCUTS, is_lnk)
-    # What was covered, and with the default how many shortcuts lie elsewhere (Desktop, Start Menu, NetHood, ...),
-    # by folder, so a reader knows what was left out (the MCP server's round r1110: the Hacking Case's 13 elsewhere)
-    elsewhere: Counter = Counter()
-    if not opts.path and not every:
-        for row in session.index.db.execute("SELECT path FROM entries WHERE kind = 'file'"):
-            if is_lnk(row["path"].rsplit("/", 1)[-1]) and not shortcuts.USER_SHORTCUTS.match(row["path"]):
-                elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
-    log(f"reading {len(found)} shortcut file(s)")
-    problems = []
-    usb_volumes: dict | None = None         # volume serial -> the volumes `usb` gives with it, read at the first need
+def _usb_volume_matcher(session, problems: list):
+    """A function from a shortcut's volume serial to what `usb` knows of that volume (ReadyBoost's EMDMgmt): its
+    label and the device it is paired with, and how (the evaluation round r1203: shortcuts' volume serials were
+    matched against `usb` by hand); and a Counter of the shortcuts matched. The registry is read at the first need.
+    EMDMgmt lists fixed volumes too: the examined volume's own serial is said to be that, and not counted."""
+    usb_volumes: dict | None = None         # volume serial -> the volumes `usb` gives with it
     usb_matched = Counter()
-    own = [None]                            # the examined volume's own serial: EMDMgmt lists fixed volumes too
+    own = [None]
 
     def usb_volume(serial):
-        """What `usb` knows of the volume with this serial (ReadyBoost's EMDMgmt, which records removable volumes):
-        its label and the device it is paired with, and how (the evaluation round r1203: shortcuts' volume serials
-        were matched against `usb` by hand)."""
         nonlocal usb_volumes
         if not serial:
             return None
@@ -7188,6 +7168,41 @@ def run_lnk(session, opts, log) -> Result:
             usb_matched["shortcuts"] += 1
         return " | ".join(said) or None
 
+    return usb_volume, usb_matched
+
+
+def _usb_volume_note(result, usb_matched, what="shortcut(s)"):
+    result.summary.update(usb_volume=usb_matched["shortcuts"])
+    if usb_matched["shortcuts"]:
+        result.notes.append(f"usb_volume: {usb_matched['shortcuts']} {what} name, by serial, a volume other than "
+                            f"this one that ReadyBoost's EMDMgmt recorded (as `usb` gives it), with its label and the "
+                            f"device `usb` pairs it with, and how sure that pairing is")
+
+
+def run_lnk(session, opts, log) -> Result:
+    """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with --all every .lnk on the
+    volume, or with neither every .lnk in the users' Recent folders (Windows' and Office's; XP's too), Desktops and
+    network shortcuts (NetHood), live and deleted: the target, its times and size, the volume or share, and the machine it was on; with the .lnk file's own
+    times from the index. The default's summary says how many other .lnk files the volume holds, and where
+    (`elsewhere`, and `elsewhere_by_folder` the busiest folders)."""
+    from . import shortcuts
+
+    is_lnk = lambda name: name.lower().endswith(".lnk")
+    every = bool(getattr(opts, "all", False))
+    if every and opts.path:
+        raise SystemExit("lnk: give PATHs or --all, not both")
+    found, missing = _artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.USER_SHORTCUTS, is_lnk)
+    # What was covered, and with the default how many shortcuts lie elsewhere (Desktop, Start Menu, NetHood, ...),
+    # by folder, so a reader knows what was left out (the MCP server's round r1110: the Hacking Case's 13 elsewhere)
+    elsewhere: Counter = Counter()
+    if not opts.path and not every:
+        for row in session.index.db.execute("SELECT path FROM entries WHERE kind = 'file'"):
+            if is_lnk(row["path"].rsplit("/", 1)[-1]) and not shortcuts.USER_SHORTCUTS.match(row["path"]):
+                elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
+    log(f"reading {len(found)} shortcut file(s)")
+    problems = []
+    usb_volume, usb_matched = _usb_volume_matcher(session, problems)
+
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
             data = None
@@ -7209,11 +7224,7 @@ def run_lnk(session, opts, log) -> Result:
                         "network shortcuts "
                         "(NetHood)")
         by_folder = sorted(elsewhere.items(), key=lambda item: (-item[1], item[0]))
-        result.summary.update(usb_volume=usb_matched["shortcuts"])
-        if usb_matched["shortcuts"]:
-            result.notes.append(f"usb_volume: {usb_matched['shortcuts']} shortcut(s) name, by serial, a volume other "
-                                f"than this one that ReadyBoost's EMDMgmt recorded (as `usb` gives it), "
-                                f"with its label and the device `usb` pairs it with, and how sure that pairing is")
+        _usb_volume_note(result, usb_matched)
         result.summary.update(files=len(found), unreadable=len(problems), covered=covered,
                               elsewhere=None if opts.path or every else sum(elsewhere.values()),
                               elsewhere_by_folder=None if opts.path or every else
@@ -7251,6 +7262,7 @@ def run_jumplists(session, opts, log) -> Result:
                                      lambda name: shortcuts.jumplist_kind(name) is not None)
     log(f"reading {len(found)} jump list file(s)")
     problems = []
+    usb_volume, usb_matched = _usb_volume_matcher(session, problems)
     repeated = [0]
 
     def rows(result):
@@ -7281,7 +7293,9 @@ def run_jumplists(session, opts, log) -> Result:
                        "pinned": (dest.pin is not None) if dest else None,
                        "access_count": dest.access_count if dest else None,
                        "netbios_name": dest.netbios if dest else None, "destlist_path": dest.path if dest else None,
-                       **_link_row(item.link), "times": 1, "note": "; ".join(notes) or None}
+                       **_link_row(item.link), "times": 1,
+                       "usb_volume": usb_volume(item.link.volume_serial if item.link else None),
+                       "note": "; ".join(notes) or None}
                 # A customDestinations-ms file holds the same shortcut many times over (a browser's tasks, Getting
                 # Started's: the MCP server's eval round r1205, where they filled the page). Rows of one file that
                 # are the same in every column are one row, and `times` says how many the file holds.
@@ -7292,6 +7306,7 @@ def run_jumplists(session, opts, log) -> Result:
                 else:
                     made[key] = one
             yield from made.values()
+        _usb_volume_note(result, usb_matched, "entry(ies)")
         result.summary.update(files=len(found), problems=len(problems), repeated=repeated[0])
         if repeated[0]:
             result.notes.append(f"{repeated[0]} entry(ies) the same in every column as an earlier one of the same "

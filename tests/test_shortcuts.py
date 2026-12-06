@@ -725,6 +725,16 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
         else:
             assert "the volume examined has this serial" in row["usb_volume"] and "4C53" in row["usb_volume"]
         assert result.summary["usb_volume"] == counted
+    # a jump list's entries are shortcuts too
+    jump = f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms"
+    session = _session(tmp_path, monkeypatch, {jump: make_cfb({"1": make_lnk(),
+                                                                "DestList": destlist(3, [(1, "C:\\a.txt", FT_CREATED)])})})
+    monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
+    result = ops.run_jumplists(session, types.SimpleNamespace(path=None), lambda m: None)
+    (row,) = [r for r in result.rows if r["volume_serial"]]
+    assert row["usb_volume"].startswith("EMDMgmt: label 'Authorized USB'; device 4C530012450531101593")
+    assert result.summary["usb_volume"] == 1
+    session = _session(tmp_path, monkeypatch, {f"{recent}/secret.docx.lnk": make_lnk()})
     usb_finding["volume_names"][0]["volume_serial"] = "0000-0001"
     monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
     (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)

@@ -3823,7 +3823,9 @@ record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `app
 vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11), `stream` (the entry number in hex), `entry`,
 `mru_position` (its place in DestList, 0 first: on the Data Leakage PC every list is newest first by `last_access`),
 `last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
-shortcut's columns as [`lnk`](#lnk) gives them, and `note`. A stream no DestList entry names, and an entry whose stream
+shortcut's columns as [`lnk`](#lnk) gives them, `times`, `usb_volume` (as `lnk`'s: the USB device a removable
+volume's serial belongs to; on the Data Leakage PC, five entries name the first SanDisk stick and one the second,
+"IAMAN $_@") and `note`. A stream no DestList entry names, and an entry whose stream
 is missing, are listed too, with a note. A customDestinations-ms file (pinned items and application tasks) is a run of
 shortcuts: one row each, with no DestList columns. Such a file often holds the same shortcut many times over (a
 browser's tasks). Entries of one file that are the same in every column are one row, and `times` says how many the
