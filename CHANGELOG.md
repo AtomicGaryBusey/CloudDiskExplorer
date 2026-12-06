@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs reads mIRC's logs (2026-12-06)
+- `text-logs` reads mIRC's chat logs (kind `mirc`): the date from each session's start line, the time of day from
+  the line, the channel in `host` and the nick in `user`, on UTC by the volume's zone of record. With no PATH, every
+  `mIRC/logs/*.log`. On the Hacking Case: twelve logs of 20 August 2004. Asked for in the MCP server's eval round r1203.
+
 ### mail --message: one message's whole body (2026-12-06)
 - `mail --message IDENTIFIER` (API `message`, feature `mail-message`) gives only the rows with that identifier, each
   with its whole body, and no other message's text. Asked for in the MCP server's eval round r1203.

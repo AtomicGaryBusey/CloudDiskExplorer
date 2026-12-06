@@ -3240,7 +3240,7 @@ the file system's.
 
 ### text-logs
 
-List the lines of a Linux system's text logs, each with its time in UTC.
+List the lines of a Linux system's text logs, and of mIRC's chat logs on Windows, each with its time in UTC.
 
 ```
 cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--collapse] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -3248,7 +3248,8 @@ cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--coll
 
 With no PATH: `auth.log`, `syslog`, `messages`, `secure`, `kern.log`, `mail.log`, `daemon.log`, `cron`, `user.log` in
 `/var/log`, and the access and error logs in `/var/log/apache2`, `httpd` and `nginx`, with their rotated and `.gz`
-copies. A PATH is a log file, or a folder for the logs in it. `--grep` keeps the lines a regular expression matches
+copies; and every mIRC log (a `.log` in a `mIRC/logs` folder: its program folder on Windows XP, the user's
+Application Data later). A PATH is a log file, or a folder for the logs in it. `--grep` keeps the lines a regular expression matches
 (any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
 `--collapse` gives one row for a run of lines, one after another in a file, with the same host, program and
 message (a service logging one message over and over): `collapsed` counts the lines folded into it and `last_time`
@@ -3265,6 +3266,15 @@ of these forms after one with a time: the rest of that entry, such as a stack tr
 line (line N): this line has none of its own; written between it and line M (TIME)`. After an Apache error line
 the note adds that such a line is either the rest of that entry (a PHP stack trace) or a CGI script's or child
 process's own output, written when it ran: the interval, not the line before's time, is what is known.
+
+An mIRC log (`kind` `mirc`) holds sessions: `Session Start: Fri Aug 20 10:45:34 2004` gives the date, in the
+Windows machine's local clock, and each line after it its time of day (`[10:45]`, mIRC's default stamp, to the
+minute; `[10:45:12]` where seconds are turned on), a day on where the clock passes midnight; `year_from` says so.
+`host` is the session's channel or query (its `Session Ident`), `user` the nick a message is from, and `message` the
+rest. The local clock is put on UTC with the volume's zone of record (its Windows registry's, or the examiner's from
+`cdexp zone`); with none, `time` is empty and `time_local` given, and a note says so. On the Hacking Case: twelve logs
+of 20 August 2004, UnderNet, EFnet and AfterNET channels, on Central time, among them `#Elite.Hackers` and
+`#ISO-WAREZ`, and Mr. Evil's own lines as `mrevilrulez`.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by

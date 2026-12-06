@@ -13,6 +13,7 @@ import argparse
 import bisect
 import collections
 import csv
+import calendar
 import datetime
 import dataclasses
 import fnmatch
@@ -5338,6 +5339,14 @@ TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|se
                                           r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
                                           r"error_log)(?:[.-]\d+(?:\.gz)?|\.gz|-\d{8}(?:\.gz)?)?$")
 TEXT_LOG_FOLDERS = ("/var/log", "/var/log/apache2", "/var/log/httpd", "/var/log/nginx")
+MAX_MIRC_LOGS = 10_000          # mIRC log files read with no PATH, at most
+
+
+def _mirc_log(path: str) -> bool:
+    """A file mIRC logs to: a .log in a folder named logs under one named mIRC (any case)."""
+    parts = path.lower().split("/")
+    return len(parts) >= 3 and parts[-1].endswith(".log") and parts[-2] == "logs" and parts[-3] == "mirc"
+
 MAX_GREP = 500
 
 
@@ -5370,13 +5379,19 @@ def run_text_logs(session, opts, log) -> Result:
             rows_in = index.walk(entry["path"]) if entry["kind"] == "dir" else [entry]
             for row in rows_in:
                 if row["kind"] == "file" and not row["deleted"] and (entry["kind"] == "file" or
-                                                                     TEXT_LOG_NAMES.match(row["name"])):
+                                                                     TEXT_LOG_NAMES.match(row["name"]) or
+                                                                     _mirc_log(row["path"])):
                     found.setdefault(row["path"], row)
     else:
         for folder in TEXT_LOG_FOLDERS:
             for row in index.children(folder, include_deleted=False):
                 if row["kind"] == "file" and TEXT_LOG_NAMES.match(row["name"]):
                     found.setdefault(row["path"], row)
+        # mIRC's logs, wherever mIRC keeps them (its program folder on XP, the user's Application Data later)
+        for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ? "
+                                    "LIMIT ?", ("%/mirc/logs/%", MAX_MIRC_LOGS)):
+            if _mirc_log(row["path"]):
+                found.setdefault(row["path"], row)
     notes_set: set = set()
     zone_name = None
     try:
@@ -5400,6 +5415,37 @@ def run_text_logs(session, opts, log) -> Result:
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
     problems = []
+    record_zone = [...]
+
+    def mirc_utc(lines):
+        """mIRC's times are the Windows machine's local clock: put on UTC with the volume's zone of record (its
+        registry's, or the examiner's), which a Linux zone (above) is not for a Windows volume."""
+        from . import zoneofrecord
+
+        if record_zone[0] is ...:
+            try:
+                record_zone[0] = session.zone()
+            except Exception:
+                record_zone[0] = None
+        rz = record_zone[0]
+        for ln in lines:
+            if ln.kind != "mirc" or ln.time_ns is not None or ln.local is None or ln.year is None:
+                continue
+            month, day, h, m, sec, _ = ln.local
+            try:
+                naive = datetime.datetime(ln.year, month, day, h, m, sec)
+            except ValueError:
+                continue
+            ln.time_local = naive.isoformat()
+            if rz is not None:
+                ln.time_ns = zoneofrecord.wall_to_utc_ns(calendar.timegm(naive.timetuple()) * 1_000_000_000, rz)
+        if rz is None:
+            notes_set.add("mIRC lines: no zone of record for this volume (set one with `cdexp zone`), so their times "
+                          "are left local (time_local), with no UTC time")
+            return
+        notes_set.add(f"mIRC lines: the machine's local clock, put on UTC with the zone of record {rz.name} "
+                      f"({rz.source}); a line's [HH:MM] stamp is to the minute, its date its session's start line's "
+                      f"(a day added where the clock passes midnight)")
 
     def rows(result):
         for path, row in sorted(found.items()):
@@ -5429,6 +5475,8 @@ def run_text_logs(session, opts, log) -> Result:
                 mtime_local = mtime_local.replace(tzinfo=None)
             textlogs.assign_years(lines, boots, mtime_local, notes_set, basis)
             textlogs.resolve(lines, zone, notes_set)
+            if any(ln.kind == "mirc" and ln.time_ns is None for ln in lines):
+                mirc_utc(lines)
             last = None                 # the last line with a time of its own, in this file
             following: dict[int, object] = {}   # a line's index -> the next line after it with a time of its own
             upcoming = None

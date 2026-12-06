@@ -281,3 +281,44 @@ def test_collapse_is_checked_in_the_api():
     assert analysis.Analyses._options("text-logs", {}).collapse is False
     with pytest.raises(Exception, match="collapse must be true or false"):
         analysis.Analyses._options("text-logs", {"collapse": "yes"})
+
+
+MIRC = (b"\r\nSession Start: Fri Aug 20 23:58:34 2004\r\nSession Ident: #Elite.Hackers\r\n"
+        b"[23:58] * Now talking in #Elite.Hackers\r\n[23:59] <@mrevilrulez> glib marm\r\n"
+        b"[00:01] <bob> after midnight\r\nSession Close: Sat Aug 21 00:02:05 2004\r\n")
+
+
+def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_record(tmp_path, monkeypatch):
+    """The MCP server's eval round r1203 asked for mIRC's logs (the Hacking Case keeps twelve in Program Files\\mIRC\\
+    logs). A line's [HH:MM] takes its date from the session's start line, a day on where the clock passes midnight;
+    the nick is `user` and the channel `host`; and the local clock goes on UTC by the volume's zone of record (a
+    Windows volume has no Linux zone). With no zone of record the times stay local, and a note says so."""
+    from cdexp import zoneofrecord
+
+    folder = "/Program Files/mIRC/logs"
+    contents = {f"{folder}/#Elite.Hackers.UnderNet.log": MIRC, f"{folder}/notes.txt": b"not a log"}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for path in ("/Program Files", "/Program Files/mIRC", folder):
+        rows.append((path, path.rsplit("/", 1)[0] or "/", path.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        rows.append((path, folder, path.rsplit("/", 1)[1], "file", len(data), 20 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    central = zoneofrecord.Zone("America/Chicago", "a test", zoneinfo.ZoneInfo("America/Chicago"))
+    for zone, utc in ((central, "2004-08-21T05:01:00"), (None, None)):
+        session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda z=zone: z,
+                                        volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+        result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+        rows_out = [r for r in result.rows if r["kind"] == "mirc"]
+        assert {r["file"] for r in rows_out} == {f"{folder}/#Elite.Hackers.UnderNet.log"}      # only mIRC's .log
+        midnight = next(r for r in rows_out if r["message"] == "<bob> after midnight")
+        assert midnight["time_local"] == "2004-08-21T00:01:00" and midnight["user"] == "bob"
+        assert midnight["host"] == "#Elite.Hackers" and "to the minute" in midnight["year_from"]
+        assert next(r for r in rows_out if "glib" in r["message"])["user"] == "mrevilrulez"
+        if utc:
+            assert midnight["time"].startswith(utc) and any("zone of record America/Chicago" in n for n in result.notes)
+        else:
+            assert midnight["time"] is None and any("no zone of record" in n for n in result.notes)

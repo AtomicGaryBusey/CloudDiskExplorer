@@ -47,6 +47,13 @@ ACCESS = re.compile(r'^(?P<addr>\S+) (?P<ident>\S+) (?P<user>\S+) \[(?P<when>\d\
                     r'(?: "(?P<referrer>[^"]*)" "(?P<agent>[^"]*)")?')
 ERROR = re.compile(r"^\[(?:[A-Z][a-z]{2}) (?P<mon>[A-Z][a-z]{2}) (?P<day>\d\d) (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)"
                    r"(?:\.(?P<frac>\d{1,6}))? (?P<year>\d{4})\] (?P<rest>.*)$")
+# mIRC's logs (Windows): "Session Start: Fri Aug 20 10:45:34 2004" gives the date, in the writer's local clock; each
+# line after it "[10:45] <nick> text" or "[10:45:12] * action" its time of day (mIRC's default stamp is [HH:MM])
+MIRC_SESSION = re.compile(r"^Session (?P<what>Start|Close): (?:[A-Z][a-z]{2}) (?P<mon>[A-Z][a-z]{2}) (?P<day>\d{1,2}) "
+                          r"(?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d) (?P<year>\d{4})$")
+MIRC_LINE = re.compile(r"^\[(?P<h>\d\d):(?P<m>\d\d)(?::(?P<s>\d\d))?\] (?P<rest>.*)$")
+MIRC_NICK = re.compile(r"^<[~&@%+]?(?P<nick>[^>\s]{1,64})> ")
+MIRC_IDENT = re.compile(r"^Session Ident: (?P<ident>\S{1,200})")
 RSYSLOG_START = re.compile(r"rsyslogd(?:\[\d+\])?: \[origin software=\"rsyslogd\"[^\]]*\] start")
 
 
@@ -54,7 +61,7 @@ RSYSLOG_START = re.compile(r"rsyslogd(?:\[\d+\])?: \[origin software=\"rsyslogd\
 class Line:
     number: int
     text: str
-    kind: str | None = None                 # syslog, iso, apache-access, apache-error, or None
+    kind: str | None = None                 # syslog, iso, apache-access, apache-error, mirc, or None
     local: tuple | None = None              # (month, day, h, m, s, us) for syslog lines, before a year is known
     year: int | None = None
     time_ns: int | None = None              # UTC
@@ -95,10 +102,51 @@ def parse(text: str) -> list[Line]:
     """Each line, recognised by its form (no years or zones applied yet)."""
     out = []
     before: dict = {}       # host -> the fields of its last line that was not a repeat count
+    session = None          # mIRC: [date (y, m, d), the last line's time of day, the session's ident]
     for number, raw in enumerate(text.splitlines(), 1):
         if number > MAX_LINES:
             break
         line = Line(number, raw[:MAX_LINE])
+        if (found := MIRC_SESSION.match(line.text)) and found["mon"] in MONTHS:
+            line.kind = "mirc"
+            line.local = (MONTHS[found["mon"]], int(found["day"]), int(found["h"]), int(found["m"]), int(found["s"]), 0)
+            line.year, line.year_from = int(found["year"]), "the line"
+            line.fields = {"program": "mIRC", "message": line.text}
+            if found["what"] == "Start":
+                session = [(int(found["year"]), MONTHS[found["mon"]], int(found["day"])),
+                           (int(found["h"]), int(found["m"]), int(found["s"])), None]
+            else:
+                session = None
+            out.append(line)
+            continue
+        if session is not None and (found := MIRC_IDENT.match(line.text)):
+            session[2] = found["ident"]
+            line.kind, line.fields = "mirc", {"program": "mIRC", "host": session[2], "message": line.text}
+            (year, month, day), (h, m, sec) = session[0], session[1]
+            line.local, line.year, line.year_from = (month, day, h, m, sec, 0), year, "the session's start line"
+            out.append(line)
+            continue
+        if session is not None and (found := MIRC_LINE.match(line.text)):
+            h, m, sec = int(found["h"]), int(found["m"]), int(found["s"] or 0)
+            if h < 24 and m < 60 and sec < 60:
+                (year, month, day), last = session[0], session[1]
+                if (h, m) < last[:2]:
+                    try:        # the clock passed midnight within the session
+                        nxt = datetime.date(year, month, day) + datetime.timedelta(days=1)
+                        session[0] = (nxt.year, nxt.month, nxt.day)
+                        year, month, day = session[0]
+                    except (ValueError, OverflowError):
+                        pass
+                session[1] = (h, m, sec)
+                line.kind = "mirc"
+                line.local, line.year = (month, day, h, m, sec, 0), year
+                line.year_from = "the session's start line" + ("" if found["s"] else "; to the minute (mIRC's stamp)")
+                rest = found["rest"]
+                nick = MIRC_NICK.match(rest)
+                line.fields = {"program": "mIRC", "host": session[2], "message": rest,
+                               "user": nick["nick"] if nick else None}
+                out.append(line)
+                continue
         found = SYSLOG.match(line.text)
         if found and found["mon"] in MONTHS:
             line.kind = "syslog"
@@ -309,8 +357,8 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
 def resolve(lines: list[Line], zone, notes: set) -> None:
     """Local times with their years, to UTC with the volume's zone."""
     for ln in lines:
-        if ln.local is None or ln.year is None:
-            continue
+        if ln.local is None or ln.year is None or (ln.kind == "mirc" and zone is None):
+            continue            # mIRC's with no Linux zone: the volume's zone of record (ops.run_text_logs)
         month, day, h, m, s, us = ln.local
         ln.time_ns, ln.time_local = _local_ns(ln.year, month, day, h, m, s, us, zone, notes)
         if ln.time_ns is None and zone is None:

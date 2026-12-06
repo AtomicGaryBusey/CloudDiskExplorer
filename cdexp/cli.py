@@ -7557,8 +7557,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("text-logs", cmd_text_logs, "Linux text logs (auth.log, syslog, messages, Apache's access and "
-                                                 "error logs, rotated and .gz too): one row per line, its time in "
-                                                 "UTC (a syslog line's year from wtmp's boots, its zone the volume's)")
+                                                 "error logs, rotated and .gz too) and mIRC's chat logs: one row "
+                                                 "per line, its time in UTC (a syslog line's year from wtmp's boots, "
+                                                 "its zone the volume's; mIRC's by the zone of record)")
     p.add_argument("path", nargs="*", metavar="PATH", help="a log file, or a folder for the logs in it (default the "
                                                            "usual ones in /var/log and its apache2, httpd and nginx "
                                                            "folders)")
