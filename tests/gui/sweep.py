@@ -943,6 +943,19 @@ class Sweep:
         if box:
             page.mouse.move(box["x"] + 10, box["y"] + 10)
 
+    def browser_clock_box(self, page, disk: str, ntfs: bool):
+        """Browser history's clock correction is offered on NTFS only (--clock-corrected refuses other volumes)."""
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Browser history…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, f"browser-history-dialog-{disk}")
+        shown = page.get_by_role("dialog").get_by_text(re.compile("^Beside each time written on a fast clock")).count() > 0
+        self.record("artifact-forms", f"Browser history offers --clock-corrected on {disk} only if NTFS",
+                    shown == ntfs, f"shown={shown}")
+        page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
+        page.wait_for_timeout(400)
+
     def step_artifact_forms(self, page):
         """The analyses added to the Analyze menu in groups (Windows artifacts, Linux, Any volume), their forms, and
         Document metadata with --recovered run on the burned-CD fixture."""
@@ -968,6 +981,7 @@ class Sweep:
                     page.get_by_text("Event IDs are whole numbers").count() > 0)
         dialog.get_by_role("button", name="Cancel").first.click()
         page.wait_for_timeout(400)
+        self.browser_clock_box(page, "fat-win", False)
         self.open_analyze(page)
         self.submenu(page, "Windows artifacts")
         page.get_by_role("menuitem", name="Prefetch…").first.click()
@@ -1080,6 +1094,9 @@ class Sweep:
         self.shot(page, "doc-meta-recovered-results")
         self.record("artifact-forms", "Document metadata with recovered ticked reads the burned CD's deleted documents",
                     page.get_by_text(re.compile(r"recovered by udf-history")).count() > 0)
+
+        self.open_volume(page, "meta")
+        self.browser_clock_box(page, "meta", True)
 
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded

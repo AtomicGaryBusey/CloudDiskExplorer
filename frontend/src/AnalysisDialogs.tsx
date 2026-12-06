@@ -662,7 +662,8 @@ export function AnalysisDialog({
                  ...(byTime ? { sort: "time" } : {}), ...(carveFree ? { free: true } : {}) };
       }
       case "browser-history":
-        return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times() };
+        return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times(),
+                 ...(clockCorrected && request?.fsType === "ntfs" ? { clock_corrected: true } : {}) };
       case "mail":
         return { ...withPaths(), ...(bodies ? { bodies: true } : {}) };
       case "mail-diff":
@@ -1075,6 +1076,13 @@ export function AnalysisDialog({
                     ))}
                   </div>
                 </Field>
+              )}
+              {kind === "browser-history" && request?.fsType === "ntfs" && (
+                <Checkbox
+                  checked={clockCorrected}
+                  onChange={(_, d) => setClockCorrected(!!d.checked)}
+                  label="Beside each time written on a fast clock that Windows later set back, the corrected time (--clock-corrected; an inference, said in clock_note)"
+                />
               )}
               {kind === "mail" && (
                 <Checkbox checked={bodies} onChange={(_, d) => setBodies(!!d.checked)} label="Each message's whole text in a body column (--bodies)" />
