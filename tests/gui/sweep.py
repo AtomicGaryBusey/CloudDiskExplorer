@@ -1394,6 +1394,15 @@ class Sweep:
         self.shot(page, "case-folders-hidden")
         self.record("case", "Show hidden folders lists a folder whose name begins with a dot",
                     before == 0 and dialog.get_by_role("button", name=".dotted").count() == 1)
+        dialog.get_by_role("button", name="New folder").click()
+        page.wait_for_timeout(300)
+        dialog.get_by_label("New folder's name").fill("made here")
+        dialog.get_by_role("button", name="Make it").click()
+        page.wait_for_timeout(800)
+        self.record("case", "New folder makes one where the list is and puts it in the field",
+                    (parent / "made here").is_dir()
+                    and page.get_by_label("Case folder").input_value() == str((parent / "made here").resolve()),
+                    page.get_by_label("Case folder").input_value())
         dialog.get_by_role("button", name="Hide").click()
         page.get_by_label("Case folder").fill(chosen)
         page.get_by_label("Case name").fill("gui-case")

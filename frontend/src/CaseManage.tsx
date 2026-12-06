@@ -187,6 +187,7 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
   const [list, setList] = useState<FolderList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);   // the new folder's name while it is typed
   const load = useCallback((where?: string, withHidden?: boolean) => {
     setError(null);
     api.folders(where, withHidden).then(setList, (e) => setError(message(e)));
@@ -216,6 +217,9 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
               {root}
             </Button>
           ))}
+        <Button size="small" onClick={() => setNaming(naming === null ? "" : null)}>
+          New folder
+        </Button>
         <Checkbox
           checked={hidden}
           label="Show hidden folders"
@@ -225,6 +229,36 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
           }}
         />
       </div>
+      {naming !== null && (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "4px 0" }}>
+          <Input
+            size="small"
+            value={naming}
+            maxLength={255}
+            aria-label="New folder's name"
+            placeholder="Name of the new folder"
+            onChange={(_, d) => setNaming(d.value)}
+          />
+          <Button
+            size="small"
+            appearance="primary"
+            disabled={!naming.trim()}
+            onClick={() => {
+              setError(null);
+              api.newFolder(list.path, naming.trim()).then(
+                (made) => {
+                  setList(made);
+                  setNaming(null);
+                  onPick(made.made);
+                },
+                (e) => setError(message(e)),
+              );
+            }}
+          >
+            Make it
+          </Button>
+        </div>
+      )}
       {error && <MessageBar intent="warning"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
       <ul className="folder-picker-list">
         {list.folders.map((name) => (

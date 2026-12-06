@@ -596,6 +596,9 @@ export const api = {
     const query = [path ? `path=${encodeURIComponent(path)}` : "", hidden ? "hidden=1" : ""].filter(Boolean).join("&");
     return (await call<FolderList>("GET", "/api/folders" + (query ? `?${query}` : ""))).data;
   },
+  /** Make one folder inside `path` (private to the examiner); the listing of `path` with `made`. */
+  newFolder: async (path: string, name: string) =>
+    (await call<FolderList & { made: string }>("POST", "/api/folders", { path, name })).data,
   caseNotes: async () => (await call<CaseNoteLine[]>("GET", "/api/case/notes")).data,
   caseNote: async (text: string) => (await call<CaseNoteLine>("POST", "/api/case/note", { text })).data,
   bookmark: async (disk: string, volume: string, entry: Entry, note: string, hash: boolean) =>

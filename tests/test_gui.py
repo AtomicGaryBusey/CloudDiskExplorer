@@ -938,6 +938,18 @@ def test_the_folder_list_names_folders_only(server, env):
     assert shown["folders"] == [".hidden", "A-case", "b-case"]
     assert server.json("GET", "/api/folders?hidden=yes&path=" + quote(str(top)), expect=400)["code"] == "bad_request"
     assert "folders-hidden" in server.json("GET", "/api/info")["features"]
+    # POST /api/folders: one new folder inside the folder listed, private, never over anything (feature folders-new)
+    made = server.json("POST", "/api/folders", {"path": str(top), "name": " new case "}, expect=201)
+    assert made["made"] == str((top / "new case").resolve()) and "new case" in made["folders"]
+    if os.name != "nt":
+        assert (top / "new case").stat().st_mode & 0o077 == 0              # private, as a case folder is
+    assert server.json("POST", "/api/folders", {"path": str(top), "name": "new case"}, expect=409)["code"] == "exists"
+    for bad in ("", "..", ".", "a/b", "a\\b", "c:", "x\x00y", "\n", "x" * 256, 5):
+        assert server.json("POST", "/api/folders", {"path": str(top), "name": bad}, expect=400)["code"] == "bad_name", bad
+    assert server.json("POST", "/api/folders", {"path": "rel", "name": "x"}, expect=400)["code"] == "bad_case"
+    assert server.json("POST", "/api/folders", {"path": str(top / "notes.txt"), "name": "x"},
+                       expect=400)["code"] == "bad_case"
+    assert not (top / "x").exists() and "folders-new" in server.json("GET", "/api/info")["features"]
     server.json("POST", "/api/case/open", {"dir": str(top / "b-case")}, expect=201)
     try:
         assert server.json("GET", "/api/folders?path=" + quote(str(top / "b-case")))["has_record"] is True
