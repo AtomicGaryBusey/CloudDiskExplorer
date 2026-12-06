@@ -26,6 +26,8 @@ from . import blkptr
 DNODE_SLOT = 512
 MAX_LEVELS = 8
 MAX_ZAP_ENTRIES = 1_000_000
+MAX_ZAP_BLOCKS = 65_536       # blocks of one fat ZAP read (the commit review of d6948fc0: maxblkid is the image's)
+MAX_DATA = 64 << 20           # bytes of one object read whole by data() (packed configs, small system objects)
 ZBT_LEAF, ZBT_HEADER, ZBT_MICRO = 1 << 63, (1 << 63) + 1, (1 << 63) + 3
 ZAP_MAGIC, LEAF_MAGIC = 0x2F52AB2AB, 0x2AB1EAF
 CHUNK, CHUNK_ENTRY, CHUNK_ARRAY, CHUNK_FREE = 24, 252, 251, 253
@@ -59,6 +61,8 @@ def parse_dnode(raw: bytes, order: str = "little") -> Dnode:
         if kind == 0:
             return Dnode(0, 0, 0, [], 0, 0, 0, b"", raw)
         raise DmuError(f"a dnode with {nblkptr} block pointers and {nlevels} levels")
+    if datasec * 512 > blkptr.MAX_BLOCK or indshift > 17:
+        raise DmuError(f"a dnode's block size {datasec * 512} or indirect shift {indshift} past ZFS's own limits")
     size = DNODE_SLOT * (1 + extra)
     bps = [blkptr.parse(raw[64 + 128 * i:192 + 128 * i], order) for i in range(nblkptr)]
     bonus_at = 64 + 128 * nblkptr
@@ -111,7 +115,9 @@ class ObjectSet:
         return parse_dnode(data[at % size:at % size + DNODE_SLOT * 8], self.order)
 
     def data(self, dnode: Dnode, limit: int) -> bytes:
-        """An object's first `limit` bytes, from its level-0 blocks."""
+        """An object's first `limit` bytes, from its level-0 blocks (at most MAX_DATA: a length is the image's)."""
+        if limit > MAX_DATA:
+            raise DmuError(f"an object of {limit} bytes to read whole (at most {MAX_DATA})")
         out = bytearray()
         blkid = 0
         while len(out) < limit and blkid <= dnode.maxblkid:
@@ -132,6 +138,8 @@ class ObjectSet:
         if magic != ZAP_MAGIC:
             raise DmuError("a fat ZAP's magic does not hold")
         out: dict = {}
+        if dnode.maxblkid > MAX_ZAP_BLOCKS:
+            raise DmuError(f"a ZAP of {dnode.maxblkid + 1} blocks (at most {MAX_ZAP_BLOCKS})")
         for blkid in range(1, dnode.maxblkid + 1):
             leaf = self.block(dnode, blkid)
             if int.from_bytes(leaf[:8], self.order) != ZBT_LEAF:
@@ -168,12 +176,18 @@ def _leaf(block: bytes, order: str, out: dict) -> None:
             raise DmuError(f"a ZAP chunk {i} outside its leaf")
         return block[chunks_at + i * CHUNK:chunks_at + (i + 1) * CHUNK]
 
+    used: set = set()           # each array chunk belongs to one chain: a crafted leaf cannot replay one chain from
+    # many entries, or a chain into itself, to multiply its output (the commit review of d6948fc0)
+
     def array(first: int, length: int) -> bytes:
         data, i, steps = bytearray(), first, 0
         while len(data) < length:
             c = chunk(i)
             if c[0] != CHUNK_ARRAY:
                 raise DmuError("a ZAP array chain reaches a chunk that is not an array")
+            if i in used:
+                raise DmuError("a ZAP array chunk reached twice (a chain that loops, or two that share it)")
+            used.add(i)
             data += c[1:22]
             i, = struct.unpack_from(e + "H", c, 22)
             steps += 1

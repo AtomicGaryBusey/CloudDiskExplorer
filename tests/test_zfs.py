@@ -260,6 +260,12 @@ def test_a_crafted_zap_leaf_is_refused_not_followed():
     struct.pack_into("<H", leaf, array + 22, 1)                            # its next chunk: itself
     with pytest.raises(dmu.DmuError, match="loops"):
         dmu._leaf(bytes(leaf), "little", {})
+    # two entries sharing one array chain (each would replay it): refused (the commit review of d6948fc0)
+    shared = bytearray(leaf)
+    struct.pack_into("<H", shared, array + 22, 0xFFFF)
+    struct.pack_into("<HHHH", shared, entry + 4, 1, 10, 1, 1)              # its name and its value: the same chunk
+    with pytest.raises(dmu.DmuError, match="reached twice"):
+        dmu._leaf(bytes(shared), "little", {})
     struct.pack_into("<H", leaf, array + 22, 60000)                        # its next chunk: past the leaf
     with pytest.raises(dmu.DmuError, match="outside its leaf"):
         dmu._leaf(bytes(leaf), "little", {})
@@ -290,3 +296,28 @@ def test_blocks_are_found_through_several_indirect_levels(monkeypatch):
     os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
     node = dmu.Dnode(19, 8, 3, [blkptr.parse(bp(100)), blkptr.parse(bp(101))], 512, 7, 0, b"", b"")
     assert [os.block(node, i).rstrip(b"\0") for i in range(8)] == [f"leaf {i}".encode() for i in range(8)]
+
+
+def test_object_and_zap_sizes_from_the_image_are_bounded():
+    from cdexp.zfs import dmu
+
+    os = dmu.ObjectSet.__new__(dmu.ObjectSet)
+    os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
+    with pytest.raises(dmu.DmuError, match="at most"):
+        os.data(dmu.Dnode(19, 17, 1, [], 512, 0, 0, b"", b""), dmu.MAX_DATA + 1)
+    huge = dmu.Dnode(1, 17, 1, [], 16384, dmu.MAX_ZAP_BLOCKS + 1, 0, b"", b"")
+    os.block = lambda node, blkid: (dmu.ZBT_HEADER).to_bytes(8, "little") + dmu.ZAP_MAGIC.to_bytes(8, "little") + \
+        bytes(16368)
+    with pytest.raises(dmu.DmuError, match="blocks .at most"):
+        os.zap(huge)
+
+
+def test_a_dnode_past_zfss_own_size_limits_is_refused():
+    import struct
+
+    from cdexp.zfs import dmu
+
+    raw = bytearray(512)
+    struct.pack_into("<8BHHB", raw, 0, 19, 17, 1, 1, 0, 0, 0, 0, 0xFFFF, 0, 0)     # 0xFFFF sectors: 32 MiB blocks
+    with pytest.raises(dmu.DmuError, match="past ZFS's own limits"):
+        dmu.parse_dnode(bytes(raw))
