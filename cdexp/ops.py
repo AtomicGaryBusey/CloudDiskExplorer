@@ -2206,13 +2206,46 @@ def run_browser_history(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
-    def as_csv(rows, _summary):
-        yield _csv_line(BROWSER_COLUMNS)
-        for r in rows:
-            yield _csv_line([r[c] if r[c] is not None else "" for c in BROWSER_COLUMNS])
+    columns = BROWSER_COLUMNS
+    source = rows
+    if getattr(opts, "clock_corrected", False):
+        # the times a browser wrote while Windows' clock was wrong, as timeline --clock-corrected does them; the
+        # recorded time stays in its column, the corrected one beside it (the MCP server's eval round r1204)
+        if session.volume.fs_type != "ntfs":
+            raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+        windows = clock_windows(session, log)
+        columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
+        tally = collections.Counter()
 
-    result = Result("browser-history", [(c, c.replace("_", " ")) for c in BROWSER_COLUMNS], [], {})
-    result.rows = rows()
+        def source():
+            for r in rows():
+                notes = []
+                r["time_corrected"] = None
+                for key in ("time", "end_time", "last_time"):
+                    ns = cli._when(r[key]) if r[key] else None
+                    fixed, said = clock_fix(windows, ns)
+                    if said:
+                        notes.append(f"{key} {said}")
+                        tally["ambiguous" if fixed is None else "corrected"] += 1
+                    if key == "time" and fixed is not None and said:
+                        r["time_corrected"] = cli._time_full(fixed, nine=True)[:-4] + "Z"
+                r["clock_note"] = "; ".join(notes) or None
+                yield r
+            result.summary["clock_corrected"] = dict(tally)
+            result.notes.append(
+                f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
+                f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
+                f"the same stretch twice; time keeps what the browser recorded, time_corrected the corrected time "
+                f"and clock_note each correction. A time the browser took from elsewhere (a visit synced from "
+                f"another device) is corrected too: read it against the profile's sync state")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(columns)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in columns])
+
+    result = Result("browser-history", [(c, c.replace("_", " ")) for c in columns], [], {})
+    result.rows = source()
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -11407,6 +11440,19 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
         # (an unknown count is taken as run again: nothing is corrected on a count that was not made)
         w["both"] = (1, 0) if w["again"] == 0 else (max(w["since"], w["old"] - w["error"]), w["old"])
     return sorted(windows.values(), key=lambda w: w["since"])
+
+
+def clock_fix(windows: list, ns):
+    """A time against clock_windows: (the corrected time, "+N s") inside a wrong clock's stretch, (None, "may be on a
+    clock N s off: ...") where the clock ran that part twice, else (ns, None)."""
+    if ns is None:
+        return None, None
+    for w in windows:
+        if w["since"] <= ns <= w["old"]:
+            if w["both"][0] <= ns <= w["both"][1]:
+                return None, f"may be on a clock {w['error'] / 1e9:+.0f} s off, then {_ns_text(ns - w['error'])}"
+            return ns - w["error"], f"{-w['error'] / 1e9:+.0f} s (clock change, record {w['record']})"
+    return ns, None
 
 
 def run_timeline(session, opts, log=lambda message: None) -> Result:

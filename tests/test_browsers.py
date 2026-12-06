@@ -860,3 +860,32 @@ def test_a_host_record_is_kind_host_and_still_listed():
     assert [e.kind for e in only] == ["host"]
     _, visits = browsers.read(data, None, [], kinds={"visit"})
     assert [e.kind for e in visits] == ["visit"]
+
+
+def test_clock_corrected_puts_the_corrected_time_beside_the_recorded_one(tmp_path, monkeypatch):
+    """The MCP server's eval round r1204: browser-history had no --clock-corrected. A visit written while Windows'
+    clock ran an hour fast keeps its recorded time, with the corrected one beside it; one outside the stretch is
+    untouched; and the option is refused off NTFS, as timeline's is."""
+    url = "http://search.msn.com:80/results.aspx?q=hacking"
+    main = _index_dat([_url_record(f"Visited: Mr. Evil@{url}", FT, FT),
+                       _url_record("Visited: Mr. Evil@http://later.example/", FT + 48 * HOUR, FT + 48 * HOUR)])
+    session = _session(tmp_path, monkeypatch, {f"{IE_HISTORY}/index.dat": main})
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change]))
+    opts = _opts()
+    opts.clock_corrected = True
+    result = ops.run_browser_history(session, opts, lambda m: None)
+    rows = list(result.rows)
+    inside = next(r for r in rows if r["host"] == "search.msn.com" and r["kind"] == "visit")
+    later = next(r for r in rows if r["host"] == "later.example")
+    assert inside["time"].startswith("2024-03-01T12:00:00") and inside["time_corrected"].startswith("2024-03-01T11:00:00")
+    assert inside["clock_note"].startswith("time -3600 s (clock change, record 7)")
+    assert later["time_corrected"] is None and later["clock_note"] is None
+    assert result.summary["clock_corrected"]["corrected"] >= 1
+    assert "time_corrected" in next(iter(result.renderers["csv"](iter(()), {})))
+    plain = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
+    assert set(plain[0]) == set(ops.BROWSER_COLUMNS)                  # without the option: the columns as before
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.run_browser_history(session, opts, lambda m: None)

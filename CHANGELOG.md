@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history --clock-corrected (2026-12-05)
+- `browser-history --clock-corrected` (API `clock_corrected`, feature `browser-clock-corrected`), NTFS: beside each
+  time Windows wrote on a wrong clock that a large clock change later set right, `time_corrected` and `clock_note`;
+  `time` keeps what the browser recorded. Asked for in the MCP server's eval round r1204.
+
 ### xfs-log names a reused inode's live holder (2026-12-05)
 - Where a logged inode's number now belongs to another file, `inode_now` names that live file's path, from the
   volume's index.

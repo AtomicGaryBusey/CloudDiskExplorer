@@ -3527,7 +3527,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -3546,6 +3546,12 @@ latest of their times), in place of one per page load of the results, which list
 results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
 `times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
 `index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out.
+`--clock-corrected` (NTFS) adds two columns: where Windows wrote a time on a wrong clock that a large clock change
+later set right (as `clock-changes` finds them), `time_corrected` gives the corrected `time` and `clock_note` each
+correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser recorded. Where the clock ran the
+same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
+from another device is corrected as well, so read the profile's sync state for it. `summary.clock_corrected` counts
+both.
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
