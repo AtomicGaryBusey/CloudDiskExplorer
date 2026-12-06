@@ -2625,9 +2625,10 @@ may log in without a password, in the same columns:
 - **setuid file**, **setgid file**: every live file whose mode has the setuid or setgid bit (the index keeps ext's
   and XFS's modes from 2026-12-06, as the other Unix file systems'), with its mode, and for setuid the owner it runs
   as (`user`, named from `/etc/passwd`). All are listed, wherever they are: one outside the folders a distribution
-  keeps its own in (`/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/lib*`, `/usr/libexec`, `/lib*`, `/usr/local/bin`,
-  `/usr/local/sbin`, `/snap`) is flagged in `note`, a known way to keep root; a name or folder alone is no proof
-  either way.
+  keeps its own in (directly in `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`, or anywhere under `/usr/lib*`,
+  `/usr/libexec`, `/lib*` or `/snap`) is flagged in `note`, a known way to keep root; `/usr/local` is the
+  administrator's, so flagged too. A name or folder alone is no proof either way. Flagged files are listed first, so
+  the cap (5,000) never leaves one out for files in the system folders, and a note counts them.
 
 Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
 authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a

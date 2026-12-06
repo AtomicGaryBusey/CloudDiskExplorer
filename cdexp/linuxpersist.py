@@ -697,9 +697,16 @@ def _homes(reader: Reader) -> list[tuple[str, str]]:
     return list(homes.items())
 
 
-# Where a distribution keeps its own setuid and setgid programs (passwd, sudo, su, mount, ping, ...)
-SYSTEM_PROGRAM_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/lib/", "/usr/lib64/", "/usr/libexec/",
-                       "/lib/", "/lib64/", "/usr/local/bin/", "/usr/local/sbin/", "/snap/")
+# Where a distribution keeps its own setuid and setgid programs (passwd, sudo, su, mount, ping, ...): a file directly
+# in one of the first folders, or at any depth under the second (its helpers: /usr/lib/openssh/ssh-keysign,
+# /usr/lib/dbus-1.0/dbus-daemon-launch-helper). /usr/local is the administrator's, not the distribution's: flagged
+# (the commit review of bfaef56f).
+SYSTEM_PROGRAM_DIRS = ("/bin", "/sbin", "/usr/bin", "/usr/sbin")
+SYSTEM_LIBRARY_DIRS = ("/usr/lib/", "/usr/lib64/", "/usr/libexec/", "/lib/", "/lib64/", "/snap/")
+
+
+def _system_program(path: str) -> bool:
+    return path.rsplit("/", 1)[0] in SYSTEM_PROGRAM_DIRS or path.startswith(SYSTEM_LIBRARY_DIRS)
 MAX_SETUID = 5000         # setuid and setgid files listed, at most
 
 
@@ -715,11 +722,19 @@ def _setuid(reader: Reader) -> None:
     for user in linuxusers.parse_passwd(text, []) if text else ():
         if user.get("uid") is not None:
             names.setdefault(user["uid"], user["name"])
+    # the unusual ones first, so files flooding the system folders cannot push one past the cap (the commit review of
+    # bfaef56f); counted apart, so the note says how many there are whatever the cap leaves out
+    system = " OR ".join(["parent_path = ?"] * len(SYSTEM_PROGRAM_DIRS) + ["path LIKE ?"] * len(SYSTEM_LIBRARY_DIRS))
+    args = [*SYSTEM_PROGRAM_DIRS, *(f"{d}%" for d in SYSTEM_LIBRARY_DIRS)]
+    where = "deleted = 0 AND kind = 'file' AND attributes IS NOT NULL AND (attributes & 3072) != 0"
     rows = list(reader.index.db.execute(
-        "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND attributes IS NOT NULL "
-        "AND (attributes & 3072) != 0 ORDER BY path LIMIT ?", (MAX_SETUID + 1,)))
+        f"SELECT * FROM entries WHERE {where} ORDER BY CASE WHEN ({system}) THEN 1 ELSE 0 END, path LIMIT ?",
+        (*args, MAX_SETUID + 1)))
     if len(rows) > MAX_SETUID:
-        reader.notes.append(f"more than {MAX_SETUID} setuid or setgid files: the first {MAX_SETUID} by path are listed")
+        unusual_count = reader.index.db.execute(f"SELECT COUNT(*) FROM entries WHERE {where} AND NOT ({system})",
+                                                args).fetchone()[0]
+        reader.notes.append(f"more than {MAX_SETUID} setuid or setgid files: {MAX_SETUID} are listed, those outside "
+                            f"the system program folders first ({unusual_count} of them)")
     for row in rows[:MAX_SETUID]:
         mode = row["attributes"]
         if not isinstance(mode, int):
@@ -731,7 +746,7 @@ def _setuid(reader: Reader) -> None:
         uid = ids.get("uid") if isinstance(ids, dict) else None
         owner = (names.get(uid) or str(uid)) if isinstance(uid, int) else None
         bits = " and ".join(b for b, on in (("setuid", mode & 0o4000), ("setgid", mode & 0o2000)) if on)
-        unusual = not row["path"].startswith(SYSTEM_PROGRAM_DIRS)
+        unusual = not _system_program(row["path"])
         note = f"mode {stat.filemode(mode)} ({mode & 0o7777:04o})" + (
             f"; runs as its owner{f' ({owner})' if owner else ''}" if mode & 0o4000 else "") + (
             "; outside the folders a distribution keeps its own in: seldom, and a known way to keep root"

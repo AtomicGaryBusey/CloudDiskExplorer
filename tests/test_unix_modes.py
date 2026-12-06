@@ -87,7 +87,7 @@ def test_persistence_lists_setuid_files_and_flags_one_outside_the_system_folders
     (notes,) = rows
     assert notes["kind"] == "setuid file" and notes["user"] == "alice" and notes["program"] == "/home/alice/notes.txt"
     assert notes["note"].startswith("mode -rwsr-x--- (4750); runs as its owner (alice); outside the folders")
-    assert "/usr/bin/" in linuxpersist.SYSTEM_PROGRAM_DIRS
+    assert "/usr/bin" in linuxpersist.SYSTEM_PROGRAM_DIRS
 
 
 def _rows(image, capsys):
@@ -95,3 +95,35 @@ def _rows(image, capsys):
     cli.main(["persistence", "--format", "json", str(image)])
     return [r for r in (_json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip())
             if isinstance(r, dict) and "kind" in r]
+
+
+def test_unusual_setuid_files_come_first_and_usr_local_is_not_the_distributions(monkeypatch):
+    """The commit review of bfaef56f: the cap was taken in path order, so files flooding a system folder could push
+    an unusual one out; and /usr/local, the administrator's, and any depth under /usr/bin passed as the
+    distribution's. Unusual files now come first and are counted; only files directly in /bin, /sbin, /usr/bin and
+    /usr/sbin, or under the library folders, pass."""
+    import types
+    from cdexp import linuxpersist
+    from cdexp.index import Index
+
+    assert linuxpersist._system_program("/usr/bin/passwd") and linuxpersist._system_program("/usr/lib/openssh/x")
+    for path in ("/usr/local/bin/helper", "/usr/bin/.hidden/backdoor", "/bin/x/y", "/home/a/b"):
+        assert not linuxpersist._system_program(path), path
+    ix = Index(Path(__import__("tempfile").mkdtemp()) / "i")
+    ix._reset()
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for folder in ("/usr", "/usr/bin", "/var"):
+        rows.append((folder, folder.rsplit("/", 1)[0] or "/", folder.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for n in range(6):
+        rows.append((f"/usr/bin/s{n}", "/usr/bin", f"s{n}", "file", 1, 10 + n, 0, None, None, None, None, None,
+                     None, None, None, 0o104755))
+    rows.append(("/var/zz", "/var", "zz", "file", 1, 30, 0, None, None, None, None, None, None, None, None, 0o104755))
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(linuxpersist, "MAX_SETUID", 3)
+    reader = linuxpersist.Reader(None, None, ix)
+    monkeypatch.setattr(reader, "text", lambda row: None)
+    linuxpersist._setuid(reader)
+    listed = [r["program"] for r in reader.rows if r]
+    assert listed[0] == "/var/zz" and len(listed) == 3    # the unusual one first, though after /usr/bin by path
+    assert any("those outside the system program folders first (1 of them)" in n for n in reader.notes)
