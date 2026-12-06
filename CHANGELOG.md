@@ -11,6 +11,7 @@
   group ids; ext and XFS indexes are built again once. `find --mode BITS` (setuid, setgid, sticky, world-writable,
   or octal) on every file system that keeps a mode; `stat` shows XFS's mode and owner; the API's `unix_owner`
   (feature `unix-owner`). The owner's choice, 2026-12-06.
+- The API's `find` takes `mode` as well (feature `find-mode`).
 
 ### GUI: recently opened cases (2026-12-06)
 - The Open case dialog lists the last ten case folders the GUI opened; a click fills the field, × takes one off the

@@ -75,6 +75,12 @@ def test_the_api_gives_the_owner_and_the_mode(server, ext4):
     rows = {r["name"]: r for r in server.json("GET", vol_url("lx", "0", "ls", path="/var/log"))}
     assert rows["plain.txt"]["unix_owner"] == {"uid": 501, "gid": 0}
     assert rows["plain.txt"]["attributes"][0].startswith("mode -rw-r-----")
+    # find's mode over the API too (feature find-mode), refused where no mode is kept, and on a bad value
+    found = server.json("GET", vol_url("lx", "0", "find", mode="setuid"))
+    found = found["results"] if isinstance(found, dict) else found
+    assert [r["path"] for r in found] == ["/home/alice/notes.txt"]
+    assert server.json("GET", vol_url("lx", "0", "find", mode="readable"), expect=400)["code"] == "bad_request"
+    assert "find-mode" in server.json("GET", "/api/info")["features"]
 
 
 def test_persistence_lists_setuid_files_and_flags_one_outside_the_system_folders(env, ext4, capsys):
