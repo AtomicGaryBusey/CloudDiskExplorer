@@ -175,6 +175,10 @@ def test_decompressors_and_an_embedded_pointer():
     assert blkptr.decompress(bp(10, 0), zlib.compress(plain, 6)) == plain                  # gzip-6
     framed = zstandard.ZstdCompressor().compress(plain)
     assert blkptr.decompress(bp(16, 0), len(framed).to_bytes(4, "big") + bytes(4) + framed) == plain
+    # a small frame that would expand to 64 MiB gives only the logical size (the commit review of c6e67d1f)
+    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))
+    out = blkptr.decompress(bp(16, 0, lsize=4096), len(bomb).to_bytes(4, "big") + bytes(4) + bomb)
+    assert out == bytes(4096)
     assert blkptr.zle(bytes([2]) + b"abc" + bytes([64 + 4]) + bytes([0]) + b"z", 9) == b"abc" + bytes(5) + b"z"
     # LZJB: four literals, then a match of 3 back 4 (a copy byte), within one 8-item copymap
     assert blkptr.lzjb(bytes([0b10000]) + b"abcd" + bytes([0, 4]), 7) == b"abcdabc"

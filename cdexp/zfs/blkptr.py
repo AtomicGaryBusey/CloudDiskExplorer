@@ -186,12 +186,21 @@ def decompress(bp: BlockPointer, data: bytes) -> bytes:
 
         if len(data) < 8:
             raise BlockError("zstd: shorter than its header")
+        import io
+
         length = int.from_bytes(data[:4], "big")
-        try:
-            out = zstandard.ZstdDecompressor().decompressobj().decompress(data[8:8 + length])
+        try:                # read up to the logical size only: a crafted frame cannot expand past it (the commit
+            # review of c6e67d1f: decompressing whole, then cutting, let a small frame take any amount of memory)
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data[8:8 + length])) as reader:
+                out = bytearray()
+                while len(out) < size:
+                    piece = reader.read(size - len(out))
+                    if not piece:
+                        break
+                    out += piece
         except zstandard.ZstdError as exc:
             raise BlockError(f"zstd: {exc}") from None
-        return out[:size]
+        return bytes(out)
     if method == 3:
         return lzjb(data, size)
     if method == 14:
