@@ -1,0 +1,77 @@
+"""ext and XFS entries keep their POSIX mode, owner and group in the index (index.UNIX_READER 2; the owner's decision
+of 2026-12-06: setuid files and find --mode), and find --mode filters by mode bits on every file system that keeps
+one."""
+
+import argparse
+import gzip
+import sqlite3
+import stat
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, index
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def ext4(tmp_path):
+    image = tmp_path / "linux-ext4.img"
+    image.write_bytes(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    return image
+
+
+def _index(image):
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    ix = session.index
+    return session, ix
+
+
+def test_ext_modes_and_owners_are_indexed_and_older_ext_indexes_rebuild(env, ext4):
+    session, ix = _index(ext4)
+    row = ix.lookup("/var/log/plain.txt")
+    assert stat.filemode(row["attributes"]) == "-rw-r-----"
+    assert cli._ntfs_extra(row) == {"uid": 501, "gid": 0}
+    assert stat.S_ISDIR(ix.lookup("/etc")["attributes"])
+    assert ix.meta()["unix_reader"] == index.UNIX_READER
+    path = session.index_path
+    session.close()
+    # an index from before (no unix_reader): not complete, so it is built again, for ext and XFS volumes only
+    db = sqlite3.connect(path)
+    db.execute("DELETE FROM meta WHERE key = 'unix_reader'")
+    db.commit()
+    db.close()
+    assert not index.open_index(path).complete
+    db = sqlite3.connect(path)
+    db.execute("UPDATE meta SET value = 'ntfs' WHERE key = 'fs_type'")
+    db.commit()
+    db.close()
+    assert index.open_index(path).complete                          # another file system: kept as it is
+
+
+def test_find_mode_by_word_or_octal_and_refused_where_no_mode_is_kept(env, ext4, capsys):
+    cli.main(["find", "--mode", "setuid", str(ext4), "*"])
+    assert capsys.readouterr().out.split()[-1] == "/home/alice/notes.txt"     # the fixture's one setuid file
+    cli.main(["find", "--mode", "0640", str(ext4), "*"])
+    assert "/var/log/plain.txt" in capsys.readouterr().out
+    for bad in ("readable", "9", "0", "12345"):
+        with pytest.raises(SystemExit, match="--mode"):
+            cli.mode_filter(bad, "ext")
+    with pytest.raises(SystemExit, match="keep no POSIX mode"):
+        cli.mode_filter("setuid", "ntfs")
+    writable = cli.mode_filter("world-writable", "xfs")
+    assert writable({"attributes": 0o100666}) and not writable({"attributes": 0o100644})
+    assert not writable({"attributes": None})                       # no mode kept: never a match
+    both = cli.mode_filter("6000", "ext")                           # every bit asked for, not any one of them
+    assert both({"attributes": 0o106755}) and not both({"attributes": 0o104755})
+
+
+def test_the_api_gives_the_owner_and_the_mode(server, ext4):
+    server.json("POST", "/api/disks", {"name": "lx", "url": str(ext4)}, expect=201)
+    job = server.json("POST", vol_url("lx", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    rows = {r["name"]: r for r in server.json("GET", vol_url("lx", "0", "ls", path="/var/log"))}
+    assert rows["plain.txt"]["unix_owner"] == {"uid": 501, "gid": 0}
+    assert rows["plain.txt"]["attributes"][0].startswith("mode -rw-r-----")

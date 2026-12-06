@@ -74,6 +74,10 @@ JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps,
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
+# ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
+# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
+UNIX_READER = "2"
+UNIX_WALKED = ("ext", "xfs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
@@ -167,7 +171,7 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader')"))
+                                    "'jffs2_reader', 'qnx_reader', 'unix_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -180,6 +184,8 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
+            return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -326,6 +332,7 @@ class Index:
         info["udf_reader"] = UDF_READER
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
+        info["unix_reader"] = UNIX_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 
@@ -708,7 +715,7 @@ def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
             _ext_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
             log(f"ext prefetch stopped early ({exc}); walking directories")
-    return _walk(fs.root, index, log, kind_of=_ext_kind)
+    return _walk(fs.root, index, log, kind_of=_ext_kind, unix_of=_unix_of)
 
 
 def _ext_prefetch(volume: Volume, disk, fs, log) -> None:
@@ -789,7 +796,7 @@ def _build_xfs(volume: Volume, disk, index: Index, log) -> dict:
             _xfs_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
             log(f"xfs prefetch stopped early ({exc}); walking directories")
-    return _walk(fs.root, index, log, kind_of=_generic_kind)
+    return _walk(fs.root, index, log, kind_of=_generic_kind, unix_of=_unix_of)
 
 
 def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
@@ -1448,7 +1455,21 @@ def _fat_offset(fs, runs, position: int) -> int | None:
     return None
 
 
-def _walk(root, index: Index, log, kind_of) -> dict:
+def _unix_of(node) -> tuple[int, int, int] | None:
+    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None."""
+    raw = getattr(node, "inode", None)
+    try:
+        if hasattr(raw, "i_mode"):
+            return (int(raw.i_mode), int(raw.i_uid) | int(getattr(raw, "i_uid_high", 0) or 0) << 16,
+                    int(raw.i_gid) | int(getattr(raw, "i_gid_high", 0) or 0) << 16)
+        if hasattr(raw, "di_mode"):
+            return int(raw.di_mode), int(raw.di_uid), int(raw.di_gid)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
     clean = _Names()
@@ -1478,6 +1499,7 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
+            unix = unix_of(child) if unix_of else None
             rows.append((
                 child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
@@ -1485,7 +1507,8 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
-                *((None, None, None, json.dumps(child.extra())) if deleted else ()),
+                *((None, None, None, json.dumps(child.extra())) if deleted else
+                  (None, unix[0], None, json.dumps({"uid": unix[1], "gid": unix[2]})) if unix else ()),
             ))
             count += 1
             if kind == "dir":

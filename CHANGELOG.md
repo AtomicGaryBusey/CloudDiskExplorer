@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext and XFS modes and owners in the index; find --mode (2026-12-06)
+- The index keeps an ext or XFS entry's POSIX mode (as the other Unix file systems' already was) and its owner and
+  group ids; ext and XFS indexes are built again once. `find --mode BITS` (setuid, setgid, sticky, world-writable,
+  or octal) on every file system that keeps a mode; `stat` shows XFS's mode and owner; the API's `unix_owner`
+  (feature `unix-owner`). The owner's choice, 2026-12-06.
+
 ### GUI: recently opened cases (2026-12-06)
 - The Open case dialog lists the last ten case folders the GUI opened; a click fills the field, × takes one off the
   list. Paths only, in `gui/recent-cases.json` (API `GET`/`DELETE /api/case/recent`, feature `case-recent`). The

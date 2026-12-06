@@ -342,7 +342,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
 
 
 def _entry_json(row, fs_type: str | None = None) -> dict:
-    return {
+    out = {
         "path": row["path"],
         "parent_path": row["parent_path"],
         "name": row["name"],
@@ -364,6 +364,13 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         "attributes": _attributes(row, fs_type),
         "reparse": _reparse(row),
     }
+    if fs_type in ("ext", "xfs") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
+        from ..cli import _ntfs_extra
+
+        ids = _ntfs_extra(row)
+        if isinstance(ids.get("uid"), int) and isinstance(ids.get("gid"), int):
+            out["unix_owner"] = {"uid": ids["uid"], "gid": ids["gid"]}
+    return out
 
 
 def _column(row, name):

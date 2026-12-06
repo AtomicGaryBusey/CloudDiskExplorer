@@ -2131,7 +2131,7 @@ def _attribute_names(value: int) -> list[str]:
 # file flags, UDF file characteristics, and on the Unix file systems below the POSIX mode (all but HFS+ and APFS were
 # read as Windows attributes before 2026-11-21: a 0o100644 file showed as "system, archive, temporary").
 POSIX_MODE_FS = frozenset({"hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx",
-                           "cramfs", "jffs2"})
+                           "cramfs", "jffs2", "ext", "xfs"})   # ext, XFS: from index.UNIX_READER 2 (2026-12-06)
 _ISO_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "associated file"), (0x08, "record format"),
               (0x10, "permissions in its extended attribute record"), (0x80, "more extents follow")]
 _UDF_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "deleted"), (0x08, "parent")]
@@ -2894,8 +2894,13 @@ def cmd_stat(args):
                                             f"{_printable(earlier['value'] if earlier['value'] is not None else '?')} "
                                             f"({earlier['state']})"))
     attributes = row["attributes"] if "attributes" in row.keys() else None
-    if attributes and session.volume.fs_type in POSIX_MODE_FS:
+    if attributes and session.volume.fs_type == "ext":
+        pass                # ext's owner, group and mode are read from its inode below, with the users' names
+    elif attributes and session.volume.fs_type in POSIX_MODE_FS:
         fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))
+        ids = _ntfs_extra(row)
+        if isinstance(ids.get("uid"), int) and isinstance(ids.get("gid"), int) and not row["deleted"]:
+            fields.append(("owner", f"uid {ids['uid']}, gid {ids['gid']}"))
     elif attributes:
         fields.append(("attributes", f"{attributes:#x} "
                                      f"({', '.join(attribute_names(attributes, session.volume.fs_type)) or 'none'})"))
@@ -3162,6 +3167,32 @@ def find_times(after_before: dict) -> dict:
     return found
 
 
+MODE_WORDS = {"setuid": 0o4000, "setgid": 0o2000, "sticky": 0o1000, "world-writable": 0o0002}
+
+
+def mode_filter(text: str, fs_type: str | None):
+    """find --mode: entries whose POSIX mode has every bit asked for, by a word (setuid, setgid, sticky,
+    world-writable) or octal digits (4000; 0002). The Unix file systems only (POSIX_MODE_FS: ext and XFS from the
+    owner's decision of 2026-12-06)."""
+    if fs_type not in POSIX_MODE_FS:
+        raise SystemExit(f"--mode: {fs_type or 'this'} volumes keep no POSIX mode (it is kept on "
+                         f"{', '.join(sorted(POSIX_MODE_FS))})")
+    word = text.strip().lower()
+    if word in MODE_WORDS:
+        bits = MODE_WORDS[word]
+    elif re.fullmatch(r"0?[0-7]{1,4}", word):
+        bits = int(word, 8)
+    else:
+        raise SystemExit(f"--mode: {', '.join(MODE_WORDS)}, or octal permission bits such as 4000")
+    if not bits:
+        raise SystemExit("--mode: name at least one bit")
+
+    def keep(row) -> bool:
+        mode = row["attributes"] if "attributes" in row.keys() else None
+        return isinstance(mode, int) and mode & bits == bits
+    return keep
+
+
 def cmd_find(args):
     session = Session(args)
     times = find_times({k: getattr(args, k, None) for k in FIND_TIME_KEYS})
@@ -3181,6 +3212,9 @@ def cmd_find(args):
         except ValueError as exc:
             raise SystemExit(str(exc))
         found = [item for item in found if item[2] is None and wanted(item[1])]
+    if getattr(args, "mode", None):
+        wanted_mode = mode_filter(args.mode, session.volume.fs_type)
+        found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds = {}
     if getattr(args, "type_mismatch", False):
         # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
@@ -6886,6 +6920,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
+    p.add_argument("--mode", metavar="BITS",
+                   help="Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): only "
+                        "entries with every one of these mode bits, by word (setuid, setgid, sticky, world-writable) "
+                        "or in octal (4000, 2000, 0002)")
     p.add_argument("--utc-offset", metavar="OFFSET",
                    help="exFAT: only entries with a time recorded at this UTC offset (+04:00, -0430, UTC-5), or "
                         "'none' for times recorded without one")
