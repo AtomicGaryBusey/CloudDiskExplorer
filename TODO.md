@@ -602,7 +602,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   device; Tableau write blocker used", its model Cruzer Fit; the byte itself is 0x11, read again over HTTP). 8. Linux:
   persistence for shell start files, PAM (done 2026-12-05; seven commit-review rounds on its patterns, each
   finding new ways to phrase shell past them: from here on further variations are taken as the known limit the
-  guide states, unless one is a common real-world form) and setuid files (not: modes are not in the index); a find filter by mode; a reused inode's live owner
+  guide states, unless one is a common real-world form) and setuid files and a find filter by mode (the owner, 2026-12-06: store Unix modes and owners in the index; Linux indexes rebuild once); a reused inode's live owner
   named (done 2026-12-05 for xfs-log's inode_now; ext-deleted has no inode_now field); text-logs continuation time (decided). 9. mail and IRC: newsgroup rows' date and preview null (date done 2026-12-05: from Outlook Express's index, checked against 18 articles; the preview stays empty, as the text is not in the file); a
   per-store summary (done 2026-12-05: summary.per_store); a mIRC parser (done 2026-12-06: text-logs kind mirc); a Sent copy's missing attachment in a column (done 2026-12-05: attachment_mentioned). 10. Windows: Java Prefs'
   escaped names decoded (done 2026-12-04: java_name and java_data, by OpenJDK's WindowsPreferences); PSReadLine lines tied to run times (done 2026-12-04: the command `ps-history` and the GUI's analysis of that name); exif altitude 0 as no GPS (done 2026-12-03: kept, as the file has it, with a note that it has no position); usb volume names, LNK
@@ -1565,8 +1565,8 @@ Done, in ffa4fd32 and 64526a6e, not yet in a named stable build (the owner still
 
 Left from it, none asked for by the owner in these words (the owner wants cases "full-featured"):
 
-- recently used case folders in the open dialog (they would be paths kept in the settings file: decide whether
-  that is wanted before building it);
+- recently used case folders in the open dialog (the owner: yes, 2026-12-06; the last 10, each removable, paths
+  only, in the settings file);
 - the other masked fields (unlock passwords, storage keys) are still password fields: a manager may offer to save
   those. Change them the same way only if the owner says they pester;
 - the folder list hides names that begin with a dot and cannot make a new folder itself (typing a new path does);

@@ -1027,6 +1027,8 @@ class Sweep:
         self.submenu(page, "Windows artifacts")
         self.record("artifact-forms", "the Windows artifacts submenu has Clock changes",
                     page.get_by_role("menuitem", name="Clock changes…").count() > 0)
+        self.record("artifact-forms", "the Windows artifacts submenu has Text logs for mIRC's logs (the owner, "
+                    "2026-12-06: in both menus)", page.get_by_role("menuitem", name="Text logs (mIRC)…").count() > 0)
         page.get_by_role("menuitem", name="Google Drive…").first.click()
         page.wait_for_timeout(700)
         self.shot(page, "google-drive-dialog")
