@@ -148,15 +148,20 @@ def extract(fs, member):
                     first = None
                 first = first or exc
     method = member.info.get("method", "this method")
-    # bsdtar 3.7.7 and 7-Zip 26.05 do not unpack RAR 7 compression: say what does, when it is not installed
-    rar7 = "RAR 7 compression" in str(method) and unrar() is None
+    # What bsdtar 3.7.7 and 7-Zip 26.05 (Homebrew's, built without its RAR codecs) do not unpack, and unrar does: RAR 7
+    # compression, and RAR 1.5 to 2.6's (RAR 2.50 for DOS's archives: "Prefix found", "Unsupported Method"; research
+    # log, 2026-12-06). Said, when unrar is not installed.
+    unpver = member.info.get("_unpver") if fs.kind == "rar" else None
+    old = isinstance(unpver, int) and 0 < unpver < 29 and member.info.get("_method")
+    needs = "RAR 7 compression" if "RAR 7 compression" in str(method) else \
+        f"RAR {unpver // 10}.{unpver % 10} compression" if old else None
+    advice = needs is not None and unrar() is None
     if first is None:
         raise ArchiveError(f"{method} is not decompressed by cdexp itself; install " +
-                           ("RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 compression)" if rar7
+                           (f"RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack {needs})" if advice
                             else "libarchive's bsdtar or 7-Zip to read it"))
-    if rar7:                    # the same advice whether or not a tool was there to try (Windows has bsdtar built in)
-        raise ArchiveError(f"{first}; install RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack RAR 7 "
-                           "compression)")
+    if advice:                  # the same advice whether or not a tool was there to try (Windows has bsdtar built in)
+        raise ArchiveError(f"{first}; install RARLAB's unrar to read it (bsdtar and 7-Zip do not unpack {needs})")
     raise first
 
 

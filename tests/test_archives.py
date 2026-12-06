@@ -1427,3 +1427,28 @@ def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch
     cli.cmd_system(cli.SimpleNamespace(json=True))
     found = json.loads(capsys.readouterr().out)["found"]
     assert found[0]["guest_clock"]["offset_seconds"] == 60
+
+
+def test_rar_2_0_compression_is_named_and_read_through_unrar(monkeypatch):
+    """RAR 2.50 for DOS's archive (fixtures/archives/rar20, made under DOSBox-X on 2026-12-06): RAR 1.5 to 2.6
+    compression, which cdexp's decoder (RAR 2.9 on) does not read and bsdtar 3.7.7 and Homebrew's 7-Zip refuse
+    ("Prefix found", "Unsupported Method"). Listed from its headers; without unrar the refusal names the format and
+    what reads it; with unrar, each member's bytes are the ones packed."""
+    fs = open_archive(_open(HERE / "rar20" / "rar250-dos.rar", "rb"))
+    members = {m.path: m for m in fs.entries()}
+    assert set(members) == {"/IN", "/IN/NOTES.TXT", "/IN/TONE.WAV"}     # its folder, made from the names
+    notes = members["/IN/NOTES.TXT"]
+    assert notes.size == 3480 and notes.info["_unpver"] == 20 and notes.info["note"] == "needs RAR 2.0 to extract"
+    unrar = shutil.which("unrar")
+    monkeypatch.setenv("PATH", "/nonexistent")
+    with pytest.raises(ArchiveError, match=r"install RARLAB's unrar to read it \(bsdtar and 7-Zip do not unpack RAR "
+                                           r"2.0 compression\)"):
+        fs.open(notes)
+    if unrar is None:
+        pytest.skip("unrar is not installed: the members are not unpacked")
+    monkeypatch.setenv("PATH", str(Path(unrar).parent))
+    want = {"/IN/NOTES.TXT": "f6f556ca345606e74b13d29dfd1f54f248a63e2507997a32a5ffa27f5a700fd1",
+            "/IN/TONE.WAV": "6fd70667d29666b803ea37c0b1c211c03af928ac55d59100edebdde6e99984eb"}
+    for path, digest in want.items():
+        with fs.open(members[path]) as out:
+            assert hashlib.sha256(out.read()).hexdigest() == digest, path

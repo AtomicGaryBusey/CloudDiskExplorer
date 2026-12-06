@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### RAR 1.5-2.6 archives: read through unrar, and said so (2026-12-06)
+- A RAR member in RAR 1.5 to 2.6 compression, which bsdtar and 7-Zip refuse, is read through RARLAB's `unrar`
+  when installed (as RAR 7's is), and without it the refusal names the format and says to install `unrar`. Checked on
+  RAR 2.50 for DOS's own archive, made under DOSBox-X (`tests/fixtures/archives/rar20`). The owner's choice.
+
 ### webapps: a Linux server's web applications and their versions (2026-12-06)
 - `cdexp webapps` (API analysis `webapps`, GUI **Analyze > Linux > Web applications…**): the roots and aliases Apache
   and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin, phpPgAdmin, OpenDocMan, Moodle, Nextcloud,
