@@ -146,3 +146,25 @@ def test_packet_captures():
         assert found == {"file_type": kind, "type_mismatch": f"no extension, but the contents are: {kind}"}
     data = b"\xd4\xc3\xb2\xa1" + bytes(60)
     assert filetype.describe("x.pcap", _read(data), 64)["type_mismatch"] is None
+
+
+def test_an_mp4_or_quicktime_movie_that_does_not_begin_with_ftyp():
+    """The MCP server's eval round r1205: an MP4 whose first box is a skip box had no type. Leading skip, free,
+    wide, pnot and uuid boxes are walked by their sizes to the ftyp (refined by its brand), or, in an old QuickTime
+    movie with no ftyp, to its mdat or moov; a box running past the end, or another first box, is nothing."""
+    import struct
+
+    def box(kind, body=b""):
+        return struct.pack(">I", 8 + len(body)) + kind + body
+
+    def kind_of(data, name="a.bin"):
+        return filetype.describe(name, lambda o, n: data[o:o + n], len(data))["file_type"]
+
+    assert kind_of(box(b"skip", bytes(8)) + box(b"ftyp", b"qt  " + bytes(4)) + bytes(64)) == "QuickTime movie"
+    assert kind_of(box(b"free") + box(b"ftyp", b"isom" + bytes(4)) + bytes(64)) == "MPEG-4 media"
+    assert kind_of(box(b"wide") + box(b"mdat", bytes(64))) == "QuickTime movie"
+    found = filetype.describe("holiday.jpg", lambda o, n, d=box(b"wide") + box(b"mdat", bytes(64)): d[o:o + n], 80)
+    assert found["type_mismatch"].startswith("the extension .jpg does not fit")
+    assert kind_of(box(b"mdat", bytes(64))) is None                 # a bare mdat first: too weak a mark alone
+    assert kind_of(struct.pack(">I", 4000) + b"skip" + bytes(64)) is None         # runs past the end
+    assert kind_of(box(b"skip") * 9 + box(b"ftyp", b"isom" + bytes(4))) is None    # more than 8 boxes before it

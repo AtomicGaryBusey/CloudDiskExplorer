@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### file types: MP4 and QuickTime with leading boxes (2026-12-05)
+- An MP4 or QuickTime file whose first box is `skip`, `free`, `wide`, `pnot` or `uuid` is named (it had no type),
+  as is an old QuickTime movie with no `ftyp` box. Asked for in the MCP server's eval round r1205.
+
 ### fat-orphans: an orphan's own times and entry count (2026-12-05)
 - An orphan folder whose name is lost has its times from its own `.` entry (they were empty), and every orphan
   folder's `contents` gives how many entries it has. Asked for in the MCP server's eval round r1205.

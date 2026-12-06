@@ -2054,7 +2054,9 @@ Hiding a file under another extension (a Word document named `winter_storm.amr`,
 file's first bytes and names the format from its signature (as each format's specification gives it), looking one
 level into containers: a ZIP's first members name an Office Open XML document, workbook or presentation, an
 OpenDocument file, a JAR or an APK; an OLE2 compound file's directory (followed through its FAT and DIFAT) names a
-Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003. Text is recognized as text. The extension is then
+Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003; an MP4 or QuickTime file that begins with
+`skip`, `free`, `wide`, `pnot` or `uuid` boxes is walked to its `ftyp` box, or in an old QuickTime movie with none, to
+its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text. The extension is then
 compared with what that format uses: a mismatch is reported only when the extension is one the format table knows
 (`.jpg` holding a Word document, `.txt` holding a presentation); an unfamiliar extension, or contents no signature
 fits, make no claim. `stat`, `find --type-mismatch`, `fat-orphans`, `udf-history` and the GUI API (`file_type`,

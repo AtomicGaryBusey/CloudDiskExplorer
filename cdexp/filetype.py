@@ -190,8 +190,43 @@ def identify(read, size: int | None = None) -> dict | None:
         elif magic == b"RIFF":
             kind, extensions = RIFF_KINDS.get(head[8:12], ("RIFF data", ("avi", "wav", "webp", "ani")))
         return {"type": kind, "extensions": list(extensions)}
+    found = _iso_boxes(read, head, size)
+    if found:
+        return found
     if textual(head):
         return {"type": "text", "extensions": list(TEXTUAL)}
+    return None
+
+
+# Top-level boxes an MP4 or QuickTime file can begin with before (or, in an old QuickTime movie, instead of) ftyp
+LEADING_BOXES = (b"skip", b"free", b"wide", b"pnot", b"uuid")
+MOVIE_BOXES = (b"moov", b"mdat")
+MAX_LEADING_BOXES = 8
+
+
+def _iso_boxes(read, head: bytes, size: int | None) -> dict | None:
+    """An MP4 or QuickTime file whose first box is not ftyp: a skip, free, wide, pnot or uuid box first (the MCP
+    server's eval round r1205), walked by the boxes' own sizes to an ftyp, refined by its brand as at the start; or an
+    old QuickTime movie, which has no ftyp, its moov or mdat after only such boxes. At most 8 boxes; a size past the
+    file's end, or below 8, ends the walk with nothing found."""
+    offset = 0
+    for _ in range(MAX_LEADING_BOXES):
+        box = head[offset:offset + 16] if offset + 16 <= len(head) else read(offset, 16)
+        if len(box) < 12:
+            return None
+        length, kind = struct.unpack_from(">I", box)[0], box[4:8]
+        if length == 1 and len(box) >= 16:
+            length = struct.unpack_from(">Q", box, 8)[0]
+        if kind == b"ftyp" and offset:
+            brand = (head[offset + 8:offset + 12] if offset + 12 <= len(head) else read(offset + 8, 4))
+            label, extensions = FTYP_KINDS.get(brand, ("MPEG-4 media", ("mp4", "m4a", "m4v", "mov", "3gp", "heic",
+                                                                        "heif")))
+            return {"type": label, "extensions": list(extensions)}
+        if kind in MOVIE_BOXES:
+            return {"type": "QuickTime movie", "extensions": ["mov", "qt"]} if offset else None
+        if kind not in LEADING_BOXES or length < 8 or (size is not None and offset + length > size):
+            return None
+        offset += length
     return None
 
 
