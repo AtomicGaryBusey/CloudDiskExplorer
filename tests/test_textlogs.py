@@ -322,3 +322,36 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
             assert midnight["time"].startswith(utc) and any("zone of record America/Chicago" in n for n in result.notes)
         else:
             assert midnight["time"] is None and any("no zone of record" in n for n in result.notes)
+
+
+def test_a_crafted_mirc_year_does_not_stop_the_run(tmp_path, monkeypatch):
+    """The commit review of 4c0134b7: a session in year 9999 or 1 raised out of the UTC conversion and ended the whole
+    run. Such a line keeps its local time with no UTC, and says why; the other logs are still read. And the cap on
+    mIRC logs counts mIRC logs only."""
+    from cdexp import zoneofrecord
+
+    folder = "/Program Files/mIRC/logs"
+    bad = b"Session Start: Mon Jan 01 00:00:01 0001\r\n[00:00] <x> early\r\nSession Start: Fri Dec 31 23:59:59 9999\r\n"
+    contents = {f"{folder}/a.log": bad, f"{folder}/b.log": MIRC}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for path in ("/Program Files", "/Program Files/mIRC", folder):
+        rows.append((path, path.rsplit("/", 1)[0] or "/", path.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        rows.append((path, folder, path.rsplit("/", 1)[1], "file", len(data), 20 + len(rows), 0))
+    for n in range(5):      # other files under the folder do not use up the cap
+        rows.append((f"{folder}/other{n}.txt", folder, f"other{n}.txt", "file", 1, 40 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    monkeypatch.setattr(ops, "MAX_MIRC_LOGS", 2)
+    zone = zoneofrecord.Zone("UTC+14:00", "a test", datetime.timezone(datetime.timedelta(hours=14)))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: zone,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    rows_out = list(result.rows)
+    assert {r["file"].rsplit("/", 1)[1] for r in rows_out} == {"a.log", "b.log"}
+    early = next(r for r in rows_out if r["message"] == "<x> early")       # 14 hours east of UTC: before year 1
+    assert early["time"] is None and early["time_local"].startswith("0001-01-01") and "no UTC" in early["note"]
+    assert not any(n.startswith("mIRC logs: the first") for n in result.notes)

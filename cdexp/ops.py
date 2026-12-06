@@ -5369,6 +5369,7 @@ def run_text_logs(session, opts, log) -> Result:
     except _re.error as exc:
         raise SystemExit(f"--grep: {exc}")
     found, missing = {}, []
+    mirc_capped = [False]
     if getattr(opts, "path", None):
         for path in opts.path:
             entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
@@ -5388,10 +5389,17 @@ def run_text_logs(session, opts, log) -> Result:
                 if row["kind"] == "file" and TEXT_LOG_NAMES.match(row["name"]):
                     found.setdefault(row["path"], row)
         # mIRC's logs, wherever mIRC keeps them (its program folder on XP, the user's Application Data later)
+        # the cap counts mIRC logs only (the commit review of 4c0134b7: other files under the folder used it up)
+        mirc_found = 0
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ? "
-                                    "LIMIT ?", ("%/mirc/logs/%", MAX_MIRC_LOGS)):
-            if _mirc_log(row["path"]):
-                found.setdefault(row["path"], row)
+                                    "AND lower(name) LIKE '%.log'", ("%/mirc/logs/%",)):
+            if not _mirc_log(row["path"]):
+                continue
+            if mirc_found >= MAX_MIRC_LOGS:
+                mirc_capped[0] = True
+                break
+            mirc_found += 1
+            found.setdefault(row["path"], row)
     notes_set: set = set()
     zone_name = None
     try:
@@ -5438,7 +5446,10 @@ def run_text_logs(session, opts, log) -> Result:
                 continue
             ln.time_local = naive.isoformat()
             if rz is not None:
-                ln.time_ns = zoneofrecord.wall_to_utc_ns(calendar.timegm(naive.timetuple()) * 1_000_000_000, rz)
+                try:            # a crafted year near 1 or 9999 has no UTC (the commit review of 4c0134b7)
+                    ln.time_ns = zoneofrecord.wall_to_utc_ns(calendar.timegm(naive.timetuple()) * 1_000_000_000, rz)
+                except (OverflowError, ValueError, OSError):
+                    ln.note = "its date has no UTC time (outside the years a clock can show)"
         if rz is None:
             notes_set.add("mIRC lines: no zone of record for this volume (set one with `cdexp zone`), so their times "
                           "are left local (time_local), with no UTC time")
@@ -5544,6 +5555,9 @@ def run_text_logs(session, opts, log) -> Result:
                                 f"written once and not each with its time: repeated gives each one's N, and address "
                                 f"and user are the repeated message's. To count events, count such a line as its "
                                 f"repeated, and every other line as 1")
+        if mirc_capped[0]:
+            result.notes.append(f"mIRC logs: the first {MAX_MIRC_LOGS} found were read and the rest were not: give a "
+                                f"mIRC/logs folder as PATH to read its logs")
         result.notes.extend(sorted(notes_set))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)

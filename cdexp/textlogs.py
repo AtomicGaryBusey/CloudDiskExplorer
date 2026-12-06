@@ -94,8 +94,11 @@ def _local_ns(year, month, day, h, m, s, us, zone, notes) -> tuple[int | None, s
     first, second = naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1)
     if first.utcoffset() != second.utcoffset():
         notes.add("a local time the clock passed twice (when summer time ended) is read as the first")
-    utc = first.astimezone(datetime.timezone.utc)
-    return int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000, text
+    try:                    # near year 1 or 9999 there is no UTC time (the commit review of 4c0134b7)
+        utc = first.astimezone(datetime.timezone.utc)
+        return int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000, text
+    except (OverflowError, ValueError, OSError):
+        return None, text
 
 
 def parse(text: str) -> list[Line]:
