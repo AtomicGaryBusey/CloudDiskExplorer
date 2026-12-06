@@ -635,7 +635,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   counted before it). 13. FAT/UDF recovery: fat-orphans missing a
   directory of an earlier geometry, earlier FAT32 chains, UDF per-version times (done 2026-12-06: version_times); file_types for ASF and MP4 with a
   `skip` box (done 2026-12-05: MP4 and QuickTime with leading boxes; ASF was already named). 14. layout notes: a whole-disk exFAT read as four 0xf4 MBR slots (done 2026-12-03: a boot sector is no table); media type 0x11 (done 2026-12-03: said as a value the format does not name). 15. Linux
-  persistence and web-application inventory.
+  persistence and web-application inventory (done 2026-12-06: persistence, and `webapps`).
 - **The MCP server's eval round r1203 (2026-12-03, 18 runs, MCP 87ab9d9 on cdexp 4264b3aa; asked coverage 99.4%, no
   leaks, no invented facts; evidence in the server's private eval data, scores/r1203/score-r1203.md section 4b).**
   Ranked by runs affected: 1. (done 2026-12-03: the Desktops and NetHood read by default, elsewhere_by_folder in the

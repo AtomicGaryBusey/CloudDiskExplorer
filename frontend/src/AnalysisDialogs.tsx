@@ -111,6 +111,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "free-search": "Free-space search",
   sqlite: "SQLite records",
   packages: "Linux packages",
+  webapps: "Web applications",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
 };
@@ -187,6 +188,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs (and mIRC's), each line's time in UTC" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
+  { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
   { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
   { group: "Linux", kind: "xfs-deleted", label: "XFS deleted files…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-deleted: deleted files from the free inodes that still hold their extents, named from the entries left in directory blocks, with their times and whether their blocks are still free" },
@@ -606,6 +608,7 @@ export function AnalysisDialog({
       case "ext-journal":
         return journalVolume.trim() ? { journal_volume: journalVolume.trim() } : {};
       case "packages":
+      case "webapps":
       case "clock-changes":
       case "burns":
         return {};

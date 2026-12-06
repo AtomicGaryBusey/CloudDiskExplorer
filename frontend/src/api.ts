@@ -267,6 +267,7 @@ export type AnalysisKind =
   | "free-search"
   | "sqlite"
   | "packages"
+  | "webapps"
   | "clock-changes"
   | "burns"
   | "hashset";

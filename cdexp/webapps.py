@@ -1,0 +1,247 @@
+"""The web applications a Linux server serves, and their versions, each read from the application's own file (the MCP
+server's eval round r1204: a run on the VulnOSv2 web server found the Drupal and OpenDocMan versions by grepping
+`bootstrap.inc` and `version.php` by hand).
+
+Where it looks: every document root and alias the web server's configuration names (Apache's sites-enabled,
+conf-enabled, httpd.conf and conf.d; nginx's sites-enabled and conf.d: `DocumentRoot`, `Alias`, `root`, `alias`),
+and the usual roots (/var/www, /var/www/html, /srv/www, /srv/http, /usr/share/nginx/html) whether named or not.
+Under each, an application is found by its marker file (a file only that application keeps, at a fixed place in its
+folder), at most MAX_DEPTH folders down, and its version read from that file by the line its project writes it on.
+Every folder directly under a root that holds no known application is listed too, as such: an application this table
+does not know, or something put there by hand, is a row to read, not left out.
+
+The table is each project's own source: Drupal's `define('VERSION', ...)` (7) and `const VERSION` (8 and later),
+WordPress's `$wp_version`, Joomla's version classes, phpMyAdmin's, phpPgAdmin's `$appVersion`, OpenDocMan's
+`current_version`, MediaWiki's `$wgVersion` and `MW_VERSION`, Moodle's `$release`, Nextcloud's and ownCloud's
+`$OC_VersionString`, Roundcube's `RCMAIL_VERSION`; and Webmin, a server of its own, by its `version` file."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+
+from . import files
+
+MAX_FILE = 1 << 20            # bytes of a configuration or marker file read
+MAX_DEPTH = 3                 # folders below a root an application's own folder may be
+MAX_ROOTS = 64
+MAX_ROWS = 2000
+MAX_LINKS = 8                 # links followed to a configuration file
+
+APACHE_CONFIG = ("/etc/apache2/sites-enabled", "/etc/apache2/conf-enabled", "/etc/apache2/apache2.conf",
+                 "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d", "/etc/apache2/httpd.conf")
+NGINX_CONFIG = ("/etc/nginx/sites-enabled", "/etc/nginx/conf.d", "/etc/nginx/nginx.conf")
+USUAL_ROOTS = ("/var/www", "/var/www/html", "/srv/www", "/srv/http", "/usr/share/nginx/html")
+
+# (application, marker path within its folder, the version: a pattern whose groups make it, joined with ".")
+MARKERS = [
+    ("Drupal", "includes/bootstrap.inc", [r"define\(\s*'VERSION'\s*,\s*'([^']{1,40})'"]),
+    ("Drupal", "core/lib/Drupal.php", [r"const\s+VERSION\s*=\s*'([^']{1,40})'"]),
+    ("WordPress", "wp-includes/version.php", [r"\$wp_version\s*=\s*'([^']{1,40})'"]),
+    ("Joomla", "libraries/src/Version.php", [r"MAJOR_VERSION\s*=\s*(\d{1,4})", r"MINOR_VERSION\s*=\s*(\d{1,4})",
+                                             r"PATCH_VERSION\s*=\s*(\d{1,4})"]),
+    ("Joomla", "libraries/cms/version/version.php", [r"RELEASE\s*=\s*'([^']{1,20})'", r"DEV_LEVEL\s*=\s*'([^']{1,20})'"]),
+    ("Joomla", "libraries/joomla/version.php", [r"\$RELEASE\s*=\s*'([^']{1,20})'", r"\$DEV_LEVEL\s*=\s*'([^']{1,20})'"]),
+    ("phpMyAdmin", "libraries/classes/Version.php", [r"VERSION\s*=\s*'([^']{1,40})'"]),
+    ("phpMyAdmin", "libraries/Config.class.php", [r"'PMA_VERSION'\s*,\s*'([^']{1,40})'"]),
+    ("phpMyAdmin", "libraries/Config.php", [r"'PMA_VERSION'\s*,\s*'([^']{1,40})'"]),
+    ("phpPgAdmin", "libraries/lib.inc.php", [r"\$appVersion\s*=\s*'([^']{1,40})'"]),
+    ("OpenDocMan", "version.php", [r"\['current_version'\]\s*=\s*'([^']{1,40})'"]),
+    ("Moodle", "version.php", [r"\$release\s*=\s*'([^']{1,60})'"]),
+    ("Nextcloud or ownCloud", "version.php", [r"\$OC_VersionString\s*=\s*'([^']{1,40})'"]),
+    ("MediaWiki", "includes/Defines.php", [r"define\(\s*'MW_VERSION'\s*,\s*'([^']{1,40})'"]),
+    ("MediaWiki", "includes/DefaultSettings.php", [r"\$wgVersion\s*=\s*'([^']{1,40})'"]),
+    ("Roundcube", "program/include/iniset.php", [r"define\(\s*'RCMAIL_VERSION'\s*,\s*'([^']{1,40})'"]),
+]
+WEBMIN = ("/usr/share/webmin/version", "/usr/libexec/webmin/version", "/etc/webmin/version")
+
+APACHE_LINE = re.compile(r"^\s*(DocumentRoot|Alias|AliasMatch|ScriptAlias)\s+(.+?)\s*$", re.IGNORECASE)
+NGINX_LINE = re.compile(r"^\s*(root|alias)\s+([^;]+);", re.IGNORECASE)
+
+
+def _words(text: str) -> list[str]:
+    """A directive's arguments, quotes taken off."""
+    return [w.strip("\"'") for w in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', text)]
+
+
+class Reader:
+    def __init__(self, volume, disk, index, notes: list):
+        self.volume, self.disk, self.index, self.notes = volume, disk, index, notes
+
+    def live(self, path: str):
+        found = [row for row in self.index.lookup_all(path) if not row["deleted"]]
+        return found[0] if found else None
+
+    def resolve(self, path: str):
+        """The live entry at `path`, following links (relative to the link's folder) up to MAX_LINKS."""
+        for _ in range(MAX_LINKS):
+            row = self.live(path)
+            if row is None or row["kind"] != "symlink" or not row["link"]:
+                return row
+            path = posixpath.normpath(row["link"] if row["link"].startswith("/")
+                                      else posixpath.join(posixpath.dirname(path), row["link"]))
+        return None
+
+    def text(self, row) -> str | None:
+        if row is None or row["kind"] != "file":
+            return None
+        if (row["size"] or 0) > MAX_FILE:
+            self.notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_FILE}: not read")
+            return None
+        try:
+            return b"".join(files.stream(self.volume, self.disk, row))[:MAX_FILE].decode("utf-8", "replace")
+        except Exception as exc:
+            self.notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
+            return None
+
+    def config_files(self, where: str) -> list[tuple[str, object]]:
+        """(path as named, the file it resolves to) for a configuration file or every file in a folder."""
+        row = self.resolve(where)
+        if row is None:
+            return []
+        if row["kind"] == "file":
+            return [(where, row)]
+        if row["kind"] != "dir":
+            return []
+        out = []
+        for child in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND parent_path = ? ORDER BY name "
+                                           "LIMIT 1000", (row["path"],)):
+            target = self.resolve(child["path"]) if child["kind"] == "symlink" else child
+            if target is not None and target["kind"] == "file":
+                out.append((child["path"], target))
+        return out
+
+
+def sites(reader: Reader) -> list[dict]:
+    """Every root the web server's configuration names: {"root", "server", "config" (file:line), "directive"}."""
+    found = []
+    for server, places, pattern in (("Apache", APACHE_CONFIG, APACHE_LINE), ("nginx", NGINX_CONFIG, NGINX_LINE)):
+        for place in places:
+            for named, row in reader.config_files(place):
+                for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+                    if raw.lstrip().startswith("#"):
+                        continue
+                    match = pattern.match(raw)
+                    if not match:
+                        continue
+                    words = _words(match.group(2))
+                    if not words:
+                        continue
+                    directive = match.group(1)
+                    # DocumentRoot/root give the folder; Alias and alias its last word (Alias URL PATH)
+                    target = words[-1] if directive.lower() in ("alias", "aliasmatch", "scriptalias") \
+                        and server == "Apache" else words[0]
+                    if target.startswith("/"):
+                        found.append({"root": posixpath.normpath(target), "server": server, "directive": directive,
+                                      "config": f"{named}:{number}"})
+    return found
+
+
+def _version(text: str, patterns: list[str]) -> str | None:
+    parts = []
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if not match:
+            return None if not parts else ".".join(parts)
+        parts.append(match.group(1))
+    return ".".join(parts)
+
+
+def find(volume, disk, index) -> tuple[list[dict], list[str]]:
+    notes: list = []
+    reader = Reader(volume, disk, index, notes)
+    named = sites(reader)
+    roots: dict[str, list[str]] = {}
+    aliases: set = set()         # an alias names one application's folder: its own subfolders are not listed apart
+    for site in named:
+        roots.setdefault(site["root"], []).append(f"{site['server']} {site['directive']} ({site['config']})")
+        if site["directive"].lower() in ("alias", "aliasmatch", "scriptalias"):
+            aliases.add(site["root"])
+    for root in USUAL_ROOTS:
+        row = reader.resolve(root)
+        if row is not None and row["kind"] == "dir":
+            roots.setdefault(root, []).append("a usual web root, whether configured or not")
+            aliases.discard(root)
+    for root in list(roots):     # a folder a root holds through a link: read where it leads, as the server does
+        top = reader.resolve(root)
+        if top is None or top["kind"] != "dir":
+            continue
+        for child in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'symlink' AND "
+                                      "parent_path = ? ORDER BY name LIMIT 200", (top["path"],)):
+            target = reader.resolve(child["path"])
+            if target is not None and target["kind"] == "dir" and target["path"] not in roots:
+                roots[target["path"]] = [f"linked from {child['path']}"]
+                aliases.add(target["path"])
+    if len(roots) > MAX_ROOTS:
+        notes.append(f"more than {MAX_ROOTS} web roots: the first {MAX_ROOTS} are read")
+    rows: list[dict] = []
+    seen_apps: set = set()
+    names = sorted({posixpath.basename(m) for _, m, _ in MARKERS})
+    for root, why in list(roots.items())[:MAX_ROOTS]:
+        top = reader.resolve(root)
+        if top is None or top["kind"] != "dir":
+            rows.append({"application": None, "version": None, "folder": root, "root": root, "named_by": "; ".join(why),
+                         "marker": None, "marker_modified": None,
+                         "note": "named in the configuration but not on this volume (or not a folder)"})
+            continue
+        base = top["path"]
+        holding: set = set()
+        candidates = index.db.execute(
+            "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND substr(path, 1, ?) = ? AND name IN "
+            f"({','.join('?' * len(names))}) ORDER BY path LIMIT 20000", (len(base) + 1, base + "/", *names))
+        for row in candidates:
+            for app, marker, patterns in MARKERS:
+                if not row["path"].endswith("/" + marker) and row["path"] != f"{base}/{marker}":
+                    continue
+                folder = row["path"][:-len(marker) - 1] or "/"
+                depth = 0 if folder == base else folder[len(base) + 1:].count("/") + 1
+                if depth > MAX_DEPTH or (folder, app) in seen_apps:
+                    continue
+                text = reader.text(row)
+                version = _version(text or "", patterns)
+                if version is None:
+                    continue        # the same file name, another application's (OpenDocMan, Moodle: version.php)
+                seen_apps.add((folder, app))
+                holding.add(folder)
+                rows.append({"application": app, "version": version, "folder": folder, "root": base,
+                             "named_by": "; ".join(why), "marker": row["path"],
+                             "marker_modified": files_time(row["mtime"]), "note": None})
+        if root in aliases:
+            if not holding:
+                rows.append({"application": None, "version": None, "folder": base, "root": base,
+                             "named_by": "; ".join(why), "marker": None, "marker_modified": None,
+                             "note": "no known application's marker file: an application this table does not know, "
+                                     "or files served as they are: read it"})
+            continue
+        for child in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'dir' AND parent_path = ? "
+                                      "ORDER BY name LIMIT 500", (base,)):
+            if child["path"] in roots:
+                continue            # a root of its own, read as such
+            if not any(h == child["path"] or h.startswith(child["path"] + "/") for h in holding):
+                rows.append({"application": None, "version": None, "folder": child["path"], "root": base,
+                             "named_by": "; ".join(why), "marker": None, "marker_modified": None,
+                             "note": "no known application's marker file: an application this table does not know, "
+                                     "or something put here by hand: read it"})
+        if len(rows) >= MAX_ROWS:
+            notes.append(f"more than {MAX_ROWS} rows: the rest are not listed")
+            break
+    for path in WEBMIN:
+        row = reader.live(path)
+        text = (reader.text(row) or "").strip() if row is not None else ""
+        if text and re.fullmatch(r"[0-9][0-9.]{0,20}", text):
+            rows.append({"application": "Webmin", "version": text, "folder": posixpath.dirname(path), "root": None,
+                         "named_by": "its own server (port 10000 by default)", "marker": path,
+                         "marker_modified": files_time(row["mtime"]), "note": None})
+            break
+    return rows[:MAX_ROWS], notes
+
+
+def files_time(ns) -> str | None:
+    import datetime
+
+    if ns is None:
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError, TypeError):
+        return None

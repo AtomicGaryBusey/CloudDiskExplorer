@@ -7881,6 +7881,28 @@ def run_clock_changes(session, opts, log) -> Result:
     return _simple_result("clock-changes", CLOCK_COLUMNS, rows)
 
 
+WEBAPP_COLUMNS = ["application", "version", "folder", "root", "named_by", "marker", "marker_modified", "note"]
+
+
+def run_webapps(session, opts, log) -> Result:
+    """The web applications a Linux server serves (webapps.py): each document root and alias its Apache or nginx
+    configuration names, and the usual roots; under them each known application with its version from its own file,
+    and every folder that holds none (the MCP server's eval round r1204)."""
+    from . import webapps
+
+    log("reading the web server's configuration and its roots")
+    rows, notes = webapps.find(session.volume, session.disk, session.index)
+    found = [r for r in rows if r["application"]]
+    result = _simple_result("webapps", WEBAPP_COLUMNS, lambda result: iter(rows))
+    result.summary.update(applications=len(found), folders_without=len(rows) - len(found),
+                          roots=len({r["root"] for r in rows if r["root"]}))
+    result.notes.extend(notes)
+    result.notes.append(f"{len(found)} known application(s) by their own files, {len(rows) - len(found)} folder(s) "
+                        f"under a root holding none (read them: an application the table does not know, or files "
+                        f"put there by hand); packaged ones are in `packages` too")
+    return result
+
+
 PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
                    "commandline", "requested_by", "note"]
 PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")

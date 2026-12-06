@@ -1,0 +1,102 @@
+"""Web applications and their versions (cdexp/webapps.py; `cdexp webapps`), on an index built here. The real check was
+the OSDFCon 2019 web server (VulnOSv2), where the MCP server's eval round r1204 found by hand what this gives: Drupal
+7.26 in /var/www/html/jabc (includes/bootstrap.inc) and OpenDocMan 1.2.7 in /var/www/html/jabcd0cs (version.php),
+under the DocumentRoot that sites-enabled/000-default.conf, a link to sites-available, names."""
+
+import types
+
+from cdexp import files, ops, webapps
+from cdexp.index import Index
+
+APACHE_SITE = b"<VirtualHost *:80>\n\t# DocumentRoot /not/this\n\tDocumentRoot /var/www/html\n</VirtualHost>\n"
+ALIAS = b'Alias /wiki "/opt/wiki"\nAlias /js /usr/share/javascript\n'
+NGINX = b"server {\n  root /srv/shop;\n}\n"
+DRUPAL = b"<?php\ndefine('VERSION', '7.26');\n"
+ODM = b"<?php\n$GLOBALS['CONFIG']['current_version'] = '1.2.7';\n"
+MOODLE = b"<?php\n$release  = '3.9.2+ (Build: 20201016)';\n"
+WORDPRESS = b"<?php\n$wp_version = '6.4.2';\n"
+MEDIAWIKI = b"<?php\ndefine( 'MW_VERSION', '1.35.0' );\n"
+JOOMLA = b"<?php\nconst MAJOR_VERSION = 4;\nconst MINOR_VERSION = 3;\nconst PATCH_VERSION = 4;\n"
+
+
+def _session(tmp_path, monkeypatch, contents, links=(), deleted=()):
+    rows, dirs = [("/", None, "", "dir", 0, 1, 0)], set()
+    for path in list(contents) + [link for link, _ in links] + list(deleted):
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts)):
+            dirs.add("/" + "/".join(parts[:n]))
+    for d in sorted(dirs):
+        rows.append((d, d.rsplit("/", 1)[0] or "/", d.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0] or "/", path.rsplit("/", 1)[1], "file", len(data), 2 + len(rows),
+                     0, None, 1_600_000_000 * 10**9))
+    for link, target in links:
+        rows.append((link, link.rsplit("/", 1)[0], link.rsplit("/", 1)[1], "symlink", 0, 2 + len(rows), 0, None, None,
+                     None, None, None, None, target))
+    for path in deleted:
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[1], "file", 10, 2 + len(rows), 1))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+
+def test_applications_their_versions_and_the_folders_that_hold_none(tmp_path, monkeypatch):
+    contents = {
+        "/etc/apache2/sites-available/000-default.conf": APACHE_SITE,
+        "/etc/apache2/conf-enabled/wiki.conf": ALIAS,
+        "/etc/nginx/sites-enabled/shop": NGINX,
+        "/var/www/html/jabc/includes/bootstrap.inc": DRUPAL,
+        "/var/www/html/jabcd0cs/version.php": ODM,
+        "/var/www/html/learn/version.php": MOODLE,
+        "/var/www/html/blog/wp-includes/version.php": WORDPRESS,
+        "/var/www/html/stray/shell.php": b"<?php system($_GET['c']);",
+        "/opt/wiki/includes/Defines.php": MEDIAWIKI,
+        "/usr/share/javascript/jquery/jquery.js": b"",
+        "/srv/shop/libraries/src/Version.php": JOOMLA,
+        "/srv/data/linked/includes/bootstrap.inc": DRUPAL,
+        "/usr/share/webmin/version": b"1.890\n",
+    }
+    links = [("/etc/apache2/sites-enabled/000-default.conf", "../sites-available/000-default.conf"),
+             ("/var/www/html/other", "/srv/data/linked")]
+    session = _session(tmp_path, monkeypatch, contents, links,
+                       deleted=["/etc/apache2/conf-enabled/phpmyadmin.conf"])
+    result = ops.run_webapps(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    found = {(r["application"], r["version"], r["folder"]) for r in rows if r["application"]}
+    assert found == {("Drupal", "7.26", "/var/www/html/jabc"), ("OpenDocMan", "1.2.7", "/var/www/html/jabcd0cs"),
+                     ("Moodle", "3.9.2+ (Build: 20201016)", "/var/www/html/learn"),
+                     ("WordPress", "6.4.2", "/var/www/html/blog"), ("MediaWiki", "1.35.0", "/opt/wiki"),
+                     ("Joomla", "4.3.4", "/srv/shop"), ("Drupal", "7.26", "/srv/data/linked"),
+                     ("Webmin", "1.890", "/usr/share/webmin")}
+    drupal = next(r for r in rows if r["folder"] == "/var/www/html/jabc")
+    assert drupal["marker"] == "/var/www/html/jabc/includes/bootstrap.inc"
+    assert "Apache DocumentRoot (/etc/apache2/sites-enabled/000-default.conf:3)" in drupal["named_by"]   # not line 2
+    assert next(r for r in rows if r["folder"] == "/srv/data/linked")["named_by"] == "linked from /var/www/html/other"
+    unknown = {r["folder"]: r for r in rows if not r["application"]}
+    assert "/var/www/html/stray" in unknown and "/usr/share/javascript" in unknown      # read them: never left out
+    assert "/usr/share/javascript/jquery" not in unknown                                  # an alias is one folder
+    assert result.summary["applications"] == 8 and result.summary["folders_without"] == len(unknown)
+
+
+def test_a_marker_with_no_version_line_is_not_taken_for_its_application(tmp_path, monkeypatch):
+    """version.php is OpenDocMan's, Moodle's and Nextcloud's file name: only the one whose line is there is named; a
+    file of that name with none of them is no application."""
+    contents = {"/var/www/html/app/version.php": b"<?php echo 'hello';", "/var/www/html/app/index.php": b""}
+    rows = list(ops.run_webapps(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(),
+                                lambda m: None).rows)
+    assert [(r["application"], r["folder"]) for r in rows] == [(None, "/var/www/html/app")]
+
+
+def test_hostile_configuration_is_read_without_error(tmp_path, monkeypatch):
+    contents = {"/etc/apache2/sites-enabled/x.conf": b"DocumentRoot\nAlias\nDocumentRoot ''\nAlias /a relative/path\n"
+                + b"DocumentRoot /missing/root\n" + b"x" * 5000}
+    links = [("/etc/apache2/sites-enabled/loop", "/etc/apache2/sites-enabled/loop")]
+    rows = list(ops.run_webapps(_session(tmp_path, monkeypatch, contents, links), types.SimpleNamespace(),
+                                lambda m: None).rows)
+    assert [r["note"] for r in rows if r["folder"] == "/missing/root"] == [
+        "named in the configuration but not on this volume (or not a folder)"]
+    assert webapps._version("define('VERSION', '7.26');", webapps.MARKERS[0][2]) == "7.26"

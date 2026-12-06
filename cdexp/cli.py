@@ -4399,6 +4399,15 @@ def cmd_clock_changes(args):
     session.close()
 
 
+def cmd_webapps(args):
+    """Web applications and their versions (see ops.run_webapps)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_webapps(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_packages(args):
     """Linux packages (see ops.run_packages)."""
     from . import ops
@@ -7369,6 +7378,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("packages", cmd_packages, "Linux packages: what is installed (dpkg's status, rpmdb.sqlite) and "
                                                "when each was installed, upgraded or removed (dpkg.log, apt's "
                                                "history, with the command and who asked)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("webapps", cmd_webapps, "web applications a Linux server serves: each document root and alias its "
+                                             "Apache or nginx configuration names, and under them Drupal, WordPress, "
+                                             "Joomla, phpMyAdmin, OpenDocMan and the like with the version their own "
+                                             "files give")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

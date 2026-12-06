@@ -3035,6 +3035,38 @@ counts them). On the webserver image the last three, 31 days after the installer
 `apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
 IRC server and an IRC bot, among 2,066 rows.
 
+### webapps
+
+List the web applications a Linux server serves, each with its version, read from the application's own files.
+
+```
+cdexp webapps [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+Where it looks: every document root and alias the web server's configuration names (Apache's `sites-enabled`,
+`conf-enabled`, `apache2.conf`, `httpd.conf` and `conf.d`, links followed as Apache follows them; nginx's
+`sites-enabled`, `conf.d` and `nginx.conf`: `DocumentRoot`, `Alias`, `ScriptAlias`, `root`, `alias`), the usual roots
+(`/var/www`, `/var/www/html`, `/srv/www`, `/srv/http`, `/usr/share/nginx/html`) whether named or not, and a folder a
+root holds through a link. Under each, an application is found by its marker file, at most three folders down, and
+its version read from the line its project writes it on: Drupal (`includes/bootstrap.inc`, `core/lib/Drupal.php`),
+WordPress (`wp-includes/version.php`), Joomla (its version classes), phpMyAdmin, phpPgAdmin, OpenDocMan, Moodle,
+Nextcloud and ownCloud (`version.php`, told apart by their lines), MediaWiki and Roundcube; and Webmin, a server of its
+own, by its `version` file.
+
+One row per application: `application`, `version`, `folder`, `root`, `named_by` (the configuration file and line,
+or why the root was read), `marker` (the file the version came from) and `marker_modified`. Every folder directly
+under a root that holds no known application is a row too, with `application` empty and a note to read it: an
+application the table does not know, or files put there by hand. An alias names one application's folder, so its
+own subfolders are not rows. A root the configuration names that is not on the volume is said. Packaged
+applications (Debian's `phpmyadmin`, `drupal7`) are also in [`packages`](#packages); this finds the ones unpacked
+into a web root by hand.
+
+On the OSDFCon 2019 web server (VulnOSv2): Drupal 7.26 in `/var/www/html/jabc` and OpenDocMan 1.2.7 in
+`/var/www/html/jabcd0cs`, under the `DocumentRoot` that `sites-enabled/000-default.conf` (a link to
+`sites-available`) names; the `/usr/share/javascript` and `/usr/lib/cgi-bin` aliases and OpenDocMan's
+`/var/www/odm_data`, listed to read. Its phpMyAdmin configuration and `phppgadmin` folder are deleted names only,
+so not listed.
+
 ### sqlite
 
 List any SQLite database's records without SQLite: the live ones, older copies of rows its `-wal` still holds, and

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### webapps: a Linux server's web applications and their versions (2026-12-06)
+- `cdexp webapps` (API analysis `webapps`, GUI **Analyze > Linux > Web applications…**): the roots and aliases Apache
+  and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin, phpPgAdmin, OpenDocMan, Moodle, Nextcloud,
+  MediaWiki, Roundcube and Webmin with the version their own files give; every folder holding none is listed to read.
+  On the OSDFCon web server: Drupal 7.26 and OpenDocMan 1.2.7. Asked for in the MCP server's eval round r1204.
+
 ### persistence lists setuid and setgid files on Linux (2026-12-06)
 - Every live setuid or setgid file, with its mode and the owner it runs as; one outside the system program folders
   is flagged. On the OSDFCon 2019 web server: 38, all in the system folders.
