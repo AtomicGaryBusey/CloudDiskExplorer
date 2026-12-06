@@ -1,0 +1,198 @@
+"""ZFS objects: an object set's dnodes, an object's blocks through its indirect levels, and ZAP objects.
+
+An object set (objset_phys_t) begins with its meta-dnode: a dnode whose data is the array of the set's dnodes, 512
+bytes a slot (a dnode may take more slots: dn_extra_slots). A dnode (dnode_phys_t) gives its type, its indirect
+block size (1 << indblkshift), its levels, its block pointers (nblkptr of them, from byte 64), its data block size
+(datablkszsec sectors), its last block id, and a bonus buffer after the block pointers. Block `id` at level 0 is
+reached from the top level down: each indirect block holds (1 << indblkshift) / 128 block pointers.
+
+A ZAP object maps names to integers (or arrays of them). Its first block's first word says which form: a micro ZAP
+(1 << 63 | 3), names of up to 49 bytes with one 64-bit value each in 64-byte entries; or a fat ZAP (1 << 63 | 1), a
+header and pointer table in block 0 and leaf blocks of 24-byte chunks: entry chunks naming a chain of array chunks
+for the name and another for the value (big-endian integers). Every leaf's entries are listed: no hashing is needed
+to list them all.
+
+Bounds, since every number here is the image's: at most MAX_LEVELS indirect levels, MAX_ZAP_ENTRIES names a ZAP, a
+chunk chain at most as long as its leaf has chunks, and blocks only within an object's maxblkid.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+from . import blkptr
+
+DNODE_SLOT = 512
+MAX_LEVELS = 8
+MAX_ZAP_ENTRIES = 1_000_000
+ZBT_LEAF, ZBT_HEADER, ZBT_MICRO = 1 << 63, (1 << 63) + 1, (1 << 63) + 3
+ZAP_MAGIC, LEAF_MAGIC = 0x2F52AB2AB, 0x2AB1EAF
+CHUNK, CHUNK_ENTRY, CHUNK_ARRAY, CHUNK_FREE = 24, 252, 251, 253
+
+
+class DmuError(ValueError):
+    pass
+
+
+@dataclass
+class Dnode:
+    type: int
+    indblkshift: int
+    nlevels: int
+    blkptrs: list
+    datablksz: int
+    maxblkid: int
+    bonustype: int
+    bonus: bytes
+    raw: bytes
+
+
+def parse_dnode(raw: bytes, order: str = "little") -> Dnode:
+    if len(raw) < DNODE_SLOT:
+        raise DmuError("a dnode is 512 bytes")
+    e = "<" if order == "little" else ">"
+    (kind, indshift, nlevels, nblkptr, bonustype, _ck, _comp, _flags, datasec, bonuslen, extra) = struct.unpack_from(
+        e + "8BHHB", raw, 0)
+    maxblkid, = struct.unpack_from(e + "Q", raw, 16)
+    if not 1 <= nblkptr <= 3 or nlevels > MAX_LEVELS:
+        if kind == 0:
+            return Dnode(0, 0, 0, [], 0, 0, 0, b"", raw)
+        raise DmuError(f"a dnode with {nblkptr} block pointers and {nlevels} levels")
+    size = DNODE_SLOT * (1 + extra)
+    bps = [blkptr.parse(raw[64 + 128 * i:192 + 128 * i], order) for i in range(nblkptr)]
+    bonus_at = 64 + 128 * nblkptr
+    bonus = raw[bonus_at:min(bonus_at + bonuslen, size, len(raw))]
+    return Dnode(kind, indshift, nlevels, bps, datasec * 512, maxblkid, bonustype, bonus, raw[:size])
+
+
+class ObjectSet:
+    """An object set from its root block pointer: its meta-dnode and the objects it holds."""
+
+    def __init__(self, read_at, bp: blkptr.BlockPointer, problems: list | None = None):
+        self.read_at, self.problems = read_at, problems if problems is not None else []
+        block = blkptr.read(read_at, bp, self.problems)
+        self.order = "little" if bp.little else "big"
+        self.meta = parse_dnode(block[:DNODE_SLOT], self.order)
+        self.os_type, = struct.unpack_from("<Q" if bp.little else ">Q", block, 512 + 192)
+        self._cache: dict = {}
+
+    def block(self, dnode: Dnode, blkid: int) -> bytes:
+        """Level-0 block `blkid` of an object: its logical bytes (zeros for a hole)."""
+        if blkid > dnode.maxblkid:
+            raise DmuError(f"block {blkid} past the object's last ({dnode.maxblkid})")
+        per = (1 << dnode.indblkshift) // 128 if dnode.indblkshift else 1
+        top = dnode.nlevels - 1
+        index = blkid >> (top * (per.bit_length() - 1)) if top else blkid
+        if index >= len(dnode.blkptrs):
+            return bytes(dnode.datablksz)
+        bp = dnode.blkptrs[index]
+        for level in range(top, 0, -1):
+            if bp.hole:
+                return bytes(dnode.datablksz)
+            key = bytes(bp.raw)
+            ind = self._cache.get(key)
+            if ind is None:
+                ind = blkptr.read(self.read_at, bp, self.problems)
+                if len(self._cache) > 256:
+                    self._cache.clear()
+                self._cache[key] = ind
+            shift = (level - 1) * (per.bit_length() - 1)
+            slot = (blkid >> shift) & (per - 1)
+            bp = blkptr.parse(ind[slot * 128:slot * 128 + 128], self.order)
+        if bp.hole:
+            return bytes(dnode.datablksz)
+        return blkptr.read(self.read_at, bp, self.problems)
+
+    def dnode(self, number: int) -> Dnode:
+        size = self.meta.datablksz or 16384
+        at = number * DNODE_SLOT
+        data = self.block(self.meta, at // size)
+        return parse_dnode(data[at % size:at % size + DNODE_SLOT * 8], self.order)
+
+    def data(self, dnode: Dnode, limit: int) -> bytes:
+        """An object's first `limit` bytes, from its level-0 blocks."""
+        out = bytearray()
+        blkid = 0
+        while len(out) < limit and blkid <= dnode.maxblkid:
+            out += self.block(dnode, blkid)
+            blkid += 1
+        return bytes(out[:limit])
+
+    def zap(self, dnode: Dnode) -> dict:
+        """A ZAP object's names and values: an int, or a list of ints, or bytes for a byte array."""
+        first = self.block(dnode, 0)
+        kind = int.from_bytes(first[:8], "little" if self.order == "little" else "big")
+        if kind == ZBT_MICRO:
+            return _micro(first, self.order)
+        if kind != ZBT_HEADER:
+            raise DmuError(f"not a ZAP (block type {kind:#x})")
+        e = "<" if self.order == "little" else ">"
+        magic, = struct.unpack_from(e + "Q", first, 8)
+        if magic != ZAP_MAGIC:
+            raise DmuError("a fat ZAP's magic does not hold")
+        out: dict = {}
+        for blkid in range(1, dnode.maxblkid + 1):
+            leaf = self.block(dnode, blkid)
+            if int.from_bytes(leaf[:8], self.order) != ZBT_LEAF:
+                continue
+            _leaf(leaf, self.order, out)
+            if len(out) > MAX_ZAP_ENTRIES:
+                raise DmuError(f"more than {MAX_ZAP_ENTRIES} names in a ZAP")
+        return out
+
+
+def _micro(block: bytes, order: str) -> dict:
+    e = "<" if order == "little" else ">"
+    out = {}
+    for at in range(64, len(block) - 63, 64):
+        value, cd = struct.unpack_from(e + "QI", block, at)
+        name = block[at + 14:at + 64].split(b"\0", 1)[0]
+        if name:
+            out[name.decode("utf-8", "surrogateescape")] = value
+    return out
+
+
+def _leaf(block: bytes, order: str, out: dict) -> None:
+    e = "<" if order == "little" else ">"
+    magic, = struct.unpack_from(e + "I", block, 24)
+    if magic != LEAF_MAGIC:
+        raise DmuError("a ZAP leaf's magic does not hold")
+    shift = len(block).bit_length() - 1
+    hash_entries = 1 << (shift - 5)
+    chunks_at = 48 + 2 * hash_entries
+    nchunks = (len(block) - chunks_at) // CHUNK
+
+    def chunk(i: int) -> bytes:
+        if not 0 <= i < nchunks:
+            raise DmuError(f"a ZAP chunk {i} outside its leaf")
+        return block[chunks_at + i * CHUNK:chunks_at + (i + 1) * CHUNK]
+
+    def array(first: int, length: int) -> bytes:
+        data, i, steps = bytearray(), first, 0
+        while len(data) < length:
+            c = chunk(i)
+            if c[0] != CHUNK_ARRAY:
+                raise DmuError("a ZAP array chain reaches a chunk that is not an array")
+            data += c[1:22]
+            i, = struct.unpack_from(e + "H", c, 22)
+            steps += 1
+            if steps > nchunks:
+                raise DmuError("a ZAP array chain loops")
+        return bytes(data[:length])
+
+    for i in range(nchunks):
+        c = chunk(i)
+        if c[0] != CHUNK_ENTRY:
+            continue
+        intlen = c[1]
+        name_chunk, name_len, value_chunk, value_count = struct.unpack_from(e + "HHHH", c, 4)
+        name = array(name_chunk, name_len).rstrip(b"\0").decode("utf-8", "surrogateescape")
+        if intlen not in (1, 2, 4, 8):
+            raise DmuError(f"a ZAP value of {intlen}-byte integers")
+        raw = array(value_chunk, intlen * value_count)
+        if intlen == 1:
+            out[name] = raw
+        else:
+            values = [int.from_bytes(raw[k:k + intlen], "big") for k in range(0, len(raw), intlen)]
+            out[name] = values[0] if len(values) == 1 else values

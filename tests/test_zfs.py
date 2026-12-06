@@ -206,3 +206,87 @@ def test_fletcher4_and_a_checksum_not_computed_here_is_said():
     problems = []
     assert blkptr.read(lambda o, n: bytes(n), bp, problems) == bytes(512)
     assert problems == ["a block's skein checksum is not computed here: read unverified"]
+
+
+def _mos(data):
+    from cdexp.zfs import blkptr, dmu
+
+    read_at, size = _vdev(data)
+    ub = label.read(read_at, size).active
+    return dmu.ObjectSet(read_at, blkptr.parse(ub.rootbp, ub.byteorder))
+
+
+def test_the_mos_object_directory_config_and_features(pool):
+    """The MOS's object directory (object 1, a fat ZAP) has the entries zdb counts; its config object is the pool's
+    packed configuration, which says what the labels say; and features_for_read gives each feature zdb -C lists as
+    one the pool uses (a count above zero)."""
+    import struct
+
+    from cdexp.zfs import nvlist
+
+    name, data = pool
+    mos = _mos(data)
+    assert mos.os_type == 1
+    directory = mos.zap(mos.dnode(1))
+    zdb = (FIXTURES / f"{name}.zdb-objects").read_text()
+    counted = int(re.search(r"object directory\n(?:.*\n){1,12}?\s+ZAP entries: (\d+)", zdb).group(1))
+    assert len(directory) == counted and {"root_dataset", "config", "features_for_read"} <= set(directory)
+    config = mos.dnode(directory["config"])
+    packed = nvlist.unpack(mos.data(config, struct.unpack_from("<Q", config.bonus)[0]))
+    labels = label.read(*_vdev(data)).config
+    assert (packed["name"], packed["pool_guid"]) == (labels["name"], labels["pool_guid"])
+    features = mos.zap(mos.dnode(directory["features_for_read"]))
+    listed = re.findall(r"^\s+(\S+:\S+)$", (FIXTURES / f"{name}.zdb-config").read_text().split("features_for_read:")[1],
+                        re.M)
+    assert listed and all(features.get(f, 0) > 0 for f in listed), (listed, features)
+
+
+def test_a_crafted_zap_leaf_is_refused_not_followed():
+    """A ZAP leaf whose entry's name chain loops back on itself for longer than the leaf has chunks, or points
+    outside the leaf, is DmuError (a short loop only repeats bytes up to the stated length, and stops)."""
+    import struct
+
+    from cdexp.zfs import dmu
+
+    size = 16384
+    leaf = bytearray(size)
+    struct.pack_into("<QQQI", leaf, 0, dmu.ZBT_LEAF, 0, 0, dmu.LEAF_MAGIC)
+    chunks_at = 48 + 2 * (1 << 9)
+    entry, array = chunks_at, chunks_at + dmu.CHUNK
+    leaf[entry] = dmu.CHUNK_ENTRY
+    leaf[entry + 1] = 8
+    struct.pack_into("<HHHH", leaf, entry + 4, 1, 60000, 1, 1)             # name: 60000 bytes from chunk 1
+    leaf[array] = dmu.CHUNK_ARRAY
+    struct.pack_into("<H", leaf, array + 22, 1)                            # its next chunk: itself
+    with pytest.raises(dmu.DmuError, match="loops"):
+        dmu._leaf(bytes(leaf), "little", {})
+    struct.pack_into("<H", leaf, array + 22, 60000)                        # its next chunk: past the leaf
+    with pytest.raises(dmu.DmuError, match="outside its leaf"):
+        dmu._leaf(bytes(leaf), "little", {})
+
+
+def test_blocks_are_found_through_several_indirect_levels(monkeypatch):
+    """An object of three levels whose indirect blocks hold two pointers each (indblkshift 8): every level-0 block
+    id reaches its own leaf. The fixtures' objects have one indirect level at most, so this is built here."""
+    import struct
+
+    from cdexp.zfs import blkptr, dmu
+
+    def bp(tag: int) -> bytes:                  # a pointer whose first DVA's offset names it (a 512-byte block)
+        raw = bytearray(128)
+        struct.pack_into("<QQ", raw, 0, 1, tag)                 # asize 1 sector, offset `tag` sectors
+        struct.pack_into("<Q", raw, 48, (1 << 63) | (2 << 32))  # little-endian, no compression, lsize/psize 512
+        return bytes(raw)
+
+    blocks = {}
+    for top in range(2):                        # level 2 (in the dnode): 2 pointers; each to a level-1 block of 2
+        level1 = 100 + top
+        blocks[level1] = b"".join(bp(1000 + top * 2 + k) for k in range(2)) + bytes(256)
+        for k in range(2):
+            blocks[1000 + top * 2 + k] = b"".join(bp(5000 + (top * 2 + k) * 2 + j) for j in range(2)) + bytes(256)
+    monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None: blocks.get(
+        p.dvas[0].offset >> 9, f"leaf {(p.dvas[0].offset >> 9) - 5000}".encode().ljust(512, b"\0")))
+    os = dmu.ObjectSet.__new__(dmu.ObjectSet)
+    os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
+    node = dmu.Dnode(19, 8, 3, [blkptr.parse(bp(100)), blkptr.parse(bp(101))], 512, 7, 0, b"", b"")
+    assert [os.block(node, i).rstrip(b"\0") for i in range(8)] == [f"leaf {i}".encode() for i in range(8)]
