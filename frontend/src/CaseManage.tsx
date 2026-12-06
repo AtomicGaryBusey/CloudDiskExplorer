@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -185,9 +186,10 @@ function ClosedCaseDialog({ onClose, notify }: { onClose: () => void; notify: No
 function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) => void }) {
   const [list, setList] = useState<FolderList | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback((where?: string) => {
+  const [hidden, setHidden] = useState(false);
+  const load = useCallback((where?: string, withHidden?: boolean) => {
     setError(null);
-    api.folders(where).then(setList, (e) => setError(message(e)));
+    api.folders(where, withHidden).then(setList, (e) => setError(message(e)));
   }, []);
   useEffect(() => {
     load(path || undefined);
@@ -197,7 +199,7 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
   if (error && !list) return <MessageBar intent="warning"><MessageBarBody>{error}</MessageBarBody></MessageBar>;
   if (!list) return <Spinner size="tiny" label="Listing folders…" />;
   const go = (where: string) => {
-    load(where);
+    load(where, hidden);
     onPick(where);
   };
   const sep = list.path.includes("\\") ? "\\" : "/";
@@ -214,6 +216,14 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
               {root}
             </Button>
           ))}
+        <Checkbox
+          checked={hidden}
+          label="Show hidden folders"
+          onChange={(_, d) => {
+            setHidden(!!d.checked);
+            load(list.path, !!d.checked);
+          }}
+        />
       </div>
       {error && <MessageBar intent="warning"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
       <ul className="folder-picker-list">

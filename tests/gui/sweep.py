@@ -1385,6 +1385,17 @@ class Sweep:
         page.wait_for_timeout(700)
         chosen = page.get_by_label("Case folder").input_value()
         self.record("case", "a folder chosen in the list fills the field", Path(chosen) == (parent / "picked").resolve(), chosen)
+        (parent / ".dotted").mkdir(exist_ok=True)
+        dialog.get_by_role("button", name="Up").click()        # the list stays open after a pick
+        page.wait_for_timeout(500)
+        before = dialog.get_by_role("button", name=".dotted").count()
+        dialog.get_by_label("Show hidden folders").check()
+        page.wait_for_timeout(600)
+        self.shot(page, "case-folders-hidden")
+        self.record("case", "Show hidden folders lists a folder whose name begins with a dot",
+                    before == 0 and dialog.get_by_role("button", name=".dotted").count() == 1)
+        dialog.get_by_role("button", name="Hide").click()
+        page.get_by_label("Case folder").fill(chosen)
         page.get_by_label("Case name").fill("gui-case")
         self.shot(page, "case-open-dialog")
         dialog.get_by_role("button", name="Open case").click()

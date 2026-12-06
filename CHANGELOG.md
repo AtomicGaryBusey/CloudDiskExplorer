@@ -23,6 +23,7 @@
 - The Open case dialog lists the last ten case folders the GUI opened; a click fills the field, × takes one off the
   list. Paths only, in `gui/recent-cases.json` (API `GET`/`DELETE /api/case/recent`, feature `case-recent`). The
   owner's choice, 2026-12-06.
+- The Open case dialog's folder list has **Show hidden folders** (API `hidden=1`, feature `folders-hidden`).
 
 ### text-logs reads mIRC's logs (2026-12-06)
 - `text-logs` reads mIRC's chat logs (kind `mirc`): the date from each session's start line, the time of day from

@@ -719,7 +719,8 @@ What it does is what `cdexp case` does in a terminal, to the same case: one open
 and the other way round.
 
 - **No case open** → **Open or start a case…**: the case folder (type its full path, or **Browse…** for the
-  folders of this computer, one level at a time: names of folders only, never files), a case name or number (the
+  folders of this computer, one level at a time: names of folders only, never files; **Show hidden folders** lists
+  those whose names begin with a dot too), a case name or number (the
   folder's name if left empty) and the authority the examination is under (it can be set later). Under the folder,
   **Recently opened cases** lists the last ten case folders this GUI opened, newest first: a click fills the field,
   and × takes one off the list (the folder and its record are not touched). Only the folders' paths are kept, in

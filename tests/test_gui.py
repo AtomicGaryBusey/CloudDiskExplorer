@@ -933,6 +933,11 @@ def test_the_folder_list_names_folders_only(server, env):
     assert server.json("GET", "/api/folders?path=" + quote(str(top / "none")), expect=404)["code"] == "no_folder"
     assert server.json("GET", "/api/folders?path=" + quote(str(top / "notes.txt")), expect=400)["code"] == "bad_case"
     assert server.json("GET", "/api/folders?path=rel", expect=400)["code"] == "bad_case"
+    # hidden=1: names that begin with a dot too (feature folders-hidden); still folders only
+    shown = server.json("GET", "/api/folders?hidden=1&path=" + quote(str(top)))
+    assert shown["folders"] == [".hidden", "A-case", "b-case"]
+    assert server.json("GET", "/api/folders?hidden=yes&path=" + quote(str(top)), expect=400)["code"] == "bad_request"
+    assert "folders-hidden" in server.json("GET", "/api/info")["features"]
     server.json("POST", "/api/case/open", {"dir": str(top / "b-case")}, expect=201)
     try:
         assert server.json("GET", "/api/folders?path=" + quote(str(top / "b-case")))["has_record"] is True

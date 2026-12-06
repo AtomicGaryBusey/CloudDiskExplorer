@@ -592,8 +592,10 @@ export const api = {
   caseReport: async (format: "md" | "json", dir?: string) =>
     (await call<{ format: string; verifies: boolean; body: string; name: string }>(
       "GET", `/api/case/report?format=${format}` + (dir ? `&dir=${encodeURIComponent(dir)}` : ""))).data,
-  folders: async (path?: string) =>
-    (await call<FolderList>("GET", "/api/folders" + (path ? `?path=${encodeURIComponent(path)}` : ""))).data,
+  folders: async (path?: string, hidden = false) => {
+    const query = [path ? `path=${encodeURIComponent(path)}` : "", hidden ? "hidden=1" : ""].filter(Boolean).join("&");
+    return (await call<FolderList>("GET", "/api/folders" + (query ? `?${query}` : ""))).data;
+  },
   caseNotes: async () => (await call<CaseNoteLine[]>("GET", "/api/case/notes")).data,
   caseNote: async (text: string) => (await call<CaseNoteLine>("POST", "/api/case/note", { text })).data,
   bookmark: async (disk: string, volume: string, entry: Entry, note: string, hash: boolean) =>

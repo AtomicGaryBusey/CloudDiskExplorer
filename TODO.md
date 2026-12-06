@@ -1569,7 +1569,8 @@ Left from it, none asked for by the owner in these words (the owner wants cases 
   removable, paths only, in gui/recent-cases.json);
 - the other masked fields (unlock passwords, storage keys) are still password fields: a manager may offer to save
   those. Change them the same way only if the owner says they pester;
-- the folder list hides names that begin with a dot and cannot make a new folder itself (typing a new path does);
+- the folder list hides names that begin with a dot (done 2026-12-06: Show hidden folders) and cannot make a new
+  folder itself (typing a new path does);
 - the GUI sweep's case and Add disk checks have run on macOS only; on Windows they run in a whole `tools/ci.py`.
 
 - What Firefox and the Safari app do with a download that fails part-way: not checked. Chromium and WebKit report it
