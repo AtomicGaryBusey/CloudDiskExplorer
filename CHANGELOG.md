@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### exFAT: the writer's real offset beside the recorded one (2026-12-06)
+- API entries (`ls`, `stat`, `find`) on an exFAT volume macOS wrote on give `writer_utc_offsets` where macOS's
+  inverted sign is identified, with its basis (feature `writer-utc-offsets`). Asked for in the MCP server's eval round
+  r1205.
+
 ### udf-history: every version's time (2026-12-06)
 - `version_times` lists each File Entry found for an entry (its offset, size and modified time), the row's own
   marked. Asked for in the MCP server's eval round r1205.

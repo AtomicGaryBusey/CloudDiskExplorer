@@ -209,6 +209,12 @@ def test_macos_inverted_offsets():
     assert z.pair(ns, False, None, 0, mac="entry")["basis"] == "recorded"     # UTC+00:00 is its own inverse
     assert z.mac_written("/._after.txt") and z.mac_written("/.Spotlight-V100/Store-V2/x")
     assert z.mac_written("/a/.DS_Store") and not z.mac_written("/after.txt") and not z.mac_written("/a._b")
+    # writer_offsets: the real sign where macOS's is identified, by the entry or by the volume's mirror (round r1205)
+    traces = z.MacTraces({240})
+    assert z.writer_offsets({"path": "/VM.vmdk"}, [240, -240, None], traces) == {
+        "btime": {"offset": -240, "basis": "inferred from the volume: macOS wrote on it and other entries recorded "
+                                           "this offset's mirror"}}
+    assert z.writer_offsets({"path": "/plain.txt"}, [420, 420, 0], z.MacTraces()) is None     # macOS only on the volume
 
 
 def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, capsys):
@@ -221,6 +227,14 @@ def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, cap
     rows = {r["name"]: r for r in server.json("GET", vol_url("m", "0", "ls", path="/"))}
     assert rows["._after.txt"]["times"]["mtime"]["local"] == "2026-10-21T12:38:57.4800000-07:00"
     assert "inverts" in rows["after.txt"]["times"]["mtime"]["note"]
+    # the writer's real offset beside the recorded one, where macOS's sign is identified (round r1205: find rows)
+    assert rows["._after.txt"]["utc_offsets"]["mtime"] == 420
+    assert rows["._after.txt"]["writer_utc_offsets"]["mtime"] == {
+        "offset": -420, "basis": "macOS wrote this entry and inverts the sign"}
+    assert "writer_utc_offsets" not in rows["after.txt"]           # only a note: macOS may not have written it
+    found = server.json("GET", vol_url("m", "0", "find", pattern="._after*"))
+    found = found["results"] if isinstance(found, dict) else found
+    assert next(r for r in found if r["name"] == "._after.txt")["writer_utc_offsets"]["mtime"]["offset"] == -420
     cli.main(["stat", str(image), "/._after.txt"])
     lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
     assert lines["modified"].startswith(f"{MAC_UTC}  local 2026-10-21T12:38:57.4800000-07:00  (recorded by macOS")

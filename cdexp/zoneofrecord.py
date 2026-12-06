@@ -376,6 +376,33 @@ def mac_traces(index):
     return known
 
 
+def _mac_kind(path: str, recorded: int, mac_volume) -> str | None:
+    """How an exFAT time's recorded offset stands with macOS: "entry" (macOS evidently wrote the entry), "mirrored"
+    (macOS wrote on the volume and other entries recorded the mirror offset: inferred), "volume" (macOS wrote on the
+    volume, nothing more), or None."""
+    mirrored = getattr(mac_volume, "mirrored", frozenset())
+    # -P where macOS's +P is mirrored: the other writer's offset, recorded as it was
+    return "entry" if mac_written(path) else "mirrored" if recorded in mirrored else \
+        None if -recorded in mirrored else "volume" if mac_volume else None
+
+
+def writer_offsets(row, offsets: list, mac_volume) -> dict | None:
+    """The writer's real offsets (minutes east) beside an exFAT entry's recorded `offsets`, where macOS's inverted
+    sign is identified: {"btime"|"mtime"|"atime": {"offset", "basis"}}, or None (the MCP server's eval round r1205:
+    find rows gave the offsets only as recorded)."""
+    found = {}
+    for key, recorded in zip(("btime", "mtime", "atime"), offsets or ()):
+        if not recorded:
+            continue
+        kind = _mac_kind(row["path"], recorded, mac_volume)
+        if kind == "entry":
+            found[key] = {"offset": -recorded, "basis": "macOS wrote this entry and inverts the sign"}
+        elif kind == "mirrored":
+            found[key] = {"offset": -recorded, "basis": "inferred from the volume: macOS wrote on it and other "
+                                                        "entries recorded this offset's mirror"}
+    return found or None
+
+
 def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False) -> dict:
     """Both clocks for each of an index row's times. `mac_volume`: macOS wrote entries on this (exFAT) volume."""
     offsets = {}
@@ -396,12 +423,7 @@ def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False)
             continue
         recorded = offsets.get(key) if fs_type == "exfat" else None
         wall = fs_type in WALL_CLOCK or (fs_type == "exfat" and key in offsets and recorded is None)
-        mac = None
-        if fs_type == "exfat" and recorded is not None:
-            mirrored = getattr(mac_volume, "mirrored", frozenset())
-            # -P where macOS's +P is mirrored: the other writer's offset, recorded as it was
-            mac = "entry" if mac_written(row["path"]) else "mirrored" if recorded in mirrored else \
-                None if -recorded in mirrored else "volume" if mac_volume else None
+        mac = _mac_kind(row["path"], recorded, mac_volume) if fs_type == "exfat" and recorded is not None else None
         out[key] = pair(int(value), wall, zone, recorded, mac)
     _flag_before_created(row, fs_type, offsets, out)
     return out

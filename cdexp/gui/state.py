@@ -274,6 +274,12 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         offsets = indexed_offsets(row)   # none for the root, which has no directory entry to record them
         if offsets is not None:
             found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), offsets))
+            if mac_volume:
+                from .. import zoneofrecord
+
+                writer = zoneofrecord.writer_offsets(row, offsets, mac_volume)
+                if writer:
+                    found["writer_utc_offsets"] = writer
     if fs_type == "fat":   # FAT records local times with no zone: the times above are that wall clock, not UTC
         found["local_times"] = True
     from ..index import RECOVERY_NOTE_FS

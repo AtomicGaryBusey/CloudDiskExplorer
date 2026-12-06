@@ -595,7 +595,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   files up to N bytes) (done 2026-12-03: --hash-max-size BYTES). 2. inner disks inherit their parents' order in diff's sides_order (answered 2026-12-03: it is already
   given, as images_older with its note, in every run's result; older stays null by design, since an inner disk's
   contents can be older than its image, and likely_older adds the contents' evidence: nothing to build). 3. exFAT offsets macOS
-  wrote: the offset with its real sign beside utc_offsets in find rows. 4. doc-meta's 8 MiB text cap: an option to
+  wrote: the offset with its real sign beside utc_offsets in find rows (done 2026-12-06: writer_utc_offsets). 4. doc-meta's 8 MiB text cap: an option to
   raise it (a 35 MB document had no preview) (done 2026-12-03: the parts read as a stream, so a preview comes from the start; no option needed). 5. fat-orphans: the orphan directory's own "." times, a per-directory
   entry count (both done 2026-12-05), a warning when a zeroed root and an overwritten FAT make recovery unlikely. 6. owner on unread UDF
   sectors: the descriptor tags near them (done 2026-12-05: nearest descriptors within 16 sectors each way). 7. EWF media type 0x11 still unhelpful after 584dea08 (done 2026-12-03: media flags decoded; rm#2 reads "a physical
