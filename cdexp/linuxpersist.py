@@ -23,7 +23,7 @@
 - PAM (/etc/pam.d/*): each line that runs a program (pam_exec, pam_script), loads a module by its full path (not
   one of the system's own folders), or lets every authentication through (pam_permit in an auth stack).
 
-PAM's other lines, udev rules, kernel modules and setuid files are other places and are not read here: a note says
+PAM's other lines, udev rules and kernel modules are other places and are not read here: a note says
 so. Every row carries its file's created and modified times, which is
 where to look first: a start entry written at the time of an intrusion. Every file is evidence: sizes are capped,
 every list is bounded, and a line in no known form is left out.
@@ -33,7 +33,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
+import stat
 
 from . import files
 
@@ -56,7 +58,7 @@ CRON_ENV_USUAL = ("PATH", "MAILTO", "MAILFROM", "HOME", "LOGNAME", "CRON_TZ", "T
                   "START_HOURS_RANGE", "CONTENT_TYPE", "CONTENT_TRANSFER_ENCODING")
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
-NOT_READ = ("not read here: udev rules, kernel modules (/etc/modules), setuid files, systemd generators and timers' "
+NOT_READ = ("not read here: udev rules, kernel modules (/etc/modules), systemd generators and timers' "
             "own schedules, and anything a package's own scripts start; of PAM, only the lines that run a program, "
             "load a module by its full path or let every authentication through; of shell start files, the lines "
             "below are those that start something unusual for one: read the file for the rest")
@@ -695,6 +697,48 @@ def _homes(reader: Reader) -> list[tuple[str, str]]:
     return list(homes.items())
 
 
+# Where a distribution keeps its own setuid and setgid programs (passwd, sudo, su, mount, ping, ...)
+SYSTEM_PROGRAM_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/lib/", "/usr/lib64/", "/usr/libexec/",
+                       "/lib/", "/lib64/", "/usr/local/bin/", "/usr/local/sbin/", "/snap/")
+MAX_SETUID = 5000         # setuid and setgid files listed, at most
+
+
+def _setuid(reader: Reader) -> None:
+    """Every live setuid or setgid file the index has (its POSIX mode: index.UNIX_READER 2, the owner's decision of
+    2026-12-06), each said, whatever its folder: a program the system runs with its owner's rights is a known way to
+    keep root. Those outside the folders distributions keep theirs in are flagged, not the only ones listed (a name
+    and a folder are the writer's to choose)."""
+    from . import linuxusers
+
+    names = {}
+    text = reader.text(reader.live("/etc/passwd"))
+    for user in linuxusers.parse_passwd(text, []) if text else ():
+        if user.get("uid") is not None:
+            names.setdefault(user["uid"], user["name"])
+    rows = list(reader.index.db.execute(
+        "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND attributes IS NOT NULL "
+        "AND (attributes & 3072) != 0 ORDER BY path LIMIT ?", (MAX_SETUID + 1,)))
+    if len(rows) > MAX_SETUID:
+        reader.notes.append(f"more than {MAX_SETUID} setuid or setgid files: the first {MAX_SETUID} by path are listed")
+    for row in rows[:MAX_SETUID]:
+        mode = row["attributes"]
+        if not isinstance(mode, int):
+            continue
+        try:
+            ids = json.loads(row["ntfs"] or "{}")
+        except ValueError:
+            ids = {}
+        uid = ids.get("uid") if isinstance(ids, dict) else None
+        owner = (names.get(uid) or str(uid)) if isinstance(uid, int) else None
+        bits = " and ".join(b for b, on in (("setuid", mode & 0o4000), ("setgid", mode & 0o2000)) if on)
+        unusual = not row["path"].startswith(SYSTEM_PROGRAM_DIRS)
+        note = f"mode {stat.filemode(mode)} ({mode & 0o7777:04o})" + (
+            f"; runs as its owner{f' ({owner})' if owner else ''}" if mode & 0o4000 else "") + (
+            "; outside the folders a distribution keeps its own in: seldom, and a known way to keep root"
+            if unusual else "")
+        reader.add(row, f"{bits} file", user=owner, label=row["name"], program=row["path"], note=note)
+
+
 def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str], bool]:
     """(rows, notes, whether a Linux root is here) for `persistence`."""
     reader = Reader(volume, disk, index)
@@ -747,6 +791,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     part("ld.so.preload", lambda: _preload(reader))
     part("shell start files", lambda: _shell(reader))
     part("PAM", lambda: _pam(reader))
+    part("setuid and setgid files", lambda: _setuid(reader))
     for home, user in _homes(reader):
         part(f"{home} shell start files", lambda home=home, user=user: [
             _shell_file(reader, reader.live(f"{home}/{name}"), "user", user) for name in SHELL_USER])

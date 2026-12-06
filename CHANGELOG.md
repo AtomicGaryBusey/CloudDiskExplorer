@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence lists setuid and setgid files on Linux (2026-12-06)
+- Every live setuid or setgid file, with its mode and the owner it runs as; one outside the system program folders
+  is flagged. On the OSDFCon 2019 web server: 38, all in the system folders.
+
 ### ext and XFS modes and owners in the index; find --mode (2026-12-06)
 - The index keeps an ext or XFS entry's POSIX mode (as the other Unix file systems' already was) and its owner and
   group ids; ext and XFS indexes are built again once. `find --mode BITS` (setuid, setgid, sticky, world-writable,

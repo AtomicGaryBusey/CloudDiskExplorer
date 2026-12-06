@@ -75,3 +75,23 @@ def test_the_api_gives_the_owner_and_the_mode(server, ext4):
     rows = {r["name"]: r for r in server.json("GET", vol_url("lx", "0", "ls", path="/var/log"))}
     assert rows["plain.txt"]["unix_owner"] == {"uid": 501, "gid": 0}
     assert rows["plain.txt"]["attributes"][0].startswith("mode -rw-r-----")
+
+
+def test_persistence_lists_setuid_files_and_flags_one_outside_the_system_folders(env, ext4, capsys):
+    """Every live setuid or setgid file is a persistence row, wherever it is; one outside the folders a distribution
+    keeps its own in is flagged (the fixture's /home/alice/notes.txt, mode 4750, owner alice). A file in those folders
+    is listed without the flag: on the OSDFCon 2019 web server, 38 of them, none flagged."""
+    from cdexp import linuxpersist
+
+    rows = [r for r in _rows(ext4, capsys) if r["kind"].endswith(" file") and "set" in r["kind"]]
+    (notes,) = rows
+    assert notes["kind"] == "setuid file" and notes["user"] == "alice" and notes["program"] == "/home/alice/notes.txt"
+    assert notes["note"].startswith("mode -rwsr-x--- (4750); runs as its owner (alice); outside the folders")
+    assert "/usr/bin/" in linuxpersist.SYSTEM_PROGRAM_DIRS
+
+
+def _rows(image, capsys):
+    import json as _json
+    cli.main(["persistence", "--format", "json", str(image)])
+    return [r for r in (_json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip())
+            if isinstance(r, dict) and "kind" in r]

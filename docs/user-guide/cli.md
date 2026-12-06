@@ -2622,6 +2622,12 @@ may log in without a password, in the same columns:
 - **PAM line**: a line of `/etc/pam.d/*` that runs a program (`pam_exec`, `pam_script`), loads a module by its full
   path from outside the system's module folders, or puts `pam_permit` in an `auth` stack (the step passes whatever is
   typed).
+- **setuid file**, **setgid file**: every live file whose mode has the setuid or setgid bit (the index keeps ext's
+  and XFS's modes from 2026-12-06, as the other Unix file systems'), with its mode, and for setuid the owner it runs
+  as (`user`, named from `/etc/passwd`). All are listed, wherever they are: one outside the folders a distribution
+  keeps its own in (`/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/lib*`, `/usr/libexec`, `/lib*`, `/usr/local/bin`,
+  `/usr/local/sbin`, `/snap`) is flagged in `note`, a known way to keep root; a name or folder alone is no proof
+  either way.
 
 Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
 authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a
@@ -2629,9 +2635,10 @@ pattern would hide some real ones and miss others; the owner's decision, 2026-11
 shows a Wi-Fi or link key. Handle the output as you would the image.
 
 `created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
-intrusion. Udev rules, kernel modules and setuid files are not read here, nor PAM's and the shell start files'
-ordinary lines, which a note says. On the OSDFCon 2019 web server: 177 rows (86 upstart jobs, 45 init scripts, 18
-cron scripts, 16 shell start files, 6 cron jobs, 6 systemd units), no authorized key, no `ld.so.preload`, an empty
+intrusion. Udev rules and kernel modules are not read here, nor PAM's and the shell start files'
+ordinary lines, which a note says. On the OSDFCon 2019 web server: 215 rows (86 upstart jobs, 45 init scripts, 38 setuid or
+setgid files, all in the system folders, 18 cron scripts, 16 shell start files, 6 cron jobs, 6 systemd units), no
+authorized key, no `ld.so.preload`, an empty
 `rc.local`, no shell start line and no PAM line flagged (its stock Ubuntu start files and Debian PAM files have none
 of the patterns once the distributions' own lines are left out), and none written on the day of the attack.
 
