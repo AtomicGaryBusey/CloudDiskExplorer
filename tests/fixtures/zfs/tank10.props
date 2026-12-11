@@ -1,0 +1,84 @@
+NAME    PROPERTY                       VALUE                          SOURCE
+tank10  size                           240M                           -
+tank10  capacity                       0%                             -
+tank10  altroot                        -                              default
+tank10  health                         ONLINE                         -
+tank10  guid                           15675196427872374610           -
+tank10  version                        -                              default
+tank10  bootfs                         -                              default
+tank10  delegation                     on                             default
+tank10  autoreplace                    off                            default
+tank10  cachefile                      -                              default
+tank10  failmode                       wait                           default
+tank10  listsnapshots                  off                            default
+tank10  autoexpand                     off                            default
+tank10  dedupratio                     1.00x                          -
+tank10  free                           238M                           -
+tank10  allocated                      2.30M                          -
+tank10  readonly                       off                            -
+tank10  ashift                         12                             local
+tank10  comment                        -                              default
+tank10  expandsize                     -                              -
+tank10  freeing                        0                              -
+tank10  fragmentation                  4%                             -
+tank10  leaked                         0                              -
+tank10  multihost                      off                            default
+tank10  checkpoint                     -                              -
+tank10  load_guid                      15547359662593732950           -
+tank10  autotrim                       off                            default
+tank10  compatibility                  off                            default
+tank10  bcloneused                     0                              -
+tank10  bclonesaved                    0                              -
+tank10  bcloneratio                    1.00x                          -
+tank10  feature@async_destroy          enabled                        local
+tank10  feature@empty_bpobj            active                         local
+tank10  feature@lz4_compress           active                         local
+tank10  feature@multi_vdev_crash_dump  enabled                        local
+tank10  feature@spacemap_histogram     active                         local
+tank10  feature@enabled_txg            active                         local
+tank10  feature@hole_birth             active                         local
+tank10  feature@extensible_dataset     active                         local
+tank10  feature@embedded_data          active                         local
+tank10  feature@bookmarks              enabled                        local
+tank10  feature@filesystem_limits      enabled                        local
+tank10  feature@large_blocks           enabled                        local
+tank10  feature@large_dnode            enabled                        local
+tank10  feature@sha512                 enabled                        local
+tank10  feature@skein                  enabled                        local
+tank10  feature@edonr                  enabled                        local
+tank10  feature@userobj_accounting     active                         local
+tank10  feature@encryption             enabled                        local
+tank10  feature@project_quota          active                         local
+tank10  feature@device_removal         enabled                        local
+tank10  feature@obsolete_counts        enabled                        local
+tank10  feature@zpool_checkpoint       enabled                        local
+tank10  feature@spacemap_v2            active                         local
+tank10  feature@allocation_classes     enabled                        local
+tank10  feature@resilver_defer         enabled                        local
+tank10  feature@bookmark_v2            enabled                        local
+tank10  feature@redaction_bookmarks    enabled                        local
+tank10  feature@redacted_datasets      enabled                        local
+tank10  feature@bookmark_written       enabled                        local
+tank10  feature@log_spacemap           active                         local
+tank10  feature@livelist               enabled                        local
+tank10  feature@device_rebuild         enabled                        local
+tank10  feature@zstd_compress          enabled                        local
+tank10  feature@draid                  enabled                        local
+tank10  feature@zilsaxattr             active                         local
+tank10  feature@head_errlog            active                         local
+tank10  feature@blake3                 enabled                        local
+tank10  feature@block_cloning          enabled                        local
+tank10  feature@vdev_zaps_v2           active                         local
+NAME          USED  REFER  COMPRESS        RECSIZE  COPIES
+tank10       1.82M  1.04M  lz4                128K  1
+tank10/xdir   144K   144K  lz4                128K  1
+tank10/xsa    144K   144K  lz4                128K  1
+  pool: tank10
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank10      ONLINE       0     0     0
+	  sdc       ONLINE       0     0     0
+
+errors: No known data errors

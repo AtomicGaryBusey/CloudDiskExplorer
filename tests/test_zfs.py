@@ -701,6 +701,9 @@ def test_dot_names_and_long_symlinks_cannot_bend_a_path_or_take_memory():
     class Fake:
         problems: list = []
 
+        def xattrs(self, ino):
+            return []
+
         def walk(self):
             for name in ("..", ".", ""):
                 yield (name,), 9, zpl.DT_REG, zpl.Inode(9, mode=zpl.S_IFREG)
@@ -1234,3 +1237,101 @@ def test_history_records_are_bounded_and_a_ring_that_wraps_reads_in_order():
     got = [r["history command"] for r in history.records(mos, problems)]
     assert got == ["zpool create tank", "zfs create tank/a", "zfs destroy tank/a"]
     assert problems == ["2 history records were lost to the ring (overwritten by later ones)"]
+
+
+def test_extended_attributes_are_streams_from_both_places_zfs_keeps_them(zfs_image):
+    """tank10 (make-pools-2.sh xattr): with xattr=sa the small attributes are a packed name-value list in the file's
+    system attributes and the 40 KB one a file of its attribute directory; with xattr=dir all are files there. Each
+    file and folder lists its attributes as streams, every value read to the bytes the VM recorded (empty, binary,
+    large); a file without any lists none."""
+    import json
+
+    from cdexp import disk
+
+    want = json.loads((FIXTURES / "tank10.xattrs.json").read_text())
+    d = disk.open_source(str(zfs_image("tank10-sdc")))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        for key, attrs in want.items():
+            ds, path = key.split("/", 1)
+            fs = vols[ds].fs
+            entry = next(e for e in fs.entries() if e.path == "/" + path)
+            assert sorted(s.name for s in entry.streams) == sorted(attrs), key
+            assert {s.name: s.size for s in entry.streams} == {n: len(h) // 2 for n, h in attrs.items()}, key
+            for name, value in attrs.items():
+                assert fs.open_stream(entry, name).read().hex() == value, (key, name)
+            assert fs.problems == []
+        sa = vols["xsa"].fs
+        tagged = sa.fs.inode(next(e for e in sa.entries() if e.path == "/tagged.txt").ref)
+        where = {name: type(w).__name__ for name, _size, w in sa.fs.xattrs(tagged)}
+        assert where == {"trusted.note": "bytes", "user.binary": "bytes", "user.colour": "bytes", "user.empty": "bytes",
+                         "user.big": "int"}                     # the 40 KB one did not fit: a file of the directory
+        with pytest.raises(Exception, match="no extended attribute named 'user.none'"):
+            sa.open_stream(next(e for e in sa.entries() if e.path == "/tagged.txt"), "user.none")
+    finally:
+        d.close()
+
+
+def test_extended_attributes_that_clash_or_do_not_parse_are_said():
+    """Crafted: a name both in the system attributes and the attribute directory gives the system attribute's value
+    (as ZFS's lookup does) and is said; a packed list that does not parse, or a value that is not bytes, is said."""
+    import types
+
+    from cdexp.zfs import nvlist, zpl
+
+    fs, sa, struct = _sa_fs()
+
+    def packed(pairs) -> bytes:              # an XDR name-value list: byte arrays, or a uint64 for a wrong one
+        def string(text: str) -> bytes:
+            raw = text.encode()
+            return struct.pack(">i", len(raw)) + raw + bytes((4 - len(raw) % 4) % 4)
+        body = b""
+        for name, value in pairs.items():
+            if isinstance(value, bytes):
+                inner = string(name) + struct.pack(">ii", nvlist.BYTE_ARRAY, len(value)) + value \
+                    + bytes((4 - len(value) % 4) % 4)
+            else:
+                inner = string(name) + struct.pack(">ii", 8, 1) + struct.pack(">Q", value)      # a uint64
+            body += struct.pack(">ii", 8 + len(inner), 0) + inner
+        return bytes([1, 1, 0, 0]) + struct.pack(">iI", 0, 1) + body + struct.pack(">ii", 0, 0)
+    dirs = {9: [("user.a", 20, zpl.DT_REG), ("user.b", 21, zpl.DT_REG)]}
+    sizes = {20: 3, 21: 5}
+    fs.listdir = lambda obj: dirs[obj]
+    fs.inode = lambda obj: zpl.Inode(obj, size=sizes.get(obj, 0), parent=1)    # the directory's parent: object 1
+    ino = zpl.Inode(1, attrs={"ZPL_DXATTR": packed({"user.a": b"sa!"}), "ZPL_XATTR": struct.pack("<Q", 9)})
+    found = {name: (size, where) for name, size, where in fs.xattrs(ino)}
+    assert found == {"user.a": (3, b"sa!"), "user.b": (5, 21)}
+    assert any("'user.a' both in its system attributes and in its attribute directory" in p for p in fs.problems)
+    fs.problems.clear()
+    assert fs.xattrs(zpl.Inode(2, attrs={"ZPL_DXATTR": b"\x01\x01\x00\x00junk"})) == []
+    assert any("system-attribute extended attributes not read" in p for p in fs.problems)
+    fs.problems.clear()
+    assert fs.xattrs(zpl.Inode(3, attrs={"ZPL_DXATTR": packed({"user.n": 7})})) == []
+    assert any("'user.n' is not a byte array" in p for p in fs.problems)
+
+
+def test_an_attribute_directory_shared_or_foreign_is_not_read(monkeypatch):
+    """The commit review of 4137fe4e: every file of a crafted image could name one large attribute directory. ZFS
+    gives each object its own, its parent that object: one a second object names, or whose parent is another, is
+    said and not read; all objects' attribute-directory reads together are bounded."""
+    import types
+
+    from cdexp.zfs import zpl
+
+    fs, _sa, struct = _sa_fs()
+    parents = {9: 1, 10: 7}
+    fs.listdir = lambda obj: [(f"user.{k}", 100 + k, zpl.DT_REG) for k in range(3)]
+    fs.inode = lambda obj: zpl.Inode(obj, size=4, parent=parents.get(obj, 0))
+    owner = zpl.Inode(1, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
+    assert len(fs.xattrs(owner)) == 3 and fs.xattrs(owner) and fs.problems == []      # its own, read again by it
+    other = zpl.Inode(2, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
+    assert fs.xattrs(other) == [] and any("is also object 1's: not read again" in p for p in fs.problems)
+    stranger = zpl.Inode(3, attrs={"ZPL_XATTR": struct.pack("<Q", 10)})
+    assert fs.xattrs(stranger) == [] and any("names another parent" in p for p in fs.problems)
+    monkeypatch.setattr(zpl, "MAX_XATTR_READS", 4)
+    fs.problems.clear()
+    fs.__dict__.pop("_xattr_reads", None)
+    parents[11] = 5
+    many = zpl.Inode(5, attrs={"ZPL_XATTR": struct.pack("<Q", 11)})
+    fs.xattrs(owner)                                         # 3 reads
+    assert len(fs.xattrs(many)) == 1 and any("more than 4 attribute-directory entries" in p for p in fs.problems)

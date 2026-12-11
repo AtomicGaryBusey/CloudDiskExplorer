@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import struct
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import blkptr, dmu, dsl, label, nvlist, zpl
@@ -34,6 +35,14 @@ MAX_TOP_VDEVS = 256
 
 class ZfsError(ValueError):
     pass
+
+
+@dataclass
+class Stream:
+    """An extended attribute, listed as a named stream of its file (as JFFS2's and APFS's are)."""
+    name: str
+    size: int
+    deleted: bool = False
 
 
 class ZfsLocked(ZfsError):
@@ -335,6 +344,7 @@ class ZfsFS:
                                 ctime=_ns(root.times.get("ctime")), atime=_ns(root.times.get("atime")),
                                 btime=_ns(root.times.get("crtime")), attributes=root.mode, uid=root.uid,
                                 gid=root.gid, links=root.links)
+        self.root_entry.streams = [Stream(name, size) for name, size, _where in self.fs.xattrs(root)]
         self._entries = None
         self._by_ref: dict = {}
 
@@ -405,6 +415,7 @@ class ZfsFS:
                                attributes=ino.mode, uid=ino.uid, gid=ino.gid, links=ino.links)
             if ino.is_link and ino.symlink is not None:
                 entry.link = ino.symlink.decode("utf-8", "replace")
+            entry.streams = [Stream(name, size) for name, size, _where in self.fs.xattrs(ino)]
             if ino.is_dir:
                 paths[parts] = path
             out.append(entry)
@@ -420,6 +431,13 @@ class ZfsFS:
         if found is None:
             raise ZfsError(f"no object {ref} in {self.dataset.name!r}'s tree")
         return found
+
+    def open_stream(self, entry, name: str):
+        """An extended attribute's value, by name."""
+        try:
+            return io.BytesIO(self.fs.xattr(self.fs.inode(entry.ref), name))
+        except ERRORS as exc:
+            raise ZfsError(f"{entry.path}: {exc}") from None
 
     def open(self, entry):
         if entry.kind == "dir":

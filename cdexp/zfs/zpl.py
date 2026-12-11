@@ -31,6 +31,8 @@ SPILL_FLAG = 4
 MAX_DEPTH = 4096
 MAX_READ = dmu.MAX_DATA
 MAX_SYMLINK = 4096          # PATH_MAX: a longer target (the image's to say) is cut there, and said
+MAX_XATTRS = 4096           # extended attributes kept for one object
+MAX_XATTR_READS = 1_000_000  # attribute-directory entries read for one file system, all objects together
 DT_DIR, DT_REG, DT_LNK = 4, 8, 10
 S_IFMT, S_IFDIR, S_IFREG, S_IFLNK = 0o170000, 0o040000, 0o100000, 0o120000
 
@@ -189,6 +191,71 @@ class FileSystem:
                 block = block[:bs].ljust(bs, b"\0")
             out += block
         return bytes(out[skip:skip + length])
+
+    def xattrs(self, ino: Inode) -> list[tuple[str, int, object]]:
+        """An object's extended attributes, (name, size, where), where being the value itself (bytes) when it is a
+        system attribute, or the object number of its file in the object's attribute directory. ZFS keeps both: with
+        xattr=sa the small ones are a packed name-value list (ZPL_DXATTR, XDR), and one too large for it, or every one
+        with xattr=dir, a file of a hidden directory (ZPL_XATTR). As ZFS's own lookup does, a name in both is the
+        system attribute's, and the other is said."""
+        from . import nvlist
+
+        out: dict[str, tuple[int, object]] = {}
+        packed = ino.attrs.get("ZPL_DXATTR")
+        if packed:
+            try:
+                for name, value in nvlist.unpack(packed).items():
+                    if isinstance(value, (bytes, bytearray)) and len(out) < MAX_XATTRS:
+                        out[name] = (len(value), bytes(value))
+                    elif not isinstance(value, (bytes, bytearray)):
+                        self.problems.append(f"object {ino.obj}: extended attribute {name!r} is not a byte array")
+            except nvlist.NvlistError as exc:
+                self.problems.append(f"object {ino.obj}: its system-attribute extended attributes not read: {exc}")
+        folder = ino.attrs.get("ZPL_XATTR", b"")
+        if len(folder) >= 8:
+            obj = struct.unpack_from(self.e + "Q", folder)[0]
+            # ZFS gives each object its own attribute directory, whose parent is that object: one another object
+            # names, or whose parent is not this one, is said and not read, so a crafted image cannot make every
+            # file read one large directory again (the commit review of 4137fe4e); and all objects' reads together
+            # are bounded
+            owners = self.__dict__.setdefault("_xattr_owners", {})
+            if owners.setdefault(obj, ino.obj) != ino.obj:
+                self.problems.append(f"object {ino.obj}: its attribute directory {obj} is also object "
+                                     f"{owners[obj]}'s: not read again")
+                return [(name, size, where) for name, (size, where) in sorted(out.items())]
+            try:
+                if self.inode(obj).parent != ino.obj:
+                    self.problems.append(f"object {ino.obj}: attribute directory {obj} names another parent: not "
+                                         f"read")
+                    return [(name, size, where) for name, (size, where) in sorted(out.items())]
+                for name, child, _kind in self.listdir(obj):
+                    reads = self.__dict__.get("_xattr_reads", 0) + 1
+                    self.__dict__["_xattr_reads"] = reads
+                    if reads > MAX_XATTR_READS:
+                        if reads == MAX_XATTR_READS + 1:
+                            self.problems.append(f"more than {MAX_XATTR_READS} attribute-directory entries in this "
+                                                 f"file system: the rest not read")
+                        break
+                    if name in out:
+                        self.problems.append(f"object {ino.obj}: extended attribute {name!r} both in its system "
+                                             f"attributes and in its attribute directory: the system attribute's "
+                                             f"value is the one ZFS gives")
+                        continue
+                    if len(out) >= MAX_XATTRS:
+                        self.problems.append(f"object {ino.obj}: more than {MAX_XATTRS} extended attributes")
+                        break
+                    out[name] = (self.inode(child).size, child)
+            except (dmu.DmuError, blkptr.BlockError) as exc:
+                self.problems.append(f"object {ino.obj}: its attribute directory {obj} not read: {exc}")
+        return [(name, size, where) for name, (size, where) in sorted(out.items())]
+
+    def xattr(self, ino: Inode, name: str) -> bytes:
+        for found, size, where in self.xattrs(ino):
+            if found == name:
+                if isinstance(where, bytes):
+                    return where
+                return self.read(self.inode(where), 0, size)
+        raise dmu.DmuError(f"no extended attribute named {name!r}")
 
     def walk(self, start: int | None = None):
         """Every entry below a directory, depth first: (path as a tuple of names, object, DT_ type, its Inode or None

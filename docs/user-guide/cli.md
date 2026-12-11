@@ -364,7 +364,11 @@ opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE` (or `keyf
 the file saved as a LUKS key file is. Checked on an AES-256-GCM dataset
 OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
 block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
-identical. Earlier pool states: ZFS writes each transaction group's new blocks elsewhere and its labels keep the
+identical. Extended attributes are listed as each file's and folder's streams (`ls -l`'s `[+N streams]`, `stat`'s
+`stream :NAME`) and read with `cat PATH:NAME`, from both places ZFS keeps them: the packed list in the file's system
+attributes (`xattr=sa`) and the hidden attribute directory (`xattr=dir`, and any too large for the system attributes);
+a name in both gives the system attribute's value, as ZFS does, and is said. Checked on a pool with both settings,
+every value (empty, binary, 40 KB) identical. Earlier pool states: ZFS writes each transaction group's new blocks elsewhere and its labels keep the
 uberblocks of recent txgs, so the pool as it stood then often still reads, files since deleted or changed
 included. The pool's partition names the txgs kept (`earlier pool states kept: txg 30, 24, ...`), and a dataset as
 it stood at one opens as volume `LABEL@txgN` (`cdexp ls DISK -v 0:zfs274@txg22 /`), with every command; a txg not

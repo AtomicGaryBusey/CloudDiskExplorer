@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS extended attributes (2026-12-11)
+- A ZFS file's or folder's extended attributes are its streams (`ls -l`'s `[+N streams]`, `cat PATH:NAME`, feature
+  `zfs-xattrs`), from both places ZFS keeps them: the packed list in its system attributes (`xattr=sa`) and the
+  hidden attribute directory (`xattr=dir`, and any too large for the system attributes). A name in both gives the
+  system attribute's value, as ZFS's own lookup does, and is said. Checked on tank10 (both settings): every value
+  identical to what the VM recorded.
+
 ### zfs-history: a ZFS pool's history (2026-12-11)
 - `cdexp zfs-history DISK -v PART:zfsID` (API analysis `zfs-history`): every `zpool` and `zfs` command run on the
   pool, with its time (UTC), host and uid, and ZFS's own events, as `zpool history -il` shows them, read from the

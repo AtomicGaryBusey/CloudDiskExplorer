@@ -1433,7 +1433,7 @@ class Session:
         if re.fullmatch(r"@\d+", path) or REF_WITH_SEQUENCE.fullmatch(path) or AT_REF.fullmatch(path) \
                 or UDF_CARVED_PATH.fullmatch(path) or self._exists(path):
             return self.entry(path), "", None
-        if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs", "jffs2"):
+        if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs", "jffs2", "zfs"):
             prefix, _, last = path.rpartition("/")
             prefix = prefix + "/" if path.startswith("/") or prefix else ""
             for i, ch in enumerate(last):

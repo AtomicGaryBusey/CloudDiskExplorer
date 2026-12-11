@@ -226,9 +226,18 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             return fs.open_stream(found, stream), [], 1   # an extended attribute, held whole by the reader
         except Jffs2Error as exc:
             raise ValueError(str(exc)) from None
+    if stream and volume.fs_type == "zfs":
+        from .zfs.volume import ZfsError
+
+        try:
+            fs.entries()
+            found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
+            return fs.open_stream(found, stream), [], 1   # an extended attribute: a system attribute's or a file's
+        except ZfsError as exc:
+            raise ValueError(str(exc)) from None
     if stream:
         raise ValueError("alternate data streams exist only on NTFS and ReFS, named streams on UDF, and extended "
-                         "attributes on HFS+, APFS and JFFS2")
+                         "attributes on HFS+, APFS, JFFS2 and ZFS")
     if volume.fs_type == "archive":
         from .archive import ArchiveError
 

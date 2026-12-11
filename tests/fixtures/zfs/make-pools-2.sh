@@ -9,6 +9,9 @@
 #   extras: tank9, one disk (sdb): gang blocks (metaslab_force_ganging 32 KiB at 100% while gang.bin is written), and
 #           datasets with native encryption by AES-256-CCM (passphrase), a raw key file and a hex key file (the keys
 #           are the fixture's own, kept beside it: tank9-raw.key, tank9-hex.key)
+#   xattr:  tank10, one disk (sdc): datasets xattr=sa and xattr=dir, files with user. and trusted. extended attributes
+#           (an empty one, a binary one with NULs, a 40 KB one), and a folder's; every value recorded in the VM as hex
+#           (tank10.xattrs.json, from os.listxattr and os.getxattr)
 #   raidz2wide: tank8, RAID-Z2 over five 64 MB files (/root/z/d1..d5): rows of three data columns, so Q's weights
 #           and the two-column solve are exercised (a three-disk RAID-Z2 has one data column a row)
 # /root/src is the set of files make-pools.sh wrote (seed 2026). Each pool's files are hashed, and zdb -C and
@@ -25,6 +28,7 @@ case $phase in
   raidz2) pool=tank6; vdev="raidz2 /dev/sdb /dev/sdc /dev/sdd"; disks="sdb sdc sdd" ;;
   clone)  pool=tank7; vdev="/dev/sdd"; disks="sdd" ;;
   extras) pool=tank9; vdev="/dev/sdb"; disks="sdb" ;;
+  xattr)  pool=tank10; vdev="/dev/sdc"; disks="sdc" ;;
   raidz2wide) pool=tank8; mkdir -p /root/z; for i in 1 2 3 4 5; do rm -f /root/z/d$i; truncate -s 64M /root/z/d$i; done
           vdev="raidz2 /root/z/d1 /root/z/d2 /root/z/d3 /root/z/d4 /root/z/d5"; disks="" ;;
   *) echo "phase: raidz, mirror, stripe, raidz2 or clone"; exit 2 ;;
@@ -49,6 +53,33 @@ if [ $phase = extras ]; then
   zfs create -o encryption=aes-256-gcm -o keyformat=raw -o keylocation=file:///root/out2/keys/tank9-raw.key $pool/raw
   zfs create -o encryption=aes-256-gcm -o keyformat=hex -o keylocation=file:///root/out2/keys/tank9-hex.key $pool/hex
   for ds in ccm raw hex; do cp /root/src/hello.txt /root/src/text.txt /root/src/random.bin /$pool/$ds/; done
+  sync
+fi
+if [ $phase = xattr ]; then
+  zfs create -o xattr=sa $pool/xsa
+  zfs create -o xattr=dir $pool/xdir
+  python3 - "$pool" <<'XPY'
+import json, os, random, sys
+pool = sys.argv[1]
+random.seed(2030)
+values = {"user.colour": b"blue", "user.empty": b"", "user.binary": b"a\0b\0\xff\xfe", "trusted.note": b"root only",
+          "user.big": random.randbytes(40_000)}
+dump = {}
+for ds in ("xsa", "xdir"):
+    base = f"/{pool}/{ds}"
+    os.makedirs(f"{base}/folder", exist_ok=True)
+    with open(f"{base}/tagged.txt", "w") as f:
+        f.write("a file with extended attributes\n")
+    with open(f"{base}/plain.txt", "w") as f:
+        f.write("a file without\n")
+    for name, value in values.items():
+        os.setxattr(f"{base}/tagged.txt", name, value)
+    os.setxattr(f"{base}/folder", "user.folder", b"on a folder")
+    for path in ("tagged.txt", "plain.txt", "folder"):
+        full = f"{base}/{path}"
+        dump[f"{ds}/{path}"] = {n: os.getxattr(full, n).hex() for n in sorted(os.listxattr(full))}
+json.dump(dump, open(f"/root/out2/{pool}.xattrs.json", "w"), indent=1, sort_keys=True)
+XPY
   sync
 fi
 if [ $phase = clone ]; then
