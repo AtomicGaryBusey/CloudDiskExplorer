@@ -32,7 +32,7 @@ EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 NTFS = ("ntfs",)
 # how a refusal names the file systems a kind works on (every fs_type in KINDS)
 FS_NAMES = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT", "exfat": "exFAT",
-            "udf": "UDF", "ext": "ext", "xfs": "XFS", "f2fs": "F2FS", "reiserfs": "ReiserFS"}
+            "udf": "UDF", "ext": "ext", "xfs": "XFS", "f2fs": "F2FS", "reiserfs": "ReiserFS", "zfs": "ZFS"}
 
 KINDS = {
     "check-volume": (("ntfs", "refs", "fat", "exfat", "udf"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
