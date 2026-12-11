@@ -223,3 +223,42 @@ def test_the_report_checks_a_held_folders_copies_by_their_place_in_it(tmp_path, 
     checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
     assert (checked["copies_checked"], checked["copies_matching"], checked["copies_missing"]) == (2, 1, 1)
     assert checked["copies_differing"] == 0                     # not the current folder's file of the same name
+
+
+def test_every_manifest_row_is_checked_and_the_draft_says_each_copy_was_hashed_only_when_it_was(tmp_path,
+                                                                                                monkeypatch):
+    """The post-quantum evidence review (2026-12-11) reproduced it: past 100,000 rows the manifest was not checked, no
+    count said so, and the draft still said each copy was hashed again. Every row is now checked and counted (past
+    MAX_ROWS_LISTED, counted not listed); the sentence comes from the counts; SHA-256 is justified by
+    second-preimage resistance of the kept hash, not by unpublished collisions."""
+    import csv
+    import hashlib
+
+    from cdexp import files
+
+    monkeypatch.setattr(casereport, "MAX_ROWS_LISTED", 3)
+    folder = tmp_path / "export"
+    folder.mkdir()
+    manifest = folder / "cdexp-manifest.csv"
+    with open(manifest, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=files.MANIFEST_COLUMNS)
+        writer.writeheader()
+        for n in range(5):
+            (folder / f"{n}.txt").write_bytes(b"copy %d" % n)
+            writer.writerow({"path": f"/{n}.txt", "output": f"{n}.txt",
+                             "sha256": hashlib.sha256(b"copy %d" % n).hexdigest()})
+    (folder / "4.txt").write_bytes(b"changed after the export")               # the last row's copy differs
+    checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
+    assert (checked["rows_total"], checked["copies_checked"], checked["copies_differing"]) == (5, 5, 1)
+    assert len(checked["rows"]) == 3 and checked["rows_unlisted"] == 2 and checked["complete"]
+    assert casereport._rehash_sentence([checked]).startswith("each copy (5 in all) was then hashed again")
+    short = dict(checked, complete=False, problem="the manifest stopped reading after 2 row(s): x")
+    said = casereport._rehash_sentence([checked, short])
+    assert "1 of 2 export(s) could not be checked in full" in said and not said.startswith("each copy")
+    assert casereport._rehash_sentence([]).startswith("no export is recorded")
+
+
+def test_the_draft_justifies_sha256_by_second_preimage_resistance(worked):
+    text = casereport.markdown(casereport.draft(worked / "case"))
+    assert "second-preimage resistance" in text and "have been published" not in text
+    assert "each copy (" in text and "was then hashed again for this draft" in text

@@ -6711,7 +6711,11 @@ a draft for you and counsel: it paraphrases the rules and is not legal advice.
   (actions no report covers are listed), and the limits the tool does not report at the time.
 - **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
   hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
-  copy is hashed again against its manifest row (`matches`, `differs` or `missing`). The rule's notice requirement
+  copy is hashed again against its manifest row (`matches`, `differs` or `missing`): every row, however many,
+  counted (the table lists 200; the JSON data lists up to 100,000 and counts the rest). The draft says each copy was
+  hashed again only when every manifest was read in full; an export that could not be is named, and its copies are
+  not certified by the draft. SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
+  The rule's notice requirement
   is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is
   left as a `[bracketed]` placeholder. The GUI's downloads (a file, a byte range, a saved result) are listed after
   the exports with the SHA-256 and size of the bytes the server sent and whether the response ended: they have no

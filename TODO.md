@@ -18,7 +18,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
   Text sets always; SQLite and PostgreSQL where the guarded layouts do not apply.
 - [x] Preservation sampling (done 2026-12-11) (`preserve.compare`): draw windows from inside written extents, not only their first MiB;
   record the sampling frame beside the seed and offsets.
-- [ ] Case report (`casereport._check_export`): no silent 100,000-row cap. Count every row (or say how many were not
+- [x] Case report (done 2026-12-11) (`casereport._check_export`): no silent 100,000-row cap. Count every row (or say how many were not
   checked), make the certification sentence from the counts, and justify SHA-256 by second-preimage resistance of a
   separately kept hash, not by the absence of collisions.
 - [ ] EBS (`ebs._fetch_run`): an allocated block enters the cache only with a SHA-256 checksum that matches and a

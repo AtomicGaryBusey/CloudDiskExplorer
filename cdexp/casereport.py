@@ -39,7 +39,7 @@ _COVERS = {"hashset": "hashset", "grep": "grep", "fat-orphans": "fat-deleted", "
            "index": "listing", "ls": "listing", "find": "listing", "stat": "listing", "cat": "listing",
            "tree": "listing", "check-image": None, "info": None}
 _IMAGE_KINDS = ((".e01", "ewf"), (".vhdx", "vhdx"), (".vhd", "vhdx"), (".avhdx", "vhdx"))
-MAX_ROWS_CHECKED = 100_000      # exported copies re-hashed for the certification draft
+MAX_ROWS_LISTED = 100_000       # manifest rows listed one by one in a draft's data (every row is checked and counted)
 
 
 def _sha256(path: Path) -> str | None:
@@ -125,39 +125,69 @@ def _check_export(export: dict, record_dir: Path) -> dict:
         manifest = record_dir / manifest        # recorded relative to where the command ran
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
-           "rows": [], "copies_checked": 0, "copies_matching": 0, "copies_missing": 0, "copies_differing": 0,
-           "not_exported": 0}
+           "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
+           "copies_missing": 0, "copies_differing": 0, "not_exported": 0, "complete": False, "problem": None}
     current = _sha256(manifest)
     out["current_sha256"] = current
     if current is None:
+        out["problem"] = "the manifest is not found or not readable now"
         return out
     # A manifest gains rows with each later export into the same folder, so it matching the recorded hash says no
     # change since this command; a later command's export can change it legitimately (its own line records that).
     out["manifest_unchanged"] = current == export.get("manifest_sha256")
+    # Every row is checked and counted, however many (the post-quantum evidence review, 2026-12-11: the first 100,000
+    # were, the rest silently not, while the draft said every copy was hashed again); past MAX_ROWS_LISTED rows are
+    # counted, not listed one by one. A manifest that stops reading part way leaves the export incomplete, and says.
     try:
         with open(manifest, encoding="utf-8", newline="") as fh:
-            rows = list(csv.DictReader(fh))
-    except (OSError, ValueError, csv.Error):
+            for row in csv.DictReader(fh):
+                out["rows_total"] += 1
+                _check_row(row, manifest, out)
+    except (OSError, ValueError, csv.Error) as exc:
+        out["problem"] = f"the manifest stopped reading after {out['rows_total']} row(s): {exc}"
         return out
-    for row in rows[:MAX_ROWS_CHECKED]:
-        if (row.get("notes") or "").startswith("NOT EXPORTED") and not row.get("output"):
-            out["not_exported"] += 1             # a file the export failed to copy: there is no copy to check
-            out["rows"].append({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
-                                "size": row.get("size"), "sha256": row.get("sha256"),
-                                "extracted_at": row.get("extracted_at"), "copy": "not exported"})
-            continue
-        from .files import HELD_OUTPUT
-
-        where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
-                 if row.get("output") else None)
-        found = _sha256(where) if where is not None else None
-        state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
-        out["copies_checked"] += 1
-        out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
-        out["rows"].append({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
-                            "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
-                            "copy": state})
+    out["complete"] = True
     return out
+
+
+def _rehash_sentence(exports: list) -> str:
+    """Statement 2's end, from the counts: "each copy was hashed again" only when every export's manifest was read in
+    full and each of its copies re-hashed; otherwise what was, and that the rest is not certified."""
+    if not exports:
+        return "no export is recorded, so no copy was hashed again for this draft."
+    if all(x.get("complete") for x in exports):
+        checked = sum(x["copies_checked"] for x in exports)
+        return f"each copy ({checked} in all) was then hashed again for this draft, as the table shows."
+    short = sum(1 for x in exports if not x.get("complete"))
+    return (f"the copies were hashed again for this draft where the table says so; {short} of {len(exports)} "
+            f"export(s) could not be checked in full, and their copies are not certified by this draft.")
+
+
+def _check_row(row: dict, manifest: Path, out: dict) -> None:
+    """One manifest row: its copy re-hashed and counted; listed while under MAX_ROWS_LISTED."""
+    def listed(entry: dict) -> None:
+        if len(out["rows"]) < MAX_ROWS_LISTED:
+            out["rows"].append(entry)
+        else:
+            out["rows_unlisted"] += 1
+
+    if (row.get("notes") or "").startswith("NOT EXPORTED") and not row.get("output"):
+        out["not_exported"] += 1             # a file the export failed to copy: there is no copy to check
+        listed({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
+                "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
+                "copy": "not exported"})
+        return
+    from .files import HELD_OUTPUT
+
+    where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
+             if row.get("output") else None)
+    found = _sha256(where) if where is not None else None
+    state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
+    out["copies_checked"] += 1
+    out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
+    listed({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
+            "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
+            "copy": state})
 
 
 def draft(directory: Path) -> dict:
@@ -421,10 +451,11 @@ def markdown(data: dict) -> str:
               f"writing to them. [If a cloud snapshot was read: name it, and the actions that created it or a copy "
               f"of it; docs/forensics/evidence-handling.md, \"What touches the evidence\", lists each.]",
               "2. For each item, the program computed the SHA-256 of the data as it read it from the source and "
-              "wrote that value to an export manifest; each copy was then hashed again for this draft, as the table "
-              "shows.",
-              "3. SHA-256 is a cryptographic hash function (FIPS 180-4) for which no two different inputs with the "
-              "same value have been published, so a copy whose SHA-256 is the original's is taken to be the same data.",
+              "wrote that value to an export manifest; " + _rehash_sentence(data["exports"]),
+              "3. SHA-256 is a cryptographic hash function (FIPS 180-4). No way is known to make other data with the "
+              "SHA-256 of given data (second-preimage resistance), so, with the SHA-256 computed at copying kept in "
+              "the manifest whose own SHA-256 the record holds, a copy whose SHA-256 is that value is taken to be the "
+              "same data.",
               ""]
     if not data["exports"]:
         lines += ["The record names no export: there is no copied data to certify from it.", ""]
@@ -450,17 +481,21 @@ def markdown(data: dict) -> str:
                  "record's later lines)" if x["manifest_unchanged"] is False else "**not found now**")
         lines += [f"Export by {_md(x['command'])} at {_md(x['at'])} ({_md(x['build'])}): manifest {_md(x['manifest'])}, "
                   f"{_md(x['rows_added'])} row(s) added; manifest SHA-256 recorded {_md(x['recorded_sha256'])}, {state}. "
+                  f"Manifest rows now: {x['rows_total']}. "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."
+                  + ("" if x.get("complete") else f" **Not checked in full: {_md(x.get('problem') or 'not read')}; "
+                                                    f"its copies are not certified by this draft.**")
                   + (f" **{x['not_exported']} file(s) the export could not copy** (manifest rows marked NOT EXPORTED)."
                      if x.get("not_exported") else ""), ""]
         if x["rows"]:
             lines += ["| Source | Volume | Path | Size | SHA-256 | Copy now |", "|---|---|---|---|---|---|"]
             lines += [f"| {_md(row['source'])} | {_md(row['volume'])} | {_md(row['path'])} | {_md(row['size'])} | "
                       f"{_md(row['sha256'])} | {row['copy']} |" for row in x["rows"][:200]]
-            if len(x["rows"]) > 200:
-                lines.append(f"| ... | | {len(x['rows']) - 200} more rows in the manifest | | | |")
+            if len(x["rows"]) + x.get("rows_unlisted", 0) > 200:
+                lines.append(f"| ... | | {len(x['rows']) + x.get('rows_unlisted', 0) - 200} more rows in the manifest, "
+                             f"each checked and counted above | | | |")
             lines.append("")
     lines += ["[Signature, date, and the declaration under penalty of perjury that 28 U.S.C. 1746 or the "
               "jurisdiction's law requires.]", "",

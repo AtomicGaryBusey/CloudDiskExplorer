@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Case report: every manifest row checked; the certification sentence from the counts (2026-12-11)
+- The certification draft re-hashed the first 100,000 rows of an export's manifest and silently not the rest, while
+  saying each copy was hashed again. Every row is now checked and counted (past 100,000 counted, not listed). The
+  sentence that each copy was hashed again is written only when every manifest was read in full; otherwise the
+  exports not checked are named and their copies not certified. SHA-256 is justified by second-preimage resistance
+  of the kept hash, not by the absence of published collisions. Found by the post-quantum evidence review.
+
 ### Preservation samples: drawn from inside the written bytes (2026-12-11)
 - `azure preserve`, `aws preserve` and `gcp preserve` sampled the first MiB of each written range: a disk written in
   one long range was sampled at its first and last MiB whatever the seed, so a change in between was never seen.
