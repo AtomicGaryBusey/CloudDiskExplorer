@@ -1011,3 +1011,80 @@ def test_a_clone_names_its_origin_and_reads_its_own_files(monkeypatch):
     monkeypatch.setattr(dsl, "_origin_snapshots", lambda mos, obj: set())
     vols = {v.label: v for v in _volumes_of("tank7-sdd.img.xz")}
     assert vols["0:zfs54"].description == "ZFS dataset 'tank7', a clone of 'dataset object 48 (not listed)'"
+
+
+def test_gang_blocks_read_through_their_headers():
+    """tank9 (make-pools-2.sh extras): gang.bin written with every block over 32 KiB forced to gang, the gang
+    children gangs again. Read through each header (its embedded-checksum magic required) and the children joined,
+    every file is the VM's; each gang block's own checksum holds over its children's bytes, and the volume says the
+    headers' own checksums are not verified. A header without the magic, or gangs nested past the limit, is refused."""
+    import hashlib
+
+    from cdexp.zfs import blkptr
+
+    vols = {v.label: v for v in _volumes_of("tank9-sdb.img.xz")}
+    fs = vols["0:zfs54"].fs
+    want = {k: v for k, v in _hashes("tank9.sha256").items() if not k.startswith(("ccm/", "raw/", "hex/"))}
+    got = {e.path[1:]: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"}
+    assert got == want and "gang.bin" in got
+    assert fs.problems == [blkptr.GANG_UNVERIFIED]
+
+    raw = bytearray(128)
+    raw[0:16] = (1).to_bytes(8, "little") + ((1 << 63) | 8).to_bytes(8, "little")    # one DVA, the gang bit set
+    raw[48:56] = ((1 << 63) | (2 << 32)).to_bytes(8, "little")
+    gang = blkptr.parse(bytes(raw))
+    assert gang.dvas[0].gang
+    with pytest.raises(blkptr.BlockError, match="no copy"):
+        blkptr.read(lambda o, n: bytes(n), gang)                       # a header without its magic: no copy
+    with pytest.raises(blkptr.BlockError, match="nested"):
+        blkptr._gang(lambda o, n: bytes(n), gang, gang.dvas[0], [], None, blkptr.MAX_GANG_DEPTH)
+
+
+def test_a_real_gang_header_without_its_magic_is_refused():
+    """tank9's first gang block, its header's embedded-checksum magic blanked and its children left whole: refused,
+    not read through (a header is only one when it ends with the magic)."""
+    from cdexp.zfs import blkptr
+
+    vols = {v.label: v for v in _volumes_of("tank9-sdb.img.xz")}
+    fs = vols["0:zfs54"].fs
+    entry = next(e for e in fs.entries() if e.path == "/gang.bin")
+    os_ = fs.fs.os
+    indirect = blkptr.read(os_.read_at, os_.dnode(entry.ref).blkptrs[0])
+    gang = blkptr.parse(indirect[:128])
+    assert gang.dvas[0].gang
+    assert len(blkptr.read(os_.read_at, gang)) == gang.lsize            # whole, it reads
+    headers = {blkptr.VDEV_DATA_START + d.offset for d in gang.dvas}
+
+    def blanked(offset, length):
+        data = bytearray(os_.read_at(offset, length))
+        if offset in headers:
+            data[-40:-32] = bytes(8)
+        return bytes(data)
+    with pytest.raises(blkptr.BlockError, match="no copy"):
+        blkptr.read(blanked, gang)
+
+
+def test_a_gang_tree_that_loops_or_sprawls_is_refused(monkeypatch):
+    """The commit review of a70810ed: a gang header naming itself, or a tree asking for more headers than a block can
+    need, is refused, the budget shared by the whole read."""
+    from cdexp.zfs import blkptr
+
+    def pointer(offset_sectors: int) -> bytes:
+        raw = bytearray(128)
+        raw[0:16] = (1).to_bytes(8, "little") + ((1 << 63) | offset_sectors).to_bytes(8, "little")
+        raw[48:56] = ((1 << 63) | (2 << 32)).to_bytes(8, "little")
+        return bytes(raw)
+
+    def header_at(children) -> bytes:
+        body = b"".join(children).ljust(472, b"\0")
+        return body + (0x0210DA7AB10C7A11).to_bytes(8, "little") + bytes(32)
+    loop = header_at([pointer(8)])                   # the header at sector 8 names a gang at sector 8: itself
+    with pytest.raises(blkptr.BlockError, match="reached twice"):
+        blkptr.read(lambda o, n: loop[:n], blkptr.parse(pointer(8)))
+    monkeypatch.setattr(blkptr, "MAX_GANG_HEADERS", 5)
+
+    def tree(offset, length):                         # every header names three new gangs below it
+        sector = (offset - blkptr.VDEV_DATA_START) >> 9
+        return header_at([pointer(sector * 3 + k + 1) for k in range(3)])[:length]
+    with pytest.raises(blkptr.BlockError, match="more than 5 gang headers"):
+        blkptr.read(tree, blkptr.parse(pointer(1)))

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS gang blocks read (2026-12-10)
+- A gang block (a block ZFS split into pieces when free space was fragmented) is read through its header and its
+  pieces, nested gangs included, and checked by its own checksum over the joined pieces. The header's own embedded
+  checksum is not verified yet: the verifier OpenZFS documents does not reproduce it, and the volume says so.
+  Checked on tank9, written with every block over 32 KiB forced to gang: every file identical.
+
 ### ZFS encryption: the tree of pointers authenticated from the key down (2026-12-10)
 - In a dataset with native encryption, the object set's two HMACs, every indirect block's MAC of the blocks below it
   and each authenticated block's HMAC are now checked as OpenZFS checks them, each before any pointer it vouches for

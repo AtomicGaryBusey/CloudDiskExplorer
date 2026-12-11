@@ -257,7 +257,57 @@ def _plain(bp: BlockPointer, data: bytes, key) -> bytes:
     return decrypt(key, bp.raw, bp.little, bp.type, data)
 
 
-def read(read_at, bp: BlockPointer, problems: list | None = None, key=None) -> bytes:
+GANG_HEADER = 512          # zio_gbh_phys_t: three block pointers, filler, an embedded SHA-256 trailer
+MAX_GANG_DEPTH = 8
+MAX_GANG_HEADERS = 65_536   # per top-level read: a 16 MiB block in 512-byte pieces needs about 16,000
+
+
+GANG_UNVERIFIED = ("a gang block's header checksum is not verified (its verifier does not match OpenZFS's as this "
+                   "reader builds it); the gang block's own checksum over its children's bytes is")
+
+
+def _gang(read_at, bp: BlockPointer, dva, problems, key, depth: int, budget: dict | None = None) -> bytes | None:
+    """A gang block's physical bytes: its header (at the DVA; it must end with the embedded-checksum magic), then its
+    children (each read as stored, itself perhaps a gang) joined; the caller checks those bytes against the gang
+    block's own checksum, as any block's. The header's own SHA-256 is not verified: the verifier OpenZFS documents
+    (the DVA's vdev and offset, the physical birth) does not reproduce it on tank9, so that is said, not assumed.
+    None when this copy cannot be read (the caller tries the next DVA)."""
+    if key is not None or bp.encrypted:
+        raise BlockError("a gang block in a dataset with native encryption: not read yet")
+    if depth >= MAX_GANG_DEPTH:
+        raise BlockError(f"gang blocks nested {depth} deep")
+    # one budget for the whole top-level read (the commit review of a70810ed: the depth alone let a crafted tree of
+    # three copies and three children a level ask for millions of headers, or headers point at each other)
+    budget = budget if budget is not None else {"headers": 0, "seen": set()}
+    place = (dva.vdev, dva.offset)
+    if place in budget["seen"]:
+        raise BlockError("a gang header reached twice in one block (a loop, or headers that share)")
+    budget["seen"].add(place)
+    budget["headers"] += 1
+    if budget["headers"] > MAX_GANG_HEADERS:
+        raise BlockError(f"more than {MAX_GANG_HEADERS} gang headers in one block")
+    reader = read_at.for_vdev(dva.vdev) if hasattr(read_at, "for_vdev") else read_at if dva.vdev == 0 else None
+    if reader is None:
+        return None
+    header = reader(VDEV_DATA_START + dva.offset, GANG_HEADER)
+    order = "little" if bp.little else "big"
+    if len(header) < GANG_HEADER or int.from_bytes(header[-40:-32], order) != 0x0210DA7AB10C7A11:
+        return None
+    if problems is not None and GANG_UNVERIFIED not in problems:
+        problems.append(GANG_UNVERIFIED)
+    out = bytearray()
+    for i in range(3):
+        child = parse(header[128 * i:128 * i + 128], order)
+        if child.hole:
+            continue
+        out += read(read_at, child, problems, None, depth + 1, budget)
+        if len(out) > MAX_BLOCK:
+            raise BlockError("a gang block's children hold more than a block")
+    return bytes(out)
+
+
+def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _depth: int = 0,
+         _budget: dict | None = None) -> bytes:
     """The block's logical bytes: an embedded pointer's own data, or the first DVA whose copy's checksum holds,
     decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest).
 
@@ -278,8 +328,19 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None) -> b
     unverified = None
     away = []
     for dva in bp.dvas:
-        if dva.gang:
-            raise BlockError("a gang block (Z-7)")
+        if dva.gang:            # its bytes are its children's, under its header: checked below as one block's
+            if _budget is None:
+                _budget = {"headers": 0, "seen": set()}
+            data = _gang(read_at, bp, dva, problems, key, _depth, _budget)
+            if data is None or len(data) < bp.psize:
+                continue
+            data = data[:bp.psize]
+            ok = verify(bp, data)
+            if ok:
+                return decompress(bp, _plain(bp, data, key))
+            if ok is None and unverified is None:
+                unverified = data
+            continue
         # a pool of several top-level vdevs: read_at.for_vdev(N) reads vdev N, or is None for one not given (a ditto
         # copy on another vdev may still hold the block); a single vdev's read_at reads vdev 0 only
         reader = read_at.for_vdev(dva.vdev) if hasattr(read_at, "for_vdev") else read_at if dva.vdev == 0 else None

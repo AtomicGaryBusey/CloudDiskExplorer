@@ -362,7 +362,10 @@ writes 350,000) is not tried. AES-GCM with a passphrase is
 read (OpenZFS's default); CCM suites and raw or hex key files are refused by name. Checked on an AES-256-GCM dataset
 OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
 block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
-identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
+identical. Gang blocks (a block ZFS split into pieces when free space was fragmented, their pieces perhaps gangs
+again) are read through their headers and checked by the block's own checksum over the joined pieces; the
+headers' own checksums are not verified yet, and a volume holding one says so. Checked on a pool written with every
+large block forced to gang, every file identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
 URLs, in any order: each disk's place comes from its own label), and disks left out are rebuilt from parity (the
 partition says which): one on RAID-Z1, two on RAID-Z2 and RAID-Z3 (from P and Q; R is not computed, so a third is
 not). A RAID-Z disk named alone says to name them all. A pool of several top-level vdevs (a stripe, or several

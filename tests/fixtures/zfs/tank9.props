@@ -1,0 +1,85 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank9  size                           240M                           -
+tank9  capacity                       1%                             -
+tank9  altroot                        -                              default
+tank9  health                         ONLINE                         -
+tank9  guid                           17334911045068433699           -
+tank9  version                        -                              default
+tank9  bootfs                         -                              default
+tank9  delegation                     on                             default
+tank9  autoreplace                    off                            default
+tank9  cachefile                      -                              default
+tank9  failmode                       wait                           default
+tank9  listsnapshots                  off                            default
+tank9  autoexpand                     off                            default
+tank9  dedupratio                     1.00x                          -
+tank9  free                           235M                           -
+tank9  allocated                      4.62M                          -
+tank9  readonly                       off                            -
+tank9  ashift                         12                             local
+tank9  comment                        -                              default
+tank9  expandsize                     -                              -
+tank9  freeing                        0                              -
+tank9  fragmentation                  4%                             -
+tank9  leaked                         0                              -
+tank9  multihost                      off                            default
+tank9  checkpoint                     -                              -
+tank9  load_guid                      16413508571294968677           -
+tank9  autotrim                       off                            default
+tank9  compatibility                  off                            default
+tank9  bcloneused                     0                              -
+tank9  bclonesaved                    0                              -
+tank9  bcloneratio                    1.00x                          -
+tank9  feature@async_destroy          enabled                        local
+tank9  feature@empty_bpobj            active                         local
+tank9  feature@lz4_compress           active                         local
+tank9  feature@multi_vdev_crash_dump  enabled                        local
+tank9  feature@spacemap_histogram     active                         local
+tank9  feature@enabled_txg            active                         local
+tank9  feature@hole_birth             active                         local
+tank9  feature@extensible_dataset     active                         local
+tank9  feature@embedded_data          active                         local
+tank9  feature@bookmarks              enabled                        local
+tank9  feature@filesystem_limits      enabled                        local
+tank9  feature@large_blocks           enabled                        local
+tank9  feature@large_dnode            enabled                        local
+tank9  feature@sha512                 enabled                        local
+tank9  feature@skein                  enabled                        local
+tank9  feature@edonr                  enabled                        local
+tank9  feature@userobj_accounting     active                         local
+tank9  feature@encryption             active                         local
+tank9  feature@project_quota          active                         local
+tank9  feature@device_removal         enabled                        local
+tank9  feature@obsolete_counts        enabled                        local
+tank9  feature@zpool_checkpoint       enabled                        local
+tank9  feature@spacemap_v2            active                         local
+tank9  feature@allocation_classes     enabled                        local
+tank9  feature@resilver_defer         enabled                        local
+tank9  feature@bookmark_v2            enabled                        local
+tank9  feature@redaction_bookmarks    enabled                        local
+tank9  feature@redacted_datasets      enabled                        local
+tank9  feature@bookmark_written       enabled                        local
+tank9  feature@log_spacemap           active                         local
+tank9  feature@livelist               enabled                        local
+tank9  feature@device_rebuild         enabled                        local
+tank9  feature@zstd_compress          enabled                        local
+tank9  feature@draid                  enabled                        local
+tank9  feature@zilsaxattr             active                         local
+tank9  feature@head_errlog            active                         local
+tank9  feature@blake3                 enabled                        local
+tank9  feature@block_cloning          enabled                        local
+tank9  feature@vdev_zaps_v2           active                         local
+NAME        USED  REFER  COMPRESS        RECSIZE  COPIES
+tank9      3.66M  1.18M  lz4                128K  1
+tank9/ccm   624K   624K  lz4                128K  1
+tank9/hex   624K   624K  lz4                128K  1
+tank9/raw   624K   624K  lz4                128K  1
+  pool: tank9
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank9       ONLINE       0     0     0
+	  sdb       ONLINE       0     0     0
+
+errors: No known data errors
