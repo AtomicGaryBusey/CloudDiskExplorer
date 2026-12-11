@@ -1,0 +1,31 @@
+name: dependency submission
+
+# Gives GitHub's dependency graph the exact pinned Python tree from requirements.lock and requirements-test.lock
+# (tools/dependency_snapshot.py), which GitHub does not read itself: its own pip submission lists names without
+# versions, so Dependabot cannot match them to advisories. The owner chose this on 2026-12-11. Runs when a lock
+# or pyproject.toml changes on main, and by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - requirements.lock
+      - requirements-test.lock
+      - pyproject.toml
+      - tools/dependency_snapshot.py
+      - .github/workflows/dependency-submission.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write   # the dependency-submission API requires it; nothing is pushed
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Submit the locked Python dependencies
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/dependency_snapshot.py --submit

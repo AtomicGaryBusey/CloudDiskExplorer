@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GitHub's dependency graph gets the pinned Python tree (2026-12-11)
+- A workflow (`.github/workflows/dependency-submission.yml`, run when a lock or `pyproject.toml` changes on main, and
+  by hand) submits `requirements.lock` and `requirements-test.lock` to GitHub's dependency graph through its
+  dependency-submission API (`tools/dependency_snapshot.py`): every pinned package with its version, direct or
+  indirect, runtime or development. GitHub reads neither lock itself, and its own pip submission gives names without
+  versions, so Dependabot could not match Python packages to advisories. The owner's choice.
+
 ### ZFS: datasets as they stood at earlier pool states (deleted files back) (2026-12-10)
 - A ZFS pool's labels keep the uberblocks of recent transaction groups, and ZFS writes new blocks elsewhere, so the
   pool as it stood then often still reads. The pool's partition names the txgs kept, and `LABEL@txgN` opens a
