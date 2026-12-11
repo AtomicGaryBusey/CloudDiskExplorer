@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Seal timestamps (RFC 3161) (2026-12-11)
+- `seal tsa URL` names a timestamp service (none by default); `seal file --timestamp` asks it for a timestamp of the
+  seal's two signatures (only their SHA-384 is sent) and keeps the token in the seal; `seal verify` checks the
+  token: its digest and nonce, the authority's signature by a timestamping-only certificate valid at its time, and
+  with `--tsa-roots` its chain. The token reader (`cdexp/tsp.py`) is checked against OpenSSL's own timestamp
+  authority: cdexp's request is byte for byte OpenSSL's, and both of OpenSSL's tokens (RSA, ECDSA P-384) verify.
+
 ### --seal on the commands that write evidence records (2026-12-11)
 - `cp`, `collect`, `azure|aws|gcp preserve` and `case close` take `--seal`: the passphrase is asked for and checked
   first, and the manifest, custody record or record is sealed when written. A later seal of the same file gets a

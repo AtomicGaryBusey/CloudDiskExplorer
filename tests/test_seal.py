@@ -186,3 +186,52 @@ def test_a_file_in_the_seals_place_stops_sealing_and_an_export_never_takes_a_sea
     assert len(long) == 255 and files.SEAL_NAME.fullmatch(long)
     fitted = files.safe_destination(out, {"path": f"/{long}/y.txt", "deleted": 0, "ref": 10}, set()).parent.name
     assert len(fitted.encode()) <= 255 and not files.SEAL_NAME.fullmatch(fitted) and fitted.endswith(" (folder)")
+
+
+def test_a_timestamp_only_when_asked_from_a_named_service_and_checked_by_verify(exported, env, monkeypatch, capsys):
+    """The owner's decisions (2026-12-11): no timestamp service by default, a timestamp only with --timestamp. A seal's
+    timestamp covers its two signatures; verify checks it as tsp.verify_token does (OpenSSL's test TSA's reply). With
+    no service named, or none answering, nothing is sealed."""
+    from pathlib import Path
+
+    from cryptography import x509
+
+    from cdexp import tsp
+
+    fixtures = Path(__file__).parent / "fixtures" / "tsa"
+    manifest, trusted = exported
+    assert seal.timestamp_service(env / "config") is None
+    with pytest.raises(seal.SealError, match="no timestamp service is named"):
+        seal.seal(env / "config", manifest, PASS, timestamp=True)
+    with pytest.raises(seal.SealError, match="https://"):
+        seal.set_timestamp_service(env / "config", "ftp://tsa.example")
+    assert run(capsys, "seal", "tsa", "https://tsa.example/rfc3161").out.strip() == "https://tsa.example/rfc3161"
+
+    def refused(url, digest):
+        raise tsp.TspError("the timestamp service did not answer: ConnectionError")
+    monkeypatch.setattr(tsp, "ask", refused)
+    with pytest.raises(seal.SealError, match="no timestamp, so no seal"):
+        seal.seal(env / "config", manifest, PASS, timestamp=True)
+    assert not manifest.with_name(manifest.name + seal.SUFFIX).exists()
+    request = (fixtures / "request.tsq").read_bytes()
+    _, cs, ce, _ = tsp._tlv(request)
+    kids = tsp._children(request, cs, ce)
+    nonce = int.from_bytes(request[kids[2][1]:kids[2][2]], "big")
+    digest = bytes.fromhex((fixtures / "digest.txt").read_text().strip())
+    asked: list = []
+    monkeypatch.setattr(tsp, "ask", lambda url, d: asked.append((url, d)) or (
+        tsp.token_of((fixtures / "reply-rsa.tsr").read_bytes()), nonce))
+    path = seal.seal(env / "config", manifest, PASS, timestamp=True)
+    sent = asked[0][1]
+    assert asked[0][0] == "https://tsa.example/rfc3161" and sent == seal.timestamp_digest(
+        json.loads(path.read_text())["signatures"]) and len(sent) == 48
+    # the test TSA's token is for its own digest, not this seal's: verify says the timestamp's digest is not the seal's
+    result = seal.verify(path, trusted)
+    assert not result["ok"] and [w for w, h, _ in result["checks"] if h is False] == [
+        "timestamp: its digest is the seal's (SHA-384)"]
+    monkeypatch.setattr(seal, "timestamp_digest", lambda sigs: digest)     # as if the TSA had been asked for this one
+    root = x509.load_pem_x509_certificate((fixtures / "ca.pem").read_bytes())
+    result = seal.verify(path, trusted, [root])
+    assert result["ok"], result["checks"]
+    assert result["statement"]["timestamp_authority"] == "CN=cdexp test TSA rsa"
+    assert run(capsys, "seal", "tsa", "--clear").out.strip().startswith("no timestamp service")

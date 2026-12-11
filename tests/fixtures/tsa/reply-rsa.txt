@@ -1,0 +1,20 @@
+Status info:
+Status: Granted.
+Status description: unspecified
+Failure info: unspecified
+
+TST info:
+Version: 1
+Policy OID: tsa_policy1
+Hash Algorithm: sha384
+Message data:
+    0000 - 66 39 13 ac 2a 01 27 f1-52 b8 e0 72 33 64 c7 11   f9..*.'.R..r3d..
+    0010 - e6 86 17 86 a9 56 28 8b-13 d4 96 d5 ea a2 66 65   .....V(.......fe
+    0020 - bd c4 d3 90 4a 84 c8 fc-c3 bb f3 87 78 0f ce 10   ....J.......x...
+Serial number: 0x02
+Time stamp: Dec 11 22:07:49 2026 GMT
+Accuracy: 0x01 seconds, unspecified millis, unspecified micros
+Ordering: no
+Nonce: 0xABF21B4B786D9CD8
+TSA: unspecified
+Extensions:

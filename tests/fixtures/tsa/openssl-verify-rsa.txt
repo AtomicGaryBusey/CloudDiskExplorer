@@ -1,0 +1,2 @@
+Using configuration from /opt/homebrew/etc/openssl@3/openssl.cnf
+Verification: OK

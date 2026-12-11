@@ -6871,8 +6871,9 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 ```
 cdexp seal key [--passphrase-stdin]
 cdexp seal fingerprints
-cdexp seal file PATH [--passphrase-stdin]
-cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--json]
+cdexp seal file PATH [--passphrase-stdin] [--timestamp]
+cdexp seal tsa [URL] [--clear]
+cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json]
 ```
 
 A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
@@ -6905,7 +6906,18 @@ export), then seals what the command wrote: the manifest (a manifest listing fil
 custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
 again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
 
-Not yet: a trusted timestamp (RFC 3161; the owner's decision of 2026-12-11, next).
+**A trusted timestamp** (RFC 3161) shows a seal existed by a time an authority signed, not only by this computer's
+clock. None is asked for unless you choose: there is no default service. `seal tsa URL` names one (your lab's, or a
+public one); `seal tsa` shows it and `seal tsa --clear` forgets it. Then `seal file --timestamp` sends the service
+the SHA-384 of the seal's two signatures, and nothing else: the service sees your address and the time. If no
+timestamp comes back, no seal is written. The token is kept in the seal; `seal verify` checks it:
+- the token parses and asks for that digest with the nonce sent;
+- the authority's signature holds, by a certificate made for timestamping only, whose validity holds the time;
+- with `--tsa-roots PEM` (the authority's root certificates), its chain to one of them. Without that option the
+  chain is not checked; the line is marked `--`.
+
+The time and the authority's name are printed. Today's timestamp authorities sign with classical keys (RSA,
+ECDSA); the seal's own signatures are post-quantum.
 
 ### Configuration (`$CDEXP_CONFIG`)
 
@@ -6920,6 +6932,7 @@ Not yet: a trusted timestamp (RFC 3161; the owner's decision of 2026-12-11, next
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
 | `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |
+| `seal-settings.json` | 0600 | `seal tsa` | The RFC 3161 timestamp service `seal file --timestamp` asks; none unless you name one |
 | `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
 | `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
 | `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "binding": HASH, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |

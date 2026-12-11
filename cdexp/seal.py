@@ -22,6 +22,7 @@ FORMAT = "cdexp-seal/1"
 KEY_FORMAT = "cdexp-seal-key/1"
 CONTEXT = b"cdexp-seal-v1"             # ML-DSA's context string (FIPS 204); Ed25519 signs CONTEXT + NUL + statement
 KEY_FILE = "seal-key.json"
+SETTINGS = "seal-settings.json"           # the timestamp service, if the examiner named one (none by default)
 SUFFIX = ".seal.json"
 SCRYPT = {"n": 1 << 17, "r": 8, "p": 1}    # about a second and 128 MiB to derive: slow to guess a stolen file's passphrase
 MAX_SUBJECT = 1 << 40                  # a subject is hashed whole; past this it is refused
@@ -213,8 +214,45 @@ def statement(path: Path) -> dict:
             "clock": "this computer's clock: not attested"}
 
 
-def seal(config: Path, path: Path, passphrase: str) -> Path:
-    """Seal `path`: NAME.seal.json beside it, never over one there."""
+def timestamp_service(config: Path) -> str | None:
+    try:
+        data = json.loads((Path(config) / SETTINGS).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise SealError(f"{SETTINGS}: {exc}") from None
+    url = data.get("timestamp_service") if isinstance(data, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
+def set_timestamp_service(config: Path, url: str | None) -> None:
+    """Name the RFC 3161 service --timestamp asks (an https:// or http:// URL), or with None forget it."""
+    from . import private
+
+    if url is not None and not url.lower().startswith(("https://", "http://")):
+        raise SealError("a timestamp service is an https:// (or http://) URL")
+    path = Path(config) / SETTINGS
+    private.mkdir(Path(config))
+    tmp = path.with_name(SETTINGS + ".new")
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    fd = private.open_new(tmp, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"timestamp_service": url} if url else {}, f)
+    os.replace(tmp, path)
+
+
+def timestamp_digest(signatures: dict) -> bytes:
+    """What a seal's timestamp covers: SHA-384 of the ML-DSA-87 signature then the Ed25519 one (as stored, decoded),
+    so the timestamp shows the seal was made by then."""
+    return hashlib.sha384(_unb64(signatures.get("ml-dsa-87", ""), "the ML-DSA signature")
+                          + _unb64(signatures.get("ed25519", ""), "the Ed25519 signature")).digest()
+
+
+def seal(config: Path, path: Path, passphrase: str, timestamp: bool = False) -> Path:
+    """Seal `path`: NAME.seal.json beside it, never over one there. With `timestamp`, the configured RFC 3161 service
+    is asked for a timestamp of its signatures first (the owner's decision: only when asked, no service by default);
+    if it does not give one, nothing is written."""
     from . import private
 
     path = Path(path)
@@ -226,6 +264,19 @@ def seal(config: Path, path: Path, passphrase: str) -> Path:
     out = {"statement": body,
            "signatures": {"ml-dsa-87": _b64(pq.sign(data, CONTEXT)), "ed25519": _b64(classic.sign(CONTEXT + b"\0" + data))},
            "public_keys": {a: _b64(k) for a, k in public.items()}}
+    if timestamp:
+        from . import tsp
+
+        url = timestamp_service(config)
+        if url is None:
+            raise SealError("no timestamp service is named: `cdexp seal tsa URL` names one (none by default)")
+        try:
+            token, nonce = tsp.ask(url, timestamp_digest(out["signatures"]))
+        except tsp.TspError as exc:
+            raise SealError(f"no timestamp, so no seal: {exc}") from None
+        out["timestamp"] = {"service": url, "nonce": str(nonce), "token": _b64(token),
+                            "covers": "SHA-384 of the ML-DSA-87 signature then the Ed25519 signature",
+                            "note": "an RFC 3161 timestamp; its authority signs with a classical key"}
     # NAME.seal.json, or when that is taken by an earlier seal of this key (a manifest sealed again after a later
     # export into its folder) NAME.seal-TIME.json: a seal is never replaced. Anything else in that place (a file from
     # the evidence, another key's seal) stops it: it is looked at, not stepped round (the commit review of 871375ec)
@@ -261,9 +312,10 @@ def _names(seal_name: str, subject: str) -> bool:
     return re.fullmatch(re.escape(subject) + r"\.seal(-[0-9]{8}T[0-9]{6}Z(-[0-9]{1,2})?)?\.json", seal_name) is not None
 
 
-def verify(seal_path: Path, trusted: list[str]) -> dict:
+def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -> dict:
     """{"ok", "checks": [(what, held, detail)]}: the seal parses and is canonical, both signatures hold by trusted
-    keys, and its subject beside it is what it sealed. Offline; no key needed."""
+    keys, and its subject beside it is what it sealed; a timestamp, if it has one, checked (tsp.verify_token), its
+    chain against `tsa_roots` when given. Offline; no key needed. A check that could not be made is None, not False."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
 
@@ -315,4 +367,16 @@ def verify(seal_path: Path, trusted: list[str]) -> dict:
              all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")),
              "" if all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")) else
              "; ".join(f"{k} now {now[k]}" for k in ("size", "sha256", "sha384") if now[k] != subject.get(k)))
-    return {"ok": all(held for _, held, _ in checks), "checks": checks, "statement": body}
+    stamp = data.get("timestamp")
+    if stamp is not None:
+        from . import tsp
+
+        try:
+            token = _unb64((stamp or {}).get("token", ""), "the timestamp")
+            result = tsp.verify_token(token, timestamp_digest(sigs), int(str(stamp.get("nonce", "0"))), tsa_roots)
+            for what, held, detail in result["checks"]:
+                checks.append((f"timestamp: {what}", held, detail))
+            body = dict(body, timestamp_time=result["time"], timestamp_authority=result["tsa"])
+        except (SealError, ValueError, AttributeError) as exc:
+            said("timestamp: it parses", False, str(exc)[:200])
+    return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body}

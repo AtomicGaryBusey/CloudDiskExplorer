@@ -4265,17 +4265,32 @@ def cmd_seal(args):
             for f in seal.read_public(CONFIG)["fingerprints"]:
                 print(f)
         elif args.seal_command == "file":
-            print(seal.seal(CONFIG, Path(args.path), _seal_passphrase(args)))
+            print(seal.seal(CONFIG, Path(args.path), _seal_passphrase(args), timestamp=args.timestamp))
+        elif args.seal_command == "tsa":
+            if args.clear:
+                seal.set_timestamp_service(CONFIG, None)
+            elif args.url:
+                seal.set_timestamp_service(CONFIG, args.url)
+            print(seal.timestamp_service(CONFIG) or "no timestamp service is named (none by default)")
         else:
             trusted = [t.strip() for t in args.trust.split(",") if t.strip()]
-            result = seal.verify(Path(args.path), trusted)
+            roots = None
+            if args.tsa_roots:
+                from cryptography import x509
+
+                roots = x509.load_pem_x509_certificates(Path(args.tsa_roots).expanduser().read_bytes())
+            result = seal.verify(Path(args.path), trusted, roots)
             if args.json:
                 print(json.dumps({"ok": result["ok"], "checks": [{"check": w, "held": h, "detail": d}
                                                                   for w, h, d in result["checks"]],
                                   "statement": result.get("statement")}, indent=1))
             else:
                 for what, held, detail in result["checks"]:
-                    print(f"{'ok ' if held else 'NOT'} {what}" + (f": {_printable(detail)}" if detail else ""))
+                    mark = "ok " if held else "-- " if held is None else "NOT"
+                    print(f"{mark} {what}" + (f": {_printable(detail)}" if detail else ""))
+                if result.get("statement", {}).get("timestamp_time"):
+                    print(f"timestamp {result['statement']['timestamp_time']} by "
+                          f"{_printable(result['statement']['timestamp_authority'] or '?')}")
                 print("the seal holds" if result["ok"] else "the seal does NOT hold")
             if not result["ok"]:
                 raise SystemExit(1)
@@ -7487,8 +7502,17 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q = seal_sub.add_parser("file", help="seal FILE: writes FILE.seal.json beside it (asks for the passphrase)")
     q.add_argument("path", help="an export manifest (cdexp-manifest.csv), a custody record, or the case record")
     q.add_argument("--passphrase-stdin", action="store_true", help="read the passphrase from standard input")
+    q.add_argument("--timestamp", action="store_true", help="ask the timestamp service named by `seal tsa` for an "
+                                                            "RFC 3161 timestamp of the seal (only its digest is sent)")
+    q.set_defaults(func=cmd_seal)
+    q = seal_sub.add_parser("tsa", help="name the RFC 3161 timestamp service --timestamp asks (none by default), "
+                                        "or show it")
+    q.add_argument("url", nargs="?", help="the service's URL (https://...)")
+    q.add_argument("--clear", action="store_true", help="forget it: no timestamp is asked for")
     q.set_defaults(func=cmd_seal)
     q = seal_sub.add_parser("verify", help="check a seal offline: its signatures by trusted keys, and its file")
+    q.add_argument("--tsa-roots", help="a PEM file of timestamp authorities' root certificates: a seal's timestamp "
+                                       "is checked to chain to one (without it, its chain is not checked)")
     q.add_argument("path", help="the seal (NAME.seal.json)")
     q.add_argument("--trust", required=True, help="the signer's fingerprints, comma-separated, obtained apart from "
                                                   "the seal (from `cdexp seal fingerprints` on the signer's machine)")
