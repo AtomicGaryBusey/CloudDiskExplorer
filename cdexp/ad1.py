@@ -533,13 +533,16 @@ def verify(image: Ad1Image, entry: Entry) -> tuple[bool | None, str]:
     recorded = {name: entry.meta[code].strip().lower() for code, name in HASHES.items() if entry.meta.get(code)}
     if not recorded:
         return None, "no hash recorded"
-    digests = {name: hashlib.new(name) for name in recorded}
+    # SHA-256 and SHA-384 from the same read: the format records only the collision-broken MD5 and SHA-1, so a
+    # legacy file gains modern hashes when first checked (the owner's go-ahead on SHA-384 beside SHA-256, 2026-12-11)
+    digests = {name: hashlib.new(name) for name in [*recorded, "sha256", "sha384"]}
     reader = Ad1File(image, entry)
     while chunk := reader.read(1 << 20):
         for digest in digests.values():
             digest.update(chunk)
+    modern = f"; computed now: SHA-256 {digests['sha256'].hexdigest()}, SHA-384 {digests['sha384'].hexdigest()}"
     wrong = [f"{name} {digests[name].hexdigest()}, recorded {value}" for name, value in recorded.items()
              if digests[name].hexdigest() != value]
     if wrong:
-        return False, "; ".join(wrong)
-    return True, "matches the recorded " + " and ".join(name.upper().replace("SHA1", "SHA-1") for name in recorded)
+        return False, "; ".join(wrong) + modern
+    return True, "matches the recorded " + " and ".join(name.upper().replace("SHA1", "SHA-1") for name in recorded) + modern

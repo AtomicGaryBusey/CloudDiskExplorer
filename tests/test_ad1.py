@@ -95,8 +95,15 @@ def test_check_archive_verifies_the_recorded_hashes(sets):
     disk = cli.open_any(str(sets / "small.ad1"))
     try:
         fs = Ad1FS(disk)
-        results = [fs.verify(m) for m in fs.entries() if m.kind == "file"]
+        members = [m for m in fs.entries() if m.kind == "file"]
+        results = [fs.verify(m) for m in members]
         assert results and all(ok is True and "MD5 and SHA-1" in why for ok, why in results)
+        # SHA-256 and SHA-384 from the same read (AD1 records only MD5 and SHA-1; the owner's go-ahead, 2026-12-11)
+        import hashlib
+
+        data = fs.open(members[0]).read()
+        why = results[0][1]
+        assert f"SHA-256 {hashlib.sha256(data).hexdigest()}, SHA-384 {hashlib.sha384(data).hexdigest()}" in why
     finally:
         disk.close()
 

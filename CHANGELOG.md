@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-archive on L01 and AD1: each file's SHA-256 and SHA-384 (2026-12-11)
+- L01 and AD1 record only MD5 and SHA-1 for each file. `check-archive` now reads each file once for all four, and its
+  detail gives the SHA-256 and SHA-384 computed then, so legacy logical evidence gains modern hashes when first
+  checked (feature `archive-check-sha384`).
+
 ### Hash sets by SHA-384 (2026-12-11)
 - `hashset` hashes each file by SHA-384 too (a new `sha384` column) and reads a set's SHA-384s from a column named for
   it (a CSV header or SQLite column, as in a cdexp export manifest), never by length: SHA3-384 is as long. A row's

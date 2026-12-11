@@ -771,7 +771,7 @@ and SHA-1 the image records. AD1 versions 3 (FTK Imager 3) and 4 (FTK Imager 4 a
 
 ```sh
 cdexp ls evidence.ad1 /                          # the image's top folders
-cdexp check-archive evidence.ad1                 # every file against its recorded MD5 and SHA-1
+cdexp check-archive evidence.ad1                 # every file against its recorded MD5 and SHA-1; and its SHA-256 and SHA-384
 cdexp unlock evidence.ad1 -v image --password-stdin < pw.txt     # an encrypted one, by its password
 cdexp unlock evidence.ad1 -v image --keyfile cert-key.pem        # or by its certificate's private key
 ```
@@ -849,7 +849,7 @@ its children are the volume's top folders.
 cdexp info phone.L01                             # case details; media size from the ltree
 cdexp ls phone.L01 /                             # the top entries
 cdexp stat phone.L01 "/Raw Data/.../com.apple.PowerManagement.plist/com.apple.PowerManagement.plist"
-cdexp check-archive phone.L01                    # every file against its recorded MD5 and SHA-1
+cdexp check-archive phone.L01                    # every file against its recorded MD5 and SHA-1; and its SHA-256 and SHA-384
 ```
 
 What is read, per entry: the name, folder or file, the size, where its data is (its extents), the flags (deleted,

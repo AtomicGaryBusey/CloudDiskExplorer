@@ -243,9 +243,12 @@ def test_the_published_l01s_read_as_libewf_exports_them(name, published_l01s):
                 folders.append(f"{root}/{paths[-1]}")
                 continue
             files.append(f"{root}/{paths[-1]}\t{hashlib.sha256(l01.EntryReader(disk, e).read()).hexdigest()}")
-            ok, _ = l01.verify(disk, e)
+            ok, why = l01.verify(disk, e)
             assert ok is not False, paths[-1]
             hashed += ok is True
+            if ok:        # SHA-256 and SHA-384 too, from the same read (the owner's go-ahead, 2026-12-11)
+                data = l01.EntryReader(disk, e).read()
+                assert f"SHA-256 {hashlib.sha256(data).hexdigest()}, SHA-384 {hashlib.sha384(data).hexdigest()}" in why
         disk.close()
     assert (len(files), len(folders)) == (expected["files"], expected["folders"])
     assert hashlib.sha256("".join(f"{f}\n" for f in sorted(files)).encode()).hexdigest() == expected["files_sha256"]
