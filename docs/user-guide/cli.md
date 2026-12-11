@@ -6697,9 +6697,9 @@ open case: with none, nothing is recorded and the command says so.
 
 **Tamper evidence.** `case verify` checks the chain: a line that was changed, removed or added makes the line
 after it fail, and its exit status is 1. Someone who rewrites every line from the changed one onwards can make
-the chain verify again. The anchor is the hash of the last line, which `case close` and `case verify` print. Put
-it in your notes or report, where a later rewrite cannot reach it. The record is a file on your computer. It is
-not signed.
+the chain verify again. The anchor is the hash of the last line (SHA-256), which `case close` and `case verify`
+print, with the SHA-384 of the whole record file beside it (`record_sha384`). Put both in your notes or report,
+where a later rewrite cannot reach them. The record is a file on your computer. It is not signed.
 
 **Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
 a draft for you and counsel: it paraphrases the rules and is not legal advice.

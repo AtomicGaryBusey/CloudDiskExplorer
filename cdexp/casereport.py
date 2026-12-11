@@ -248,6 +248,7 @@ def draft(directory: Path) -> dict:
         "draft": DRAFT,
         "case": next((e.get("case") for e in entries if e.get("case")), directory.name),
         "record": {"path": check["record"], "lines": check["lines"], "last_hash": check["last_hash"],
+                   "record_sha384": check.get("record_sha384"),
                    "verifies": not check["problems"], "problems": check["problems"]},
         "period": {"first": min(times) if times else None, "last": max(times) if times else None},
         "examiners": sorted({e.get("examiner") for e in entries if e.get("examiner")}),
@@ -366,8 +367,9 @@ def markdown(data: dict) -> str:
     r = data["record"]
     lines = [f"# Report sections drafted from the examination record: {_md(data['case'])}", "", f"> {data['draft']}",
              "", "## The examination record", "",
-             f"- Record: {_md(r['path'])}, {r['lines']} lines; last line's SHA-256 {_md(r['last_hash'])}. Compare this "
-             f"hash with the one in your notes.",
+             f"- Record: {_md(r['path'])}, {r['lines']} lines; last line's SHA-256 {_md(r['last_hash'])}; the "
+             f"whole record's SHA-384 {_md(r.get('record_sha384'))}. Compare these with the ones in your notes "
+             f"(the SHA-384 equals the one `case close` gave only if no line was added since).",
              "- The chain verifies." if r["verifies"] else
              f"- **The record does not verify**: {_md('; '.join(r['problems'][:5]))}. Do not rely on this draft "
              f"until that is explained.",

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The case record's SHA-384 (2026-12-11)
+- `case close`, `case verify` (`record_sha384` in `--json`) and `case report` give the whole record file's SHA-384
+  beside the last line's SHA-256, from the same read: a second anchor for your notes. The chain stays SHA-256; no
+  recorded line is rewritten (feature `case-record-sha384`).
+
 ### check-image: the media's SHA-256 and SHA-384 (2026-12-11)
 - `check-image` on an E01 now gives the media's SHA-256 and SHA-384 beside its MD5 and SHA-1, from the same read, and
   on an AFF image its SHA-384: E01 stores only MD5 and SHA-1, so a legacy image gains modern hashes the first time it

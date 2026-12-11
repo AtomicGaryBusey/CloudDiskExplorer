@@ -208,8 +208,12 @@ def verify(directory: Path) -> dict:
     removed line shows as one break, not as every line after it."""
     path = directory / RECORD
     problems, count, prev_hash, expected_seq = [], 0, GENESIS, 0
+    # The whole file's SHA-384 from the same read: a checkpoint to keep beside the last line's hash (SHA-384 beside
+    # SHA-256, the owner's go-ahead 2026-12-11). The chain itself stays SHA-256: no recorded line is ever rewritten.
+    whole = hashlib.sha384()
     with open(path, "rb") as fh:
         for number, raw in enumerate(fh, 1):
+            whole.update(raw)
             count = number
             line = raw.rstrip(b"\r\n")
             try:
@@ -226,7 +230,8 @@ def verify(directory: Path) -> dict:
             if seq != expected_seq:
                 problems.append(f"line {number}: seq {seq} where {expected_seq} was expected (a line missing or added)")
             prev_hash, expected_seq = line_hash(line), seq + 1
-    return {"record": str(path), "lines": count, "last_hash": prev_hash if count else None, "problems": problems}
+    return {"record": str(path), "lines": count, "last_hash": prev_hash if count else None,
+            "record_sha384": whole.hexdigest(), "problems": problems}
 
 
 # -- what a command line records ----------------------------------------------------------------------------------

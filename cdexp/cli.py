@@ -4250,8 +4250,8 @@ def cmd_case(args):
         return
     if what == "close":
         check = case.close_case(CONFIG)
-        log(f"case closed: {check['lines']} lines; last hash {check['last_hash']} (put it in your notes: a later "
-            f"rewrite of the record cannot match it)")
+        log(f"case closed: {check['lines']} lines; last hash {check['last_hash']}; the record's SHA-384 "
+            f"{check['record_sha384']} (put both in your notes: a later rewrite of the record cannot match them)")
         if check["problems"]:
             raise SystemExit(f"the record does not verify: {check['problems'][0]}")
         return
@@ -4322,7 +4322,8 @@ def cmd_case(args):
         if args.json:
             print(json.dumps(check, indent=1))
         else:
-            print(f"{check['record']}: {check['lines']} lines, last hash {check['last_hash']}")
+            print(f"{check['record']}: {check['lines']} lines, last hash {check['last_hash']}, "
+                  f"record SHA-384 {check['record_sha384']}")
             for problem in check["problems"]:
                 print(_printable(problem))
         if check["problems"]:

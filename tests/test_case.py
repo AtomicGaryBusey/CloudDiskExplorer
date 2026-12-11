@@ -415,3 +415,18 @@ def test_a_line_written_by_an_agent_says_so(env, capsys):
     assert "written_by" not in mine and agent["written_by"] == "an AI agent through the cdexp MCP server"
     shown = run(capsys, "case", "notes").out
     assert "written by an AI agent through the cdexp MCP server" in shown and shown.count("written by") == 1
+
+
+def test_verify_gives_the_whole_records_sha384_beside_the_last_hash(tmp_path):
+    """SHA-384 beside SHA-256 (the owner's go-ahead, 2026-12-11): verify, and so case close and the case report, give
+    the record file's SHA-384 from the same read; the chain stays SHA-256."""
+    import hashlib
+
+    from cdexp import case
+
+    record = tmp_path / case.RECORD
+    case.append(tmp_path, {"event": "test", "at": None}, stamp="at")
+    case.append(tmp_path, {"event": "test", "at": None}, stamp="at")
+    check = case.verify(tmp_path)
+    assert check["record_sha384"] == hashlib.sha384(record.read_bytes()).hexdigest() and not check["problems"]
+    assert len(check["last_hash"]) == 64
