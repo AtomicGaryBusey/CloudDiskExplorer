@@ -1183,6 +1183,12 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         why.extend(_component_reason(before, windows) for before, after in zip(original, parts) if before != after)
     if not parts:
         parts = ["_"]
+    if len(parts) > 1 and SEAL_NAME.fullmatch(parts[0]):
+        # a folder at the top with a seal's name would stop the manifest's seal (the commit review of eb7c9769)
+        if why is not None:
+            why.append(f"renamed: folder {parts[0]!r} written as {parts[0] + ' (folder)'!r} (the name of the "
+                       f"manifest's seal)")
+        parts = [parts[0] + " (folder)", *parts[1:]]
     placed = _directory_parts(root, parts, anchor)
     if why is not None:
         why.extend(f"renamed: folder {before!r} written as {after!r} (a file in the output folder has its name)"

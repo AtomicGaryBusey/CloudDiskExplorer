@@ -179,3 +179,6 @@ def test_a_file_in_the_seals_place_stops_sealing_and_an_export_never_takes_a_sea
     assert any("is the name of the manifest's seal" in w for w in why)
     deeper = files.safe_destination(out, {"path": "/sub/cdexp-manifest.csv.seal.json", "deleted": 0, "ref": 8}, set())
     assert deeper.name == "cdexp-manifest.csv.seal.json"              # only the folder's top holds the seal
+    under = files.safe_destination(out, {"path": "/cdexp-manifest.csv.seal.json/x.txt", "deleted": 0, "ref": 9}, set(),
+                                   why=why)
+    assert under.parent.name == "cdexp-manifest.csv.seal.json (folder)" and under.name == "x.txt"   # a folder too
