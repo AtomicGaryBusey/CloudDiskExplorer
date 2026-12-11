@@ -260,6 +260,7 @@ def _plain(bp: BlockPointer, data: bytes, key) -> bytes:
 GANG_HEADER = 512          # zio_gbh_phys_t: three block pointers, filler, an embedded SHA-256 trailer
 MAX_GANG_DEPTH = 8
 MAX_GANG_HEADERS = 65_536   # per top-level read: a 16 MiB block in 512-byte pieces needs about 16,000
+MAX_GANG_BYTES = 4 * (16 << 20)     # bytes gang children may give one top-level read, all levels together
 
 
 GANG_UNVERIFIED = ("a gang block's header checksum is not verified (its verifier does not match OpenZFS's as this "
@@ -278,7 +279,7 @@ def _gang(read_at, bp: BlockPointer, dva, problems, key, depth: int, budget: dic
         raise BlockError(f"gang blocks nested {depth} deep")
     # one budget for the whole top-level read (the commit review of a70810ed: the depth alone let a crafted tree of
     # three copies and three children a level ask for millions of headers, or headers point at each other)
-    budget = budget if budget is not None else {"headers": 0, "seen": set()}
+    budget = budget if budget is not None else {"headers": 0, "seen": set(), "bytes": 0}
     place = (dva.vdev, dva.offset)
     if place in budget["seen"]:
         raise BlockError("a gang header reached twice in one block (a loop, or headers that share)")
@@ -297,12 +298,19 @@ def _gang(read_at, bp: BlockPointer, dva, problems, key, depth: int, budget: dic
         problems.append(GANG_UNVERIFIED)
     out = bytearray()
     for i in range(3):
+        if len(out) >= bp.psize:
+            break                       # the parent has all the bytes it can use
         child = parse(header[128 * i:128 * i + 128], order)
         if child.hole:
             continue
+        # OpenZFS writes a gang's children as stored pieces: no compression, so their sizes agree, and checksummed
+        # (the commit review of 805e3edf: a compressed child could give a block's worth for a few stored bytes)
+        if child.embedded or child.compression not in (0, 2) or child.lsize != child.psize or child.checksum == 2:
+            raise BlockError("a gang child that is compressed, embedded or unchecksummed (OpenZFS writes none)")
+        budget["bytes"] += child.psize
+        if budget["bytes"] > MAX_GANG_BYTES:
+            raise BlockError(f"gang children of more than {MAX_GANG_BYTES >> 20} MiB in one block")
         out += read(read_at, child, problems, None, depth + 1, budget)
-        if len(out) > MAX_BLOCK:
-            raise BlockError("a gang block's children hold more than a block")
     return bytes(out)
 
 
@@ -330,7 +338,7 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
     for dva in bp.dvas:
         if dva.gang:            # its bytes are its children's, under its header: checked below as one block's
             if _budget is None:
-                _budget = {"headers": 0, "seen": set()}
+                _budget = {"headers": 0, "seen": set(), "bytes": 0}
             data = _gang(read_at, bp, dva, problems, key, _depth, _budget)
             if data is None or len(data) < bp.psize:
                 continue

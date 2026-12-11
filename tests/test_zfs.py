@@ -1088,3 +1088,32 @@ def test_a_gang_tree_that_loops_or_sprawls_is_refused(monkeypatch):
         return header_at([pointer(sector * 3 + k + 1) for k in range(3)])[:length]
     with pytest.raises(blkptr.BlockError, match="more than 5 gang headers"):
         blkptr.read(tree, blkptr.parse(pointer(1)))
+
+
+def test_gang_children_must_be_stored_pieces_and_their_bytes_are_bounded(monkeypatch):
+    """The commit review of 805e3edf: a gang child that is compressed (or unchecksummed) could give a block's worth for
+    a few stored bytes, under every header. Children must be as OpenZFS writes them (uncompressed, lsize = psize,
+    checksummed), and all children of one read are bounded in bytes."""
+    from cdexp.zfs import blkptr
+
+    def pointer(offset_sectors: int, gang: bool, comp: int = 2, ck: int = 7, sectors: int = 1) -> bytes:
+        raw = bytearray(128)
+        raw[0:16] = (sectors).to_bytes(8, "little") + (((1 << 63) if gang else 0) | offset_sectors).to_bytes(8, "little")
+        size = sectors - 1
+        prop = (1 << 63) | (ck << 40) | (comp << 32) | (size << 16) | size
+        raw[48:56] = prop.to_bytes(8, "little")
+        return bytes(raw)
+
+    def header(children) -> bytes:
+        return b"".join(children).ljust(472, b"\0") + (0x0210DA7AB10C7A11).to_bytes(8, "little") + bytes(32)
+    for bad in (pointer(16, False, comp=15), pointer(16, False, ck=2)):    # an LZ4 child; a child with checksum off
+        top = header([bad])
+        with pytest.raises(blkptr.BlockError, match="compressed, embedded or unchecksummed"):
+            blkptr.read(lambda o, n: top[:n], blkptr.parse(pointer(8, True)))
+    monkeypatch.setattr(blkptr, "MAX_GANG_BYTES", 1024)
+    wide = header([pointer(16 + k, False, sectors=1) for k in range(3)])
+
+    def reader(offset, length):
+        return wide[:length] if offset == blkptr.VDEV_DATA_START + (8 << 9) else bytes(length)
+    with pytest.raises(blkptr.BlockError, match="gang children of more than"):
+        blkptr.read(reader, blkptr.parse(pointer(8, True, sectors=8)))
