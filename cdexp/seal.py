@@ -226,8 +226,19 @@ def seal(config: Path, path: Path, passphrase: str) -> Path:
     out = {"statement": body,
            "signatures": {"ml-dsa-87": _b64(pq.sign(data, CONTEXT)), "ed25519": _b64(classic.sign(CONTEXT + b"\0" + data))},
            "public_keys": {a: _b64(k) for a, k in public.items()}}
-    # NAME.seal.json, or when that is taken (a manifest sealed again after a later export into its folder)
-    # NAME.seal-TIME.json: a seal is never replaced
+    # NAME.seal.json, or when that is taken by an earlier seal of this key (a manifest sealed again after a later
+    # export into its folder) NAME.seal-TIME.json: a seal is never replaced. Anything else in that place (a file from
+    # the evidence, another key's seal) stops it: it is looked at, not stepped round (the commit review of 871375ec)
+    first = path.with_name(path.name + SUFFIX)
+    if os.path.lexists(first):
+        try:
+            earlier = json.loads(first.read_text(encoding="utf-8")) if first.is_file() and not first.is_symlink() \
+                and first.stat().st_size <= MAX_SEAL else None
+            ours = isinstance(earlier, dict) and (earlier.get("statement") or {}).get("signers") == body["signers"]
+        except (OSError, ValueError, AttributeError):
+            ours = False
+        if not ours:
+            raise SealError(f"{first.name} exists and is not an earlier seal by this key: not sealed (look at it)")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for target in [path.with_name(path.name + SUFFIX)] + [
             path.with_name(f"{path.name}.seal-{stamp}{f'-{n}' if n else ''}.json") for n in range(100)]:

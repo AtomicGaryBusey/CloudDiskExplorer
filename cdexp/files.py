@@ -1152,6 +1152,9 @@ def _safe_component(name: str, windows: bool = False) -> str:
 MAX_NAME_TRIES = 10_000     # names tried for one file before it is given up (safe_destination)
 
 
+SEAL_NAME = re.compile(r"cdexp-manifest\.csv\.seal(-[^/\\]*)?\.json", re.IGNORECASE)
+
+
 def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None,
                      anchor=None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
@@ -1186,9 +1189,14 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
                    for before, after in zip(parts[:-1], placed[:-1]) if before != after)
     parts = placed
     candidate = root.joinpath(*parts)
-    if candidate in taken or there(candidate):
+    # the manifest's seal names are kept for its seals: a file from the evidence named cdexp-manifest.csv.seal.json
+    # (or .seal-TIME.json) at the folder's top is renamed, so it cannot pass for, or take the place of, a seal (the
+    # commit review of 871375ec)
+    reserved = len(parts) == 1 and SEAL_NAME.fullmatch(parts[0]) is not None
+    if reserved or candidate in taken or there(candidate):
         if why is not None:
-            why.append(_clash_reason(candidate, str(entry["path"]), taken))
+            why.append(f"renamed: {parts[0]!r} is the name of the manifest's seal" if reserved and not (
+                candidate in taken or there(candidate)) else _clash_reason(candidate, str(entry["path"]), taken))
         stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
         label = f"{'deleted, ' if entry['deleted'] else ''}ref {entry['ref']}" if entry["ref"] is not None else (
             "deleted" if entry["deleted"] else "")

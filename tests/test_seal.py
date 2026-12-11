@@ -151,3 +151,31 @@ def test_seal_on_cp_asks_first_and_seals_the_manifest_and_case_close_seals_the_r
     run(capsys, "case", "close", "--seal", "--passphrase-stdin")
     result = seal.verify(env / "case" / (case.RECORD + seal.SUFFIX), trusted)
     assert result["ok"] and result["statement"]["kind"] == "case-checkpoint"
+
+
+def test_a_file_in_the_seals_place_stops_sealing_and_an_export_never_takes_a_seals_name(exported, env, tmp_path):
+    """The commit review of 871375ec: a file from the evidence named cdexp-manifest.csv.seal.json, exported to the
+    folder's top, took the seal's name, and the seal stepped round it to a time-stamped one. Now an export renames
+    such a file, and sealing stops when the seal's place holds anything but an earlier seal of this key."""
+    from cdexp import files
+
+    manifest, trusted = exported
+    squat = manifest.with_name(manifest.name + seal.SUFFIX)
+    squat.write_text('{"statement": {"signers": ["someone else"]}}')
+    with pytest.raises(seal.SealError, match="is not an earlier seal by this key"):
+        seal.seal(env / "config", manifest, PASS)
+    squat.write_text("not json at all")
+    with pytest.raises(seal.SealError, match="is not an earlier seal by this key"):
+        seal.seal(env / "config", manifest, PASS)
+    squat.unlink()
+    seal.seal(env / "config", manifest, PASS)                       # this key's own: a later seal steps round it
+    assert seal.seal(env / "config", manifest, PASS).name.startswith("cdexp-manifest.csv.seal-")
+    out = tmp_path / "fresh"
+    out.mkdir()
+    why: list = []
+    for name in ("cdexp-manifest.csv.seal.json", "CDEXP-MANIFEST.CSV.SEAL-20261211T000000Z.json"):
+        placed = files.safe_destination(out, {"path": "/" + name, "deleted": 0, "ref": 7}, set(), why=why)
+        assert placed.name != name and not files.SEAL_NAME.fullmatch(placed.name)
+    assert any("is the name of the manifest's seal" in w for w in why)
+    deeper = files.safe_destination(out, {"path": "/sub/cdexp-manifest.csv.seal.json", "deleted": 0, "ref": 8}, set())
+    assert deeper.name == "cdexp-manifest.csv.seal.json"              # only the folder's top holds the seal
