@@ -185,7 +185,8 @@ class FileSystem:
         return bytes(out[skip:skip + length])
 
     def walk(self, start: int | None = None):
-        """Every entry below a directory, depth first: (path as a tuple of names, object, DT_ type). A directory
+        """Every entry below a directory, depth first: (path as a tuple of names, object, DT_ type, its Inode or None
+        when that was not read, which is said). A directory
         reached a second time (a loop or a second link, which ZFS does not make) is said and not entered again.
         An entry is entered when its DT_ type OR its object's mode says directory (both are the image's to write: a
         directory marked a file in its entry must not hide what it holds), and a disagreement is said. Paths in
@@ -206,14 +207,15 @@ class FileSystem:
             for name, child, kind in reversed(entries):
                 here = path + (name,)
                 try:
-                    mode_dir = self.inode(child).is_dir
+                    ino = self.inode(child)
+                    mode_dir = ino.is_dir
                 except (dmu.DmuError, blkptr.BlockError) as exc:
-                    mode_dir = None
+                    ino = mode_dir = None
                     self.problems.append(f"{here!r}: object {child} not read: {exc}")
                 if mode_dir is not None and mode_dir != (kind == DT_DIR):
                     self.problems.append(f"{here!r}: its entry says type {kind}, its object's mode says "
                                          f"{'a directory' if mode_dir else 'not a directory'}: "
                                          f"{'entered' if mode_dir else 'not entered as a directory'}")
-                yield here, child, kind
+                yield here, child, kind, ino
                 if kind == DT_DIR or mode_dir:
                     stack.append((here, child, depth + 1))

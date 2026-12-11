@@ -417,8 +417,7 @@ def test_every_file_reads_to_the_hash_the_vm_recorded(pool):
         # the VM hashed each dataset from the pool's mount point, and the snapshot from inside the snapshot
         prefix = ds.name.split("/", 1)[1] + "/" if "/" in ds.name and not ds.snapshot else ""
         target = snap if ds.snapshot else got
-        for path, obj, kind in fs.walk():
-            ino = fs.inode(obj)
+        for path, obj, kind, ino in fs.walk():
             if kind == zpl.DT_REG:
                 digest = hashlib.sha256(fs.read(ino, 0, ino.size)).hexdigest()
                 target[prefix + "/".join(path)] = digest
@@ -553,7 +552,7 @@ def test_a_directory_loop_and_a_slash_in_a_name_are_said_and_kept_apart():
     dirs = {34, 50}
     fs.os = types.SimpleNamespace(dnode=lambda n: n, zap=lambda n: zaps[n])
     fs.inode = lambda obj: zpl.Inode(obj, mode=zpl.S_IFDIR if obj in dirs else zpl.S_IFREG)
-    paths = [p for p, _o, _k in fs.walk()]
+    paths = [p for p, _o, _k, _i in fs.walk()]
     # "loop" listed, not entered a second time; "hidden", a directory whose entry says file, entered all the same
     assert sorted(paths) == [(".",), ("hidden",), ("hidden", "inside\n"), ("loop",), ("x/y",)]
     assert any("('hidden',): its entry says type 8, its object's mode says a directory: entered" in p
@@ -563,3 +562,103 @@ def test_a_directory_loop_and_a_slash_in_a_name_are_said_and_kept_apart():
     assert any("reached again" in p for p in fs.problems)
     assert any("'x/y', which ZFS does not write" in p for p in fs.problems)
     assert any("'.', which ZFS does not write" in p for p in fs.problems)
+
+
+@pytest.fixture(scope="module")
+def tank_files(tmp_path_factory):
+    """The two pools as image files on disk, as cdexp opens a source."""
+    out = {}
+    for name in ("tank1", "tank2"):
+        path = tmp_path_factory.mktemp("zfs") / f"{name}.img"
+        path.write_bytes(lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes()))
+        out[name] = path
+    yield out
+    for path in out.values():
+        path.unlink()
+
+
+def test_each_dataset_and_snapshot_is_a_volume_that_reads_back(tank_files):
+    """disk.volumes lists each dataset and snapshot zdb names as PART:zfsID, after the pool's partition (whose
+    description names the pool and its host); each opens as a zfs file system whose files, through cdexp's own
+    open path, read to the hashes the VM recorded; the encrypted one is listed and says why it is not read."""
+    import hashlib
+
+    from cdexp import disk
+
+    for name, path in tank_files.items():
+        d = disk.open_source(str(path))
+        vols = disk.volumes(d)
+        want = {m.group(1): int(m.group(2)) for m in re.finditer(
+            r"^Dataset (\S+) \[ZPL\], ID (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(), re.M)}
+        zfs = {v.label: v for v in vols if ":zfs" in v.label}
+        assert set(zfs) == {f"0:zfs{obj}" for obj in want.values()}
+        part = next(v for v in vols if v.label == "0")
+        assert f"ZFS pool {name!r}" in part.description and "host 'cdexp-zfs'" in part.description
+        assert "problem" not in part.description            # all four labels where GPT says (e1d62c33)
+        hashes = _hashes(f"{name}.sha256")
+        for ds, obj in want.items():
+            vol = zfs[f"0:zfs{obj}"]
+            if ds == "tank2/enc":
+                assert vol.fs_type is None and "not readable yet: native encryption" in vol.description
+                continue
+            assert vol.fs_type == "zfs" and vol.fs.describe().startswith("ZFS ")
+            prefix = "" if "@" in ds or "/" not in ds else ds.split("/", 1)[1] + "/"
+            got = {}
+            for e in vol.fs.entries():
+                if e.kind == "file":
+                    fh = vol.fs.open(e)
+                    got[prefix + e.path[1:]] = hashlib.sha256(fh.read()).hexdigest()
+                elif e.kind == "symlink":
+                    assert e.link == "../text.txt" and e.attributes == 0o120777
+            expected = _hashes("tank1-lz4-snap1.sha256") if "@" in ds else \
+                {k: v for k, v in hashes.items() if k.startswith(prefix) and (prefix or "/" not in k)}
+            assert got == expected, ds
+            assert vol.fs.problems == []
+
+
+def test_a_volume_that_is_not_zfs_costs_two_small_reads():
+    """looks_like_zfs reads 8 bytes at each of two places; zeros, random bytes and a short volume are not ZFS."""
+    import io
+
+    from cdexp.zfs import volume
+
+    class Counting(io.BytesIO):
+        reads = 0
+
+        def read(self, n=-1):
+            Counting.reads += 1
+            return super().read(n)
+    for data in (bytes(2 << 20), random.Random(5).randbytes(2 << 20), bytes(100)):
+        Counting.reads = 0
+        assert volume.looks_like_zfs(Counting(data)) is False and Counting.reads <= 2
+        assert volume.pool_volumes(Counting(data)) is None
+
+
+def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
+    """A RAID-Z vdev, or a pool of two top-level vdevs, is named on its partition with the reason and gives no
+    dataset volumes (Z-4); a pool whose listing fails says so on the partition and the disk's other volumes stay."""
+    import io
+
+    from cdexp import disk
+    from cdexp.zfs import label, volume
+
+    data = lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes())
+    at, size = _gpt_first(data)
+    part = io.BytesIO(data[at:at + size])
+    real = label.read
+    for change, words in [({"vdev_tree": {"type": "raidz"}}, "a 'raidz' vdev"),
+                          ({"vdev_children": 2}, "a pool of 2 top-level vdevs")]:
+        def fake(read_at, n, change=change):
+            labels = real(read_at, n)
+            labels.config = {**labels.config, **change}
+            return labels
+        monkeypatch.setattr(label, "read", fake)
+        described, datasets = volume.pool_volumes(part)
+        assert words in described and datasets == []
+    monkeypatch.setattr(label, "read", real)
+
+    def broken(fh):
+        raise RuntimeError("a crafted pool")
+    monkeypatch.setattr(volume, "pool_volumes", broken)
+    vol = disk.Volume("0", 0, size, "partition", disk.SubFile(io.BytesIO(data), at, size))
+    assert disk._zfs_volumes(vol) == [] and "its pool not listed: a crafted pool" in vol.description

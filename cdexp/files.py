@@ -244,7 +244,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return fh, fs.volume_runs(member), 1
     if volume.fs_type == "udf" and is_carved(entry):
         return _open_udf_carved(fs, entry)
-    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx",
+    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx", "zfs",
                           "cramfs", "jffs2"):
         from .apple import AppleError
         from .erofs import ErofsError
@@ -259,6 +259,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         from .ufs import UfsError
         from .qnxfs import QnxError
         from .vmfs import VmfsError
+        from .zfs.volume import ZfsError
 
         try:
             if volume.fs_type == "apfs" and entry["ref"] is not None:
@@ -267,7 +268,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
                 found = fs.entry(entry["ref"])
                 fh = fs.open(found)
         except (OpticalError, UdfError, AppleError, ReiserError, F2fsError, ErofsError, SquashfsError,
-                BtrfsError, VmfsError, UfsError, CramfsError, Jffs2Error, QnxError) as exc:
+                BtrfsError, VmfsError, UfsError, CramfsError, Jffs2Error, QnxError, ZfsError) as exc:
             raise ContentsUnavailable(str(exc)) from None
         if volume.fs_type == "apfs":
             # the file's extents, in the container's blocks from its start (the volume read is the container): for

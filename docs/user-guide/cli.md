@@ -341,7 +341,15 @@ marked deleted when one was deleted and not yet cleaned up (no references, and t
 deletion; a subvolume a folder of it leads to keeps its own state); when a real folder already has that name, the
 subvolume is listed beside it as `/(subvolume ID) #2` and a note says so; `info` counts them, read-only ones too), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
-UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
+ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a pool is a volume of its own,
+`PART:zfsID` (ID the dataset's object number, as `zdb` gives it), and the pool's partition names the pool, its
+last transaction group and when it was written, and the host that last imported it. Files, folders, symlinks,
+times to the nanosecond, owner and mode are read, with every block's checksum checked (a damaged copy is passed
+over for another); LZ4, zstd, gzip, LZJB and ZLE blocks are decompressed. Checked on two pools OpenZFS 2.2.2 made
+(`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. Not read
+yet, and each says so: a dataset with native encryption (listed, with the reason), and a pool of several disks
+(mirror, RAID-Z, or several top-level vdevs: named on its partition, no dataset listed); a file's runs are not
+given, as a ZFS block holds its bytes compressed and checksummed. UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be

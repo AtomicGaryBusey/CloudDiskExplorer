@@ -1,0 +1,239 @@
+"""A ZFS pool as cdexp shows it: one volume per dataset and per snapshot, each read through the ZPL.
+
+`pool_volumes(fh)` lists a vdev's datasets for disk.volumes() (label "PART:zfsOBJ", OBJ the dataset's object in the MOS,
+zdb's "ID"); `ZfsFS(fh, obj)` is one of them as a file system, with the interface cdexp's own readers share
+(entries(), entry(), open(), describe(), problems, unreadable, root_entry).
+
+What is read: a pool of one top-level vdev that is a disk or a file (research backlog Z-1). A mirror, RAID-Z or a pool of
+several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
+not read yet (Z-6). Nothing is hidden for being one of these: each is a volume of its own whose description says why it
+is not readable.
+
+A file's runs are not given: a ZFS block is checksummed and usually compressed, and where it lies says nothing of
+which file bytes it holds until it is read, so no byte range of the partition is a file's bytes as they are.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+from datetime import datetime, timezone
+
+from . import blkptr, dmu, dsl, label, nvlist, zpl
+from ..names import escape_component
+
+ERRORS = (label.LabelError, blkptr.BlockError, dmu.DmuError, nvlist.NvlistError, struct.error)
+MAX_ENTRIES = 5_000_000
+READ_CHUNK = 8 << 20
+LEAF_TYPES = ("disk", "file")
+
+
+class ZfsError(ValueError):
+    pass
+
+
+def _reader(fh):
+    def read_at(offset: int, length: int) -> bytes:
+        fh.seek(offset)
+        return fh.read(length)
+    return read_at
+
+
+def _size(fh) -> int:
+    fh.seek(0, io.SEEK_END)
+    return fh.tell()
+
+
+def looks_like_zfs(fh) -> bool:
+    """Whether label 0 or 1 ends its configuration with ZFS's embedded-checksum magic: one 8-byte read each, so a
+    volume that is not ZFS costs next to nothing. A pool is then read in full, checksums and all."""
+    try:
+        size = _size(fh)
+        if size < 4 * label.LABEL_SIZE:
+            return False
+        for at in (0, label.LABEL_SIZE):
+            fh.seek(at + label.NVLIST_AT + label.NVLIST_SIZE - label.ECK_SIZE)
+            raw = fh.read(8)
+            if len(raw) == 8 and label.ECK_MAGIC in (int.from_bytes(raw, "little"), int.from_bytes(raw, "big")):
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+class Pool:
+    """A vdev's labels, the pool they describe, its MOS and its datasets."""
+
+    def __init__(self, fh):
+        self.problems: list[str] = []
+        self.read_at = _reader(fh)
+        try:
+            self.labels = label.read(self.read_at, _size(fh))
+        except ERRORS as exc:
+            raise ZfsError(f"its labels not read: {exc}") from None
+        self.problems += self.labels.problems
+        config = self.labels.config
+        self.name = config.get("name") if isinstance(config.get("name"), str) else "(no name)"
+        self.host = config.get("hostname") if isinstance(config.get("hostname"), str) else None
+        tree = config.get("vdev_tree") if isinstance(config.get("vdev_tree"), dict) else {}
+        kind, tops = tree.get("type"), config.get("vdev_children", 1)
+        self.not_read = None
+        if tops != 1:
+            self.not_read = f"a pool of {tops} top-level vdevs (several disks): not read yet"
+        elif kind not in LEAF_TYPES:
+            self.not_read = f"a {kind!r} vdev (several disks): not read yet"
+        self.ub = self.labels.active
+        if self.ub is None:
+            raise ZfsError("no uberblock verifies")
+        self.datasets: list = []
+        if self.not_read:
+            return
+        try:
+            self.mos = dmu.ObjectSet(self.read_at, blkptr.parse(self.ub.rootbp, self.ub.byteorder), self.problems)
+            self.datasets = dsl.datasets(self.mos, self.name, self.problems)
+        except ERRORS as exc:
+            raise ZfsError(f"the pool's datasets not read: {exc}") from None
+
+    def describe(self) -> str:
+        when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        host = f", last imported by host {self.host!r}" if self.host else ""
+        return f"ZFS pool {self.name!r}, txg {self.ub.txg}, last written {when}{host}"
+
+
+def pool_volumes(fh) -> tuple[str, list] | None:
+    """(the pool's description, [(dataset object, name, its description)]) for a vdev holding a pool; else None. A
+    pool that cannot be listed gives its description and the reason, with no datasets."""
+    if not looks_like_zfs(fh):
+        return None
+    try:
+        pool = Pool(fh)
+    except ZfsError as exc:
+        return f"ZFS pool, not readable yet: {exc}", []
+    if pool.not_read:
+        return f"{pool.describe()}: {pool.not_read}", []
+    out = []
+    for ds in pool.datasets:
+        what = "snapshot" if ds.snapshot else "dataset"
+        out.append((ds.obj, ds.name, f"ZFS {what} {ds.name!r}"))     # why one is not readable: detect says
+    count = len(pool.problems)
+    note = f"; {count} problem{'s' if count != 1 else ''} reading it" if count else ""
+    return pool.describe() + note, out
+
+
+def _ns(pair) -> int | None:
+    return pair[0] * 1_000_000_000 + pair[1] if pair else None
+
+
+class ZfsFS:
+    """One dataset or snapshot of the pool on `fh`, by its dataset object."""
+
+    def __init__(self, fh, obj: int):
+        from ..erofs import Entry
+
+        self.Entry = Entry
+        self.pool = Pool(fh)
+        self.problems = self.pool.problems
+        self.unreadable: dict[str, str] = {}
+        if self.pool.not_read:
+            raise ZfsError(self.pool.not_read)
+        found = [d for d in self.pool.datasets if d.obj == obj]
+        if not found:
+            raise ZfsError(f"no dataset {obj} in pool {self.pool.name!r}")
+        self.dataset = found[0]
+        if self.dataset.bp.encrypted:
+            raise ZfsError("native encryption (ZFS's own; its keys are not read yet)")
+        try:
+            self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems), self.problems)
+            root = self.fs.inode(self.fs.root)
+        except ERRORS as exc:
+            raise ZfsError(f"{self.dataset.name!r}: not read: {exc}") from None
+        self.root_entry = Entry("/", "", "dir", 0, self.fs.root, mtime=_ns(root.times.get("mtime")),
+                                ctime=_ns(root.times.get("ctime")), atime=_ns(root.times.get("atime")),
+                                btime=_ns(root.times.get("crtime")), attributes=root.mode, uid=root.uid,
+                                gid=root.gid, links=root.links)
+        self._entries = None
+        self._by_ref: dict = {}
+
+    def describe(self) -> str:
+        what = "snapshot" if self.dataset.snapshot else "dataset"
+        return f"ZFS {what} {self.dataset.name!r}, ZPL version {self.fs.version}, of {self.pool.describe()}"
+
+    def entries(self) -> list:
+        if self._entries is not None:
+            return self._entries
+        out, paths = [], {(): "/"}
+        for parts, obj, kind, ino in self.fs.walk():
+            if len(out) >= MAX_ENTRIES:
+                self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                break
+            parent = paths.get(parts[:-1], "/")
+            name = escape_component(parts[-1])
+            path = f"/{name}" if parent == "/" else f"{parent}/{name}"
+            if ino is None:
+                out.append(self.Entry(path, name, "other", 0, obj))
+                continue
+            kind_text = ("dir" if ino.is_dir else "symlink" if ino.is_link else
+                         "file" if ino.mode & zpl.S_IFMT == zpl.S_IFREG else "other")
+            entry = self.Entry(path, name, kind_text, 0 if ino.is_dir else ino.size, obj,
+                               mtime=_ns(ino.times.get("mtime")), ctime=_ns(ino.times.get("ctime")),
+                               atime=_ns(ino.times.get("atime")), btime=_ns(ino.times.get("crtime")),
+                               attributes=ino.mode, uid=ino.uid, gid=ino.gid, links=ino.links)
+            if ino.is_link and ino.symlink is not None:
+                entry.link = ino.symlink.decode("utf-8", "replace")
+            if ino.is_dir:
+                paths[parts] = path
+            out.append(entry)
+            self._by_ref.setdefault(obj, entry)
+        self._entries = out
+        return out
+
+    def entry(self, ref: int):
+        if ref == self.root_entry.ref:
+            return self.root_entry
+        self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise ZfsError(f"no object {ref} in {self.dataset.name!r}'s tree")
+        return found
+
+    def open(self, entry):
+        if entry.kind == "dir":
+            return io.BytesIO(b"")
+        try:
+            return _Contents(self.fs, self.fs.inode(entry.ref))
+        except ERRORS as exc:
+            raise ZfsError(f"{entry.path}: {exc}") from None
+
+
+class _Contents(io.RawIOBase):
+    """A file's bytes, read as asked, at most READ_CHUNK at a time."""
+
+    def __init__(self, fs: zpl.FileSystem, ino: zpl.Inode):
+        self.fs, self.ino, self.size, self.pos = fs, ino, ino.size, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        from .. import seeking
+
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), self.size - self.pos, READ_CHUNK)
+        if want <= 0:
+            return 0
+        try:
+            data = self.fs.read(self.ino, self.pos, want)
+        except ERRORS as exc:
+            raise ZfsError(f"object {self.ino.obj} at {self.pos}: {exc}") from None
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)

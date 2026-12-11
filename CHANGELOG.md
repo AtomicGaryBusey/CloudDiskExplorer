@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: each dataset and snapshot of a pool, read (2026-12-10)
+- A ZFS pool on a partition or a whole disk lists each dataset and snapshot as a volume `PART:zfsID`; the partition
+  names the pool, its last txg and write time, and its last host. Read by cdexp's own reader (labels, block pointers
+  with checksums and ditto copies, LZ4/zstd/gzip/LZJB/ZLE, dnodes, ZAPs, the DSL, the ZPL's system attributes),
+  checked on two pools OpenZFS 2.2.2 made: every file identical. Native encryption and pools of several disks are
+  listed and said, not read yet. Feature `zfs`. The owner's choice (2026-12-06).
+
 ### "Whole millisecond" judged on nanoseconds (2026-12-10)
 - `stat`'s note that a time is a whole second or millisecond (as SetFileTime forgeries often are) counted NTFS's
   100 ns ticks, so on ext4, XFS, Btrfs, APFS and ZFS, which keep nanoseconds, a time a few nanoseconds past a

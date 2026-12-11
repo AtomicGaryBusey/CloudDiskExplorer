@@ -141,6 +141,14 @@ def detect_filesystem(fh, tree: str | None = None):
         except (AppleError, ValueError, IndexError) as exc:
             fh.cdexp_unreadable = str(exc)
             return None, None
+    if tree is not None and tree.startswith("zfs:"):   # one dataset or snapshot of a pool (zfs/volume.py)
+        from .zfs.volume import ZfsError, ZfsFS
+
+        try:
+            return "zfs", ZfsFS(fh, int(tree[4:]))
+        except (ZfsError, OSError) as exc:
+            fh.cdexp_unreadable = str(exc)
+            return None, None
     if tree is not None and tree.startswith("apfs:"):
         from .apple import AppleError, ApfsFS, ApfsLocked
 
@@ -726,6 +734,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.append(Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
             # A bare APFS container (a dd of a Mac's container disk, Apple's cryptex images): its volumes
             result.extend(_apfs_volumes(result[-1]))
+            result.extend(_zfs_volumes(result[-1]))
             result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
@@ -755,6 +764,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             pass
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
+        result.extend(_zfs_volumes(vol))
         result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
         result.extend(_ldm_volumes(vol, _type_text(part.type), SubFile(disk, 0, disk.size)))
 
@@ -828,6 +838,33 @@ def _md_volumes(member: "Volume", fresh) -> list:
     stream, size, name = view
     return [Volume(f"{member.label}:md", None, size,
                    f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads it)", stream)]
+
+
+def _zfs_volumes(container: "Volume") -> list:
+    """The datasets and snapshots of a ZFS pool on a partition (or a whole disk), each its own Volume
+    ("LABEL:zfsOBJ", OBJ the dataset's object number, zdb's ID). One that is not readable yet (native encryption) is
+    listed all the same, saying so; a pool that cannot be listed says why on the partition itself."""
+    from .zfs.volume import pool_volumes
+
+    try:
+        found = pool_volumes(container.fh)
+    except Exception as exc:                # listing must not stop the disk's other volumes being listed
+        container.description += f" (ZFS, its pool not listed: {exc})"
+        return []
+    finally:
+        container.fh.seek(0)
+    if found is None:
+        return []
+    described, datasets = found
+    container.description += f" ({described})"
+    out = []
+    for obj, _name, description in datasets:
+        vol = Volume(f"{container.label}:zfs{obj}", container.offset, container.size, description,
+                     SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile) else
+                     SubFile(container.fh.parent, container.fh.offset, container.size))
+        vol.tree = f"zfs:{obj}"
+        out.append(vol)
+    return out
 
 
 def _apfs_volumes(container: "Volume") -> list:

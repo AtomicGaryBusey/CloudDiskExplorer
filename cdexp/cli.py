@@ -2130,7 +2130,7 @@ def _attribute_names(value: int) -> list[str]:
 # What the index's `attributes` column holds besides Windows file attributes (NTFS, ReFS, FAT, exFAT, archives): ISO 9660
 # file flags, UDF file characteristics, and on the Unix file systems below the POSIX mode (all but HFS+ and APFS were
 # read as Windows attributes before 2026-11-21: a 0o100644 file showed as "system, archive, temporary").
-POSIX_MODE_FS = frozenset({"hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx",
+POSIX_MODE_FS = frozenset({"hfs", "apfs", "reiserfs", "f2fs", "erofs", "squashfs", "btrfs", "vmfs", "ufs", "qnx", "zfs",
                            "cramfs", "jffs2", "ext", "xfs"})   # ext, XFS: from index.UNIX_READER 2 (2026-12-06)
 _ISO_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "associated file"), (0x08, "record format"),
               (0x10, "permissions in its extended attribute record"), (0x80, "more extents follow")]
