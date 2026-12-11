@@ -682,12 +682,22 @@ def _names_itself(word: str, blob: str) -> bool:
 
 
 def _outside_quotes(options: str) -> str:
-    """The options with every double-quoted value blanked: a word inside command="..." is not an option."""
-    out, quoted = [], False
-    for c in options:
+    """The options with every double-quoted value blanked: a word inside command="..." is not an option. Inside quotes
+    \\" is a quote of the value, not its end, as sshd reads it (and key_line): else command="x\\"",cert-authority would
+    hide a real cert-authority, and command="x\\",cert-authority" show a false one (the commit review of cac1a773)."""
+    out, quoted, at = [], False, 0
+    while at < len(options):
+        c = options[at]
+        if quoted and c == "\\" and at + 1 < len(options) and options[at + 1] == '"':
+            out.append("  ")
+            at += 2
+            continue
         if c == '"':
             quoted = not quoted
-        out.append(" " if quoted and c != '"' else c)
+            out.append(c)
+        else:
+            out.append(" " if quoted else c)
+        at += 1
     return "".join(out)
 
 
