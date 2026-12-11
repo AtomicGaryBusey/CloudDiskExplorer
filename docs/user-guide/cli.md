@@ -5634,7 +5634,10 @@ This reads the whole image (from a URL, every segment file is downloaded). Other
 sources stop with `check-image checks EnCase (E01) images; this source is not one`. The report gives the
 image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
 and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
-stored in the image`. Then the findings, each with its offset and length on the disk, marked `!`:
+stored in the image`. It gives the media's SHA-256 and SHA-384 too, from the same read: E01 stores neither, so
+they are not checked against anything, but a legacy image (verified by the collision-broken MD5 and SHA-1 stored at
+acquisition) gains modern hashes to keep with the case. An AFF image's report gives its SHA-384 the same way. Then
+the findings, each with its offset and length on the disk, marked `!`:
 
 | Finding | Meaning |
 |---|---|

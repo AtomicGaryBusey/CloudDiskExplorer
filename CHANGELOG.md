@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-image: the media's SHA-256 and SHA-384 (2026-12-11)
+- `check-image` on an E01 now gives the media's SHA-256 and SHA-384 beside its MD5 and SHA-1, from the same read, and
+  on an AFF image its SHA-384: E01 stores only MD5 and SHA-1, so a legacy image gains modern hashes the first time it
+  is checked (feature `check-image-sha384`).
+
 ### SHA-384 beside SHA-256 in preservation custody records (2026-12-11)
 - `azure`, `aws` and `gcp preserve` with `--sha256` or `--compare` compute each whole disk's SHA-384 in the same read
   as its SHA-256; the custody record holds both (`sha384`, `source_sha384`), and `--compare` needs both to match. The

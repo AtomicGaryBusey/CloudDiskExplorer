@@ -609,3 +609,16 @@ def test_a_media_type_the_format_does_not_name_is_said_to_be_one():
     assert ewf.media_flags(0x0B) == "a physical device; Tableau write blocker used"
     assert ewf.media_flags(0x07) == "a physical device; FastBloc write blocker used"
     assert ewf.media_flags(0x23).endswith("flags 0x20 not named by the format's documentation")
+
+
+def test_check_image_gives_the_medias_sha256_and_sha384():
+    """The post-quantum evidence review (2026-12-11): E01 stores only MD5 and SHA-1. check-image computes the media's
+    SHA-256 and SHA-384 in the same read, so a legacy image gains modern hashes when first checked."""
+    from cdexp import ops
+
+    disk = _open(["encase6-best.E01"])
+    media = b"".join(disk.chunk_data(i) for i in range(len(disk.chunks)))[:disk.size]
+    summary = ops.run_check_image(disk, None, lambda m: None).summary
+    assert summary["sha256"] == hashlib.sha256(media).hexdigest()
+    assert summary["sha384"] == hashlib.sha384(media).hexdigest()
+    assert summary["md5"] == hashlib.md5(media).hexdigest() and summary["verified"] is True

@@ -117,6 +117,10 @@ def test_check_image_compares_the_stored_hashes(tmp_path):
     result = ops.run_check_image(disk, None, lambda m: None)
     assert result.summary["md5 check"] == "matches" and result.summary["sha256 check"] == "matches"
     assert result.summary["sha1 check"] == "not stored in the image" and result.summary["verified"] is True
+    import hashlib
+
+    assert result.summary["sha384"] == hashlib.sha384(media).hexdigest()
+    assert result.summary["sha384 check"] == "not stored in the image"      # computed now; AFF stores none
     data, _ = _image(missing=True)
     disk, _ = _open(tmp_path, data, "m.aff")
     result = ops.run_check_image(disk, None, lambda m: None)

@@ -11952,7 +11952,7 @@ def _check_aff(image, log, volumes=None) -> Result:
 
     from .aff import AffReadError
 
-    hashes = {"md5": hashlib.md5(), "sha1": hashlib.sha1(), "sha256": hashlib.sha256()}
+    hashes = {"md5": hashlib.md5(), "sha1": hashlib.sha1(), "sha256": hashlib.sha256(), "sha384": hashlib.sha384()}
     rows, damaged = [], 0
     total = -(-image.size // image.page_size)
     step = max(1, total // 20)
@@ -12216,7 +12216,9 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
         raise SystemExit("check-image checks EnCase (E01), AFF and AFF4 images; this source is not one")
     import time
 
-    md5, sha1 = hashlib.md5(), hashlib.sha1()
+    # SHA-256 and SHA-384 of the media too, from the same read: E01 stores only MD5 and SHA-1 (collision-broken), so
+    # a legacy image gains modern hashes the first time it is checked (the post-quantum evidence review, 2026-12-11)
+    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
     rows, damaged = [], 0
     total = len(image.chunks)
     step = max(1, total // 20)
@@ -12252,8 +12254,8 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
             data = bytes(min(image.chunk_size, image.size - i * image.chunk_size))   # hashed as zeros; reported
             rows.append({"offset": i * image.chunk_size, "length": len(data), "what": f"damaged chunk: {exc}",
                          "finding": True})
-        md5.update(data)
-        sha1.update(data)
+        for digest in (md5, sha1, sha256, sha384):
+            digest.update(data)
     for first, count in evidence.errors:
         rows.append({"offset": first * sector, "length": count * sector, "finding": True,
                      "what": f"sectors {first}-{first + count - 1} could not be read when the image was made "
@@ -12283,6 +12285,10 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
                "chunks checked": total, "damaged chunks": damaged,
                "md5": computed["md5"], "md5 check": verdicts["md5"],
                "sha1": computed["sha1"], "sha1 check": verdicts["sha1"],
+               "sha256": sha256.hexdigest(), "sha384": sha384.hexdigest(),
+               "modern hashes": "SHA-256 and SHA-384 computed now, from the chunks as read (E01 stores none to check "
+                                "them against): keep them with the case; verified below rests on the MD5 and SHA-1 "
+                                "stored at acquisition",
                "verified": damaged == 0 and not evidence.table_repairs and "DIFFERS" not in str(verdicts)
                            and bool(evidence.md5 or evidence.sha1)}
 
