@@ -6428,7 +6428,7 @@ def aws_preserve(name: str, log, to_region: str | None = None, kms_key: str | No
         log("copy finished; verifying through the EBS direct APIs")
         source = ebs.EbsSnapshotDisk(ebs.make_source(source_id, source_region, profile))
         copy = ebs.EbsSnapshotDisk(ebs.make_source(copy_id, region, profile))
-        verification = preserve.verify(source, copy, log, sha256, compare_full, hash_with=preserve.sha256_by_reading)
+        verification = preserve.verify(source, copy, log, sha256, compare_full, hash_with=preserve.digests_by_reading)
         record["verification"] = verification
         if verification.get("sha256"):
             aws.tag(copy_id, region, profile, {"cdexp-sha256": verification["sha256"]})
@@ -6802,10 +6802,10 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
                     raise SystemExit(f"{name!r} no longer reads through the reader `gcp open` started for it")
                 source_disk = gcp.open_reader(source)
                 content = preserve.verify(source_disk, copy_disk, log, sha256, compare_full,
-                                          hash_with=preserve.sha256_by_reading)
+                                          hash_with=preserve.digests_by_reading)
             else:
                 log("hashing the copy")
-                content = {"sha256": preserve.sha256_by_reading(copy_disk, log, "copy"), "ok": True}
+                content = dict(preserve.digests_by_reading(copy_disk, log, "copy"), ok=True)
         finally:
             gcp_close(reader_name, False, log)
         verification.update({k: v for k, v in content.items() if k != "ok"})

@@ -6257,8 +6257,8 @@ ranges that were never written stay unwritten and cost nothing.
 |---|---|
 | `--to ACCOUNT/CONTAINER[/BLOB]` | The destination. BLOB defaults to `NAME-<UTC time>.vhd`. An existing blob is never overwritten |
 | `--create-container` | Create the container if it does not exist |
-| `--sha256` | Also calculate the SHA-256 of the whole copy. This downloads its written data; unwritten ranges are hashed as zeros without a request |
-| `--compare` | Also calculate the SHA-256 of the source, and require the two to match (downloads both) |
+| `--sha256` | Also calculate the SHA-256 of the whole copy, and its SHA-384 from the same read (both in the custody record; the blob's metadata holds the SHA-256). This downloads its written data; unwritten ranges are hashed as zeros without a request |
+| `--compare` | Also calculate the SHA-256 and SHA-384 of the source, and require both to match (downloads both) |
 | `--legal-hold TAG` | Put the container under a [legal hold](https://learn.microsoft.com/azure/storage/blobs/immutable-legal-hold-overview) with this tag (3 to 23 letters and digits) |
 | `--retention-days N` | Add an unlocked [time-based retention policy](https://learn.microsoft.com/azure/storage/blobs/immutable-time-based-retention-policy-overview) of N days to the container |
 | `--resume` | Wait for, and verify, a copy started earlier to the same BLOB (if the command was interrupted). Needs `--compare`: anyone allowed to write the container could have put a blob there, and the default checks are sampled. A blob for which Azure reports no copy status is not a copy and is refused |
@@ -6407,8 +6407,8 @@ to another account is not supported yet (it needs a second account to test).
 | `--to-region REGION` | Make the copy in this region (default: the snapshot's own) |
 | `--kms-key KEY` | Encrypt the copy with this KMS key (key ID, ARN or alias) |
 | `--lock-days N` | Once the copy verifies, lock it in [governance mode](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshot-lock.html) for N days (1 to 36500) |
-| `--sha256` | Also calculate the SHA-256 of the whole copy. This reads its written blocks; blocks the snapshot does not list are hashed as zeros without a request |
-| `--compare` | Also calculate the SHA-256 of the source, and require the two to match (reads both) |
+| `--sha256` | Also calculate the SHA-256 of the whole copy, and its SHA-384 from the same read (both in the custody record; the `cdexp-sha256` tag holds the SHA-256). This reads its written blocks; blocks the snapshot does not list are hashed as zeros without a request |
+| `--compare` | Also calculate the SHA-256 and SHA-384 of the source, and require both to match (reads both) |
 | `--resume` | Wait for, and verify, the copy that an earlier run started (found by its `cdexp-copy-of` tag), if the command was interrupted. Needs `--compare`: a tag can be set by anyone allowed to tag snapshots, and AWS records no source on a copy, so only reading both sides shows the copy is the source's |
 | `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
 
@@ -6551,7 +6551,7 @@ Explorer makes one in three steps, all inside Google Cloud:
 | `--to-project PROJECT` | The evidence project to make the copy in (required) |
 | `--snapshot-name NAME` | The copy's name (default: `cdexp-preserved-SNAPSHOT-TIME`). An existing snapshot is never overwritten |
 | `--storage-location LOCATION` | Where Google stores the copy: a region or multi-region, for example `us` (default: Google's choice) |
-| `--sha256` | Also read the copy through a reader VM and calculate its SHA-256 (costs VM time; the reader is closed afterwards) |
+| `--sha256` | Also read the copy through a reader VM and calculate its SHA-256, and its SHA-384 from the same read (both in the custody record; the labels hold the SHA-256; costs VM time; the reader is closed afterwards) |
 | `--compare` | Also read the source, through NAME's reader, and require sampled ranges, volumes and the two hashes to match |
 | `--resume` | Verify a copy that an earlier run made (the same `--snapshot-name`), if the command was interrupted. Needs `--compare`: the temporary disk, Google's record of where the copy came from, is gone, and labels can be set by anyone allowed to, so only reading both sides shows the copy is the source's |
 | `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |

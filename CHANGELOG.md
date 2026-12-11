@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### SHA-384 beside SHA-256 in preservation custody records (2026-12-11)
+- `azure`, `aws` and `gcp preserve` with `--sha256` or `--compare` compute each whole disk's SHA-384 in the same read
+  as its SHA-256; the custody record holds both (`sha384`, `source_sha384`), and `--compare` needs both to match. The
+  cloud tags and labels keep the SHA-256 (a GCP label holds at most 63 characters). Feature `custody-sha384`.
+
 ### SHA-384 beside SHA-256 in export manifests (2026-12-11)
 - Each exported or carved file's SHA-384 is computed in the same pass as its MD5, SHA-1 and SHA-256 and written in a
   new last manifest column, `sha384` (feature `manifest-sha384`); `case report` re-hashes a copy by both where its

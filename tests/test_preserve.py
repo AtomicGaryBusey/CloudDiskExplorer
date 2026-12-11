@@ -211,3 +211,34 @@ def test_samples_are_drawn_from_inside_a_long_written_range(monkeypatch):
     assert not result["ok"] and result["samples"]["mismatched_offsets"]
     assert preserve.sample_windows([(10, 20), (4096, 8192)], 7, 50) and all(
         10 <= o and o + n <= 20 or 4096 <= o and o + n <= 8192 for o, n in preserve.sample_windows([(10, 20), (4096, 8192)], 7, 50))
+
+
+def test_a_full_hash_gives_sha384_beside_sha256_from_one_read():
+    """SHA-384 beside SHA-256 (the owner's go-ahead, 2026-12-11): --sha256 and --compare record both in the custody
+    record, from one read; --compare needs both to match."""
+    import io
+
+    class Disk(io.RawIOBase):
+        def __init__(self, data):
+            self.data, self.size, self.pos, self.allocated = data, len(data), 0, [(0, len(data))]
+            self.reads = 0
+
+        def seek(self, offset, whence=0):
+            self.pos = offset
+            return offset
+
+        def read(self, n=-1):
+            self.reads += 1
+            out = self.data[self.pos:self.pos + n]
+            self.pos += len(out)
+            return out
+
+    data = bytes(range(256)) * 4096
+    got = preserve.digests_by_reading(Disk(data), chunk=64 << 10)
+    assert got == {"sha256": hashlib.sha256(data).hexdigest(), "sha384": hashlib.sha384(data).hexdigest()}
+    result = preserve.verify(Disk(data), Disk(data), lambda *_: None, True, True,
+                             hash_with=preserve.digests_by_reading)
+    assert result["full_match"] and result["sha384"] == result["source_sha384"] == got["sha384"]
+    other = preserve.verify(Disk(data), Disk(data[:-1] + b"x"), lambda *_: None, False, True,
+                            hash_with=preserve.digests_by_reading)
+    assert not other["full_match"] and not other["ok"]

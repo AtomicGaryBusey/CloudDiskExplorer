@@ -22,7 +22,7 @@ URL is never put on a command line.
 
 The AWS and Google Cloud counterparts, `aws preserve` and `gcp preserve`, live in `cli.aws_preserve` (CopySnapshot
 in the same account, an optional governance-mode lock) and `cli.gcp_preserve` (a temporary disk and a snapshot in
-an evidence project). They reuse `verify`, `sha256_by_reading` and `save_custody`; their records stay local.
+an evidence project). They reuse `verify`, `digests_by_reading` and `save_custody`; their records stay local.
 """
 
 from __future__ import annotations
@@ -155,8 +155,27 @@ def _read(disk, offset: int, length: int) -> bytes:
     return disk.read(length)
 
 
+class _Digests:
+    """SHA-256 and SHA-384 fed together: one read gives both (SHA-384 beside SHA-256, never in its place)."""
+
+    def __init__(self):
+        self.sha256, self.sha384 = hashlib.sha256(), hashlib.sha384()
+
+    def update(self, data: bytes) -> None:
+        self.sha256.update(data)
+        self.sha384.update(data)
+
+    def result(self) -> dict:
+        return {"sha256": self.sha256.hexdigest(), "sha384": self.sha384.hexdigest()}
+
+
 def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers: int = 8) -> str:
-    """SHA-256 of a whole remote disk, read straight from its URL in parallel ranged GETs (not through cdexp's
+    """SHA-256 of a whole remote disk (digests_of)."""
+    return digests_of(disk, log, label, chunk, workers)["sha256"]
+
+
+def digests_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers: int = 8) -> dict:
+    """{"sha256", "sha384"} of a whole remote disk, read straight from its URL in parallel ranged GETs (not through cdexp's
     page cache, which would keep a second copy of the disk on this computer). Ranges a page blob reports as
     unwritten are hashed as zeros without a request."""
     from concurrent.futures import ThreadPoolExecutor
@@ -198,7 +217,7 @@ def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers
                 raise PreserveError(f"reading the {label} at {offset}: {problem}")
             time.sleep(2 ** attempt)
 
-    digest, done, last_log = hashlib.sha256(), 0, time.monotonic()
+    digest, done, last_log = _Digests(), 0, time.monotonic()
     started = last_log
     with ThreadPoolExecutor(workers) as pool:
         for i in range(0, len(pieces), workers * 4):   # a bounded window keeps memory to about 32 chunks
@@ -209,16 +228,21 @@ def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers
                 rate = done / max(1e-6, time.monotonic() - started) / 1e6
                 log(f"  hashing the {label}: {done * 100 // max(1, disk.size)}% ({rate:.1f} MB/s, zeros included)")
                 last_log = time.monotonic()
-    return digest.hexdigest()
+    return digest.result()
 
 
 def sha256_by_reading(disk, log=None, label: str = "copy", chunk: int = 8 << 20) -> str:
-    """SHA-256 of a whole disk read through its own reader (an EBS snapshot through the EBS direct APIs, a Google
+    """SHA-256 of a whole disk read through its own reader (digests_by_reading)."""
+    return digests_by_reading(disk, log, label, chunk)["sha256"]
+
+
+def digests_by_reading(disk, log=None, label: str = "copy", chunk: int = 8 << 20) -> dict:
+    """{"sha256", "sha384"} of a whole disk read through its own reader (an EBS snapshot through the EBS direct APIs, a Google
     Cloud snapshot through its reader VM), for disks that are not a plain HTTPS blob. Ranges the disk reports as
     unwritten (EBS blocks a snapshot does not list) are hashed as zeros without being read."""
     allocated = getattr(disk, "allocated", None)
     written = _merged(allocated) if allocated is not None else [(0, disk.size)]
-    digest, done, position = hashlib.sha256(), 0, 0
+    digest, done, position = _Digests(), 0, 0
     started = last_log = time.monotonic()
     zeros = bytes(chunk)
     for start, end in written + [(disk.size, disk.size)]:
@@ -239,20 +263,23 @@ def sha256_by_reading(disk, log=None, label: str = "copy", chunk: int = 8 << 20)
                 rate = done / max(1e-6, time.monotonic() - started) / 1e6
                 log(f"  hashing the {label}: {done * 100 // max(1, disk.size)}% ({rate:.1f} MB/s, zeros included)")
                 last_log = time.monotonic()
-    return digest.hexdigest()
+    return digest.result()
 
 
 def verify(source, copy, log, sha256: bool, compare_full: bool, hash_with=None) -> dict:
-    """compare(), then with --sha256 the copy's SHA-256, with --compare the source's too (they must match)."""
-    hash_with = hash_with or sha256_of
+    """compare(), then with --sha256 the copy's SHA-256 and SHA-384 (one read), with --compare the source's too
+    (both must match). hash_with gives {"sha256", "sha384"} (digests_of, digests_by_reading)."""
+    hash_with = hash_with or digests_of
     verification = compare(source, copy, log)
     if sha256 or compare_full:
         log("hashing the copy")
-        verification["sha256"] = hash_with(copy, log, "copy")
+        copied = hash_with(copy, log, "copy")
+        verification["sha256"], verification["sha384"] = copied["sha256"], copied["sha384"]
         if compare_full:
             log("hashing the source")
-            verification["source_sha256"] = hash_with(source, log, "source")
-            verification["full_match"] = verification["source_sha256"] == verification["sha256"]
+            read = hash_with(source, log, "source")
+            verification["source_sha256"], verification["source_sha384"] = read["sha256"], read["sha384"]
+            verification["full_match"] = read == copied
             verification["ok"] = verification["ok"] and verification["full_match"]
     return verification
 
