@@ -173,10 +173,10 @@ def test_decompressors_and_an_embedded_pointer():
     def bp(method, psize, lsize=len(plain)):
         return blkptr.BlockPointer(b"", [], lsize, psize, method, 7, 19, 0, True, False, False, False, 1, 1, ())
     assert blkptr.decompress(bp(10, 0), zlib.compress(plain, 6)) == plain                  # gzip-6
-    framed = zstandard.ZstdCompressor().compress(plain)
+    framed = zstandard.ZstdCompressor().compress(plain)[4:]       # ZFS's frames are magicless
     assert blkptr.decompress(bp(16, 0), len(framed).to_bytes(4, "big") + bytes(4) + framed) == plain
     # a small frame that would expand to 64 MiB gives only the logical size (the commit review of c6e67d1f)
-    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))
+    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))[4:]
     out = blkptr.decompress(bp(16, 0, lsize=4096), len(bomb).to_bytes(4, "big") + bytes(4) + bomb)
     assert out == bytes(4096)
     assert blkptr.zle(bytes([2]) + b"abc" + bytes([64 + 4]) + bytes([0]) + b"z", 9) == b"abc" + bytes(5) + b"z"
@@ -384,3 +384,154 @@ def test_hostile_dataset_names_are_listed_and_said_not_hidden_or_spliced():
     assert not any("\n" in p or "\u202e" in p for p in problems)
     assert any("$hidden: a dataset name beginning with $" in p for p in problems)
     assert any("'a\\\\x2fb'" in p for p in problems) and any("'s\\\\x40t'" in p for p in problems)
+
+
+def _hashes(name: str) -> dict:
+    out = {}
+    for line in (FIXTURES / name).read_text().splitlines():
+        digest, path = line.split(None, 1)
+        out[path[2:]] = digest
+    return out
+
+
+def test_every_file_reads_to_the_hash_the_vm_recorded(pool):
+    """Each readable dataset's (and tank1/lz4@snap1's) files, walked from its root directory, are exactly the files
+    sha256sum listed in the VM, and each reads to the same SHA-256: plain, LZ4, zstd, gzip, embedded (hello.txt),
+    two-level indirect (pattern.bin), recordsize 16K and copies=2 (tank2). Symbolic links give their targets."""
+    import hashlib
+
+    from cdexp.zfs import dmu, dsl, zpl
+
+    name, data = pool
+    read_at = _vdev(data)[0]
+    mos = _mos(data)
+    want = _hashes(f"{name}.sha256")
+    got, snap, problems = {}, {}, []
+    for ds in dsl.datasets(mos, name, problems):
+        if ds.bp.encrypted:
+            continue                                # tank2/enc: Z-6; its files are not expected below
+        fs = zpl.FileSystem(dmu.ObjectSet(read_at, ds.bp), problems)
+        # the VM hashed each dataset from the pool's mount point, and the snapshot from inside the snapshot
+        prefix = ds.name.split("/", 1)[1] + "/" if "/" in ds.name and not ds.snapshot else ""
+        target = snap if ds.snapshot else got
+        for path, obj, kind in fs.walk():
+            ino = fs.inode(obj)
+            if kind == zpl.DT_REG:
+                digest = hashlib.sha256(fs.read(ino, 0, ino.size)).hexdigest()
+                target[prefix + "/".join(path)] = digest
+            elif kind == zpl.DT_LNK:
+                assert ino.is_link and ino.symlink == b"../text.txt" and path[-1] == "link-to-text"
+            else:
+                assert kind == zpl.DT_DIR and ino.is_dir and ino.mode & 0o777 == 0o755
+    assert problems == []
+    if name == "tank2":
+        want = {k: v for k, v in want.items() if not k.startswith("enc/")}
+    assert got == want
+    if name == "tank1":
+        # before the snapshot: random.bin still there, text.txt not yet appended to
+        assert snap == _hashes("tank1-lz4-snap1.sha256") and len(snap) == 5
+        assert "random.bin" in snap and "lz4/random.bin" not in got and snap["text.txt"] != got["lz4/text.txt"]
+
+
+def test_a_files_attributes_are_the_ones_zdb_prints():
+    """tank1/gzip's dir/link-to-text, object 256, as zdb -dddd printed it: mode 120777, size 11, parent 2,
+    links 1, gen 21, and its target in the SA symlink attribute; a read past the end is short, one inside a block
+    starts where asked."""
+    from cdexp.zfs import dmu, dsl, zpl
+
+    data = bytearray(lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes()))
+    mos = _mos(data)
+    ds = next(d for d in dsl.datasets(mos, "tank1") if d.name == "tank1/gzip")
+    fs = zpl.FileSystem(dmu.ObjectSet(_vdev(data)[0], ds.bp))
+    link = fs.inode(256)
+    assert (link.mode, link.size, link.parent, link.links, link.gen, link.uid) == (0o120777, 11, 2, 1, 21, 0)
+    assert link.symlink == b"../text.txt" and set(link.times) == {"atime", "mtime", "ctime", "crtime"}
+    assert fs.listdir(2) == [("link-to-text", 256, zpl.DT_LNK), ("sub", 3, zpl.DT_DIR)]
+    pattern = fs.inode(129)
+    assert pattern.size == 3_072_000 and fs.read(pattern, 131_000, 300) == bytes((131_000 + i) % 256 for i in range(300))
+    assert fs.read(pattern, 3_071_990, 100) == bytes((3_071_990 + i) % 256 for i in range(10))
+
+
+def _sa_fs():
+    import struct
+
+    from cdexp.zfs import zpl
+
+    fs = object.__new__(zpl.FileSystem)
+    fs.e, fs.problems, fs.root = "<", [], 34
+    fs.registry = {0: ("ZPL_MODE", 8), 1: ("ZPL_SIZE", 8), 2: ("ZPL_SYMLINK", 0), 3: ("ZPL_UID", 8)}
+    fs.layouts = {2: [0, 1, 2], 3: [0], 4: [3, 1], 5: [0, 9], 6: [2, 0]}
+
+    def sa(layout, values, lengths=(), hdrsz=None):
+        hdrsz = hdrsz if hdrsz is not None else (6 + 2 * len(lengths) + 7) // 8 * 8
+        head = struct.pack("<IH", zpl.SA_MAGIC, layout | hdrsz // 8 << 10) + struct.pack(f"<{len(lengths)}H", *lengths)
+        body = b"".join(v + bytes(-len(v) % 8) for v in values)
+        return head.ljust(hdrsz, b"\0") + body
+    return fs, sa, struct
+
+
+def test_system_attributes_that_lie_are_refused_not_read_past():
+    """A crafted SA header: an attribute running past the buffer, a header too small for its variable lengths, a
+    layout the pool does not hold, a layout naming an attribute the registry does not: each refused by name."""
+    from cdexp.zfs import dmu, zpl
+
+    fs, sa, struct = _sa_fs()
+    good = sa(2, [struct.pack("<Q", 0o120777), struct.pack("<Q", 11), b"../text.txt"], [11])
+    assert fs._sa(good, "t") == {"ZPL_MODE": struct.pack("<Q", 0o120777), "ZPL_SIZE": struct.pack("<Q", 11),
+                                 "ZPL_SYMLINK": b"../text.txt"}
+    # each attribute starts on an 8-byte boundary: a 3-byte one first puts the next at +8, not +3
+    assert fs._sa(sa(6, [b"abc", struct.pack("<Q", 0o40755)], [3]), "t")["ZPL_MODE"] == struct.pack("<Q", 0o40755)
+    for buf, words in [(sa(2, [bytes(8), bytes(8), b"abc"], [400]), "runs past the end"),
+                       (sa(2, [bytes(8)], [3], hdrsz=0), "an SA header of 0 bytes"),
+                       (sa(7, [bytes(8)]), "SA layout 7, which"),
+                       (sa(5, [bytes(8), bytes(8)]), "names an attribute the REGISTRY does not"),
+                       (b"\0" * 16, "magic"), (b"abc", "no SA header")]:
+        with pytest.raises(dmu.DmuError, match=words):
+            fs._sa(buf, "t")
+    with pytest.raises(dmu.DmuError, match="at most"):
+        fs.read(zpl.Inode(5, size=zpl.MAX_READ + 1), 0, zpl.MAX_READ + 1)
+
+
+def test_a_spill_block_adds_attributes_and_a_conflict_is_said(monkeypatch):
+    """Attributes that do not fit the bonus are in a spill block (dnode flag 4): read and joined. One given in both
+    with different values is said, and the bonus's used."""
+    import types
+
+    from cdexp.zfs import dmu, zpl
+
+    fs, sa, struct = _sa_fs()
+    raw = bytearray(512)
+    raw[7] = zpl.SPILL_FLAG
+    bonus = sa(3, [struct.pack("<Q", 0o100644)])
+    node = dmu.Dnode(19, 17, 1, [], 512, 0, zpl.DMU_OT_SA, bonus, bytes(raw))
+    fs.os = types.SimpleNamespace(order="little", read_at=None, dnode=lambda n: node)
+    spill = sa(4, [struct.pack("<Q", 1000), struct.pack("<Q", 26)])
+    monkeypatch.setattr(zpl.blkptr, "read", lambda read_at, bp, problems=None: spill)
+    ino = fs.inode(7)
+    assert (ino.mode, ino.uid, ino.size) == (0o100644, 1000, 26) and fs.problems == []
+    raw[7] = 0
+    node.raw = bytes(raw)
+    assert fs.inode(7).uid == 0                     # no flag: no spill read
+    raw[7] = zpl.SPILL_FLAG
+    node.raw = bytes(raw)
+    spill = sa(2, [struct.pack("<Q", 0o100600), struct.pack("<Q", 26), b"x"], [1])
+    assert fs.inode(7).mode == 0o100644
+    assert any("ZPL_MODE in both the bonus and the spill block" in p for p in fs.problems)
+
+
+def test_a_directory_loop_and_a_slash_in_a_name_are_said_and_kept_apart():
+    """A directory holding itself is walked once and said; an entry named "x/y" stays one name in its path tuple
+    (never spliced into two) and is said; "." is said."""
+    import types
+
+    from cdexp.zfs import zpl
+
+    fs, _sa, _s = _sa_fs()
+    dirent = lambda kind, obj: kind << 60 | obj        # noqa: E731
+    zaps = {34: {"loop": dirent(zpl.DT_DIR, 34), "x/y": dirent(zpl.DT_REG, 40), ".": dirent(zpl.DT_REG, 41)}}
+    fs.os = types.SimpleNamespace(dnode=lambda n: n, zap=lambda n: zaps[n])
+    paths = [p for p, _o, _k in fs.walk()]
+    assert sorted(paths) == [(".",), ("loop",), ("x/y",)]         # "loop" listed, not entered a second time
+    assert any("reached again" in p for p in fs.problems)
+    assert any("'x/y', which ZFS does not write" in p for p in fs.problems)
+    assert any("'.', which ZFS does not write" in p for p in fs.problems)

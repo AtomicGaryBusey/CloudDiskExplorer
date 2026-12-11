@@ -10,7 +10,7 @@ checksum this reader does not compute (SHA-512, Skein, Edon-R, BLAKE3) is said, 
 whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
 
 Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
-and a 4-byte version and level before the frame), gzip-1 to 9 (a zlib stream), LZJB and ZLE (written here: their
+and a 4-byte version and level before the frame, which OpenZFS writes magicless: ZSTD_f_zstd1_magicless), gzip-1 to 9 (a zlib stream), LZJB and ZLE (written here: their
 formats are a few lines each), and none. Every output is cut at the block's logical size, so a crafted stream cannot
 give more than the pointer says.
 """
@@ -191,7 +191,8 @@ def decompress(bp: BlockPointer, data: bytes) -> bytes:
         length = int.from_bytes(data[:4], "big")
         try:                # read up to the logical size only: a crafted frame cannot expand past it (the commit
             # review of c6e67d1f: decompressing whole, then cutting, let a small frame take any amount of memory)
-            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data[8:8 + length])) as reader:
+            with zstandard.ZstdDecompressor(format=zstandard.FORMAT_ZSTD1_MAGICLESS).stream_reader(
+                    io.BytesIO(data[8:8 + length])) as reader:
                 out = bytearray()
                 while len(out) < size:
                     piece = reader.read(size - len(out))
