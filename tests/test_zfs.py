@@ -354,8 +354,10 @@ def test_hostile_dataset_names_are_listed_and_said_not_hidden_or_spliced():
     from cdexp.zfs import dmu, dsl
 
     dirs = {10: {"head": 20, "children": 11}, 30: {"head": 40, "children": 0}, 31: {"head": 41, "children": 0},
-            32: {"head": 42, "children": 0}, 33: {"head": 43, "children": 0}}
-    zaps = {1: {"root_dataset": 10}, 11: {"$MOS": 33, "$hidden": 30, "a/b": 31, "ok": 32}, 50: {"s@t": 44}}
+            32: {"head": 42, "children": 0}, 33: {"head": 43, "children": 0},
+            34: {"head": 45, "children": 0}, 35: {"head": 46, "children": 0}}
+    zaps = {1: {"root_dataset": 10}, 11: {"$MOS": 33, "$hidden": 30, "a/b": 31, "ok": 32, "a\\x2fb": 34,
+                                         "$x\n\u202e": 35}, 50: {"s@t": 44}}
 
     def dnode(obj):
         if obj in dirs:
@@ -375,6 +377,10 @@ def test_hostile_dataset_names_are_listed_and_said_not_hidden_or_spliced():
     problems = []
     names = {d.name for d in dsl.datasets(mos, "tank", problems)}
     # $MOS directly under the root is the pool's own: left out; everything else listed, separators escaped
-    assert names == {"tank", "tank/$hidden", "tank/a\\x2fb", "tank/ok", "tank/ok@s\\x40t"}
+    # a literal backslash is escaped too, so "a\\x2fb" typed in a name does not pass for "a/b"; a newline and a bidi
+    # override are escaped, in the $-name's own problem as well
+    assert names == {"tank", "tank/$hidden", "tank/a\\x2fb", "tank/a\\x5cx2fb", "tank/ok", "tank/ok@s\\x40t",
+                     "tank/$x\\x0a\\u202e"}
+    assert not any("\n" in p or "\u202e" in p for p in problems)
     assert any("$hidden: a dataset name beginning with $" in p for p in problems)
     assert any("'a\\\\x2fb'" in p for p in problems) and any("'s\\\\x40t'" in p for p in problems)
