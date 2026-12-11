@@ -1311,27 +1311,28 @@ def test_extended_attributes_that_clash_or_do_not_parse_are_said():
 
 
 def test_an_attribute_directory_shared_or_foreign_is_not_read(monkeypatch):
-    """The commit review of 4137fe4e: every file of a crafted image could name one large attribute directory. ZFS
-    gives each object its own, its parent that object: one a second object names, or whose parent is another, is
-    said and not read; all objects' attribute-directory reads together are bounded."""
-    import types
-
+    """The commit reviews of 4137fe4e and 2d509635: every file of a crafted image could name one large attribute
+    directory, and a crafted object naming a file's directory first could claim it and hide the real owner's
+    attributes. ZFS gives each object its own, its parent that object: a directory is read once, only after that
+    check, so a claimant first in line is refused and the owner still reads all; a later claimant is refused; the
+    owner reading again is not charged; once the file system's budget is spent each object left unread says so."""
     from cdexp.zfs import zpl
 
     fs, _sa, struct = _sa_fs()
-    parents = {9: 1, 10: 7}
-    fs.listdir = lambda obj: [(f"user.{k}", 100 + k, zpl.DT_REG) for k in range(3)]
+    parents = {9: 1, 10: 7, 11: 5, 12: 6}
+    listings = []
+    fs.listdir = lambda obj: listings.append(obj) or [(f"user.{k}", 100 + k, zpl.DT_REG) for k in range(3)]
     fs.inode = lambda obj: zpl.Inode(obj, size=4, parent=parents.get(obj, 0))
+    claimant = zpl.Inode(2, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
+    assert fs.xattrs(claimant) == [] and any("names another parent" in p for p in fs.problems)
     owner = zpl.Inode(1, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
-    assert len(fs.xattrs(owner)) == 3 and fs.xattrs(owner) and fs.problems == []      # its own, read again by it
-    other = zpl.Inode(2, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
-    assert fs.xattrs(other) == [] and any("is also object 1's: not read again" in p for p in fs.problems)
+    assert len(fs.xattrs(owner)) == 3 and len(fs.xattrs(owner)) == 3 and listings == [9]   # read once, kept
+    assert fs.xattrs(claimant) == [] and any("is object 1's: not read for this one" in p for p in fs.problems)
     stranger = zpl.Inode(3, attrs={"ZPL_XATTR": struct.pack("<Q", 10)})
     assert fs.xattrs(stranger) == [] and any("names another parent" in p for p in fs.problems)
     monkeypatch.setattr(zpl, "MAX_XATTR_READS", 4)
-    fs.problems.clear()
-    fs.__dict__.pop("_xattr_reads", None)
-    parents[11] = 5
-    many = zpl.Inode(5, attrs={"ZPL_XATTR": struct.pack("<Q", 11)})
-    fs.xattrs(owner)                                         # 3 reads
-    assert len(fs.xattrs(many)) == 1 and any("more than 4 attribute-directory entries" in p for p in fs.problems)
+    fs.problems.clear()                                       # 3 entries read so far (directory 9)
+    assert len(fs.xattrs(zpl.Inode(5, attrs={"ZPL_XATTR": struct.pack("<Q", 11)}))) == 3   # under 4: listed
+    late = zpl.Inode(6, attrs={"ZPL_XATTR": struct.pack("<Q", 12)})
+    assert fs.xattrs(late) == [] and any("object 6: its attribute directory 12 not read: more than 4" in p
+                                         for p in fs.problems)

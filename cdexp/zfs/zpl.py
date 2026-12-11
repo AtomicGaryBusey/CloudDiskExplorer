@@ -214,28 +214,32 @@ class FileSystem:
         folder = ino.attrs.get("ZPL_XATTR", b"")
         if len(folder) >= 8:
             obj = struct.unpack_from(self.e + "Q", folder)[0]
-            # ZFS gives each object its own attribute directory, whose parent is that object: one another object
-            # names, or whose parent is not this one, is said and not read, so a crafted image cannot make every
-            # file read one large directory again (the commit review of 4137fe4e); and all objects' reads together
-            # are bounded
-            owners = self.__dict__.setdefault("_xattr_owners", {})
-            if owners.setdefault(obj, ino.obj) != ino.obj:
-                self.problems.append(f"object {ino.obj}: its attribute directory {obj} is also object "
-                                     f"{owners[obj]}'s: not read again")
-                return [(name, size, where) for name, (size, where) in sorted(out.items())]
+            # ZFS gives each object its own attribute directory, whose parent is that object. A directory is read
+            # once, only after its parent is checked to be this object, and its listing (names, objects, sizes) kept:
+            # a crafted object naming another's directory cannot claim it first and hide the real owner's attributes,
+            # and an owner reading again is not charged again (the commit reviews of 4137fe4e and 2d509635). The
+            # budget is checked before a directory is listed, and every object it leaves unread says so.
+            listed = self.__dict__.setdefault("_xattr_dirs", {})
             try:
-                if self.inode(obj).parent != ino.obj:
-                    self.problems.append(f"object {ino.obj}: attribute directory {obj} names another parent: not "
-                                         f"read")
+                if obj not in listed:
+                    if self.inode(obj).parent != ino.obj:
+                        self.problems.append(f"object {ino.obj}: attribute directory {obj} names another parent: "
+                                             f"not read")
+                        return [(name, size, where) for name, (size, where) in sorted(out.items())]
+                    spent = self.__dict__.get("_xattr_reads", 0)
+                    if spent >= MAX_XATTR_READS:
+                        self.problems.append(f"object {ino.obj}: its attribute directory {obj} not read: more than "
+                                             f"{MAX_XATTR_READS} attribute-directory entries read in this file system")
+                        return [(name, size, where) for name, (size, where) in sorted(out.items())]
+                    entries = self.listdir(obj)[:MAX_XATTRS + 1]
+                    self.__dict__["_xattr_reads"] = spent + len(entries)
+                    listed[obj] = (ino.obj, [(name, child, self.inode(child).size) for name, child, _k in entries])
+                owner, listing = listed[obj]
+                if owner != ino.obj:
+                    self.problems.append(f"object {ino.obj}: its attribute directory {obj} is object {owner}'s: not "
+                                         f"read for this one")
                     return [(name, size, where) for name, (size, where) in sorted(out.items())]
-                for name, child, _kind in self.listdir(obj):
-                    reads = self.__dict__.get("_xattr_reads", 0) + 1
-                    self.__dict__["_xattr_reads"] = reads
-                    if reads > MAX_XATTR_READS:
-                        if reads == MAX_XATTR_READS + 1:
-                            self.problems.append(f"more than {MAX_XATTR_READS} attribute-directory entries in this "
-                                                 f"file system: the rest not read")
-                        break
+                for name, child, size in listing:
                     if name in out:
                         self.problems.append(f"object {ino.obj}: extended attribute {name!r} both in its system "
                                              f"attributes and in its attribute directory: the system attribute's "
@@ -244,7 +248,7 @@ class FileSystem:
                     if len(out) >= MAX_XATTRS:
                         self.problems.append(f"object {ino.obj}: more than {MAX_XATTRS} extended attributes")
                         break
-                    out[name] = (self.inode(child).size, child)
+                    out[name] = (size, child)
             except (dmu.DmuError, blkptr.BlockError) as exc:
                 self.problems.append(f"object {ino.obj}: its attribute directory {obj} not read: {exc}")
         return [(name, size, where) for name, (size, where) in sorted(out.items())]
