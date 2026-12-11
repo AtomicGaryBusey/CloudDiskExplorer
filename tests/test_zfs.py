@@ -1399,7 +1399,7 @@ def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
     assert blkptr.verify(bp, b"block data") is True and blkptr.verify(bp, b"block dat4") is False
 
 
-def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_image):
+def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_image, monkeypatch):
     """tank11's blake3 dataset: ZFS's blake3 checksum is BLAKE3 keyed by the pool's checksum salt (the MOS directory's
     org.illumos:checksum_salt, as zdb printed it). Its blocks (128 KiB: many 1 KiB chunks, so the tree is exercised)
     are now checked, not read unverified; another salt fails them. BLAKE3 itself against its published values."""
@@ -1417,7 +1417,7 @@ def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_ima
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
         fs = vols["blake3"].fs
-        assert fs.pool.checksum_salt.hex() == "4b958c9af56f3bc3580b8ca90e98971814b152e67027e47b8d9fb74c5144ad0d"
+        assert fs.pool.checksum_salt.key.hex() == "4b958c9af56f3bc3580b8ca90e98971814b152e67027e47b8d9fb74c5144ad0d"
         for name in ("hello.txt", "text.txt", "random.bin"):
             entry = next(e for e in fs.entries() if e.path == "/" + name)
             assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./blake3/{name}"]
@@ -1430,3 +1430,14 @@ def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_ima
     bp = types.SimpleNamespace(checksum=14, encrypted=False, type=19, little=True, cksum=words)
     assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data, bytes(32)) is False
     assert blkptr.verify(bp, data) is None                   # no salt: not checked, said by the caller
+    # a budget per pool (the commit review of 7500b3d4): past it, BLAKE3 blocks are read unverified, and said
+    budget = blkptr.Salt(salt)
+    budget.left = len(data) + 10
+    assert blkptr.verify(bp, data, budget) is True and blkptr.verify(bp, data, budget) is None
+    problems: list = []
+    read_bp = types.SimpleNamespace(**vars(bp), embedded=False, hole=False, ciphertext=False, psize=len(data),
+                                    dvas=[types.SimpleNamespace(gang=False, vdev=0, offset=0)], level=0, lsize=len(data),
+                                    compression=2)
+    monkeypatch.setattr(blkptr, "decompress", lambda b, d: d)
+    assert blkptr.read(lambda off, n: data, read_bp, problems, salt=budget) == data
+    assert any("more than 64 MiB hashed by BLAKE3 in this pool" in p for p in problems)

@@ -177,7 +177,7 @@ class Pool:
             self.mos = dmu.ObjectSet(self.read_at, blkptr.parse(self.ub.rootbp, self.ub.byteorder), self.problems)
             self.datasets = dsl.datasets(self.mos, self.name, self.problems)
             salt = self.mos.zap(self.mos.dnode(1)).get("org.illumos:checksum_salt")
-            self.checksum_salt = salt if isinstance(salt, bytes) and len(salt) == 32 else None
+            self.checksum_salt = blkptr.Salt(salt) if isinstance(salt, bytes) and len(salt) == 32 else None
         except ERRORS as exc:
             raise ZfsError(f"the pool's datasets not read: {exc}") from None
 

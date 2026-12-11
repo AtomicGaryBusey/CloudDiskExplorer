@@ -132,7 +132,26 @@ def _sha512_words(data: bytes, little: bool) -> tuple:
     return struct.unpack("<4Q" if little else ">4Q", hashlib.new("sha512_256", data).digest())
 
 
-def verify(bp: BlockPointer, data: bytes, salt: bytes | None = None) -> bool | None:
+MAX_BLAKE3 = 64 << 20          # BLAKE3 bytes hashed per pool: Python does about 1.5 MiB/s, so a crafted pool marking
+#                                every block BLAKE3 costs at most ~45 s before the rest is read unverified, and said
+
+
+class Salt:
+    """A pool's checksum salt (org.illumos:checksum_salt), and how many BLAKE3 bytes it may still hash: past
+    MAX_BLAKE3, BLAKE3 blocks are read unverified, and each says why (the commit review of 7500b3d4)."""
+
+    def __init__(self, key: bytes):
+        self.key = key
+        self.left = MAX_BLAKE3
+
+    def spend(self, size: int) -> bool:
+        if size > self.left:
+            return False
+        self.left -= size
+        return True
+
+
+def verify(bp: BlockPointer, data: bytes, salt: "Salt | bytes | None" = None) -> bool | None:
     """True or False for a checksum this reader computes; None for one it does not (said by the caller). `salt`: the
     pool's checksum salt (org.illumos:checksum_salt), which keys BLAKE3 (and Skein and Edon-R): without it a block
     checksummed by one is not checked."""
@@ -145,11 +164,14 @@ def verify(bp: BlockPointer, data: bytes, salt: bytes | None = None) -> bool | N
     if bp.checksum in (8, 11):
         words = _sha256_words(data) if bp.checksum == 8 else _sha512_words(data, bp.little)
         return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
-    if bp.checksum == 14 and salt is not None and len(salt) == 32:
+    key = salt.key if isinstance(salt, Salt) else salt
+    if bp.checksum == 14 and key is not None and len(key) == 32:
         # BLAKE3 keyed by the salt; ZFS keeps its 32 bytes as they are, words in the pool's byte order (as SHA-512)
         from .blake3 import keyed_hash
 
-        words = struct.unpack("<4Q" if bp.little else ">4Q", keyed_hash(salt, data))
+        if isinstance(salt, Salt) and not salt.spend(len(data)):
+            return None
+        words = struct.unpack("<4Q" if bp.little else ">4Q", keyed_hash(key, data))
         return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     if bp.checksum == 2:
         return True
@@ -381,7 +403,10 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
         if ok is None and unverified is None:
             unverified = data
     if unverified is not None:
-        if problems is not None:
+        if problems is not None and bp.checksum == 14 and isinstance(salt, Salt) and salt.left < bp.psize:
+            problems.append(f"a block's blake3 checksum not checked: more than {MAX_BLAKE3 >> 20} MiB hashed by "
+                            f"BLAKE3 in this pool (it is slow here): read unverified")
+        elif problems is not None:
             problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
                             f"read unverified")
         return decompress(bp, _plain(bp, unverified, key))
