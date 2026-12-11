@@ -170,12 +170,16 @@ def decompress(bp: BlockPointer, data: bytes) -> bytes:
     if method in (0, 2) or (method == 1 and len(data) >= size and bp.psize == bp.lsize):
         return bytes(data[:size])
     if method == 15 or method == 1:
-        from ..erofs import lz4_block
+        from ..erofs import ErofsError, lz4_block
 
         if len(data) < 4:
             raise BlockError("LZ4: shorter than its length word")
         length = int.from_bytes(data[:4], "big")
-        return lz4_block(data[4:4 + length], size)[:size]
+        try:                # the shared decoder raises its own error: a crafted block must stay a BlockError, or it
+            # escapes every caller's handling and ends a walk (the commit review of 19b5d5bb)
+            return lz4_block(data[4:4 + length], size)[:size]
+        except ErofsError as exc:
+            raise BlockError(f"LZ4: {exc}") from None
     if 5 <= method <= 13:
         try:
             return zlib.decompressobj().decompress(data, size)[:size]

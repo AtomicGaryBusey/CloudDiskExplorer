@@ -187,6 +187,9 @@ def test_decompressors_and_an_embedded_pointer():
     with pytest.raises(blkptr.BlockError, match="at most"):
         blkptr.decompress(bp(2, 0, lsize=blkptr.MAX_BLOCK + 1), b"")
     assert blkptr.decompress(bp(2, 0, lsize=5), b"hello world") == b"hello"            # cut at the logical size
+    for broken in (b"\x00\x00\x00\x03\xf0\x01\x02", b"\x00\x00\x00\x03\x10a\x05"):     # literals past, match before
+        with pytest.raises(blkptr.BlockError, match="LZ4: "):                              # the start: BlockError,
+            blkptr.decompress(bp(15, 0, lsize=64), broken)                                 # not the EROFS error
     # an embedded pointer: payload in words 0-5, 7-9, 11-15; lsize 11, psize 11, no compression (2), type 19
     payload = b"hello world"
     raw = bytearray(128)
