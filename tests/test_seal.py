@@ -234,4 +234,10 @@ def test_a_timestamp_only_when_asked_from_a_named_service_and_checked_by_verify(
     result = seal.verify(path, trusted, [root])
     assert result["ok"], result["checks"]
     assert result["statement"]["timestamp_authority"] == "CN=cdexp test TSA rsa"
+    assert result["statement"]["timestamp_established"] is True
+    # without roots the seal holds, but its time is only claimed: said so, not printed as established
+    unrooted = seal.verify(path, trusted)
+    assert unrooted["ok"] and unrooted["statement"]["timestamp_established"] is False
+    said = run(capsys, "seal", "verify", path, "--trust", ",".join(trusted)).out
+    assert "timestamp NOT established" in said and "\ntimestamp 2" not in said
     assert run(capsys, "seal", "tsa", "--clear").out.strip().startswith("no timestamp service")

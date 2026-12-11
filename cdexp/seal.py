@@ -376,7 +376,12 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
             result = tsp.verify_token(token, timestamp_digest(sigs), int(str(stamp.get("nonce", "0"))), tsa_roots)
             for what, held, detail in result["checks"]:
                 checks.append((f"timestamp: {what}", held, detail))
-            body = dict(body, timestamp_time=result["time"], timestamp_authority=result["tsa"])
+            # its time is established only when every check held, its chain to a trusted root included: without
+            # --tsa-roots a self-made authority's token passes the rest, so its time is only claimed (the commit
+            # review of 746e9ad5)
+            established = all(held is True for _, held, _ in result["checks"])
+            body = dict(body, timestamp_time=result["time"], timestamp_authority=result["tsa"],
+                        timestamp_established=established)
         except (SealError, ValueError, AttributeError) as exc:
             said("timestamp: it parses", False, str(exc)[:200])
     return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body}

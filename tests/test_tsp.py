@@ -60,3 +60,18 @@ def test_a_refused_reply_has_no_token():
     refused = bytes.fromhex("3005300302 0102".replace(" ", ""))   # status 2: rejection
     with pytest.raises(tsp.TspError, match="refused"):
         tsp.token_of(refused)
+
+
+def test_a_chain_through_a_certificate_that_is_no_ca_does_not_reach_the_root():
+    """The background review of 746e9ad5: each issuer must be a CA allowed to sign certificates (BasicConstraints ca,
+    KeyUsage keyCertSign), within its path length and valid at the time. The test root is; the TSA's own certificate
+    (CA:false) is not, so a certificate it signed could not pass for one under the root."""
+    from datetime import datetime, timezone
+
+    token = tsp.verify_token(_token("rsa"), DIGEST, _nonce(), [ROOT])
+    assert token["ok"]
+    when = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    assert tsp._may_issue(ROOT, when, 0)
+    not_ca = x509.load_pem_x509_certificate((F / "notsa.pem").read_bytes())
+    assert not tsp._may_issue(not_ca, when, 0)                       # CA:false: may not issue
+    assert not tsp._may_issue(ROOT, datetime(1999, 1, 1, tzinfo=timezone.utc), 0)    # not valid then

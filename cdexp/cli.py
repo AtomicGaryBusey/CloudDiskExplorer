@@ -4288,9 +4288,13 @@ def cmd_seal(args):
                 for what, held, detail in result["checks"]:
                     mark = "ok " if held else "-- " if held is None else "NOT"
                     print(f"{mark} {what}" + (f": {_printable(detail)}" if detail else ""))
-                if result.get("statement", {}).get("timestamp_time"):
-                    print(f"timestamp {result['statement']['timestamp_time']} by "
-                          f"{_printable(result['statement']['timestamp_authority'] or '?')}")
+                body = result.get("statement") or {}
+                if body.get("timestamp_time") and body.get("timestamp_established"):
+                    print(f"timestamp {body['timestamp_time']} by {_printable(body['timestamp_authority'] or '?')}")
+                elif body.get("timestamp_time"):
+                    print(f"timestamp NOT established: {body['timestamp_time']} is only claimed by "
+                          f"{_printable(body['timestamp_authority'] or '?')} (its chain to a trusted root not checked: "
+                          f"--tsa-roots)")
                 print("the seal holds" if result["ok"] else "the seal does NOT hold")
             if not result["ok"]:
                 raise SystemExit(1)

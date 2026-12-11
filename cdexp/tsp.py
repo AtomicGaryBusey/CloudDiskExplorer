@@ -252,7 +252,7 @@ def verify_token(token: bytes, digest: bytes, nonce: int, roots: list | None = N
     said("its time is within the certificate's validity", when is not None and
          cert.not_valid_before_utc <= when <= cert.not_valid_after_utc)
     if roots:
-        said("its certificate chains to a trusted root", _chains(cert, certs, roots))
+        said("its certificate chains to a trusted root", _chains(cert, certs, roots, when))
     else:
         said("its certificate chains to a trusted root", False, "no roots given (--tsa-roots): not checked")
         checks[-1] = (checks[-1][0], None, checks[-1][2])
@@ -277,23 +277,44 @@ def _der():
     return Encoding.DER
 
 
-def _chains(cert, sent: list, roots: list, depth: int = 0) -> bool:
-    """Whether `cert` is issued, through certificates sent in the token, by one of `roots` (each signature checked)."""
+def _may_issue(issuer, when, below: int) -> bool:
+    """Whether `issuer` may sign a certificate `below` certificate authorities above the leaf: a CA (BasicConstraints
+    ca, its path length not exceeded), allowed to sign certificates (KeyUsage keyCertSign), valid at `when` (the
+    background review of 746e9ad5: any certificate under a trusted root could otherwise issue a TSA's)."""
+    from cryptography import x509
+
+    try:
+        basic = issuer.extensions.get_extension_for_class(x509.BasicConstraints).value
+        usage = issuer.extensions.get_extension_for_class(x509.KeyUsage).value
+    except x509.ExtensionNotFound:
+        return False
+    if not basic.ca or not usage.key_cert_sign:
+        return False
+    if basic.path_length is not None and below > basic.path_length:
+        return False
+    return when is None or issuer.not_valid_before_utc <= when <= issuer.not_valid_after_utc
+
+
+def _chains(cert, sent: list, roots: list, when=None, depth: int = 0) -> bool:
+    """Whether `cert` is issued, through certificates sent in the token, by one of `roots`: each signature checked,
+    and each issuer a CA allowed to sign certificates, valid at the timestamp's time (_may_issue)."""
     if depth > 8:
         return False
     for root in roots:
+        if cert.issuer != root.subject or not _may_issue(root, when, depth):
+            continue
         try:
-            if cert.issuer == root.subject:
-                cert.verify_directly_issued_by(root)
-                return True
-        except (ValueError, TypeError, Exception):     # noqa: BLE001 (a failed check is just not this one)
+            cert.verify_directly_issued_by(root)
+            return True
+        except Exception:                               # noqa: BLE001 (a failed check is just not this one)
             continue
     for parent in sent:
-        if parent is not cert and cert.issuer == parent.subject:
-            try:
-                cert.verify_directly_issued_by(parent)
-            except Exception:                           # noqa: BLE001
-                continue
-            if _chains(parent, sent, roots, depth + 1):
-                return True
+        if parent is cert or cert.issuer != parent.subject or not _may_issue(parent, when, depth):
+            continue
+        try:
+            cert.verify_directly_issued_by(parent)
+        except Exception:                               # noqa: BLE001
+            continue
+        if _chains(parent, sent, roots, when, depth + 1):
+            return True
     return False
