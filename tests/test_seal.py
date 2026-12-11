@@ -87,9 +87,10 @@ def test_the_key_needs_its_passphrase_and_neither_key_nor_seal_is_replaced(expor
         seal.make_key(env / "config", PASS)
     with pytest.raises(seal.SealError, match="at least 12 characters"):
         seal.make_key(env / "config2", "short")
-    seal.seal(env / "config", manifest, PASS)
-    with pytest.raises(seal.SealError, match="a seal is never replaced"):
-        seal.seal(env / "config", manifest, PASS)
+    first = seal.seal(env / "config", manifest, PASS)
+    again = seal.seal(env / "config", manifest, PASS)     # a later seal of the same file: a new name, never over one
+    assert first.name == "cdexp-manifest.csv.seal.json" and again.name.startswith("cdexp-manifest.csv.seal-2")
+    assert seal.verify(again, trusted)["ok"] and first.exists()
     key = json.loads((env / "config" / seal.KEY_FILE).read_text())
     assert PASS not in json.dumps(key) and "secret" in key and seal.read_public(env / "config")["fingerprints"] == trusted
     key["public"]["ed25519"] = base64.b64encode(bytes(32)).decode()   # a swapped public key: the AEAD's header fails
@@ -127,3 +128,26 @@ def test_the_cli_seals_and_verifies_with_the_passphrase_on_standard_input(export
         cli.main(["seal", "verify", out.strip(), "--trust", trusted[0]])
     assert stop.value.code == 1 and "the seal does NOT hold" in capsys.readouterr().out
     assert run(capsys, "seal", "fingerprints").out.split() == trusted
+
+
+def test_seal_on_cp_asks_first_and_seals_the_manifest_and_case_close_seals_the_record(env, capsys, monkeypatch,
+                                                                                       fat_image):
+    """--seal on cp (and collect, preserve) and case close: the passphrase asked for and checked before the work, the
+    file sealed when it is written. A wrong passphrase stops cp before anything is exported."""
+    import io
+
+    trusted = seal.make_key(env / "config", PASS)["fingerprints"]
+    run(capsys, "add", "t", fat_image)
+    monkeypatch.setattr("sys.stdin", io.StringIO("not the passphrase\n"))
+    with pytest.raises(SystemExit, match="does not open the seal key"):
+        cli.main(["cp", "t", "/", "-r", "-o", str(env / "wrong"), "--seal", "--passphrase-stdin"])
+    assert not (env / "wrong").exists()
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    out = run(capsys, "cp", "t", "/", "-r", "-o", env / "out", "--seal", "--passphrase-stdin").out
+    sealed = env / "out" / "cdexp-manifest.csv.seal.json"
+    assert f"sealed    {sealed}" in out and seal.verify(sealed, trusted)["ok"]
+    run(capsys, "case", "open", env / "case")
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    run(capsys, "case", "close", "--seal", "--passphrase-stdin")
+    result = seal.verify(env / "case" / (case.RECORD + seal.SUFFIX), trusted)
+    assert result["ok"] and result["statement"]["kind"] == "case-checkpoint"

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### --seal on the commands that write evidence records (2026-12-11)
+- `cp`, `collect`, `azure|aws|gcp preserve` and `case close` take `--seal`: the passphrase is asked for and checked
+  first, and the manifest, custody record or record is sealed when written. A later seal of the same file gets a
+  time-stamped name, never replacing the first.
+
 ### Evidence seals (2026-12-11)
 - `cdexp seal`: a seal key of ML-DSA-87 (post-quantum) and Ed25519, encrypted under a passphrase asked for at each
   use; `seal file` signs a canonical statement about an export manifest, a custody record or the case record

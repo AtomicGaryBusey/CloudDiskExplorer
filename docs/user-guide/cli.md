@@ -4368,6 +4368,8 @@ table beside the index, so later lookups are immediate; indexing the volume agai
 
 ### cp
 
+`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
 
 ```
@@ -4492,6 +4494,8 @@ for r in csv.DictReader(open(sys.argv[1])):
 ```
 
 ### collect
+
+`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
 
 Extract a built-in artifact set, with the same hashing, safe paths and manifest as `cp`.
 
@@ -6256,6 +6260,8 @@ that read the name pick up the new URL automatically. Writes to Azure: a new acc
 
 ### azure preserve
 
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+
 Copy a disk, inside Azure, into a storage container that you control. Then check the copy and record what
 was done.
 
@@ -6404,6 +6410,8 @@ list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted sna
 
 ### aws preserve
 
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+
 Copy an EBS snapshot, inside your AWS account, as evidence. Then check the copy, optionally lock it, and
 record what was done.
 
@@ -6547,6 +6555,8 @@ not say Cloud Disk Explorer made it is never deleted.
 
 ### gcp preserve
 
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+
 Make a snapshot of a saved snapshot in an evidence project. Then check it and record what was done.
 
 ```
@@ -6658,6 +6668,8 @@ cdexp gui [--port PORT] [--no-browser] [--exit-on-stdin-eof]
 Stop it with Ctrl+C. See [gui.md](gui.md).
 
 ### case
+
+`--seal` seals the record at its close (`case close --seal`) when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
 
 ```
 cdexp case open DIR [--name NAME] [--authority TEXT]
@@ -6887,8 +6899,13 @@ evidence-seal-statement.md.
   It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
   signature or a changed statement.
 
-Not yet: a trusted timestamp (RFC 3161) and `--seal` on `cp`, `preserve` and `case close` (the owner's decisions
-of 2026-12-11; next).
+**Sealing as you go:** `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
+`case close` asks for the passphrase and checks it before the command starts (a mistyped one cannot cost a long
+export), then seals what the command wrote: the manifest (a manifest listing files NOT EXPORTED is sealed too), the
+custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
+again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
+
+Not yet: a trusted timestamp (RFC 3161; the owner's decision of 2026-12-11, next).
 
 ### Configuration (`$CDEXP_CONFIG`)
 

@@ -4298,11 +4298,14 @@ def cmd_case(args):
         log(f"case {state['name']!r}: authority now {state['authority']!r}")
         return
     if what == "close":
+        passphrase = _seal_begin(args)
+        state = case.current(CONFIG)
         check = case.close_case(CONFIG)
         log(f"case closed: {check['lines']} lines; last hash {check['last_hash']}; the record's SHA-384 "
             f"{check['record_sha384']} (put both in your notes: a later rewrite of the record cannot match them)")
         if check["problems"]:
             raise SystemExit(f"the record does not verify: {check['problems'][0]}")
+        _seal_end(passphrase, Path(state["dir"]) / case.RECORD)
         return
     if what == "report":
         from . import casereport
@@ -4939,7 +4942,35 @@ def _with_streams(rows, streams: bool = True, fs_type: str = "ntfs") -> list:
     return targets
 
 
+def _seal_begin(args) -> str | None:
+    """With --seal: the seal key's passphrase, asked for and checked before the work starts (a mistyped one must not
+    cost a long export); None without it."""
+    if not getattr(args, "seal", False):
+        return None
+    from . import seal
+
+    passphrase = _seal_passphrase(args)
+    try:
+        seal.check_passphrase(CONFIG, passphrase)
+    except seal.SealError as exc:
+        raise SystemExit(f"seal: {_printable(str(exc))}")
+    return passphrase
+
+
+def _seal_end(passphrase: str | None, path: Path) -> None:
+    """With --seal: the file the command wrote, sealed beside it."""
+    if passphrase is None:
+        return
+    from . import seal
+
+    try:
+        _out(f"sealed    {seal.seal(CONFIG, Path(path), passphrase)}")
+    except seal.SealError as exc:
+        raise SystemExit(f"seal: {_printable(str(exc))}")
+
+
 def cmd_cp(args):
+    passphrase = _seal_begin(args)
     session = Session(args)
     targets = []
     for path in args.paths:
@@ -4963,6 +4994,7 @@ def cmd_cp(args):
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
     failed = _export(session, targets, Path(args.output), note="cp")
     session.close()
+    _seal_end(passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
     if failed:
         sys.exit(1)
 
@@ -5452,6 +5484,8 @@ def cmd_collect(args):
     """Collect a built-in artifact set (see `cdexp collect --list`)."""
     from . import targets
 
+    passphrase = _seal_begin(args)
+
     if args.list:
         for name, target in targets.TARGETS.items():
             print(f"{name:<15} {target['description']}")
@@ -5474,6 +5508,7 @@ def cmd_collect(args):
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
+    _seal_end(passphrase, Path(args.output) / "cdexp-manifest.csv")
     if failed:
         sys.exit(1)
 
@@ -6180,6 +6215,7 @@ def azure_renew(name: str, duration: str, log, key: str | None = None, fetch_key
 
 @_azure
 def cmd_azure_preserve(args):
+    passphrase = _seal_begin(args)
     record = azure_preserve(args.name, args.to, log, subscription=args.subscription,
                             create_container=args.create_container, resume=args.resume, sha256=args.sha256,
                             compare_full=args.compare, legal_hold=args.legal_hold, retention_days=args.retention_days,
@@ -6190,6 +6226,7 @@ def cmd_azure_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
+    _seal_end(passphrase, Path(record["custody_file"]))
 
 
 def azure_preserve(name: str, to: str, log, subscription: str | None = None, create_container: bool = False,
@@ -6401,6 +6438,7 @@ def aws_close(name: str, delete_snapshot: bool, log) -> None:
 
 @_aws
 def cmd_aws_preserve(args):
+    passphrase = _seal_begin(args)
     record = aws_preserve(args.name, log, to_region=args.to_region, kms_key=args.kms_key, lock_days=args.lock_days,
                           sha256=args.sha256, compare_full=args.compare, resume=args.resume,
                           custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
@@ -6410,6 +6448,7 @@ def cmd_aws_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
+    _seal_end(passphrase, Path(record["custody_file"]))
 
 
 def _preserve_command(cloud: str, name: str, options: dict) -> str:
@@ -6750,6 +6789,7 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
 
 @_gcp
 def cmd_gcp_preserve(args):
+    passphrase = _seal_begin(args)
     record = gcp_preserve(args.name, args.to_project, log, snapshot_name=args.snapshot_name,
                           storage_location=args.storage_location, sha256=args.sha256, compare_full=args.compare,
                           resume=args.resume, custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
@@ -6760,6 +6800,7 @@ def cmd_gcp_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
+    _seal_end(passphrase, Path(record["custody_file"]))
 
 
 def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = None,
@@ -7155,6 +7196,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-streams", action="store_true",
                    help="skip alternate data streams (NTFS, ReFS), named streams (UDF) and extended attributes (HFS+, "
                         "APFS), exported by default as NAME[STREAM]")
+    p.add_argument("--seal", action="store_true", help="seal the manifest when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
                                       "or an encrypted Apple disk image's password (-v image)")
@@ -7194,6 +7237,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="skip alternate data streams and extended attributes of collected files")
     p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
                    help="skip (and list) files larger than this; 0 for no limit (default: 16 GiB)")
+    p.add_argument("--seal", action="store_true", help="seal the manifest when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("mail-diff", help="compare two volumes' mail message by message (by Message-ID, else subject, "
@@ -7401,6 +7446,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("close", help="close the case, printing the record's last hash for your notes")
+    q.add_argument("--seal", action="store_true", help="seal the record at its close (cdexp seal; asks for the passphrase first)")
+    q.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("report", help="draft report sections from a record: tools and limits, FRE 902(13)/(14) "
                                            "certification drafts, the tool's part of an expert disclosure")
@@ -8103,6 +8150,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                          "(needs --compare: anyone who can write there could have put it there)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
+    p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_azure_preserve)
 
     p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot cdexp created)")
@@ -8150,6 +8199,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true", help="wait for and verify a copy an earlier run started (needs --compare: only its tag says what it is)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
+    p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_aws_preserve)
     gcp = sub.add_parser("gcp", help="list Google Cloud disks/snapshots and open them through a reader VM "
                                       "(uses your gcloud sign-in)")
@@ -8201,6 +8252,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true", help="verify a copy an earlier run made (same --snapshot-name; needs --compare: its provenance is gone)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
+    p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_gcp_preserve)
     from . import gui; gui.register(sub)  # noqa: E702
     return parser

@@ -127,6 +127,11 @@ def _key_file(config: Path) -> dict:
     return data
 
 
+def check_passphrase(config: Path, passphrase: str) -> None:
+    """SealError unless the passphrase opens the seal key: asked before a long command starts."""
+    _unlock(config, passphrase)
+
+
 def _unlock(config: Path, passphrase: str):
     """The two private keys, from the key file and its passphrase."""
     from cryptography.exceptions import InvalidTag
@@ -221,14 +226,28 @@ def seal(config: Path, path: Path, passphrase: str) -> Path:
     out = {"statement": body,
            "signatures": {"ml-dsa-87": _b64(pq.sign(data, CONTEXT)), "ed25519": _b64(classic.sign(CONTEXT + b"\0" + data))},
            "public_keys": {a: _b64(k) for a, k in public.items()}}
-    target = path.with_name(path.name + SUFFIX)
-    try:
-        fd = private.open_new(target, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
-    except FileExistsError:
-        raise SealError(f"{target} exists: a seal is never replaced") from None
+    # NAME.seal.json, or when that is taken (a manifest sealed again after a later export into its folder)
+    # NAME.seal-TIME.json: a seal is never replaced
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for target in [path.with_name(path.name + SUFFIX)] + [
+            path.with_name(f"{path.name}.seal-{stamp}{f'-{n}' if n else ''}.json") for n in range(100)]:
+        try:
+            fd = private.open_new(target, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise SealError(f"{path.name}: every seal name is taken")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, ensure_ascii=False)
     return target
+
+
+def _names(seal_name: str, subject: str) -> bool:
+    """Whether a seal's file name is one this build gives a seal of `subject`: NAME.seal.json or NAME.seal-TIME.json."""
+    import re
+
+    return re.fullmatch(re.escape(subject) + r"\.seal(-[0-9]{8}T[0-9]{6}Z(-[0-9]{1,2})?)?\.json", seal_name) is not None
 
 
 def verify(seal_path: Path, trusted: list[str]) -> dict:
@@ -275,7 +294,7 @@ def verify(seal_path: Path, trusted: list[str]) -> dict:
     subject = body.get("subject") or {}
     name = str(subject.get("name", ""))
     beside = seal_path.with_name(name)
-    if not name or "/" in name or "\\" in name or name in (".", "..") or seal_path.name != name + SUFFIX:
+    if not name or "/" in name or "\\" in name or name in (".", "..") or not _names(seal_path.name, name):
         said("its subject is the file beside it", False, f"the seal names {name!r}")
     elif not beside.is_file():
         said("its subject is the file beside it", False, f"{name} not found")
