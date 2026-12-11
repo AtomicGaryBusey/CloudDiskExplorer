@@ -6266,9 +6266,12 @@ The checks, always:
 
 - Azure reports the copy as complete, with the number of bytes.
 - The copy has the same written ranges as the source (page blobs).
-- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges, picked
-  with a random seed drawn for this run (so nobody can know in advance where the samples will look). The
-  seed and the offsets are in the custody record, so the check can be repeated exactly.
+- Sampled ranges have the same SHA-256 in both: the first and last MiB and 16 windows of up to 1 MiB, each
+  starting at a byte drawn evenly from all the written bytes (inside a long written range as much as at its
+  start), with a random seed drawn for this run (so nobody can know in advance where the samples will look). The
+  seed, the sampling frame (what the windows were drawn from, its bytes, the window size) and the offsets are in
+  the custody record, so the check can be repeated exactly. Samples say the sampled ranges are equal, not the
+  whole disk: that is the full hash (`--sha256`, `--compare`).
 - Cloud Disk Explorer finds the same partitions and file systems in both.
 
 If a check fails, the command stops with an error, and does not apply the legal hold or retention.

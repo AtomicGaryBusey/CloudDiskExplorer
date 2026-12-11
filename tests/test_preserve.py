@@ -168,6 +168,46 @@ def test_compare_samples_are_unpredictable_and_recorded():
     second = preserve.compare(Zeros(), Zeros(), log=lambda *_: None)["samples"]
     assert first["offsets"] != second["offsets"] and first["seed"] != second["seed"]
     size, sample = Zeros.size, preserve.SAMPLE
-    pool = [(o, min(sample, size - o)) for o in range(0, size, max(sample, size // 64))]
-    again = sorted({(0, sample), (size - sample, sample), *random.Random(first["seed"]).sample(pool, preserve.SAMPLES)})
+    again = sorted({(0, sample), (size - sample, sample),
+                    *preserve.sample_windows([(0, size)], first["seed"], preserve.SAMPLES)})
     assert [o for o, _ in again] == first["offsets"]
+    assert first["frame"]["from"] == "the whole disk" and first["frame"]["eligible_bytes"] == size
+
+
+def test_samples_are_drawn_from_inside_a_long_written_range(monkeypatch):
+    """The post-quantum evidence review (2026-12-11) reproduced it: the pool held only each written range's first
+    MiB, so a disk written in one 8 GiB range was sampled at its first and last MiB whatever the seed, and a change
+    in between was never seen. Windows now come from anywhere in the written bytes, and the frame is recorded."""
+    import io
+
+    class Disk(io.RawIOBase):
+        size, pos = 8 << 30, 0
+
+        def __init__(self, changed=None):
+            self.allocated, self.changed = [(0, self.size)], changed
+
+        def seek(self, offset, whence=0):
+            self.pos = offset
+            return offset
+
+        def read(self, n=-1):
+            n = max(0, min(n, self.size - self.pos))
+            data = bytearray(n)
+            if self.changed is not None and self.pos <= self.changed < self.pos + n:
+                data[self.changed - self.pos] = 1
+            self.pos += n
+            return bytes(data)
+
+    samples = preserve.compare(Disk(), Disk(), log=lambda *_: None)["samples"]
+    inside = [o for o in samples["offsets"] if preserve.SAMPLE <= o < Disk.size - preserve.SAMPLE]
+    assert len(inside) >= preserve.SAMPLES - 2 and samples["count"] >= preserve.SAMPLES
+    assert samples["frame"]["from"] == "written ranges" and samples["frame"]["eligible_bytes"] == Disk.size
+    assert all(o % preserve.SAMPLE_ALIGN == 0 for o in samples["offsets"])
+    # a change inside the written range, where a window of the run's seed falls, is seen
+    monkeypatch.setattr(preserve.secrets, "randbits", lambda bits: 1234)
+    windows = preserve.sample_windows([(0, Disk.size)], 1234, preserve.SAMPLES)
+    target = next(o for o, _ in windows if preserve.SAMPLE <= o < Disk.size - preserve.SAMPLE) + 12345
+    result = preserve.compare(Disk(), Disk(changed=target), log=lambda *_: None)
+    assert not result["ok"] and result["samples"]["mismatched_offsets"]
+    assert preserve.sample_windows([(10, 20), (4096, 8192)], 7, 50) and all(
+        10 <= o and o + n <= 20 or 4096 <= o and o + n <= 8192 for o, n in preserve.sample_windows([(10, 20), (4096, 8192)], 7, 50))

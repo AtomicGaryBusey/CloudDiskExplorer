@@ -16,7 +16,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
 - [x] Hash sets (done 2026-12-11: rows matched whole; the owner chose "strongest hash in the row"): a file is known-good only when its SHA-256 agrees with a reference row. An MD5 or SHA-1 match must
   not hide a file when that row's SHA-256 disagrees; that is a conflict, shown. Rows with only weak hashes stay leads.
   Text sets always; SQLite and PostgreSQL where the guarded layouts do not apply.
-- [ ] Preservation sampling (`preserve.compare`): draw windows from inside written extents, not only their first MiB;
+- [x] Preservation sampling (done 2026-12-11) (`preserve.compare`): draw windows from inside written extents, not only their first MiB;
   record the sampling frame beside the seed and offsets.
 - [ ] Case report (`casereport._check_export`): no silent 100,000-row cap. Count every row (or say how many were not
   checked), make the certification sentence from the counts, and justify SHA-256 by second-preimage resistance of a

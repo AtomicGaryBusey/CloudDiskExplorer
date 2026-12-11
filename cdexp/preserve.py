@@ -280,6 +280,29 @@ def save_custody(record: dict, custody_dir: Path, filename: str) -> Path:
     raise PreserveError(f"could not save the chain-of-custody record in {custody_dir}: {len(names)} names taken")
 
 
+SAMPLE_ALIGN = 4096
+
+
+def sample_windows(ranges: list, seed: int, count: int) -> list[tuple[int, int]]:
+    """`count` windows of up to SAMPLE bytes drawn by `seed` from anywhere in `ranges` ([(start, end)], merged): each
+    a byte drawn evenly over all their bytes, its window starting there (aligned down to SAMPLE_ALIGN, never before
+    its range) and ending at most at its range's end. The same ranges and seed give the same windows."""
+    total = sum(b - a for a, b in ranges)
+    if total <= 0 or count <= 0:
+        return []
+    rng = random.Random(seed)
+    out = []
+    for _ in range(count):
+        at = rng.randrange(total)
+        for a, b in ranges:
+            if at < b - a:
+                offset = max(a, (a + at) // SAMPLE_ALIGN * SAMPLE_ALIGN)
+                out.append((offset, min(SAMPLE, b - offset)))
+                break
+            at -= b - a
+    return out
+
+
 def compare(source, copy, log, samples: int = SAMPLES) -> dict:
     """What can be checked cheaply: sizes, written ranges, sampled hashes, the volumes cdexp finds."""
     from .disk import volumes
@@ -295,14 +318,14 @@ def compare(source, copy, log, samples: int = SAMPLES) -> dict:
     picks = [(0, min(SAMPLE, source.size))]
     if source.size > SAMPLE:
         picks.append((source.size - SAMPLE, SAMPLE))
-    pool = [(a, min(b - a, SAMPLE)) for a, b in (src_ranges or [])] or \
-        [(o, min(SAMPLE, source.size - o)) for o in range(0, source.size, max(SAMPLE, source.size // 64))]
     # Unpredictable picks: with a seed anyone could work out (the size, as before), whoever can write to the copy
-    # could change it only where no sample looks. The seed and offsets go into the result (the custody record),
-    # so the check can be repeated exactly.
+    # could change it only where no sample looks. And drawn from anywhere in the written bytes: drawn from each
+    # written range's first MiB only (as before), a disk written in one range was sampled at its first and last MiB
+    # whatever the seed (the post-quantum evidence review, 2026-12-11). The seed, the frame and the offsets go into
+    # the result (the custody record), so the check can be repeated exactly (sample_windows).
     seed = secrets.randbits(64)
-    picks += random.Random(seed).sample(pool, min(samples, len(pool)))
-    picks = sorted(set(picks))
+    eligible = src_ranges if src_ranges else [(0, source.size)]
+    picks = sorted(set(picks + sample_windows(eligible, seed, samples)))
     mismatched = []
     for offset, length in picks:
         a = hashlib.sha256(_read(source, offset, length)).hexdigest()
@@ -310,7 +333,13 @@ def compare(source, copy, log, samples: int = SAMPLES) -> dict:
         if a != b:
             mismatched.append(offset)
     result["samples"] = {"count": len(picks), "bytes": sum(n for _, n in picks), "mismatched_offsets": mismatched,
-                         "seed": seed, "offsets": [offset for offset, _ in picks]}
+                         "seed": seed, "offsets": [offset for offset, _ in picks],
+                         "frame": {"from": "written ranges" if src_ranges else "the whole disk",
+                                   "ranges": len(eligible), "eligible_bytes": sum(b - a for a, b in eligible),
+                                   "window": SAMPLE, "drawn": samples, "align": SAMPLE_ALIGN,
+                                   "plus": "the first and last MiB",
+                                   "claim": "sampled ranges equal; not the whole disk (that is --sha256 or "
+                                            "--compare's full hash)"}}
     log(f"  {len(picks)} sampled ranges: {'all match' if not mismatched else f'{len(mismatched)} differ'}")
 
     def layout(disk):

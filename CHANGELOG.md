@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Preservation samples: drawn from inside the written bytes (2026-12-11)
+- `azure preserve`, `aws preserve` and `gcp preserve` sampled the first MiB of each written range: a disk written in
+  one long range was sampled at its first and last MiB whatever the seed, so a change in between was never seen.
+  Now 16 windows start at bytes drawn evenly from all the written bytes; the custody record adds the sampling frame
+  (drawn from what, its bytes, the window) and says samples are not a whole-disk claim. Found by the post-quantum
+  evidence review.
+
 ### Hash sets: rows matched whole (2026-12-11)
 - A file was set aside as known-good when any of its hashes was in a known-good set, even where that set's row paired
   the MD5 with a SHA-256 the file does not have: a planted MD5 collision would have been hidden. Now each row is
