@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: Edon-R block checksums checked; every ZFS checksum now is (2026-12-11)
+- A dataset with `checksum=edonr` is now checked: Edon-R-512 over ZFS's salt block and the data, its first 256 bits,
+  written in Python (`cdexp/zfs/edonr.py`) and matching all 362 of tank11's real Edon-R blocks. With SHA-512, BLAKE3
+  and Skein before it, every block checksum ZFS 2.2 offers is checked (feature `zfs-edonr`).
+
 ### ZFS: Skein block checksums checked (2026-12-11)
 - A dataset with `checksum=skein` is now checked: Skein-512 with 256 bits out, keyed by the pool's checksum salt,
   written in Python (`cdexp/zfs/skein.py`) and matching all of tank11's real Skein blocks. Skein and BLAKE3 share a

@@ -32,7 +32,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
   records, saying exactly which bytes were read; an offline verifier. Signing keys outside the case folder.
 - [ ] A post-quantum release signature beside the Ed25519 release key (the owner makes and distributes the key).
 - [ ] Post-quantum-aware analysis: an inventory of the cryptography an examined system uses; TLS `key_share` and
-  `supported_groups` in pcap (done 2026-12-11); post-quantum SSH key types (done 2026-12-11: certificates, cert-authority, self-named types); ZFS SHA-512, BLAKE3 and Skein (done 2026-12-11, tank11; own Python, the owner's choice), Edon-R
+  `supported_groups` in pcap (done 2026-12-11); post-quantum SSH key types (done 2026-12-11: certificates, cert-authority, self-named types); ZFS SHA-512, BLAKE3, Skein and Edon-R (done 2026-12-11, tank11; own Python, the owner's choice)
   checksums. The owner OK'd the reader parts without a design round (2026-12-11); pqc-audit needs one.
 
 Not to claim: "the first post-quantum forensics tool" (prior art exists).

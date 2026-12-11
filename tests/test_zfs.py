@@ -1389,9 +1389,7 @@ def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
             entry = next(e for e in fs.entries() if e.path == "/" + name)
             assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./sha512/{name}"]
         assert not any("not computed here" in p for p in fs.problems), fs.problems
-        edonr = vols["edonr"].fs
-        edonr.open(next(e for e in edonr.entries() if e.path == "/random.bin")).read()
-        assert any("edonr checksum is not computed here" in p for p in edonr.problems)
+
     finally:
         d.close()
     bp = types.SimpleNamespace(checksum=11, encrypted=False, type=19, little=True,
@@ -1440,7 +1438,7 @@ def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_ima
                                     compression=2)
     monkeypatch.setattr(blkptr, "decompress", lambda b, d: d)
     assert blkptr.read(lambda off, n: data, read_bp, problems, salt=budget) == data
-    assert any("more than 32 MiB hashed by BLAKE3 and Skein in this pool" in p for p in problems)
+    assert any("more than 32 MiB hashed by BLAKE3, Skein and Edon-R in this pool" in p for p in problems)
 
 
 def test_a_dataset_checksummed_by_skein_is_verified_with_the_pools_salt(zfs_image):
@@ -1471,3 +1469,33 @@ def test_a_dataset_checksummed_by_skein_is_verified_with_the_pools_salt(zfs_imag
                                cksum=struct.unpack("<4Q", skein.skein512(data, 256, salt)))
     assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data[:-1] + b"x", salt) is False
     assert blkptr.verify(bp, data, bytes(32)) is False and blkptr.verify(bp, data) is None
+
+
+def test_a_dataset_checksummed_by_edonr_is_verified_with_the_pools_salt(zfs_image):
+    """tank11's edonr dataset: ZFS's edonr is Edon-R-512 over a salt block (the salt's digest, then that digest's)
+    and the data, its first 256 bits kept. Written in Python (zfs/edonr.py); all of tank11's Edon-R blocks checked, so
+    every checksum ZFS 2.2 offers is now checked here; a changed byte is caught."""
+    import hashlib
+    import struct
+    import types
+
+    from cdexp import disk
+    from cdexp.zfs import blkptr, edonr
+
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    d = disk.open_source(str(zfs_image("tank11-sdd")))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        fs = vols["edonr"].fs
+        for name in ("hello.txt", "text.txt", "random.bin"):
+            entry = next(e for e in fs.entries() if e.path == "/" + name)
+            assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./edonr/{name}"]
+        assert not any("not computed here" in p or "not checked" in p for p in fs.problems), fs.problems
+    finally:
+        d.close()
+    salt, data = bytes(range(32)), bytes(range(256)) * 9 + b"tail"        # a last block that is not whole
+    bp = types.SimpleNamespace(checksum=13, encrypted=False, type=19, little=True,
+                               cksum=struct.unpack("<4Q", edonr.zfs_checksum(salt, data)))
+    assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data[:-1] + b"X", salt) is False
+    assert blkptr.verify(bp, data, bytes(32)) is False
+    assert len(edonr.hash512(b"")) == 64 and edonr.hash512(b"a") != edonr.hash512(b"b")

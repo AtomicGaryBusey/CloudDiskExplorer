@@ -6,8 +6,8 @@ checksum, type, level, byte order, embedded, encrypted, dedup), the births and t
 checksum. An embedded pointer holds the block's (compressed) data itself in its other words, up to 112 bytes.
 
 The checksum of each copy read is checked before it is decompressed: fletcher4 (the default), SHA-256, SHA-512
-(ZFS's name for SHA-512/256), BLAKE3 and Skein (keyed by the pool's checksum salt: blake3.py, skein.py); a checksum
-this reader does not compute (Edon-R) is said, not passed over silently. A copy
+(ZFS's name for SHA-512/256), and BLAKE3, Skein and Edon-R (keyed by the pool's checksum salt: blake3.py, skein.py,
+edonr.py); a checksum this reader does not compute is said, not passed over silently. A copy
 whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
 
 Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
@@ -135,7 +135,7 @@ def _sha512_words(data: bytes, little: bool) -> tuple:
 MAX_SALTED = 32 << 20          # bytes hashed per pool by the salted checksums written in Python (BLAKE3 about 1.5 MiB/s,
 #                                Skein 0.7): a crafted pool marking every block so costs under a minute before the
 #                                rest is read unverified, and said
-SALTED = {12: "skein", 14: "blake3"}
+SALTED = {12: "skein", 13: "edonr", 14: "blake3"}
 
 
 class Salt:
@@ -177,6 +177,10 @@ def verify(bp: BlockPointer, data: bytes, salt: "Salt | bytes | None" = None) ->
             from .blake3 import keyed_hash
 
             digest = keyed_hash(key, data)
+        elif bp.checksum == 13:
+            from .edonr import zfs_checksum
+
+            digest = zfs_checksum(key, data)
         else:
             from .skein import skein512
 
@@ -415,7 +419,7 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
     if unverified is not None:
         if problems is not None and bp.checksum in SALTED and isinstance(salt, Salt) and salt.left < bp.psize:
             problems.append(f"a block's {SALTED[bp.checksum]} checksum not checked: more than {MAX_SALTED >> 20} "
-                            f"MiB hashed by BLAKE3 and Skein in this pool (they are slow here): read unverified")
+                            f"MiB hashed by BLAKE3, Skein and Edon-R in this pool (they are slow here): read unverified")
         elif problems is not None:
             problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
                             f"read unverified")
