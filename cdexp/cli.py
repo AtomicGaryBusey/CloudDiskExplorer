@@ -4283,18 +4283,19 @@ def cmd_seal(args):
             if args.json:
                 print(json.dumps({"ok": result["ok"], "checks": [{"check": w, "held": h, "detail": d}
                                                                   for w, h, d in result["checks"]],
-                                  "statement": result.get("statement")}, indent=1))
+                                  "statement": result.get("statement"), "timestamp": result.get("timestamp")},
+                                 indent=1))
             else:
                 for what, held, detail in result["checks"]:
                     mark = "ok " if held else "-- " if held is None else "NOT"
                     print(f"{mark} {what}" + (f": {_printable(detail)}" if detail else ""))
-                body = result.get("statement") or {}
-                if body.get("timestamp_time") and body.get("timestamp_established"):
-                    print(f"timestamp {body['timestamp_time']} by {_printable(body['timestamp_authority'] or '?')}")
-                elif body.get("timestamp_time"):
-                    print(f"timestamp NOT established: {body['timestamp_time']} is only claimed by "
-                          f"{_printable(body['timestamp_authority'] or '?')} (its chain to a trusted root not checked: "
-                          f"--tsa-roots)")
+                stamp = result["timestamp"]                   # the verifier's own findings, never the statement's
+                if stamp["present"] and stamp["established"]:
+                    print(f"timestamp {_printable(stamp['time'] or '?')} by {_printable(stamp['authority'] or '?')}")
+                elif stamp["present"]:
+                    print(f"timestamp NOT established: {_printable(stamp['time'] or '?')} is only claimed by "
+                          f"{_printable(stamp['authority'] or '?')} (its chain to a trusted root not checked: "
+                          f"--tsa-roots, or a check failed)")
                 print("the seal holds" if result["ok"] else "the seal does NOT hold")
             if not result["ok"]:
                 raise SystemExit(1)

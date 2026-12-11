@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FORMAT = "cdexp-seal/1"
+FIELDS = {"format", "kind", "subject", "counts", "build", "sealed_at", "clock", "signers"}   # a statement holds these only
 KEY_FORMAT = "cdexp-seal-key/1"
 CONTEXT = b"cdexp-seal-v1"             # ML-DSA's context string (FIPS 204); Ed25519 signs CONTEXT + NUL + statement
 KEY_FILE = "seal-key.json"
@@ -335,8 +336,9 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, SealError) as exc:
         said("the seal parses", False, str(exc)[:200])
         return {"ok": False, "checks": checks}
-    said("the seal parses and its statement is canonical", body.get("format") == FORMAT,
-         f"format {body.get('format')!r}")
+    said("the seal parses and its statement is canonical", body.get("format") == FORMAT and isinstance(body, dict)
+         and set(body) <= FIELDS, f"format {body.get('format')!r}" + (
+             f"; fields this format does not have: {sorted(set(body) - FIELDS)}" if set(body) - FIELDS else ""))
     public = {a: _unb64(keys.get(a, ""), f"the {a} public key") for a in ("ml-dsa-87", "ed25519")}
     prints = [fingerprint(a, public[a]) for a in ("ml-dsa-87", "ed25519")]
     said("its signers are the keys it names", body.get("signers") == prints)
@@ -367,8 +369,12 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
              all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")),
              "" if all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")) else
              "; ".join(f"{k} now {now[k]}" for k in ("size", "sha256", "sha384") if now[k] != subject.get(k)))
+    # the timestamp's findings are this verifier's, kept apart from the statement (which the seal file gives): a
+    # statement cannot make a timestamp look established (the commit review of dc9598d8)
+    timestamp = {"present": False, "established": False, "time": None, "authority": None}
     stamp = data.get("timestamp")
     if stamp is not None:
+        timestamp["present"] = True
         from . import tsp
 
         try:
@@ -379,9 +385,9 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
             # its time is established only when every check held, its chain to a trusted root included: without
             # --tsa-roots a self-made authority's token passes the rest, so its time is only claimed (the commit
             # review of 746e9ad5)
-            established = all(held is True for _, held, _ in result["checks"])
-            body = dict(body, timestamp_time=result["time"], timestamp_authority=result["tsa"],
-                        timestamp_established=established)
+            timestamp.update(established=all(held is True for _, held, _ in result["checks"]),
+                             time=result["time"], authority=result["tsa"])
         except (SealError, ValueError, AttributeError) as exc:
             said("timestamp: it parses", False, str(exc)[:200])
-    return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body}
+    return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body,
+            "timestamp": timestamp}

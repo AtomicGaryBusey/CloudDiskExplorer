@@ -233,11 +233,36 @@ def test_a_timestamp_only_when_asked_from_a_named_service_and_checked_by_verify(
     root = x509.load_pem_x509_certificate((fixtures / "ca.pem").read_bytes())
     result = seal.verify(path, trusted, [root])
     assert result["ok"], result["checks"]
-    assert result["statement"]["timestamp_authority"] == "CN=cdexp test TSA rsa"
-    assert result["statement"]["timestamp_established"] is True
+    assert result["timestamp"]["authority"] == "CN=cdexp test TSA rsa" and result["timestamp"]["established"] is True
     # without roots the seal holds, but its time is only claimed: said so, not printed as established
     unrooted = seal.verify(path, trusted)
-    assert unrooted["ok"] and unrooted["statement"]["timestamp_established"] is False
+    assert unrooted["ok"] and unrooted["timestamp"]["established"] is False
     said = run(capsys, "seal", "verify", path, "--trust", ",".join(trusted)).out
     assert "timestamp NOT established" in said and "\ntimestamp 2" not in said
     assert run(capsys, "seal", "tsa", "--clear").out.strip().startswith("no timestamp service")
+
+
+def test_a_statement_cannot_make_a_timestamp_look_established(exported, env, capsys):
+    """The commit review of dc9598d8: verify's timestamp findings went into the statement it returned, so a seal
+    whose statement carried timestamp_* fields printed an established timestamp it never had. The findings are now
+    kept apart, and a statement with fields the format does not have fails its first check."""
+    manifest, trusted = exported
+    path = seal.seal(env / "config", manifest, PASS)
+    result = seal.verify(path, trusted)
+    assert result["timestamp"] == {"present": False, "established": False, "time": None, "authority": None}
+    path.unlink()
+    real = seal.statement          # a signer whose statement carries those fields: its signatures hold
+    import cdexp.seal as module
+    module.statement = lambda p: dict(real(p), timestamp_established=1, timestamp_time="2000-01-01T00:00:00Z")
+    try:
+        path = seal.seal(env / "config", manifest, PASS)
+    finally:
+        module.statement = real
+    forged = seal.verify(path, trusted)
+    held = {w: h for w, h, _ in forged["checks"]}
+    assert held["the ML-DSA-87 signature holds"] and held["the Ed25519 signature holds"]
+    assert not forged["ok"] and forged["timestamp"]["present"] is False
+    assert "fields this format does not have" in forged["checks"][0][2]
+    with pytest.raises(SystemExit):
+        cli.main(["seal", "verify", str(path), "--trust", ",".join(trusted)])
+    assert "timestamp 2000" not in capsys.readouterr().out
