@@ -17,7 +17,7 @@ from conftest import FIXTURES
 
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime",
-           "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version"]
+           "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384"]
 
 
 def rows(out_dir):
@@ -49,6 +49,7 @@ def test_manifest_hashes_are_those_of_the_bytes_written(cdexp, multi_fs, tmp_pat
         assert row["md5"] == hashlib.md5(data).hexdigest(), row
         assert row["sha1"] == hashlib.sha1(data).hexdigest(), row
         assert row["sha256"] == hashlib.sha256(data).hexdigest(), row
+        assert row["sha384"] == hashlib.sha384(data).hexdigest(), row
         assert row["volume"] == label and row["command"] == "cp" and row["deleted"] in ("0", "1")
         assert row["source"].endswith("multi-fs.img")
         if row["path"] in MANIFEST["files"]:

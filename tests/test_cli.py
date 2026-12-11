@@ -405,7 +405,8 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
     manifest.write_text("".join(lines), encoding="utf-8")
     old = env / "old"
     old.mkdir()
-    (old / "cdexp-manifest.csv").write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8")
+    # bytes, not text: write_text turns \n into \r\n on Windows, and "\r\n" so into \r\r\n, an empty row (RTX, 2026-12-11)
+    (old / "cdexp-manifest.csv").write_bytes((",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n").encode())
     run(capsys, "cp", "t", "/", "-r", "-o", str(old))
     with open(old / "cdexp-manifest.csv", encoding="utf-8") as f:
         widths = {len(r) for r in csv.reader(f)}
