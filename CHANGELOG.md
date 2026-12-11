@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GPT partitions read to their last sector (2026-12-10)
+- Every partition on a GPT disk was one sector short: dissect.volume takes the entry's last LBA as exclusive, where
+  the UEFI specification makes it inclusive (fox-it/dissect.volume#79, open, not ours). The last sector of each
+  partition could not be read: an NTFS boot sector's backup, ZFS's last two labels (found by the ZFS reader: label 2
+  failed its checksum on a pool OpenZFS made). Each GPT partition is now sized from its own entry, as `cdexp
+  parttable` always gave it.
+
 ### RAR 1.5-2.6 archives: read through unrar, and said so (2026-12-06)
 - A RAR member in RAR 1.5 to 2.6 compression, which bsdtar and 7-Zip refuse, is read through RARLAB's `unrar`
   when installed (as RAR 7's is), and without it the refusal names the format and says to install `unrar`. Checked on

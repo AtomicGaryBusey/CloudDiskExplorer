@@ -128,3 +128,17 @@ def test_a_file_system_on_the_whole_disk_is_no_partition_table():
     assert found["entries"] == parttable.read(_disk())["entries"]
     assert "both readings are possible" in found["notes"][-1]
     assert parttable.read(_disk())["scheme"] == "mbr"                    # an MBR's boot code is none of these
+
+
+def test_a_gpt_partitions_volume_includes_its_last_sector():
+    """A GPT entry's last LBA is inclusive. dissect.volume left each partition one sector short (fox-it/dissect.volume
+    #79), so its last sector could not be read (an NTFS boot sector's backup, ZFS's last labels): partfix sizes
+    each from the entry. Windows Server 2008 R2's LDM metadata partition is the 1 MiB Windows makes it."""
+    from cdexp import disk
+
+    with tarfile.open(FIXTURES / "ldm" / "ldm-data.tar.xz") as tar:
+        data = tar.extractfile("ldm-2008r2-spanned-2.img").read()
+    table = parttable.read(Disk(data))
+    vols = [v for v in disk.volumes(Disk(data), detect=False) if v.label.isdigit()]
+    assert [(v.offset, v.size) for v in vols] == [(e["start"], e["size"]) for e in table["entries"]]
+    assert vols[0].size == 1 << 20

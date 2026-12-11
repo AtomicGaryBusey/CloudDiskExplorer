@@ -82,7 +82,18 @@ def patch() -> None:
                       f"at most {MAX_GPT_TABLE >> 20} MiB of them here)")
             _note(self.fh, reason)
             raise DiskError(reason)
-        return original_gpt(self)
+        return _whole(self, original_gpt(self))
+
+    def _whole(self, found):
+        # dissect.volume makes a GPT partition (last_lba - first_lba) sectors long, but the entry's last LBA is
+        # inclusive (UEFI 2.10, 5.3.3), so every partition lost its last sector: the backup of an NTFS boot sector,
+        # ZFS's last two labels. Set from the entry itself (not one sector added), it stays right if dissect.volume
+        # takes the open fix-up (fox-it/dissect.volume#79, not ours).
+        for part in found:
+            entry = getattr(part, "raw", None)
+            if entry is not None and entry.last_lba >= entry.first_lba:
+                part.size = (entry.last_lba - entry.first_lba + 1) * self.sector_size
+            yield part
 
     mbr.MBR._partitions = _partitions
     gpt.GPT._partitions = _gpt_partitions
