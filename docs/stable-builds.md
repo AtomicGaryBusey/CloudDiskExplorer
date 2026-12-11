@@ -126,7 +126,7 @@ Commit `2f96828c3a7c5e182abf3f524c139cec81c4dd83`.
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,405 passed, 0 failed, 0 errors, 37 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as the 46a7f579 run | 536 of 536 | 38.6 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,409 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15 met | 536 of 536 | 34.3 min |
-| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, tag verified | 4,403 passed, 0 failed, 0 errors, 32 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 536 of 536 | 62 min |
 | Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,396 passed, 0 failed, 0 errors, 46 skipped, 0 ResourceWarnings | 15 reports, as `stable-20261204c` (carving partly met: the CFReDS images not fetched) | 536 of 536 | 18.4 min |
 
 Windows x64's 33 skips are the same set as at `stable-20261204c` (compared by a script there); one reason is worded
