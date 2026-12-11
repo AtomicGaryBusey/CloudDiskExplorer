@@ -581,7 +581,8 @@ class VolumeState:
 
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
-        if self.volume is None and ("@vss" in self.label or "@snap" in self.label or self.label.startswith("at:")):
+        if self.volume is None and ("@vss" in self.label or "@snap" in self.label or "@txg" in self.label
+                                    or self.label.startswith("at:")):
             from .. import cli
             from ..disk import get_volume
 

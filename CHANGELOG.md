@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: datasets as they stood at earlier pool states (deleted files back) (2026-12-10)
+- A ZFS pool's labels keep the uberblocks of recent transaction groups, and ZFS writes new blocks elsewhere, so the
+  pool as it stood then often still reads. The pool's partition names the txgs kept, and `LABEL@txgN` opens a
+  dataset as it stood at one, with every command (`cdexp ls DISK -v 0:zfs274@txg22 /`; the GUI too, feature
+  `zfs-txg`). Checked on tank1: at the txg of its snapshot the dataset is the snapshot exactly, the file deleted the
+  next txg read to the hash the VM recorded before its deletion.
+
 ### ZFS encryption: AES-CCM, and raw and hex key files (2026-12-10)
 - A ZFS dataset encrypted with AES-CCM opens as an AES-GCM one does, and a dataset whose key is a raw or hex key file
   (keyformat=raw, hex) opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE`, or `keyfile_base64` in

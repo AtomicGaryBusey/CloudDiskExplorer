@@ -364,7 +364,13 @@ opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE` (or `keyf
 the file saved as a LUKS key file is. Checked on an AES-256-GCM dataset
 OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
 block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
-identical. Gang blocks (a block ZFS split into pieces when free space was fragmented, their pieces perhaps gangs
+identical. Earlier pool states: ZFS writes each transaction group's new blocks elsewhere and its labels keep the
+uberblocks of recent txgs, so the pool as it stood then often still reads, files since deleted or changed
+included. The pool's partition names the txgs kept (`earlier pool states kept: txg 30, 24, ...`), and a dataset as
+it stood at one opens as volume `LABEL@txgN` (`cdexp ls DISK -v 0:zfs274@txg22 /`), with every command; a txg not
+kept, or a dataset made after it, is said. The older a state, the likelier its blocks were reused: an unreadable one
+says so. Checked on tank1: the dataset at the txg of its snapshot is the snapshot exactly, a file deleted the txg
+after included. Gang blocks (a block ZFS split into pieces when free space was fragmented, their pieces perhaps gangs
 again) are read through their headers and checked by the block's own checksum over the joined pieces; the
 headers' own checksums are not verified yet, and a volume holding one says so. Checked on a pool written with every
 large block forced to gang, every file identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or

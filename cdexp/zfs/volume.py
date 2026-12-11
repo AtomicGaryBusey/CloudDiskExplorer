@@ -136,7 +136,9 @@ class VdevSet:
 class Pool:
     """A vdev's labels, the pool they describe, its MOS and its datasets."""
 
-    def __init__(self, fh):
+    def __init__(self, fh, txg: int | None = None):
+        """`txg`: the pool as it stood at that transaction group, from the uberblock of that txg the labels still keep
+        (ZFS writes each txg's new blocks elsewhere, so an earlier tree often still reads, deleted files included)."""
         self.problems: list[str] = []
         self.read_at = _reader(fh)
         try:
@@ -151,6 +153,13 @@ class Pool:
         self.ub = self.labels.active
         if self.ub is None:
             raise ZfsError("no uberblock verifies")
+        # the earlier pool states the labels keep: each a txg older than the newest, its uberblock verified
+        self.earlier = sorted({u.txg for u in self.labels.uberblocks if u.txg < self.ub.txg}, reverse=True)
+        if txg is not None:
+            chosen = next((u for u in self.labels.uberblocks if u.txg == txg), None)
+            if chosen is None:
+                raise ZfsError(f"no uberblock of txg {txg} is kept (kept: {', '.join(map(str, [self.ub.txg] + self.earlier))})")
+            self.ub = chosen
         self._topology(fh, config)
         self.datasets: list = []
         if self.not_read:
@@ -272,13 +281,19 @@ def pool_volumes(fh) -> tuple[str, list] | None:
     if pool.not_read:
         return f"{pool.describe()}: {pool.not_read}", []
     out = []
+    if pool.earlier:
+        shown = ", ".join(map(str, pool.earlier[:12])) + (", ..." if len(pool.earlier) > 12 else "")
+        described = f"{pool.describe()}; earlier pool states kept: txg {shown} (open a dataset as it stood then as " \
+                    f"LABEL@txgN)"
+    else:
+        described = pool.describe()
     for ds in pool.datasets:
         what = "snapshot" if ds.snapshot else "dataset"
         clone = f", a clone of {ds.origin!r}" if ds.origin else ""
         out.append((ds.obj, ds.name, f"ZFS {what} {ds.name!r}{clone}"))     # why one is not readable: detect says
     count = len(pool.problems)
     note = f"; {count} problem{'s' if count != 1 else ''} reading it" if count else ""
-    return pool.describe() + note, out
+    return described + note, out
 
 
 def _ns(pair) -> int | None:
@@ -288,12 +303,14 @@ def _ns(pair) -> int | None:
 class ZfsFS:
     """One dataset or snapshot of the pool on `fh`, by its dataset object."""
 
-    def __init__(self, fh, obj: int, password: str | list | None = None):
-        """`password`: an encrypted dataset's passphrase (or several, tried in turn)."""
+    def __init__(self, fh, obj: int, password: str | list | None = None, txg: int | None = None):
+        """`password`: an encrypted dataset's passphrase (or several, tried in turn). `txg`: the dataset as it stood
+        at that earlier pool state (Pool)."""
         from ..erofs import Entry
 
         self.Entry = Entry
-        self.pool = Pool(fh)
+        self.txg = txg
+        self.pool = Pool(fh, txg)
         self.key = None
         self.problems = self.pool.problems
         self.unreadable: dict[str, str] = {}
@@ -301,7 +318,8 @@ class ZfsFS:
             raise ZfsError(self.pool.not_read)
         found = [d for d in self.pool.datasets if d.obj == obj]
         if not found:
-            raise ZfsError(f"no dataset {obj} in pool {self.pool.name!r}")
+            when = f" at txg {txg}" if txg is not None else ""
+            raise ZfsError(f"no dataset {obj} in pool {self.pool.name!r}{when}")
         self.dataset = found[0]
         if self.dataset.bp.encrypted:
             if password is None:
@@ -356,6 +374,8 @@ class ZfsFS:
 
     def describe(self) -> str:
         what = "snapshot" if self.dataset.snapshot else "dataset"
+        if self.txg is not None:
+            what += f" as it stood at txg {self.txg}"
         return f"ZFS {what} {self.dataset.name!r}, ZPL version {self.fs.version}, of {self.pool.describe()}"
 
     def entries(self) -> list:

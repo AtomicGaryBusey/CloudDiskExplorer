@@ -1117,3 +1117,38 @@ def test_gang_children_must_be_stored_pieces_and_their_bytes_are_bounded(monkeyp
         return wide[:length] if offset == blkptr.VDEV_DATA_START + (8 << 9) else bytes(length)
     with pytest.raises(blkptr.BlockError, match="gang children of more than"):
         blkptr.read(reader, blkptr.parse(pointer(8, True, sectors=8)))
+
+
+def test_a_dataset_as_it_stood_at_an_earlier_txg_gives_back_deleted_files(tank_files):
+    """ZFS writes each txg's new blocks elsewhere, and the labels keep the uberblocks of recent txgs, so an earlier
+    tree often still reads. tank1/lz4 at txg 22 (when snap1 was taken) is the snapshot exactly: random.bin, deleted
+    at txg 23, and text.txt before its append, read to the hashes the VM recorded in the snapshot; opened as
+    LABEL@txgN. A txg not kept, or a dataset that did not exist yet, is said; the pool names the states it keeps."""
+    import hashlib
+
+    from cdexp import disk
+    from cdexp.zfs.volume import ZfsError
+
+    d = disk.open_source(str(tank_files["tank1"]))
+    try:
+        part = next(v for v in disk.volumes(d) if v.label == "0")
+        assert "earlier pool states kept: txg 30, 24, 23, 22," in part.description
+        then = disk.get_volume(d, "0:zfs274@txg22")
+        assert then.fs_type == "zfs" and "as it stood at txg 22" in then.description
+        got = {e.path[1:]: hashlib.sha256(then.fs.open(e).read()).hexdigest() for e in then.fs.entries()
+               if e.kind == "file"}
+        assert got == _hashes("tank1-lz4-snap1.sha256") and "random.bin" in got
+        now = disk.get_volume(d, "0:zfs274")
+        assert "random.bin" not in {e.path[1:] for e in now.fs.entries()}
+        with pytest.raises(KeyError, match="no uberblock of txg 7 is kept"):
+            disk.get_volume(d, "0:zfs274@txg7")
+        with pytest.raises(KeyError, match="no dataset 400 in pool 'tank1' at txg 12"):
+            disk.get_volume(d, "0:zfs400@txg12")              # tank1/gzip was made at txg 18
+        for bad in ("0:zfs274@txgX", "0@txg22", "9:zfs1@txg22"):
+            with pytest.raises(KeyError, match="earlier states are of ZFS datasets"):
+                disk.get_volume(d, bad)
+        from cdexp.zfs.volume import Pool
+        with pytest.raises(ZfsError, match="kept: 39, 30, 24"):
+            Pool(part.fh, 7)
+    finally:
+        d.close()

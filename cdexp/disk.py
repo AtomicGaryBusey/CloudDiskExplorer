@@ -1259,6 +1259,23 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 shadow.fs_type, shadow.fs = detect_filesystem(shadow.fh)
                 return shadow
         raise KeyError(f"volume {base_label} has no shadow copy {number}")
+    if "@txg" in label:
+        # A ZFS dataset as it stood at an earlier pool state: LABEL@txgN (an uberblock the labels still keep)
+        from .zfs.volume import ZfsError, ZfsFS
+
+        base_label, _, number = label.partition("@txg")
+        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        if base is None or not (base.tree or "").startswith("zfs:") or not number.isdigit():
+            raise KeyError(f"no volume {label!r}: earlier states are of ZFS datasets, as LABEL@txgN")
+        saved = keys.get(base_label) or {}
+        secret = saved.get("passwords") or saved.get("password") or saved.get("keyfile")
+        try:
+            fs = ZfsFS(base.fh, int(base.tree[4:]), password=secret, txg=int(number))
+        except ZfsError as exc:
+            raise KeyError(f"volume {label}: {exc}") from None
+        then = Volume(label, base.offset, base.size, f"{fs.describe()} (volume {base_label})", base.fh)
+        then.tree, then.fs_type, then.fs = base.tree, "zfs", fs
+        return then
     if "@snap" in label:
         # An APFS snapshot: LABEL@snapN (N counts from the oldest), opened with the volume's saved password if any.
         from .apple import AppleError, ApfsFS
