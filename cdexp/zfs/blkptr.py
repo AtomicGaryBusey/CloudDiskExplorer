@@ -248,7 +248,14 @@ def _plain(bp: BlockPointer, data: bytes, key) -> bytes:
 
 def read(read_at, bp: BlockPointer, problems: list | None = None, key=None) -> bytes:
     """The block's logical bytes: an embedded pointer's own data, or the first DVA whose copy's checksum holds,
-    decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest)."""
+    decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest).
+
+    With `key` (a dataset with native encryption), a level-0 block of an encrypted type must be ciphertext: one
+    without the crypt bit, or embedded, which OpenZFS never writes there, is refused, so plaintext put in place of a
+    file's block is not taken for the dataset's own (the commit review of 2d0155af)."""
+    if key is not None and bp.level == 0 and _encrypted_type(bp.type) and (bp.embedded or not bp.encrypted):
+        raise BlockError("a block of an encrypted type that is not encrypted, in a dataset with native encryption: "
+                         "refused (OpenZFS never writes one)")
     if bp.embedded:
         return decompress(bp, _embedded_payload(bp))
     if bp.hole:

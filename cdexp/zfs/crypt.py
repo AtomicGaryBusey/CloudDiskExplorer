@@ -41,7 +41,11 @@ SUITES = {3: ("aes-128-ccm", 16), 4: ("aes-192-ccm", 24), 5: ("aes-256-ccm", 32)
 LEGACY_ENCRYPTED = frozenset({9, 10, 17, 18, 19, 20, 22, 23, 24, 33, 34, 35, 36, 44, 45, 46, 47})
 NEWTYPE, NEWTYPE_ENCRYPTED = 0x80, 0x20
 DNODE_TYPE = 10
-WRAPPING_ITERATIONS_MAX = 100_000_000
+# PBKDF2 iterations a key object may ask for: OpenZFS writes 350,000 by default (zfs create's minimum 100,000), and
+# the count is the evidence's to say, so a dearer one is refused, not run (the commit review of 2d0155af)
+WRAPPING_ITERATIONS_MAX = 10_000_000
+_UNWRAPPED: dict = {}       # (key object's entries, passphrase) digest -> DatasetKey: a listing re-opens a dataset often
+_UNWRAPPED_MAX = 32
 
 
 class KeyError_(ValueError):
@@ -94,7 +98,7 @@ def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
         raise KeyError_("a key that is not a passphrase (a raw or hex key file) is not read yet")
     iterations = _u64(key_zap.get("pbkdf2iters"))
     if not 1 <= iterations <= WRAPPING_ITERATIONS_MAX:
-        raise KeyError_(f"{iterations} PBKDF2 iterations: not read")
+        raise KeyError_(f"{iterations} PBKDF2 iterations: more than this runs ({WRAPPING_ITERATIONS_MAX:,}), not tried")
     salt = struct.pack("<Q", _u64(key_zap.get("pbkdf2salt")))
     guid, version = _u64(key_zap.get("DSL_CRYPTO_GUID")), _u64(key_zap.get("DSL_CRYPTO_VERSION", 0))
     master = _bytes(key_zap.get("DSL_CRYPTO_MASTER_KEY_1"), "master key")
@@ -102,13 +106,21 @@ def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
     iv, mac = _bytes(key_zap.get("DSL_CRYPTO_IV"), "IV"), _bytes(key_zap.get("DSL_CRYPTO_MAC"), "MAC")
     if len(master) != length or len(hmac_key) != 64 or len(iv) != 12 or len(mac) != 16:
         raise KeyError_("the wrapped key's parts are not the sizes the suite gives")
+    memo = hashlib.sha256(repr(sorted((k, v) for k, v in key_zap.items() if isinstance(v, (int, bytes)))).encode()
+                          + b"\0" + passphrase).digest()
+    if memo in _UNWRAPPED:
+        return _UNWRAPPED[memo]
     wrapping = hashlib.pbkdf2_hmac("sha1", passphrase, salt, iterations, 32)[:length]
     aad = struct.pack("<Q", guid) if version == 0 else struct.pack("<QQQ", guid, suite, version)
     try:
         plain = AESGCM(wrapping).decrypt(iv, master + hmac_key + mac, aad)
     except InvalidTag:
         raise KeyError_("the passphrase does not open this dataset's key") from None
-    return DatasetKey(plain[:length], plain[length:], guid, suite)
+    key = DatasetKey(plain[:length], plain[length:], guid, suite)
+    if len(_UNWRAPPED) >= _UNWRAPPED_MAX:
+        _UNWRAPPED.clear()
+    _UNWRAPPED[memo] = key
+    return key
 
 
 def params(raw: bytes, little: bool) -> tuple[bytes, bytes, bytes]:

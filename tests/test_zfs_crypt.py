@@ -70,7 +70,7 @@ def test_the_passphrase_unwraps_the_key_and_a_wrong_one_is_said(tank2):
         crypt.unwrap(entries, b"cdexp-zfs-tesT")
     for change, words in [({"keyformat": 1}, "not a passphrase"), ({"DSL_CRYPTO_SUITE": 5}, "CCM keys"),
                           ({"DSL_CRYPTO_SUITE": 99}, "suite 99"), ({"pbkdf2iters": 0}, "0 PBKDF2 iterations"),
-                          ({"pbkdf2iters": 10**9}, "PBKDF2 iterations"),
+                          ({"pbkdf2iters": 10**9}, "more than this runs"),
                           ({"DSL_CRYPTO_MASTER_KEY_1": b"short"}, "not the sizes")]:
         with pytest.raises(crypt.KeyError_, match=words):
             crypt.unwrap({**entries, **change}, PASSPHRASE.encode())
@@ -94,7 +94,7 @@ def test_an_encrypted_dataset_is_locked_then_read_with_its_passphrase(tank2):
         if e.kind == "file":
             got[e.path[1:]] = hashlib.sha256(fs.open(e).read()).hexdigest()
             modes.add(e.attributes)
-    assert got == _want() and modes == {0o100644} and fs.problems == []
+    assert got == _want() and modes == {0o100644} and len(fs.problems) == 1
     d.close()
 
 
@@ -185,3 +185,49 @@ def test_a_dnode_block_is_authenticated_whole(tank2):
         bent[where] ^= 1
         with pytest.raises(blkptr.BlockError, match="tag does not hold"):
             crypt.decrypt(key, bp.raw, bp.little, bp.type, bytes(bent))
+
+
+def test_plaintext_in_place_of_an_encrypted_block_is_refused(tank2):
+    """The commit review of 2d0155af: a file block whose crypt bit is cleared (or made embedded) was read as plaintext
+    in an encrypted dataset. With the dataset's key in use it is refused; the dataset says which MACs are not yet
+    checked."""
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    bp = next(b for obj in range(1, 200) for b in (os_.dnode(obj).blkptrs if os_.dnode(obj).type == 19 else [])
+              if b.ciphertext and not b.hole)
+    for bit in (61, 39):                                # the crypt bit cleared; the embedded bit set
+        raw = bytearray(bp.raw)
+        prop = int.from_bytes(raw[48:56], "little") ^ (1 << bit)
+        raw[48:56] = prop.to_bytes(8, "little")
+        bent = blkptr.parse(bytes(raw))
+        with pytest.raises(blkptr.BlockError, match="an encrypted type that is not encrypted"):
+            blkptr.read(read_at, bent, None, key)
+    from cdexp import disk
+
+    d = disk.open_source(str(tank2))
+    try:
+        vol = next(v for v in volumes(d) if v.label == ENC)
+        fs = ZfsFS(vol.fh, 68, password=PASSPHRASE)
+        assert any("not yet the object set's HMACs" in p for p in fs.problems)
+    finally:
+        d.close()
+
+
+def test_an_unwrapped_key_is_kept_and_a_costly_one_not_tried(tank2):
+    """A listing opens an encrypted dataset again and again: its key is unwrapped once per key object and passphrase.
+    A key object asking for more PBKDF2 iterations than this runs is refused before any are run."""
+    import time
+
+    _read_at, _mos_, _enc, entries = _key_entries(tank2)
+    crypt._UNWRAPPED.clear()
+    first = crypt.unwrap(entries, PASSPHRASE.encode())
+    began = time.perf_counter()
+    again = crypt.unwrap(entries, PASSPHRASE.encode())
+    assert again is first and time.perf_counter() - began < 0.05
+    with pytest.raises(crypt.KeyError_, match="does not open"):
+        crypt.unwrap(entries, b"another")                       # a different passphrase is not the kept one
+    began = time.perf_counter()
+    with pytest.raises(crypt.KeyError_, match="not tried"):
+        crypt.unwrap({**entries, "pbkdf2iters": crypt.WRAPPING_ITERATIONS_MAX + 1}, PASSPHRASE.encode())
+    assert time.perf_counter() - began < 0.05
