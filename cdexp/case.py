@@ -240,7 +240,7 @@ def options_of(args) -> dict:
 # A URL in free text (a message, a note): up to whitespace. Source values (chain:, parents:, inner:, ...) are split
 # first, as cdexp's own source parser splits them (source_text), so a + or # inside a URL never cuts it short.
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
-_JOINED = ("chain:", "optical:", "md:", "ldm:", "vg:", "spaces:", "parts:")
+_JOINED = ("chain:", "optical:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "parts:")
 
 
 def _short_url(url: str) -> str:

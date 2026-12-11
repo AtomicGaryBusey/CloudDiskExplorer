@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS RAID-Z: a pool's disks read together (2026-12-10)
+- `zpool:DISK1+DISK2+DISK3` names a RAID-Z pool's disks as one source (any order: each disk's place comes from its
+  label's GUID; a disk of another pool is not taken). Blocks are laid over the disks as OpenZFS lays them
+  (`cdexp/zfs/raidz.py`), and one disk left out is rebuilt from parity, the partition saying which. Checked on a
+  RAID-Z1 pool of three disks OpenZFS 2.2.2 made, whole and with each disk left out in turn: every file identical.
+  Feature `zpool-source`.
+
 ### ZFS: one side of a mirror read alone (2026-12-10)
 - A disk of a ZFS mirror lists and reads the pool by itself (each side holds every block at the same offsets), its
   partition saying which side of how many it is. Checked on both sides of a two-way mirror OpenZFS 2.2.2 made, and a

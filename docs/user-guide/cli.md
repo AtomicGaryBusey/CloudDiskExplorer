@@ -347,10 +347,14 @@ last transaction group and when it was written, and the host that last imported 
 times to the nanosecond, owner and mode are read, with every block's checksum checked (a damaged copy is passed
 over for another); LZ4, zstd, gzip, LZJB and ZLE blocks are decompressed. Checked on two pools OpenZFS 2.2.2 made
 (`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. Not read
-yet, and each says so: a dataset with native encryption (listed, with the reason), and a pool of RAID-Z or of
-several top-level vdevs (named on its partition, no dataset listed). One disk of a mirror is read alone (each side
-holds every block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS
-made, every file identical. A file's runs are not given, as a ZFS block holds its bytes compressed and checksummed. UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
+yet, and each says so: a dataset with native encryption (listed, with the reason), and a pool of several top-level
+vdevs (named on its partition, no dataset listed). One disk of a mirror is read alone (each side holds every
+block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
+identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
+URLs, in any order: each disk's place comes from its own label), and one disk left out is rebuilt from parity (the
+partition says which); a RAID-Z disk named alone says to name them all. Checked on a RAID-Z1 pool of three disks
+OpenZFS made, read whole and with each disk left out in turn, every file identical. Two disks missing (RAID-Z2 and
+RAID-Z3's Reed-Solomon parity) are not rebuilt yet. A file's runs are not given, as a ZFS block holds its bytes compressed and checksummed. UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be

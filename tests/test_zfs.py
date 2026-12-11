@@ -646,7 +646,8 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
     at, size = _gpt_first(data)
     part = io.BytesIO(data[at:at + size])
     real = label.read
-    for change, words in [({"vdev_tree": {"type": "raidz"}}, "a 'raidz' vdev"),
+    for change, words in [({"vdev_tree": {"type": "raidz"}}, "a RAID-Z vdev whose label gives no children"),
+                          ({"vdev_tree": {"type": "draid"}}, "a 'draid' vdev (several disks): not read yet"),
                           ({"vdev_children": 2}, "a pool of 2 top-level vdevs")]:
         def fake(read_at, n, change=change):
             labels = real(read_at, n)
@@ -748,11 +749,12 @@ def test_each_side_of_a_mirror_reads_the_whole_pool_alone(side):
 
 @pytest.mark.parametrize("disk_name", ["sdb", "sdc", "sdd"])
 def test_a_raidz_disk_names_its_pool_and_says_it_is_not_read(disk_name):
-    """tank4, RAID-Z1 over three disks: each disk names the pool and says why it is not read alone; no dataset
-    volume is listed from it (Z-4's assembly of the disks is still to come)."""
+    """tank4, RAID-Z1 over three disks: each disk alone names the pool and says to give them all as one source; no
+    dataset volume is listed from it."""
     vols = _volumes_of(f"tank4-{disk_name}.img.xz")
     part = next(v for v in vols if v.label == "0")
-    assert "ZFS pool 'tank4'" in part.description and "a 'raidz' vdev (several disks): not read yet" in part.description
+    assert "ZFS pool 'tank4'" in part.description
+    assert "RAID-Z1 of 3 disks, 1 given: give them all as one source, zpool:DISK+DISK" in part.description
     assert not [v for v in vols if ":zfs" in v.label]
 
 
@@ -775,3 +777,117 @@ def test_a_mirror_side_its_label_does_not_place_says_so(monkeypatch):
         monkeypatch.setattr(label, "read", fake)
         described, _datasets = volume.pool_volumes(io.BytesIO(data[at:at + size]))
         assert words in described
+
+
+def test_raidz_columns_are_laid_out_as_openzfs_lays_them():
+    """vdev_raidz_map_alloc's layout: a one-sector block on three disks is parity then one data column; bit 20 of
+    the offset swaps parity and the first data column on RAID-Z1 only; a row past the last disk wraps to the next
+    row's offset; a short last column pads to whole sectors."""
+    from cdexp.zfs.blkptr import BlockError
+    from cdexp.zfs.raidz import raidz_map
+
+    k = 4096
+    assert raidz_map(0, k, 12, 3, 1) == [(0, 0, k), (1, 0, k)]
+    # offset 1 MiB: sector 256, first disk 256 % 3 = 1, row 85 * 4 KiB; bit 20 is set, so on RAID-Z1 the parity
+    # column and the first data column trade disks and offsets
+    assert raidz_map(1 << 20, k, 12, 3, 1) == [(2, 348_160, k), (1, 348_160, k)]
+    # the same block under RAID-Z2: no swap, and the third column wraps to disk 0, one sector further on
+    assert raidz_map(1 << 20, k, 12, 3, 2) == [(1, 348_160, k), (2, 348_160, k), (0, 352_256, k)]
+    # offset 2 MiB (bit 20 clear): sector 512, first disk 2, row 170 * 4 KiB; no swap, the data column wraps
+    assert raidz_map(1 << 21, k, 12, 3, 1) == [(2, 696_320, k), (0, 700_416, k)]
+    # disk 2 of 3 first: its row's next columns wrap to disks 0 and 1, one sector further on
+    assert raidz_map(2 * k, 3 * k, 12, 3, 1) == [(2, 0, 2 * k), (0, k, 2 * k), (1, k, k)]
+    assert raidz_map(0, 100, 12, 3, 1) == [(0, 0, k), (1, 0, k)]                  # 100 bytes: one whole sector
+    for bad in ((3, 3), (3, 0)):
+        with pytest.raises(BlockError):
+            raidz_map(0, k, 12, *bad)
+
+
+@pytest.fixture(scope="module")
+def tank4_files(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("tank4")
+    out = {}
+    for name in ("tank4-sdb", "tank4-sdc", "tank4-sdd", "tank3-sdc"):
+        out[name] = folder / f"{name}.img"
+        out[name].write_bytes(lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes()))
+    yield out
+    for path in out.values():
+        path.unlink()
+
+
+def _pool_files(paths):
+    from cdexp import disk
+    from cdexp.zfs.volume import open_pool
+
+    d = open_pool("zpool:" + "+".join(str(p) for p in paths), lambda n: n, disk.open_source)
+    return d, disk.volumes(d)
+
+
+@pytest.mark.parametrize("given", [("sdb", "sdc", "sdd"), ("sdc", "sdd"), ("sdb", "sdd"), ("sdb", "sdc"),
+                                   ("sdd", "sdb", "sdc")])
+def test_raidz_read_across_its_disks_and_one_missing_rebuilt(tank4_files, given):
+    """tank4 (RAID-Z1, three disks OpenZFS made) named as zpool:A+B+C in any order reads every file to the VM's
+    SHA-256; with any one disk left out, its columns are rebuilt from parity and every file still reads the same."""
+    import hashlib
+
+    d, vols = _pool_files([tank4_files[f"tank4-{g}"] for g in given])
+    try:
+        part = next(v for v in vols if v.label == "0")
+        assert "RAID-Z1 of 3 disks" in part.description
+        if len(given) == 2:
+            missing = {"sdb": 1, "sdc": 2, "sdd": 3}[({"sdb", "sdc", "sdd"} - set(given)).pop()]
+            assert f"disk {missing} not given: its columns rebuilt from parity" in part.description
+        ds = next(v for v in vols if v.label == "0:zfs54")
+        got = {e.path[1:]: hashlib.sha256(ds.fs.open(e).read()).hexdigest() for e in ds.fs.entries()
+               if e.kind == "file"}
+        assert got == _hashes("tank4.sha256") and ds.fs.problems == []
+    finally:
+        d.close()
+
+
+def test_a_disk_of_another_pool_is_not_taken_for_a_missing_one(tank4_files):
+    """tank3's disk given with one of tank4's: its label names another pool, so it is no member; two of tank4's
+    three disks are then missing, which parity cannot rebuild, and the partition says so."""
+    d, vols = _pool_files([tank4_files["tank4-sdb"], tank4_files["tank3-sdc"]])
+    try:
+        part = next(v for v in vols if v.label == "0")
+        assert "RAID-Z1 of 3 disks, 1 given" in part.description
+        assert not [v for v in vols if v.label.startswith("0:zfs")]
+    finally:
+        d.close()
+
+
+def test_a_raidz_read_out_of_bounds_or_two_disks_short_is_refused():
+    from cdexp.zfs.blkptr import BlockError, VDEV_DATA_START
+    from cdexp.zfs.raidz import RaidzVdev
+
+    with pytest.raises(BlockError, match="2 of the RAID-Z's 3 disks not given"):
+        RaidzVdev([None, None, lambda o, n: bytes(n)], 12, 1)
+    v = RaidzVdev([lambda o, n: bytes(n)] * 3, 12, 1)
+    for offset, length in ((0, 512), (VDEV_DATA_START, 0), (VDEV_DATA_START, (16 << 20) + 1)):
+        with pytest.raises(BlockError):
+            v.read_at(offset, length)
+
+
+def test_a_disk_claiming_a_members_guid_from_another_pool_is_not_taken(tank4_files, monkeypatch):
+    """A crafted label: tank3's disk claims the GUID of tank4's missing disk. Its pool GUID is not tank4's, so it is
+    not put in that place (its blocks would be read as tank4's); two of three are still missing, and said."""
+    from cdexp.zfs import label
+
+    real = label.read
+    tank4_children = {}
+
+    def fake(read_at, n):
+        labels = real(read_at, n)
+        if labels.config.get("name") == "tank4":
+            tank4_children.update(enumerate(c["guid"] for c in labels.config["vdev_tree"]["children"]))
+        elif labels.config.get("name") == "tank3" and tank4_children:
+            labels.config = {**labels.config, "guid": tank4_children[2]}      # sdd's place
+        return labels
+    monkeypatch.setattr(label, "read", fake)
+    d, vols = _pool_files([tank4_files["tank4-sdb"], tank4_files["tank4-sdc"], tank4_files["tank3-sdc"]])
+    try:
+        part = next(v for v in vols if v.label == "0")
+        assert "RAID-Z1 of 3 disks, disk 3 not given: its columns rebuilt from parity" in part.description
+    finally:
+        d.close()

@@ -615,6 +615,9 @@ the volume (see `cdexp/fvefix.py`).
   arrays (the on-disk format of hardware RAID controllers) are named the same way. Read through `dissect.volume`'s
   MD and DDF readers, with cdexp's corrections. Checked on arrays Linux made under QEMU (`make-mdraid.sh`,
   `make-ddf.sh`). See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
+- **ZFS pools** are read by cdexp's own reader, each dataset and snapshot a volume (`PART:zfsID`). A single disk or
+  either side of a mirror reads alone; a RAID-Z pool's disks are named together, `cdexp add tank 'zpool:DISK1+DISK2+DISK3'`,
+  and one disk missing is rebuilt from parity. Checked on pools OpenZFS 2.2.2 made in a VM (`tests/fixtures/zfs`).
 - **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
   are assembled from the group's disks, named the same way: `cdexp add db 'ldm:DISK1+DISK2'` (`#VOLUME` picks one
   volume when the disks hold several). A mirror reads from either disk alone; a RAID-5 one disk short is rebuilt

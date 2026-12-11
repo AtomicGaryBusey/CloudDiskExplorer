@@ -6,7 +6,9 @@ zdb's "ID"); `ZfsFS(fh, obj)` is one of them as a file system, with the interfac
 
 What is read: a pool of one top-level vdev that is a disk or a file (research backlog Z-1), or one side of a mirror
 (Z-4: each side holds every block at the same offsets, so one disk is read alone, and the description says which
-side). RAID-Z or a pool of several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
+side), or a RAID-Z vdev whose disks are given together as one source, ``zpool:DISK+DISK+...`` (each disk's partition
+matched to its place in the vdev by the GUID in its own label; one disk not given is rebuilt from parity: raidz.py).
+A pool of several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
 not read yet (Z-6). Nothing is hidden for being one of these: each is a volume of its own whose description says why it
 is not readable.
 
@@ -62,6 +64,52 @@ def looks_like_zfs(fh) -> bool:
     return False
 
 
+def _members(fh) -> list:
+    """The ZFS partitions of the other disks given with this one (``zpool:A+B+C``), found on the disk object."""
+    seen = 0
+    while fh is not None and seen < 8:
+        found = getattr(fh, "zfs_members", None)
+        if found is not None:
+            return found
+        fh, seen = getattr(fh, "parent", None), seen + 1
+    return []
+
+
+def open_pool(spec: str, resolve, open_disk, cache_dir=None):
+    """Open ``zpool:DISK+DISK[+...]``: the disks of one pool, by saved name, URL or path. The first disk is the
+    source listed; every given disk's ZFS partitions go with it, for a RAID-Z vdev to be read across them."""
+    from ..disk import volumes
+
+    kept, members = [], []
+    try:
+        for name in [n for n in spec[len("zpool:"):].split("+") if n]:
+            disk = open_disk(resolve(name), cache_dir=cache_dir)
+            kept.append(disk)
+            found = [v.fh for v in volumes(disk, detect=False) if looks_like_zfs(v.fh)]
+            if not found:
+                raise ZfsError(f"{name}: no ZFS label on it")
+            members.extend(found)
+        if not kept:
+            raise ZfsError("no disks given")
+    except BaseException:
+        for disk in kept:
+            disk.close()
+        raise
+    first = kept[0]
+    first.zfs_members = members
+    own_close = first.close
+
+    def close():
+        for disk in kept[1:]:
+            try:
+                disk.close()
+            except Exception:
+                pass
+        own_close()
+    first.close = close
+    return first
+
+
 class Pool:
     """A vdev's labels, the pool they describe, its MOS and its datasets."""
 
@@ -90,6 +138,8 @@ class Pool:
             else:       # every side holds every block at the same offsets: this disk alone gives the pool
                 which = f"side {mine[0] + 1}" if mine else "one side (its label does not say which)"
                 self.side = f"{which} of a {len(sides)}-way mirror, read alone: each side holds every block"
+        elif kind == "raidz":
+            self._raidz(fh, tree, config)
         elif kind not in LEAF_TYPES:
             self.not_read = f"a {kind!r} vdev (several disks): not read yet"
         self.ub = self.labels.active
@@ -103,6 +153,38 @@ class Pool:
             self.datasets = dsl.datasets(self.mos, self.name, self.problems)
         except ERRORS as exc:
             raise ZfsError(f"the pool's datasets not read: {exc}") from None
+
+    def _raidz(self, fh, tree: dict, config: dict) -> None:
+        from .raidz import RaidzVdev
+
+        children = tree.get("children") if isinstance(tree.get("children"), list) else []
+        nparity, ashift = tree.get("nparity"), tree.get("ashift")
+        if not children or not isinstance(nparity, int) or not isinstance(ashift, int):
+            self.not_read = "a RAID-Z vdev whose label gives no children, parity or sector size: not read"
+            return
+        guids = [c.get("guid") if isinstance(c, dict) else None for c in children]
+        readers = {config.get("guid"): self.read_at}
+        for member in _members(fh):
+            try:
+                theirs = label.read(_reader(member), _size(member)).config
+            except ERRORS:
+                continue
+            if theirs.get("pool_guid") == config.get("pool_guid") and theirs.get("guid") in guids:
+                readers.setdefault(theirs.get("guid"), _reader(member))
+        disks = [readers.get(g) for g in guids]
+        missing = [i + 1 for i, d in enumerate(disks) if d is None]
+        what = f"RAID-Z{nparity} of {len(disks)} disks"
+        if len(missing) > 1 or len(missing) > nparity:
+            given = len(disks) - len(missing)
+            self.not_read = (f"{what}, {given} given: give them all as one source, zpool:DISK+DISK+... "
+                             f"(one missing disk can be rebuilt here)")
+            return
+        try:
+            self.read_at = RaidzVdev(disks, ashift, nparity, self.problems).read_at
+        except ERRORS as exc:
+            self.not_read = f"{what}: {exc}"
+            return
+        self.side = what + (f", disk {missing[0]} not given: its columns rebuilt from parity" if missing else "")
 
     def describe(self) -> str:
         when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
