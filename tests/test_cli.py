@@ -402,6 +402,12 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
         writer.writeheader()
         writer.writerows(rows)
     assert casereport._check_export({"manifest": str(manifest)}, env)["copies_differing"] == 1
+    rows[0]["sha384"] = ""                       # blank in a manifest that has the column: an edited row, differs
+    with open(manifest, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=header)
+        writer.writeheader()
+        writer.writerows(rows)
+    assert casereport._check_export({"manifest": str(manifest)}, env)["copies_differing"] == 1
     manifest.write_text("".join(lines), encoding="utf-8")
     old = env / "old"
     old.mkdir()

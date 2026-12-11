@@ -198,10 +198,13 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
     where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
              if row.get("output") else None)
     found = _digests(where) if where is not None else None
-    # a row with a SHA-384 (manifests from 2026-12-11) is checked by both: equal by each, or it differs
+    # A manifest with the sha384 column (from 2026-12-11) has one in every copied row: the copy is checked by both,
+    # equal by each or it differs, and a blank one there is an edited row, so it differs too (the Codex lead's
+    # question, 2026-12-11). A manifest without the column (an older build's) is checked by SHA-256 as before.
+    new_format = "sha384" in row
     kept384 = (row.get("sha384") or "").strip().lower()
     state = "missing" if found is None else "matches" if found[0] == row.get("sha256") and (
-        not kept384 or found[1] == kept384) else "differs"
+        not new_format or kept384 and found[1] == kept384) else "differs"
     if kept384 and found is not None:
         out["copies_sha384_checked"] += 1
     out["copies_checked"] += 1

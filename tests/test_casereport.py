@@ -217,7 +217,7 @@ def test_the_report_checks_a_held_folders_copies_by_their_place_in_it(tmp_path, 
         writer = csv.DictWriter(f, fieldnames=files.MANIFEST_COLUMNS)
         writer.writeheader()
         writer.writerow({"path": "/sub/a.txt", "sha256": hashlib.sha256(b"the copy").hexdigest(),
-                         "output": "sub/a.txt", "notes": f"{files.HELD_OUTPUT}, device 1 inode 2"})
+                         "sha384": hashlib.sha384(b"the copy").hexdigest(), "output": "sub/a.txt", "notes": f"{files.HELD_OUTPUT}, device 1 inode 2"})
         writer.writerow({"path": "/gone.txt", "sha256": "0" * 64, "output": "../outside.txt",
                          "notes": f"{files.HELD_OUTPUT}, device 1 inode 2"})
     checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
@@ -246,7 +246,8 @@ def test_every_manifest_row_is_checked_and_the_draft_says_each_copy_was_hashed_o
         for n in range(5):
             (folder / f"{n}.txt").write_bytes(b"copy %d" % n)
             writer.writerow({"path": f"/{n}.txt", "output": f"{n}.txt",
-                             "sha256": hashlib.sha256(b"copy %d" % n).hexdigest()})
+                             "sha256": hashlib.sha256(b"copy %d" % n).hexdigest(),
+                             "sha384": hashlib.sha384(b"copy %d" % n).hexdigest()})
     (folder / "4.txt").write_bytes(b"changed after the export")               # the last row's copy differs
     checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
     assert (checked["rows_total"], checked["copies_checked"], checked["copies_differing"]) == (5, 5, 1)

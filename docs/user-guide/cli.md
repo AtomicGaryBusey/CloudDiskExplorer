@@ -4466,7 +4466,8 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 Manifests written by earlier versions have no `notes`, `tool_version` or `sha384` column; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
 older build began records no SHA-384: export into a new folder for it). `case report` re-hashes each copy by SHA-256,
-and by SHA-384 too where its row has one.
+and by SHA-384 too in a manifest that has the column: there a copied row's blank SHA-384 counts as a difference (an
+edited row), while a manifest without the column is checked by SHA-256 as before.
 
 Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
 copied (a read error, a destination that refused it) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
